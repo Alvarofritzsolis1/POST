@@ -41,9 +41,9 @@ def test_admin_only_and_persistent_on_off(ai_env):
 
 def test_qwen_exclusive_session_is_admin_scoped_and_generation_fenced(ai_env):
     client, sessions = ai_env["client"], ai_env["sessions"]
-    admin = signin(client, "admin")
     resident = signin(client, "resident")
     assert client.post(BASE + "/control/qwen-on", headers=resident).status_code == 403
+    admin = signin(client, "admin")
     start = client.post(BASE + "/control/qwen-on", headers=admin)
     assert start.status_code == 200, start.text
     assert start.json()["qwen_only"] is True
