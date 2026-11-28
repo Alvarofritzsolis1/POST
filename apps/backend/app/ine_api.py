@@ -185,6 +185,8 @@ def attach_excel_calculations(db, org_id, items, result):
     for row, view in zip(items, result):
         candidates = sources.get(row.source_sheet, [])
         cells = candidates[0].get(row.source_row, {}) if len(candidates) == 1 else {}
+        if isinstance((row.original_values or {}).get("formulas"), dict):
+            cells = row.original_values["formulas"]
         values = snapshot(row)
         original = row.original_values or {}
         original_cells = {key: number_or_none(value) for key, value in original.get("cells", {}).items()}
@@ -439,6 +441,7 @@ async def import_source(
                 values = {cell.column_letter: serialize(cell.value) for cell in row if cell.value is not None}
                 if values:
                     literal_rows.append({"row": row_number, "cells": values})
+            literal_by_row = {item["row"]: item["cells"] for item in literal_rows}
             db.add(IneSheet(org_id=user.org_id, original_id=source.id,
                             position=position, sheet_name=worksheet.title, cells=literal_rows))
             if worksheet.title not in {str(i) for i in range(1, 13)}:
@@ -458,8 +461,16 @@ async def import_source(
                 # En el Excel original las obras tienen total en columna I;
                 # las tablas de totales generales no tienen ese campo.
                 original_total = row_cells[8].value
-                if not isinstance(original_total, (int, float)) or isinstance(original_total, bool):
+                source_cells = literal_by_row.get(line, {})
+                formula_i = source_cells.get("I")
+                # Explicit work labels or a unique GALANT match allow uncached source formulas.
+                explicit_work = bool(re.match(r"^\s*OBRA\s+", name, flags=re.I)) or len(names.get(normalized(name), [])) == 1
+                is_summary = bool(re.search(r"\b(TOTAL|SUBTOTAL|RESUMEN|PROMEDIO)\b", name, flags=re.I))
+                if is_summary:
                     continue
+                if not isinstance(original_total, (int, float)) or isinstance(original_total, bool):
+                    if not (explicit_work and isinstance(formula_i, str) and formula_i.startswith("=")):
+                        continue
                 values = {field: row_cells[col - 1].value for field, col in zip(FIELDS, range(4, 9))}
                 exact = names.get(normalized(name), [])
                 # Nunca se corrige ni se deduce una obra ambigua.
@@ -476,6 +487,8 @@ async def import_source(
                         "total": serialize(row_cells[8].value),
                         "percent": serialize(row_cells[9].value),
                         "cells": {key: serialize(val) for key, val in values.items()},
+                        "formulas": {col: source_cells[col] for col in ("I","J") if isinstance(source_cells.get(col),str) and source_cells[col].startswith("=")},
+                        "original_id": source.id,
                     },
                     **{key: number_or_none(val) for key, val in values.items()},
                 ))
@@ -579,9 +592,8 @@ def export_current(year: int, user: User = Depends(administrator), db: Session =
                 calculated["excel_total_formula"], calculated["excel_percent_formula"],
             ])
             # The source expressions are documentation, not executable formulas in this different layout.
-            for column in (16, 17):
-                cell = ws.cell(ws.max_row, column)
-                if cell.value is not None:
+            for cell in ws[ws.max_row]:
+                if isinstance(cell.value, str):
                     cell.data_type = "s"
             ws.cell(ws.max_row, 13).number_format = "0.00%"
         ws.freeze_panes = "C2"
