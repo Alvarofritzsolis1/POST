@@ -45,6 +45,8 @@ with sync_playwright() as p:
         expect(table.locator("tbody tr")).to_have_count(12)
         page.get_by_role("button",name="Análisis y evolución").click()
         expect(page.locator(".ine-pro-kpis button")).to_have_count(9)
+        expect(page.locator(".ine-pro-kpis button").filter(has_text="Total 3 categorías").locator("b")).to_have_text("276")
+        expect(page.locator(".ine-pro-kpis button").filter(has_text="% IND Excel").locator("b")).to_have_text(__import__("re").compile(r"4,76\s*%"))
         page.get_by_label("Obra",exact=True).select_option("site:site-1")
         page.locator(".ine-pro-kpis button").filter(has_text="Independientes").click()
         page.locator(".ine-ux-month-values button").filter(has_text="Oct").click()

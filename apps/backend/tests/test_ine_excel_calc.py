@@ -28,3 +28,8 @@ def test_ratio_base_is_explicit_and_conservative():
     assert ratio_basis("=F3/(D3+E3+F3)",3,v)==("D+E+F",11)
     assert ratio_basis("=F3/I3",3,v,46)==(None,None)
     assert calculate("=SUM(H3:D3)",3,v) is None
+
+
+def test_unparenthesized_addition_is_not_a_ratio_denominator():
+    values={"cct":8,"cesp":2,"ind":1,"th":35,"tm":0}
+    assert ratio_basis("=F3/D3+F3",3,values)==(None,None)

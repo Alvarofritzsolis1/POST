@@ -56,6 +56,8 @@ def ratio_basis(formula, row_number, values, total=None):
     denom = expr[len(prefix):]
     if denom.startswith("(") and denom.endswith(")"):
         denom = denom[1:-1]
+    elif "+" in denom:
+        return None, None
     parts = denom.split("+")
     allowed = {c + str(row_number) for c in "DEFGHI"}
     if not parts or len(set(parts)) != len(parts) or not set(parts) <= allowed:

@@ -174,18 +174,10 @@ def config(user: User = Depends(authorized_user), db: Session = Depends(get_db))
     }
 
 
-@router.get("/rows")
-def rows(period: str, user: User = Depends(authorized_user), db: Session = Depends(get_db)):
-    access(user)
-    period = period_of(period)
-    allowed = assigned_sites(db, user)
-    items = db.scalars(select(IneRow).where(IneRow.org_id == user.org_id, IneRow.period == period)
-                       .order_by(IneRow.source_row, IneRow.site_name)).all()
-    # Todos los perfiles INE pueden consultar las cifras históricas de todas las obras.
-    # La autorización para escribir sigue siendo por rol, mes y asignación.
-    result = [row_view(r, user, allowed) for r in items]
+def attach_excel_calculations(db, org_id, items, result):
+    """Shared calculation and provenance for on-screen and backup data."""
     source_names = {r.source_sheet for r in items if r.source_row > 0}
-    sheets = db.scalars(select(IneSheet).where(IneSheet.org_id == user.org_id,
+    sheets = db.scalars(select(IneSheet).where(IneSheet.org_id == org_id,
                         IneSheet.sheet_name.in_(source_names))).all() if source_names else []
     sources = defaultdict(list)
     for sheet in sheets:
@@ -209,6 +201,20 @@ def rows(period: str, user: User = Depends(authorized_user), db: Session = Depen
             view["excel_ratio_basis"], view["excel_ratio_denominator"] = basis, denominator
         else:
             view["excel_ratio_basis"], view["excel_ratio_denominator"] = None, None
+
+
+
+@router.get("/rows")
+def rows(period: str, user: User = Depends(authorized_user), db: Session = Depends(get_db)):
+    access(user)
+    period = period_of(period)
+    allowed = assigned_sites(db, user)
+    items = db.scalars(select(IneRow).where(IneRow.org_id == user.org_id, IneRow.period == period)
+                       .order_by(IneRow.source_row, IneRow.site_name)).all()
+    # Todos los perfiles INE pueden consultar las cifras históricas de todas las obras.
+    # La autorización para escribir sigue siendo por rol, mes y asignación.
+    result = [row_view(r, user, allowed) for r in items]
+    attach_excel_calculations(db, user.org_id, items, result)
 
     known_ids = {r.site_id for r in items if r.site_id}
     known_names = {normalized(r.site_name) for r in items}
@@ -554,20 +560,34 @@ def export_current(year: int, user: User = Depends(administrator), db: Session =
     for month in range(1, 13):
         ws = workbook.create_sheet(str(month))
         ws.append(["Supervisor", "Obras", "CCT", "CESP", "IND", "TH", "TM",
-                   "Total original Excel", "% original Excel", "Origen", "Fila original"])
+                   "Total original Excel", "% original Excel", "Origen", "Fila original",
+                   "Total Excel vigente", "% IND Excel vigente", "Estado total", "Estado porcentaje",
+                   "Fórmula I (texto)", "Fórmula J (texto)"])
         period = f"{year}-{month:02d}"
         data = db.scalars(select(IneRow).where(IneRow.org_id == user.org_id,
                                                IneRow.period == period)
                           .order_by(IneRow.source_row, IneRow.site_name)).all()
-        for row in data:
+        derived = [{} for _ in data]
+        attach_excel_calculations(db, user.org_id, data, derived)
+        for row, calculated in zip(data, derived):
             original = row.original_values or {}
             ws.append([
                 row.supervisor, row.site_name, *[getattr(row, key) for key in FIELDS],
                 original.get("total"), original.get("percent"), row.source_sheet, row.source_row,
+                calculated["excel_total"], calculated["excel_percent"],
+                calculated["excel_total_status"], calculated["excel_percent_status"],
+                calculated["excel_total_formula"], calculated["excel_percent_formula"],
             ])
+            # The source expressions are documentation, not executable formulas in this different layout.
+            for column in (16, 17):
+                cell = ws.cell(ws.max_row, column)
+                if cell.value is not None:
+                    cell.data_type = "s"
+            ws.cell(ws.max_row, 13).number_format = "0.00%"
         ws.freeze_panes = "C2"
         for col, width in {"A": 24, "B": 44, "C": 12, "D": 12, "E": 12,
-                           "F": 12, "G": 12, "H": 22, "I": 20, "J": 14, "K": 18}.items():
+                           "F": 12, "G": 12, "H": 22, "I": 20, "J": 14, "K": 18,
+                           "L": 22, "M": 22, "N": 24, "O": 24, "P": 32, "Q": 32}.items():
             ws.column_dimensions[col].width = width
     data = BytesIO()
     workbook.save(data)
