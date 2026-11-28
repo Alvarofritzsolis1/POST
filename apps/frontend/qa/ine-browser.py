@@ -1,0 +1,59 @@
+"""Isolated browser QA using synthetic values. Does not validate production data."""
+from pathlib import Path
+from playwright.sync_api import sync_playwright, expect
+
+OUT = Path("ine-visual-qa")
+OUT.mkdir(exist_ok=True)
+
+def fake_rows(period):
+    result=[]
+    for i in range(24):
+        missing = period.endswith("-11") and i % 2 == 0
+        fields=dict(cct=None if missing else 8+i,cesp=None if missing else 2,ind=None if missing else 1,th=None if missing else 35,tm=None if missing else 0)
+        denominator=9+i
+        result.append(dict(id=f"{period}-{i}",period=period,site_id=f"site-{i}",site_name=f"Obra prueba {i:02}",supervisor="Supervisor A" if i%2 else "Supervisor B",complete=not missing,editable=True,version=1,source_sheet=period[-2:],source_row=i+3,source_total=None,source_percent=None,source_status=None,excel_total=None if missing else 46+i,excel_percent=None if missing else 1/denominator,excel_ratio_basis=None if missing else "D+F",excel_ratio_denominator=None if missing else denominator,**fields))
+    return result
+
+def route_api(route):
+    from urllib.parse import urlsplit,parse_qs
+    u=urlsplit(route.request.url)
+    q=parse_qs(u.query)
+    if u.path.endswith("/config"):
+        route.fulfill(json=dict(role="admin",current_month="2026-11",previous_month="2026-10",available_periods=[],sites=[],source=dict(id="qa",name="synthetic.xlsx",sha256="qa")))
+    elif u.path.endswith("/rows"):
+        route.fulfill(json=dict(rows=fake_rows(q["period"][0])))
+    elif u.path.endswith("/summary"):
+        route.fulfill(json=dict(year=2026,months=[]))
+    else:
+        route.fulfill(status=404,json={"detail":"Unexpected fixture request"})
+
+with sync_playwright() as p:
+    browser=p.chromium.launch()
+    for width,height in [(1920,1080),(1366,768),(1280,720),(768,1024),(390,844)]:
+        page=browser.new_page(viewport={"width":width,"height":height},reduced_motion="reduce")
+        errors=[]
+        page.on("pageerror",lambda e: errors.append(str(e)))
+        page.route("**/api/v1/ine/**",route_api)
+        page.goto("http://127.0.0.1:5173/qa/ine-harness.html")
+        table=page.locator(".ine-control-table")
+        expect(table.locator("tbody tr")).to_have_count(24)
+        assert page.locator(".ine-simple-header").bounding_box()["height"]<110
+        assert table.locator("tbody tr").first.bounding_box()["height"]<90
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+2"),f"Registro desborda {width}"
+        page.screenshot(path=str(OUT/f"registro-{width}.png"),full_page=True)
+        page.get_by_role("button",name="Por rellenar",exact=False).first.click()
+        expect(table.locator("tbody tr")).to_have_count(12)
+        page.get_by_role("button",name="Análisis y evolución").click()
+        expect(page.locator(".ine-pro-kpis button")).to_have_count(9)
+        page.get_by_label("Obra",exact=True).select_option("site:site-1")
+        page.locator(".ine-pro-kpis button").filter(has_text="Independientes").click()
+        page.locator(".ine-ux-month-values button").filter(has_text="Oct").click()
+        expect(page.get_by_label("Obra",exact=True)).to_have_value("site:site-1")
+        expect(page.locator(".ine-pro-kpis button").filter(has_text="Independientes")).to_have_attribute("aria-pressed","true")
+        expect(page.get_by_role("heading",name="Análisis · octubre de 2026")).to_be_visible()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+2"),f"Análisis desborda {width}"
+        page.screenshot(path=str(OUT/f"analisis-{width}.png"),full_page=True)
+        assert not errors, errors
+        page.close()
+    browser.close()
+print("INE browser QA: five synthetic viewports")

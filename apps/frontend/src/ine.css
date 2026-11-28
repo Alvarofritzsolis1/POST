@@ -557,3 +557,8 @@
 .ine-pro-analysis h2{font-size:20px;margin:0}
 .ine-pro-analysis details{white-space:normal;min-width:140px}
 @media(max-width:650px){.ine-compact-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.ine-simplified.ine-analytics-ux .ine-simple-toolbar label{width:auto}.ine-pro-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.ine-pro-kpis>button{min-width:0;padding:8px}}
+
+.ine-pro-kpis>button,.ine-compact-summary>button{min-height:44px}
+.ine-simplified.ine-analytics-ux .ine-control-table td:first-child{max-width:260px;min-width:155px}
+.ine-pro-analysis .ine-ux-chart-head select{width:100%;min-width:0}
+@media(max-width:650px){.ine-pro-analysis .ine-ux-chart-head label{flex:1 1 140px;min-width:0}.ine-pro-analysis .ine-ux-chart-head>div{flex-basis:100%}.ine-pro-analysis .ine-ux-bar-row{grid-template-columns:minmax(95px,1fr) minmax(32px,1fr) minmax(48px,auto);overflow-wrap:anywhere}.ine-simplified.ine-analytics-ux .ine-simple-toolbar input{min-width:0;max-width:100%}.ine-simplified.ine-analytics-ux .ine-all-filters .ine-search{min-width:0}.ine-simplified.ine-analytics-ux .ine-simple-header{gap:6px}}

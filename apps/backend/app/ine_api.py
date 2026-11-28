@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 
 from .db import get_db
 from .ine_models import IneChange, IneOriginal, IneRow, IneSheet
-from .ine_excel_calc import calculate
+from .ine_excel_calc import derived_value, ratio_basis
 from .models import User, uid, utcnow
 from .network_models import NetworkMember, NetworkMembership
 from .ops_models import Worksite
@@ -194,10 +194,21 @@ def rows(period: str, user: User = Depends(authorized_user), db: Session = Depen
         candidates = sources.get(row.source_sheet, [])
         cells = candidates[0].get(row.source_row, {}) if len(candidates) == 1 else {}
         values = snapshot(row)
+        original = row.original_values or {}
+        original_cells = {key: number_or_none(value) for key, value in original.get("cells", {}).items()}
         for col, name in (("I", "total"), ("J", "percent")):
             formula = cells.get(col)
-            view["excel_"+name+"_formula"] = formula if isinstance(formula, str) and formula.startswith("=") else None
-            view["excel_"+name] = calculate(formula, row.source_row, values, view.get("excel_total")) if any(v is not None for v in values.values()) else None
+            formula = formula if isinstance(formula, str) and formula.startswith("=") else None
+            view["excel_"+name+"_formula"] = formula
+            view["excel_"+name], view["excel_"+name+"_status"] = derived_value(
+                formula, row.source_row, values, original_cells, original.get(name),
+                view.get("excel_total"), original.get("total"))
+        basis, denominator = ratio_basis(view["excel_percent_formula"], row.source_row, values, view.get("excel_total"))
+        if (view["excel_percent"] is not None and denominator and values["ind"] is not None
+                and abs(view["excel_percent"] - values["ind"]/denominator) <= 1e-9):
+            view["excel_ratio_basis"], view["excel_ratio_denominator"] = basis, denominator
+        else:
+            view["excel_ratio_basis"], view["excel_ratio_denominator"] = None, None
 
     known_ids = {r.site_id for r in items if r.site_id}
     known_names = {normalized(r.site_name) for r in items}

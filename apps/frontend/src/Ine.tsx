@@ -19,6 +19,7 @@ type SheetRow = Counts & {
   source_status: string | null; source_total: string | number | null;
   source_percent: string | number | null;
   excel_total?: number | null; excel_percent?: number | null; excel_total_formula?: string | null; excel_percent_formula?: string | null;
+  excel_total_status?: string; excel_percent_status?: string; excel_ratio_basis?: string | null; excel_ratio_denominator?: number | null;
 };
 type Configuration = {
   role: string; current_month: string; previous_month: string;
@@ -359,6 +360,7 @@ export default function Ine({ user, version, onBack, logout }: {
       input?.scrollIntoView({behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block:"nearest"});
     }, 60);
   };
+  const changeTab = (next: Tab) => { if (busy && busy!=="sheet") return; if (chosen && dirty(chosen)) {setError("Guarda los cambios antes de cambiar de sección.");return;} setTab(next); };
   const gotoMonth = (next: string) => {
     if (!next || next === period || busy) return;
     if (chosen && dirty(chosen)) { setError("Guarda los cambios antes de cambiar de mes."); return; }
@@ -396,7 +398,7 @@ export default function Ine({ user, version, onBack, logout }: {
         <button type="button" className={period === config.previous_month ? "selected" : ""}
           onClick={() => gotoMonth(config.previous_month)}>Mes anterior</button>
       </div>}
-      <button type="button" className="ine-simple-refresh" disabled={!period || loading}
+      <button type="button" className="ine-simple-refresh" disabled={!period || loading || !!busy}
         onClick={() => { if (chosen && dirty(chosen)) { setError("Guarda los cambios antes de actualizar."); return; } void Promise.all([loadMonth(period), loadSummary(period)]).catch(e => setError(errText(e))); }}>
         <RefreshCw size={15}/> Actualizar</button>
     </div>
@@ -409,22 +411,22 @@ export default function Ine({ user, version, onBack, logout }: {
     </div>}
     <nav className="ine-simple-tabs" aria-label="Secciones INE">
       <button type="button" className={tab === "registro" ? "selected" : ""}
-        onClick={() => setTab("registro")}><FileSpreadsheet size={16}/> Rellenar y consultar</button>
+        onClick={()=>changeTab("registro")}><FileSpreadsheet size={16}/> Rellenar y consultar</button>
       <button type="button" className={tab === "analisis" ? "selected" : ""}
-        onClick={() => setTab("analisis")}><BarChart3 size={16}/> Análisis y evolución</button>
+        onClick={()=>changeTab("analisis")}><BarChart3 size={16}/> Análisis y evolución</button>
       <button type="button" className={tab === "historico" ? "selected" : ""}
-        onClick={() => setTab("historico")}><BookOpenText size={16}/> Histórico del Excel</button>
+        onClick={()=>changeTab("historico")}><BookOpenText size={16}/> Histórico del Excel</button>
       {admin && <button type="button" className={tab === "auditoria" ? "selected" : ""}
-        onClick={() => setTab("auditoria")}><History size={16}/> Registro de cambios</button>}
+        onClick={()=>changeTab("auditoria")}><History size={16}/> Registro de cambios</button>}
       {admin && <button type="button" className={tab === "respaldo" ? "selected" : ""}
-        onClick={() => setTab("respaldo")}><Download size={16}/> Respaldos</button>}
+        onClick={()=>changeTab("respaldo")}><Download size={16}/> Respaldos</button>}
     </nav>
 
     {tab === "registro" && <>
       {!config?.source && !loading && <div className="ine-source-banner">
         <div><Info size={18}/><span><strong>El Excel original aún no se ha importado.</strong>
           {" "}Solo aparecen las obras ya registradas en GALANT.</span></div>
-        {admin && <button type="button" onClick={() => setTab("respaldo")}>
+        {admin && <button type="button" onClick={()=>changeTab("respaldo")}>
           Importar Excel <ChevronRight size={15}/></button>}
       </div>}
 
@@ -559,7 +561,7 @@ export default function Ine({ user, version, onBack, logout }: {
       </section>
     </>}
 
-    {tab === "analisis" && !loading && period && <IneAnalytics key={period.slice(0,4)} period={period} rows={rows} onMonth={gotoMonth}/>}
+    {tab === "analisis" && period && <IneAnalytics key={period.slice(0,4)} period={period} rows={rows} loadingMonth={loading} onMonth={gotoMonth}/>}
     {tab === "historico" && <section className="ine-panel ine-history-library">
       <div className="ine-section-head"><div><span className="ine-eyebrow">CONSULTA DE SOLO LECTURA</span>
         <h2>Histórico del Excel</h2><p>Consulta cualquier hoja original. No se modifican sus cifras ni fórmulas.</p></div>
@@ -594,7 +596,7 @@ export default function Ine({ user, version, onBack, logout }: {
         </div>
       </div>:<div className="ine-simple-empty"><BookOpenText size={26}/>
         <strong>Histórico pendiente de cargar</strong><span>El administrador debe importar el Excel original una vez.</span>
-        {admin&&<button type="button" className="ine-primary-action" onClick={()=>setTab("respaldo")}>Ir a importar</button>}
+        {admin&&<button type="button" className="ine-primary-action" onClick={()=>changeTab("respaldo")}>Ir a importar</button>}
       </div>}
     </section>}
 
@@ -654,26 +656,33 @@ function observed(r:SheetRow,m:Metric):number|null{
   return r[m];
 }
 function aggregate(data:SheetRow[],m:Metric):number|null{
-  if(m==="excel_percent")return data.length===1?observed(data[0],m):null;
+  if(m==="excel_percent"){
+    if(data.length===1)return observed(data[0],m);
+    const active=data.filter(reported);
+    if(!active.length||active.some(r=>r.excel_ratio_basis==null||r.excel_ratio_denominator==null||r.excel_percent==null||r.ind==null))return null;
+    if(new Set(active.map(r=>r.excel_ratio_basis)).size!==1)return null;
+    const denominator=active.reduce((n,r)=>n+(r.excel_ratio_denominator??0),0);
+    return denominator>0?active.reduce((n,r)=>n+(r.ind??0),0)/denominator:null;
+  }
   if(m==="share"){const eligible=data.filter(r=>observed(r,"contractors")!==null);const total=eligible.reduce((n,r)=>n+(observed(r,"contractors")??0),0);return total?eligible.reduce((n,r)=>n+(r.ind??0),0)/total:null;}
   const values=data.map(r=>observed(r,m)).filter((v):v is number=>v!==null);
   return values.length?values.reduce((n,v)=>n+v,0):null;
 }
-function IneAnalytics({period,rows,onMonth}:{period:string;rows:SheetRow[];onMonth:(p:string)=>void}){
+function IneAnalytics({period,rows,loadingMonth,onMonth}:{period:string;rows:SheetRow[];loadingMonth:boolean;onMonth:(p:string)=>void}){
   const [metric,setMetric]=useState<Metric>("contractors"),[site,setSite]=useState(""),[owner,setOwner]=useState("");
   const [history,setHistory]=useState<Record<string,SheetRow[]>>({}),[historyError,setHistoryError]=useState(""),[waiting,setWaiting]=useState(true);
   const year=period.slice(0,4),periods=monthsShort.map((_,i)=>year+"-"+String(i+1).padStart(2,"0"));
   const identity=(r:SheetRow)=>r.site_id?"site:"+r.site_id:"name:"+r.site_name.trim().toLocaleUpperCase("es-CL");
   useEffect(()=>{let active=true;setWaiting(true);setHistoryError("");
-    void Promise.allSettled(Array.from({length:12},(_,i)=>year+"-"+String(i+1).padStart(2,"0")).map(async p=>{const result=await request<{rows:SheetRow[]}>("/ine/rows?period="+encodeURIComponent(p));return [p,result.rows] as const;})).then(results=>{if(!active)return;const valid=results.flatMap(r=>r.status==="fulfilled"?[r.value]:[]);setHistory(Object.fromEntries(valid));setHistoryError(valid.length<12?"Algunos meses no pudieron consultarse.":"");setWaiting(false);});return()=>{active=false;};},[year,rows]);
+    void Promise.allSettled(Array.from({length:12},(_,i)=>year+"-"+String(i+1).padStart(2,"0")).map(async p=>{const result=await request<{rows:SheetRow[]}>("/ine/rows?period="+encodeURIComponent(p));return [p,result.rows] as const;})).then(results=>{if(!active)return;const valid=results.flatMap(r=>r.status==="fulfilled"?[r.value]:[]);setHistory(Object.fromEntries(valid));setHistoryError(valid.length<12?"Algunos meses no pudieron consultarse.":"");setWaiting(false);});return()=>{active=false;};},[year]);
   const all=[...Object.values(history).flat(),...rows],sites=Array.from(new Map(all.map(r=>[identity(r),r])).values()).sort((a,b)=>a.site_name.localeCompare(b.site_name,"es-CL")),owners=[...new Set(all.map(r=>r.supervisor.trim()||"Sin responsable definido"))].sort();
   const scope=(data:SheetRow[])=>data.filter(r=>(!site||identity(r)===site)&&(!owner||(r.supervisor.trim()||"Sin responsable definido")===owner));
-  const selected=scope(rows),monthly=periods.map(p=>scope(p===period?rows:history[p]||[])),series:Metric[]=metric==="contractors"?["cct","cesp","ind","contractors"]:[metric];
+  const selected=scope(loadingMonth?history[period]||[]:rows),monthly=periods.map(p=>scope(p===period&&!loadingMonth?rows:history[p]||[])),series:Metric[]=metric==="contractors"?["cct","cesp","ind","contractors"]:[metric];
   const points=monthly.map(data=>aggregate(data,metric)),max=Math.max(1,...monthly.flatMap(data=>series.map(m=>aggregate(data,m)??0))),index=periods.indexOf(period),now=points[index]??null,prev=points[index-1]??null,delta=now!==null&&prev!==null?now-prev:null;
   const ranked=selected.map(r=>({r,v:observed(r,metric)})).filter((x):x is {r:SheetRow;v:number}=>x.v!==null).sort((a,b)=>b.v-a.v),rankMax=Math.max(1,...ranked.map(x=>x.v));
   return <section className="ine-ux-analysis ine-pro-analysis">
-    <div className="ine-ux-chart-head"><div><h2>Análisis · {monthLabel(period)}</h2><p>{selected.filter(reported).length}/{selected.length} obras con datos</p></div><label>Obra<select value={site} onChange={e=>setSite(e.target.value)}><option value="">Todas las obras</option>{sites.map(r=><option key={identity(r)} value={identity(r)}>{r.site_name}</option>)}</select></label><label>Responsable<select value={owner} onChange={e=>setOwner(e.target.value)}><option value="">Todos</option>{owners.map(n=><option key={n}>{n}</option>)}</select></label><button className="ine-table-edit" onClick={()=>{setSite("");setOwner("");}}>Limpiar filtros</button></div>
-    <div className="ine-pro-kpis">{metrics.map(m=><button key={m} type="button" aria-pressed={metric===m} style={{borderLeftColor:colors[m]}} onClick={()=>setMetric(m)}><span>{labels[m]}</span><b>{formatMetric(aggregate(selected,m),m)}</b><small>{m==="excel_percent"&&selected.length!==1?"Selecciona una obra":selected.filter(r=>observed(r,m)!==null).length+"/"+selected.length+" obras con cifra"}</small></button>)}</div>
+    <div className="ine-ux-chart-head"><div><h2>Análisis · {monthLabel(period)}</h2><p>{loadingMonth?"Actualizando mes…":selected.filter(reported).length+"/"+selected.length+" obras con datos"}</p></div><label>Obra<select value={site} onChange={e=>setSite(e.target.value)}><option value="">Todas las obras</option>{sites.map(r=><option key={identity(r)} value={identity(r)}>{r.site_name}</option>)}</select></label><label>Responsable<select value={owner} onChange={e=>setOwner(e.target.value)}><option value="">Todos</option>{owners.map(n=><option key={n}>{n}</option>)}</select></label><button className="ine-table-edit" onClick={()=>{setSite("");setOwner("");}}>Limpiar filtros</button></div>
+    <div className="ine-pro-kpis">{metrics.map(m=><button key={m} type="button" aria-pressed={metric===m} style={{borderLeftColor:colors[m]}} onClick={()=>setMetric(m)}><span>{labels[m]}</span><b>{formatMetric(aggregate(selected,m),m)}</b><small>{m==="excel_percent"&&selected.length!==1?"Ponderado si la base coincide; no total oficial":selected.filter(r=>observed(r,m)!==null).length+"/"+selected.length+" obras con cifra"}</small></button>)}</div>
     <section className="ine-simple-chart"><h3>Evolución {year} · {labels[metric]}</h3>{waiting&&<p role="status">Cargando meses…</p>}{historyError&&<p role="alert">{historyError}</p>}
     <div className="ine-pro-legend">{series.map(m=><span key={m} style={{color:colors[m]}}>● {labels[m]}</span>)}</div>
     <div className="ine-ux-line-scroll"><svg viewBox="0 0 760 245" role="img" aria-label={"Evolución "+labels[metric]}>
@@ -682,9 +691,9 @@ function IneAnalytics({period,rows,onMonth}:{period:string;rows:SheetRow[];onMon
     {series.map(m=>monthly.map((data,i)=>{const v=aggregate(data,m),p=i?aggregate(monthly[i-1],m):null,x=60+i*59;return v===null?null:<g key={m+i}>{p!==null&&<line x1={x-59} y1={200-p/max*165} x2={x} y2={200-v/max*165} stroke={colors[m]} strokeWidth={m==="contractors"?3:2}/>}<circle cx={x} cy={200-v/max*165} r={i===index?5:3.5} fill={colors[m]}><title>{monthsShort[i]} · {labels[m]}: {formatMetric(v,m)}</title></circle></g>}))}
     {monthsShort.map((n,i)=><text key={n} x={60+i*59} y="224" fontSize="11" fill="#475569" textAnchor="middle">{n}</text>)}</svg></div>
     <div className="ine-ux-month-values">{periods.map((p,i)=><button key={p} type="button" aria-pressed={p===period} onClick={()=>onMonth(p)}><span>{monthsShort[i]}</span><b>{formatMetric(points[i],metric)}</b></button>)}</div>
-    <div className="ine-ux-insights"><strong>Lectura del período</strong><p>{now===null?"Sin cifra comparable para "+monthLabel(period):delta===null?"Sin cifra del mes inmediatamente anterior.":metric==="share"||metric==="excel_percent"?"Variación: "+(delta*100).toFixed(2)+" puntos porcentuales.":"Variación: "+(delta>0?"+":"")+fmtNumber(delta)+(prev?" ("+(delta/prev*100).toFixed(1)+"%).":".")}</p><p>La cobertura de obras puede variar. El porcentaje Excel no se promedia entre obras.</p></div></section>
+    <div className="ine-ux-insights"><strong>Lectura del período</strong><p>{now===null?"Sin cifra comparable para "+monthLabel(period):delta===null?"Sin cifra del mes inmediatamente anterior.":metric==="share"||metric==="excel_percent"?"Variación: "+(delta*100).toFixed(2)+" puntos porcentuales.":"Variación: "+(delta>0?"+":"")+fmtNumber(delta)+(prev?" ("+(delta/prev*100).toFixed(1)+"%).":".")}</p><p>La cobertura de obras puede variar. El % Excel consolidado se pondera solo si todas las obras informadas comparten una misma base verificable; no representa necesariamente el total oficial de la hoja.</p></div></section>
     <div className="ine-ux-analysis-grid"><section className="ine-simple-chart"><h3>Comparación por obra</h3>{ranked.length?ranked.map(({r,v})=><button key={rowKey(r)} type="button" className="ine-ux-bar-row ine-ux-rank" onClick={()=>setSite(identity(r))}><span>{r.site_name}</span><div><i style={{width:v/rankMax*100+"%",background:colors[metric]}}/></div><b>{formatMetric(v,metric)}</b></button>):<p>Sin cifras comparables.</p>}</section>
     <section className="ine-simple-chart"><h3>Composición de las tres categorías</h3>{(["cct","cesp","ind"] as Field[]).map(m=>{const complete=selected.filter(r=>observed(r,"contractors")!==null),total=aggregate(complete,"contractors"),v=aggregate(complete,m);return <button key={m} className="ine-ux-bar-row ine-ux-rank" type="button" onClick={()=>setMetric(m)}><span>{labels[m]}</span><div><i style={{width:total&&v!==null?v/total*100+"%":"0%",background:colors[m]}}/></div><b>{formatMetric(v,m)}</b></button>})}<p>Solo obras con las tres categorías informadas.</p></section></div>
-    <section className="ine-simple-chart"><h3>Detalle por obra · cálculos y origen</h3><div className="ine-table-scroll"><table className="ine-stats"><thead><tr><th>Obra</th>{metrics.map(m=><th key={m}>{labels[m]}</th>)}<th>Fórmulas I / J</th></tr></thead><tbody>{selected.map(r=><tr key={rowKey(r)}><td><button className="ine-table-edit" type="button" onClick={()=>setSite(identity(r))}>{r.site_name}</button></td>{metrics.map(m=><td key={m}>{formatMetric(observed(r,m),m)}</td>)}<td><details><summary>{r.source_sheet||"Sin origen"} · {r.source_row||"—"}</summary><div>I: {r.excel_total_formula||"No disponible"}</div><div>J: {r.excel_percent_formula||"No disponible"}</div><div>Original I: {String(r.source_total??"—")} · J: {String(r.source_percent??"—")}</div></details></td></tr>)}</tbody></table></div><p>Fórmulas no verificables y divisiones por cero: sin cifra. El Excel original no cambia.</p></section>
+    <section className="ine-simple-chart"><h3>Detalle por obra · cálculos y origen</h3><div className="ine-table-scroll"><table className="ine-stats"><thead><tr><th>Obra</th>{metrics.map(m=><th key={m}>{labels[m]}</th>)}<th>Fórmulas I / J</th></tr></thead><tbody>{selected.map(r=><tr key={rowKey(r)}><td><button className="ine-table-edit" type="button" onClick={()=>setSite(identity(r))}>{r.site_name}</button></td>{metrics.map(m=><td key={m}>{formatMetric(observed(r,m),m)}</td>)}<td><details><summary>{r.source_sheet||"Sin origen"} · {r.source_row||"—"}</summary><div>I: {r.excel_total_formula||"No disponible"} · {r.excel_total_status||"Sin origen"}</div><div>J: {r.excel_percent_formula||"No disponible"} · {r.excel_percent_status||"Sin origen"}</div><div>Original I: {String(r.source_total??"—")} · J: {String(r.source_percent??"—")}</div></details></td></tr>)}</tbody></table></div><p>Fórmulas no verificables y divisiones por cero: sin cifra. El Excel original no cambia.</p></section>
   </section>;
 }

@@ -1,0 +1,15 @@
+import React from "react";
+import {createRoot} from "react-dom/client";
+import Ine from "../src/Ine";
+import "../src/styles.css";
+import "../src/premium.css";
+import "../src/operations.css";
+import "../src/platform.css";
+import "../src/v91.css";
+import "../src/ux-2026.css";
+import "../src/v15-premium.css";
+import "../src/signature-login.css";
+import "../src/galant-premium-motion.css";
+import "../src/galant-human-motion.css";
+import "../src/galant-sidebar-auto.css";
+createRoot(document.getElementById("root")!).render(<Ine user={{id:"qa",org_id:"qa",email:"qa@example.invalid",role:"admin"}} version="INE-QA" onBack={()=>{}}/>);
