@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from .db import get_db
 from .ine_models import IneChange, IneOriginal, IneRow, IneSheet
+from .ine_excel_calc import calculate
 from .models import User, uid, utcnow
 from .network_models import NetworkMember, NetworkMembership
 from .ops_models import Worksite
@@ -183,6 +184,21 @@ def rows(period: str, user: User = Depends(authorized_user), db: Session = Depen
     # Todos los perfiles INE pueden consultar las cifras históricas de todas las obras.
     # La autorización para escribir sigue siendo por rol, mes y asignación.
     result = [row_view(r, user, allowed) for r in items]
+    source_names = {r.source_sheet for r in items if r.source_row > 0}
+    sheets = db.scalars(select(IneSheet).where(IneSheet.org_id == user.org_id,
+                        IneSheet.sheet_name.in_(source_names))).all() if source_names else []
+    sources = defaultdict(list)
+    for sheet in sheets:
+        sources[sheet.sheet_name].append({line["row"]: line["cells"] for line in sheet.cells})
+    for row, view in zip(items, result):
+        candidates = sources.get(row.source_sheet, [])
+        cells = candidates[0].get(row.source_row, {}) if len(candidates) == 1 else {}
+        values = snapshot(row)
+        for col, name in (("I", "total"), ("J", "percent")):
+            formula = cells.get(col)
+            view["excel_"+name+"_formula"] = formula if isinstance(formula, str) and formula.startswith("=") else None
+            view["excel_"+name] = calculate(formula, row.source_row, values, view.get("excel_total")) if any(v is not None for v in values.values()) else None
+
     known_ids = {r.site_id for r in items if r.site_id}
     known_names = {normalized(r.site_name) for r in items}
     site_query = select(Worksite).where(Worksite.org_id == user.org_id).order_by(Worksite.name)
