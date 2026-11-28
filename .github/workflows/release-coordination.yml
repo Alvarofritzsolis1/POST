@@ -1,0 +1,23 @@
+name: GALANT - Coordinacion de publicaciones
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  release-policy:
+    name: GALANT - Numeracion centralizada
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Probar las reglas de numeracion
+        run: python3 -m unittest discover -s scripts -p test_release_coordinator.py
+      - name: Validar cambios de version
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_BRANCH: ${{ github.event.pull_request.head.ref }}
+        run: python3 scripts/check_release_pr.py --base "$BASE_SHA" --head "$HEAD_SHA" --branch "$HEAD_BRANCH"
