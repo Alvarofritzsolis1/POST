@@ -580,8 +580,13 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
     <p className="jv-note">Los documentos preparados aquí no crean contratistas ni asignaciones operativas. La impresión no acredita firmas o entregas reales.</p>
   </section>;
   const selectedCatalog=catalog.filter(item=>selectedCodes.includes(item.code));
-  const verifiedReady=verified.filter(item=>item.can_issue).length;
-  return <section className="jv-module" aria-label="Proyecto Javiera">
+  const verifiedReady=verified.filter(item=>selectedCodes.includes(item.code)&&item.can_issue).length;
+  const allVerified=selectedCodes.length>0&&verifiedReady===selectedCodes.length;
+  const identityReady=!!site&&!!companyId&&(workerless||!!personId);
+  const activeStep=!selectedCodes.length?0:!identityReady?1:2;
+  const stepLabels=["Documentos","Empresa y trabajador","Verificar PDF"];
+  const completedSteps=[selectedCodes.length>0,identityReady,allVerified];
+  return <section className="jv-module jv-simple-workspace" aria-label="Proyecto Javiera">
     <header className="jv-compact-header">
       <div className="jv-hero-back-row">
         <button className="jv-back" type="button" disabled={busy} onClick={()=>{
@@ -595,6 +600,12 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
         <Settings2 size={16}/> Editar Excel maestro y plantillas
       </button>}
     </header>
+    <ol className="jv-compact-steps" aria-label="Progreso documental">
+      {stepLabels.map((label,index)=><li key={label} className={completedSteps[index]?"complete":index===activeStep?"current":""} aria-current={!allVerified&&index===activeStep?"step":undefined}>
+        <span className="jv-step-number">{completedSteps[index]?<CheckCircle2 size={16} aria-hidden="true"/>:index+1}</span>
+        <span>{label}<small>{index===0?(selectedCodes.length?"Selección realizada":"Pendiente"):index===1?(identityReady?"Identidad seleccionada":"Pendiente"):allVerified?"Todos listos":verified.length?"Revisar resultados":"Pendiente"}</small></span>
+      </li>)}
+    </ol>
     {error&&<p role="alert" className="jv-error"><ShieldAlert size={16}/>{error}</p>}
     {!error&&notice&&<p role="status" className="jv-success"><CheckCircle2 size={16}/>{notice}</p>}
     {booting?<div className="jv-document-picker" role="status"><Loader2 size={18} className="jsm-spin"/> Cargando obras y plantillas…</div>:<>
@@ -617,11 +628,11 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
             <button type="button" onClick={()=>{setSelectedCodes(ORDER.filter(x=>!["sworn_declaration","irl","pts","pts_receipt","ppe_delivery","induction"].includes(x)));setCode("labor_contract");}}>
               Solo laborales</button>
             <button type="button" onClick={()=>setSelectedCodes([])}>Limpiar selección</button>
-            <strong>{selectedCodes.length} seleccionados</strong>
+            <strong aria-live="polite" aria-atomic="true">{selectedCodes.length} seleccionados</strong>
           </div>
           <div className="jv-picker-grid">
             {catalog.filter(item=>(item.title+" "+item.code).toLocaleLowerCase("es").includes(documentSearch.toLocaleLowerCase("es")))
-              .map(item=><label key={item.code} className={"jv-picker-card "+(selectedCodes.includes(item.code)?"chosen":"")}>
+              .map(item=><label key={item.code} className={"jv-picker-card "+(["irl","pts","pts_receipt","ppe_delivery","induction"].includes(item.code)?"preventive ":"labor ")+(selectedCodes.includes(item.code)?"chosen":"")}>
                 <input type="checkbox" checked={selectedCodes.includes(item.code)}
                   onChange={e=>toggleDocument(item.code,e.target.checked)}/>
                 <span><b>{item.title}</b><small>{item.area||"Documento"}</small></span>
@@ -793,10 +804,10 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
               !personId&&!workerless?"Selecciona o registra el trabajador":
               "Guarda y verifica la ficha para conocer los datos pendientes."}</p>
           </div>
-          {verified.length>0&&<div className="jv-validation-panel" role="status">
+          {verified.length>0&&<div className={"jv-validation-panel "+(allVerified?"jv-validation-ok":"jv-validation-warning")} role="status">
             <strong>{verifiedReady} de {selectedCodes.length} documentos listos</strong>
-            <p>{verifiedReady===selectedCodes.length?"Puedes generar los documentos seleccionados.":
-              "Revisa los campos que se indican en cada documento."}</p>
+            <progress className="jv-real-progress" aria-label="Documentos listos" value={verifiedReady} max={Math.max(1,selectedCodes.length)}/>
+            <p>{allVerified?"Puedes generar los documentos seleccionados.":"Revisa el estado de cada documento."}</p>
           </div>}
           {selectedCodes.length>1&&<button type="button" className="jv-primary jv-batch"
             disabled={!ready||busy||verifiedReady===0}
@@ -813,15 +824,15 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
               const errors=[...new Set((state?.blocking_errors||[]).map(value=>value.trim()).filter(value=>value&&value!==state?.reason?.trim()))];
               const templateError=state?.status==="BLOQUEADO_PLANTILLA";
               const temporary=state?.status==="ERROR_TEMPORAL";
-              return <div className="jv-doc-card" key={item.code}>
+              return <div className={"jv-doc-card "+(state?.can_issue?"jv-card-ok":templateError?"jv-card-danger":state?"jv-card-warning":"")} key={item.code}>
                 <div className="jv-doc-title">
                   <FileText size={16}/><b>{item.title}</b>
                 </div>
                 <p className={state?.can_issue?"jv-card-ready":"jv-hint"}>
-                  {state?(state.can_issue?"Listo para PDF":
+                  {state?.can_issue&&<CheckCircle2 size={14} aria-hidden="true"/>} {state?(state.can_issue?"Listo para PDF":
                     templateError?"Error de plantilla":temporary?"Verificación interrumpida":"Pendiente de corrección"):
                     "Guarda la ficha para verificar el PDF"}</p>
-                {state&&!state.can_issue&&<div className="jv-card-problem" role="alert">
+                {state&&!state.can_issue&&<div className={templateError?"jv-card-problem":"jv-card-missing"} role="alert">
                   <strong>{templateError?"Documento bloqueado":temporary?"Intenta verificar nuevamente":"Completar información"}</strong>
                   {templateError?<><p>El documento no superó la revisión de la plantilla. No se puede emitir hasta corregirlo.</p>
                     <details className="jv-quality-details"><summary>Ver diagnóstico técnico</summary>

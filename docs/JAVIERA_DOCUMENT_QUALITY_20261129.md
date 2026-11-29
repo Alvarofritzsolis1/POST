@@ -20,3 +20,9 @@ después de integrar los cambios funcionales; no editar los archivos de versión
 Fechas de muestra reales vs coincidencia parcial, ISO y separadores; PDF sintético real
 con página vacía, texto pequeño, dimensiones y rotación. CI debe ejecutar los tests
 y las suites existentes; no se declaran aprobados por haberlos escrito.
+
+## Refinamiento UX solicitado
+- Barra compacta, tres pasos con estado real de selección/identidad/validación, indicadores de avance según documentos listos (sin temporizador artificial).
+- Tarjetas laborales en azul y preventivas en verde; estados diferenciados con texto, foco visible y transiciones de 160–180 ms desactivadas por prefers-reduced-motion.
+- Pruebas de navegador: ausencia del widget, altura de cabecera, selección preventiva, movimiento reducido y capturas.
+- Referencias: https://www.nngroup.com/articles/4-principles-reduce-cognitive-load/ ; https://www.nngroup.com/articles/complex-application-design/ ; https://atlassian.design/foundations/motion ; https://www.w3.org/TR/WCAG22/ . No certificación WCAG ni puntuación UX sin pruebas.

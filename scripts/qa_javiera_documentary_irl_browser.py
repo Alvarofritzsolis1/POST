@@ -42,9 +42,16 @@ def main():
             page.goto(args.url + "/proyecto-javiera", wait_until="domcontentloaded")
             expect(page.get_by_role("button", name="Contratista nuevo")).to_be_visible()
             expect(page.get_by_role("button", name="Contratista existente")).to_be_visible()
+            expect(page.locator(".galancito-trigger")).to_have_count(0)
             page.get_by_role("button", name="Contratista nuevo").click()
             expect(page.get_by_role("heading", name="Generación documental interactiva")).to_be_visible()
             expect(page.get_by_role("heading", name="¿Qué necesitas generar?")).to_be_visible()
+            expect(page.locator(".jv-compact-header")).to_be_visible()
+            expect(page.locator(".jv-module .jv-hero")).to_have_count(0)
+            expect(page.locator(".jv-compact-steps li")).to_have_count(3)
+            assert page.locator(".jv-compact-header").bounding_box()["height"] <= 115
+            expect(page.locator(".galancito-trigger")).to_have_count(0)
+            page.screenshot(path=str(args.output / "javiera-compact-selection.png"), full_page=True)
             page.get_by_role("combobox", name="Obra", exact=True).select_option(site["id"])
             suffix = uuid4().hex[:8]
             page.get_by_label("Razón social", exact=True).fill("JAVIERA DOCUMENTAL QA " + suffix)
@@ -67,6 +74,8 @@ def main():
             expect(page.get_by_label("Cargo o especialidad")).to_have_value("TECHUMBRE")
             page.get_by_role("button", name="Solo prevención").click()
             expect(page.get_by_text("5 seleccionados", exact=False)).to_be_visible()
+            expect(page.locator(".jv-picker-card.preventive.chosen")).to_have_count(5)
+            assert page.locator(".jv-picker-card.chosen").first.evaluate("(el) => getComputedStyle(el).transitionDuration") == "0s"
             page.get_by_role("button", name="Limpiar selección").click()
             page.get_by_label("Buscar documento").fill("IRL")
             expect(page.locator(".jv-picker-card")).to_have_count(1)
