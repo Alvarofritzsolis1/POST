@@ -77,3 +77,14 @@ class JavieraLocalIssue(Base):
     issued_by: Mapped[str] = mapped_column(ForeignKey("users.id"), nullable=False)
     issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     reissue_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class JavieraQualityCheck(Base):
+    __tablename__ = "javiera_quality_checks"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
+    dossier_id: Mapped[str] = mapped_column(ForeignKey("javiera_local_dossiers.id"), index=True)
+    dossier_revision: Mapped[int] = mapped_column(Integer)
+    documents: Mapped[list] = mapped_column(JSON)
+    checked_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

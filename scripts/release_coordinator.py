@@ -24,7 +24,7 @@ def next_version(old):
     return f"{major}.{minor}.{patch + 1}-rc1"
 
 def check_release_diff(old, new, branch, changed, parent, base):
-    if not set(changed).intersection(FILES):
+    if old == new or not set(changed).intersection(FILES):
         if branch.startswith("release/"):
             raise ValueError("Una rama de publicación debe incrementar la versión.")
         return False

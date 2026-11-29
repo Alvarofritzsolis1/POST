@@ -33,6 +33,7 @@ from .javiera_excel import (DOC_SHEETS, SOURCE_FIELDS, PTS_CELLS, LayoutError, Q
 from .xlsx_package import preserve_namespaces
 from datetime import date
 from .javiera_logic import normalize_cargo
+from .javiera_document_quality import QUALITY_REVISION, inspect_pdf, verify_irl_event_date
 
 MATRIX_SHEETS = {"IRL": ("MATRIZ IRL", "B"), "PTS": ("MATRIZ PTS", "A"),
     "PUESTOS": ("Matriz IRL Optimizada", "A"),
@@ -1388,6 +1389,111 @@ def validate_calculated(raw: bytes, selected: str | list[str]) -> dict:
         return {"sheets_calculated": sorted({name for name, _ in visited}), "formulas_checked": formulas, "errors": []}
 
 
+def repair_missing_print_areas(raw: bytes, selected: list[str]) -> tuple[bytes, list[dict]]:
+    """Bounded, non-destructive repair on disposable OOXML only.
+
+    Include every stored cell (even styled blanks), every merged endpoint,
+    and the declared dimension. Do not guess drawing, object, or comment
+    geometry. Do not change an existing print area, page style, or master.
+    """
+    def point(value):
+        match = re.fullmatch(r"\$?([A-Z]{1,3})\$?([1-9]\d*)", value or "")
+        if not match:
+            raise ValueError("Invalid coordinate")
+        column = 0
+        for letter in match[1]:
+            column = 26 * column + ord(letter) - 64
+        row = int(match[2])
+        if not 1 <= column <= 16384 or not 1 <= row <= 1048576:
+            raise ValueError("Coordinate outside worksheet")
+        return column, row
+
+    def address(column, row):
+        letters = ""
+        while column:
+            column, rest = divmod(column - 1, 26)
+            letters = chr(65 + rest) + letters
+        return "$" + letters + "$" + str(row)
+
+    with ZipFile(io.BytesIO(raw)) as z:
+        files = sheet_files(z)
+        book = ET.fromstring(z.read("xl/workbook.xml"))
+        definitions = book.find(Q("definedNames"))
+        repairs = []
+        for requested in selected:
+            name = resolve_sheet(files, requested)
+            index = str(list(files).index(name))
+            existing = [] if definitions is None else [
+                node for node in definitions.findall(Q("definedName"))
+                if node.get("name") == "_xlnm.Print_Area" and node.get("localSheetId") == index
+            ]
+            if existing:
+                continue  # even ambiguous definitions require explicit human review
+            root = ET.fromstring(z.read(files[name]))
+            if any(root.find(Q(kind)) is not None for kind in (
+                "drawing", "legacyDrawing", "legacyDrawingHF", "oleObjects", "controls",
+                "picture", "extLst", "tableParts"
+            )):
+                continue
+            if any(node.get("comment") for node in root.findall(".//" + Q("c"))):
+                continue
+            coordinates = [cell.get("r") for cell in root.findall(".//" + Q("c"))]
+            if not coordinates:
+                continue
+            ranges = [node.get("ref") for node in root.findall(".//" + Q("mergeCell"))]
+            dimension = root.find(Q("dimension"))
+            if dimension is not None:
+                ranges.append(dimension.get("ref"))
+            try:
+                points = [point(value) for value in coordinates]
+                for area in ranges:
+                    points.extend(point(value) for value in (area or "").split(":"))
+            except ValueError:
+                continue
+            last_col = max(col for col, _ in points)
+            last_row = max(row for _, row in points)
+            # Never replace an accidental whole-sheet range by a huge print job.
+            if last_col > 64 or last_row > 2000 or last_col * last_row > 50000:
+                continue
+            if definitions is None:
+                definitions = ET.Element(Q("definedNames"))
+                calc = book.find(Q("calcPr"))
+                if calc is not None:
+                    book.insert(list(book).index(calc), definitions)
+                else:
+                    book.append(definitions)
+            area = "$A$1:" + address(last_col, last_row)
+            node = ET.SubElement(definitions, Q("definedName"), {
+                "name": "_xlnm.Print_Area", "localSheetId": index})
+            node.text = "'" + name.replace("'", "''") + "'!" + area
+            repairs.append({"sheet": name, "area": area, "method": "all_cells_and_merges",
+                            "requires_visual_review": True})
+        return (pack(z, {"xl/workbook.xml": xml(book)}), repairs) if repairs else (raw, [])
+
+
+def print_scope_review(raw: bytes, selected: list[str]) -> list[dict]:
+    """Report explicit source settings; never infer an approved print area."""
+    with ZipFile(io.BytesIO(raw)) as z:
+        files = sheet_files(z)
+        book = ET.fromstring(z.read("xl/workbook.xml"))
+        definitions = book.findall(".//" + Q("definedName"))
+        result = []
+        for requested in selected:
+            name = resolve_sheet(files, requested)
+            root = ET.fromstring(z.read(files[name]))
+            index = list(files).index(name)
+            areas = [node.text for node in definitions if node.get("name") == "_xlnm.Print_Area"
+                     and node.get("localSheetId") == str(index) and node.text and node.text.strip()]
+            setup = root.find(Q("pageSetup"))
+            margins = root.find(Q("pageMargins"))
+            result.append({"sheet": name, "explicit_area": bool(areas), "areas": areas,
+                           "paper_code": setup.get("paperSize") if setup is not None else None,
+                           "orientation": setup.get("orientation") if setup is not None else None,
+                           "explicit_margins": margins is not None,
+                           "manual_breaks": len(root.findall(".//" + Q("brk")))})
+        return result
+
+
 def select_print_sheet(raw: bytes, selected: str | list[str]) -> bytes:
     """Formula calculation already happened. Only sheet visibility/print scope changes.
 
@@ -1515,6 +1621,33 @@ def convert_pdf(raw: bytes, sheet: str, *, preview: bool = False,
         CONVERSIONS.release()
 
 
+def reviewed_irl_date_header(raw: bytes) -> bool:
+    """Recognize the reviewed A9 formula without assuming other layouts match."""
+    with ZipFile(io.BytesIO(raw)) as z:
+        files = sheet_files(z)
+        name = resolve_sheet(files, "IRL")
+        root = ET.fromstring(z.read(files[name]))
+        cell = root.find(".//" + Q("c") + "[@r='A9']")
+        formula = cell.find(Q("f")) if cell is not None else None
+        expression = (formula.text or "").upper().replace("$", "") if formula is not None else ""
+        return all(token in expression for token in ('"FECHA:', "DAY(", "MONTH(", "YEAR(", "'DATOS CONTRATO'!C40"))
+
+
+def _atomic_cache_write(path: Path, content: bytes) -> None:
+    # Process-local locks do not protect against another worker. Unique temp
+    # names avoid one worker deleting or truncating another worker's file.
+    temp = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, prefix=path.name + ".", suffix=".tmp", delete=False) as writer:
+            temp = Path(writer.name)
+            writer.write(content)
+        temp.chmod(0o600)
+        temp.replace(path)
+    finally:
+        if temp is not None:
+            temp.unlink(missing_ok=True)
+
+
 def cached_pdf(raw: bytes, code: str, data: dict, org_id: str, cache: Path, preview: bool,
                reference: bytes | None = None, *, dossier_id: str = "",
                template_revision: int = 0) -> tuple[bytes, dict]:
@@ -1527,6 +1660,7 @@ def cached_pdf(raw: bytes, code: str, data: dict, org_id: str, cache: Path, prev
         "template_revision": template_revision, "workbook": digest(raw), "code": code,
         "data": printable_data, "preview": preview, 'reference':digest(reference or raw),
         "engine": IRL_PDF_ENGINE_REVISION if code == "irl" else "calc-v20.9-irl-print-map",
+        "quality_revision": QUALITY_REVISION,
         "converter": 'uno' if settings().javiera_calc_url else 'cli'},
         sort_keys=True, ensure_ascii=False).encode())
     with _locks_guard:
@@ -1534,8 +1668,13 @@ def cached_pdf(raw: bytes, code: str, data: dict, org_id: str, cache: Path, prev
     with lock:
         path = cache / (key + ".pdf"); meta = cache / (key + ".json")
         if path.is_file() and meta.is_file():
-            report = json.loads(meta.read_text()); pdf = path.read_bytes()
-            if report.get("sha256") == digest(pdf): return pdf, {**report, "cache_hit": True}
+            try:
+                report = json.loads(meta.read_text()); pdf = path.read_bytes()
+                if isinstance(report, dict) and isinstance(report.get("quality"), dict) and report.get("sha256") == digest(pdf) and report["quality"].get("revision") == QUALITY_REVISION:
+                    return pdf, {**report, "cache_hit": True}
+            except (OSError, ValueError):
+                # An incomplete cache is not an issued record; regenerate from source.
+                pass
         if preview:
             # A draft is the verified definitive PDF with a visible mark. It
             # does not require another Calc run or a new issue in the database.
@@ -1554,8 +1693,7 @@ def cached_pdf(raw: bytes, code: str, data: dict, org_id: str, cache: Path, prev
                       "preview_source_cache_hit": base_report["cache_hit"],
                       "elapsed_ms": round((time.perf_counter() - started) * 1000, 2)}
             for target, content in ((path, pdf), (meta, json.dumps(report).encode())):
-                temp = target.with_suffix(target.suffix + ".tmp")
-                temp.write_bytes(content); temp.chmod(0o600); temp.replace(target)
+                _atomic_cache_write(target, content)
             return pdf, report
         source_data = data
         if code in {"irl", "pts", "pts_receipt"}:
@@ -1575,30 +1713,59 @@ def cached_pdf(raw: bytes, code: str, data: dict, org_id: str, cache: Path, prev
             )
         else:
             print_sheets = continuation_sheets
-        pdf, report = convert_pdf(
-            filled, DOC_SHEETS[code], preview=preview,
-            extra_sheets=print_sheets, matrix_sheets=continuation_sheets,
-            role=source_data.get("role", ""), code=code,
-        )
-        with fitz.open(stream=pdf,filetype='pdf') as document:
-            printed = ' '.join(' '.join(page.get_text().casefold().split()) for page in document)
-        if 'no emitir:' in printed:raise LayoutError('El Excel solicita antecedentes pendientes; emisión bloqueada')
-        employer = ' '.join(get_data(data,'employer.name').casefold().split())
-        worker = ' '.join(get_data(data,'worker.name').casefold().split())
-        if employer and employer not in printed:raise LayoutError('El PDF no contiene al empleador seleccionado')
-        if worker and code not in {'sworn_declaration','pts'} and worker not in printed:
-            raise LayoutError('El PDF no contiene al trabajador seleccionado')
-        from .javiera_layout_api import source_leaks
-        leaks = source_leaks(reference or raw, pdf, data)
-        # Specialty words are part of the source matrix for the exact verified
-        # role (e.g. carpintería). They are not sample identities in IRL/PTS.
-        if code in {'irl','pts'}: leaks = [ref for ref in leaks if ref != 'C14']
-        if leaks: raise LayoutError(
-            "El PDF conserva datos del ejemplo en Datos Contrato!" +
-            ", ".join(leaks) + ". Revisa las fórmulas o los valores fijos de la hoja imprimible.")
+        selected_sheets = [DOC_SHEETS[code], *print_sheets]
+        repaired, print_repairs = repair_missing_print_areas(filled, selected_sheets)
+
+        def render_verified(workbook_bytes: bytes) -> tuple[bytes, dict]:
+            pdf, report = convert_pdf(
+                workbook_bytes, DOC_SHEETS[code], preview=preview,
+                extra_sheets=print_sheets, matrix_sheets=continuation_sheets,
+                role=source_data.get("role", ""), code=code,
+            )
+            report["quality"] = inspect_pdf(pdf, expected_size=(612.0, 792.0) if code == "irl" and any(name.startswith("IRL impresión ") for name in print_sheets) else None)
+            with fitz.open(stream=pdf,filetype='pdf') as document:
+                printed = ' '.join(' '.join(page.get_text().casefold().split()) for page in document)
+            if 'no emitir:' in printed:raise LayoutError('El Excel solicita antecedentes pendientes; emisión bloqueada')
+            employer = ' '.join(get_data(data,'employer.name').casefold().split())
+            worker = ' '.join(get_data(data,'worker.name').casefold().split())
+            if employer and employer not in printed:raise LayoutError('El PDF no contiene al empleador seleccionado')
+            if worker and code not in {'sworn_declaration','pts'} and worker not in printed:
+                raise LayoutError('El PDF no contiene al trabajador seleccionado')
+            from .javiera_layout_api import source_leaks
+            leaks = source_leaks(reference or raw, pdf, data)
+            # Specialty words are part of the source matrix for the exact verified
+            # role (e.g. carpintería). They are not sample identities in IRL/PTS.
+            if code in {'irl','pts'}: leaks = [ref for ref in leaks if ref != 'C14']
+            if leaks: raise LayoutError(
+                "El PDF conserva datos del ejemplo en Datos Contrato!" +
+                ", ".join(leaks) + ". Revisa las fórmulas o los valores fijos de la hoja imprimible.")
+            if code == "irl" and reviewed_irl_date_header(raw):
+                verify_irl_event_date(pdf, get_data(data, "event.date"))
+                report["quality"]["irl_event_date_verified"] = True
+            return pdf, report
+
+        try:
+            pdf, report = render_verified(repaired)
+        except LayoutError:
+            if not print_repairs:
+                raise
+            pdf, report = render_verified(filled)
+            report["quality"]["warnings"].append(
+                "Se descartó el área de impresión inferida porque su PDF no pasó la validación."
+            )
+            repaired = filled
+            print_repairs = []
+        scopes = print_scope_review(repaired, selected_sheets)
+        report["quality"]["print_scope"] = scopes
+        report["quality"]["print_repairs"] = print_repairs
+        if print_repairs:
+            report["quality"]["warnings"].append("Área de impresión delimitada automáticamente sin recortar celdas; requiere comparación visual con el original.")
+        if any(not item["explicit_area"] for item in scopes):
+            report["quality"]["warnings"].append("Área de impresión no definida en todas las hojas: el motor infiere el contenido; requiere revisión visual.")
+        if any(not item["paper_code"] for item in scopes):
+            report["quality"]["warnings"].append("Tamaño de papel no definido en todas las hojas: confirma el formato físico.")
         cache.mkdir(parents=True, exist_ok=True, mode=0o700)
         report.update({"sha256": digest(pdf), "cache_key": key, "cache_hit": False})
         for target, content in ((path, pdf), (meta, json.dumps(report).encode())):
-            temp = target.with_suffix(target.suffix + ".tmp")
-            temp.write_bytes(content); temp.chmod(0o600); temp.replace(target)
+            _atomic_cache_write(target, content)
         return pdf, report

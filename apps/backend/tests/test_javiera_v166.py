@@ -3,7 +3,7 @@ import fitz
 from fastapi import HTTPException
 from sqlalchemy import func, select, inspect
 from app.javiera_models import JavieraTemplate
-from app.javiera_v166_models import JavieraLocalCompany, JavieraLocalPerson, JavieraLocalIssue
+from app.javiera_v166_models import JavieraLocalCompany, JavieraLocalPerson, JavieraLocalIssue, JavieraLocalBatch
 from app.models import User
 from app.ops_models import Contractor, Worker, WorkerAssignment
 from test_control_api import env, login, create_company
@@ -85,6 +85,13 @@ def test_documentary_multi_issue_packet_reuse_and_immutable_reissue(env):
         text = " ".join(page.get_text() for page in file)
         assert len(file) >= 2
         assert "Contrato sintético" in text and "Anexo sintético" in text
+    from pathlib import Path
+    with sessions() as db:
+        batch = db.get(JavieraLocalBatch, result.json()["id"])
+        assert any(r.get("package_sha256") for r in batch.results)
+        package_path = Path(batch.storage_path)
+    package_path.write_bytes(package_path.read_bytes() + b"\n% altered package fixture")
+    assert client.get(result.json()["pdf_url"]).status_code == 409
     initial_ids = [r["id"] for r in result.json()["results"]]
     repeat = client.post(BASE + "/issue/batch", headers=headers,
                          json={"dossier_id": doc["id"], "codes": payload["selected_codes"]})
@@ -138,15 +145,21 @@ def test_single_download_reuses_issue_and_preflight_blocks_bad_pdf(env, monkeypa
     with sessions() as db:
         assert db.scalar(select(func.count(JavieraLocalIssue.id))) == 1
     original = api._build_pdf
-    def broken_pdf(db, user, record, code, data, preview=False):
+    def broken_pdf(db, user, record, code, data, preview=False, metrics=None):
         if code == "labor_contract":
             raise HTTPException(409, {"reason": "La plantilla de prueba no convierte"})
-        return original(db, user, record, code, data, preview)
+        return original(db, user, record, code, data, preview, metrics=metrics)
     monkeypatch.setattr(api, "_build_pdf", broken_pdf)
     blocked = client.post(path, headers=headers).json()["documents"][0]
     assert blocked["status"] == "BLOQUEADO_PLANTILLA"
     assert blocked["can_issue"] is False and blocked["can_preview"] is False
     assert "no convierte" in blocked["reason"]
+    from pathlib import Path
+    with sessions() as db:
+        path = Path(db.get(JavieraLocalIssue, first.json()["id"]).storage_path)
+    path.write_bytes(path.read_bytes() + b"\n% altered synthetic fixture")
+    response = client.get(BASE + "/issues/" + first.json()["id"] + "/pdf", headers=headers)
+    assert response.status_code == 409
 
 
 def test_declaration_is_company_only_and_requires_real_confirmation(env):
@@ -267,3 +280,68 @@ def test_library_reports_all_ten_links_and_requires_real_approval(env):
     assert all(entry["linked"] for entry in payload["documents"])
     assert all(entry["state"] == "not_imported" for entry in payload["documents"])
     assert all(not entry["ready"] for entry in payload["documents"])
+
+
+def test_document_specific_fields_survive_empty_ui_patch_and_stale_actions(env):
+    client, _ = env
+    headers = login(client, "a@example.cl")
+    _, _, record, payload = setup_dossier(client, headers)
+    edited = {**payload, "dossier_id": record["id"], "expected_revision": record["revision"],
+              "shared": {**payload["shared"], "contract": {"salary": "950000"}},
+              "document_data": {"labor_contract": {}, "transfer_addendum": {"event": {"date": "2026-11-29"}}}}
+    response = client.post(BASE + "/dossiers", headers=headers, json=edited)
+    assert response.status_code == 200, response.text
+    saved = response.json()
+    assert saved["document_data"]["labor_contract"]["event"]["date"] == "2026-11-08"
+    assert saved["document_data"]["transfer_addendum"]["contract"]["transfer_date"] == "2026-11-09"
+    assert saved["document_data"]["transfer_addendum"]["event"]["date"] == "2026-11-29"
+    assert saved["revision"] > record["revision"]
+    assert client.post(BASE + "/dossiers", headers=headers, json=edited).status_code == 409
+    action = {"dossier_id": record["id"], "code": "labor_contract", "expected_revision": record["revision"]}
+    assert client.post(BASE + "/dossiers/" + record["id"] + "/preflight", headers=headers,
+                       params={"expected_revision": record["revision"]}).status_code == 409
+    assert client.post(BASE + "/preview", headers=headers, json=action).status_code == 409
+    assert client.post(BASE + "/issue", headers=headers, json=action).status_code == 409
+    batch = {"dossier_id": record["id"], "codes": ["labor_contract"], "expected_revision": record["revision"]}
+    assert client.post(BASE + "/issue/batch", headers=headers, json=batch).status_code == 409
+
+
+def test_quality_checks_keep_history_and_scope_rechecks_to_selected_documents(env):
+    client, sessions = env
+    headers = login(client, "a@example.cl")
+    _, _, dossier, _ = setup_dossier(client, headers)
+    path = BASE + "/dossiers/" + dossier["id"]
+    assert client.post(path + "/preflight?code=induction", headers=headers).status_code == 422
+    checked = client.post(path + "/preflight?code=labor_contract", headers=headers)
+    assert checked.status_code == 200, checked.text
+    result = checked.json()
+    assert len(result["documents"]) == 1
+    assert result["documents"][0]["elapsed_ms"] >= 0
+    history = client.get(path + "/quality-history").json()["checks"]
+    assert len(history) == 1
+    from datetime import datetime, timedelta
+    assert datetime.fromisoformat(history[0]["created_at"]).utcoffset() == timedelta(0)
+    assert history[0]["id"] == result["check_id"]
+    assert history[0]["documents"] == result["documents"]
+    assert history[0]["revision"] == dossier["revision"]
+    assert client.get(path + "/quality-history?limit=101").status_code == 422
+    assert client.get(path + "/quality-history?offset=-1").status_code == 422
+    login(client, "b@example.cl")
+    assert client.get(path + "/quality-history").json()["checks"] == history
+    login(client, "outside@example.cl")
+    assert client.get(path + "/quality-history").status_code == 404
+
+
+def test_quality_check_migration_is_additive_and_repeatable(env):
+    from app.migrations.javiera_quality_checks import upgrade
+    from app.javiera_v166_models import JavieraQualityCheck
+    client, sessions = env
+    headers = login(client, "a@example.cl")
+    _, _, dossier, _ = setup_dossier(client, headers)
+    client.post(BASE + "/dossiers/" + dossier["id"] + "/preflight", headers=headers)
+    with sessions.begin() as db:
+        before = db.scalar(select(func.count(JavieraQualityCheck.id)))
+        upgrade(db.connection())
+        upgrade(db.connection())
+        assert db.scalar(select(func.count(JavieraQualityCheck.id))) == before == 1
+        assert db.scalar(select(func.count(JavieraLocalCompany.id))) >= 1

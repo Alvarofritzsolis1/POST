@@ -1519,7 +1519,7 @@ function App() {
               </section>
             </div>
           )}
-          {section !== "settings" && section !== "configuration" && section !== "ai_admin" && <GalancitoWidget />}
+          {section !== "settings" && section !== "configuration" && section !== "ai_admin" && section !== "javiera" && section !== "javiera_config" && <GalancitoWidget />}
           <footer className="footer">
             GALANT POST v{version} · {profile?.organization}
             <span>

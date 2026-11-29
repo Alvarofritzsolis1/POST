@@ -1,6 +1,9 @@
 """The IRL draft and issue share one conversion for one dossier revision."""
 
+import io
+
 import fitz
+from openpyxl import Workbook
 
 from app import javiera_workbook as workbook
 from app import javiera_layout_api
@@ -16,6 +19,7 @@ def test_irl_preview_reuses_definitive_pdf_and_revision_changes_invalidate_cache
         with fitz.open() as document:
             page = document.new_page(width=612, height=792)
             page.insert_text((40, 60), "DEPARTAMENTO DE PREVENCION")
+            page.insert_text((40, 90), "FECHA: 29/11/2026")
             pdf = document.tobytes()
         return pdf, {"pages": 1, "elapsed_ms": 9.0, "engine": "QA"}
 
@@ -27,8 +31,16 @@ def test_irl_preview_reuses_definitive_pdf_and_revision_changes_invalidate_cache
     monkeypatch.setattr(workbook, "convert_pdf", convert)
     monkeypatch.setattr(javiera_layout_api, "source_leaks", lambda *_: [])
 
-    base = {"role": "CARPINTERO"}
-    args = (b"private-qa-workbook", "irl", base, "org-1", tmp_path)
+    # Real OOXML fixture: the cache path also inspects print geometry and
+    # the original A9 formula. Keep those checks active rather than mock them.
+    source = Workbook()
+    source.active.title = "IRL"
+    source.active["A9"] = "=\"FECHA: \"&DAY('Datos Contrato'!C40)&\"/\"&MONTH('Datos Contrato'!C40)&\"/\"&YEAR('Datos Contrato'!C40)"
+    source.create_sheet("Datos Contrato")["C40"] = 46355
+    buffer = io.BytesIO()
+    source.save(buffer)
+    base = {"role": "CARPINTERO", "event": {"date": "2026-11-29"}}
+    args = (buffer.getvalue(), "irl", base, "org-1", tmp_path)
     definitive, first = workbook.cached_pdf(*args, False, dossier_id="dossier-1", template_revision=2)
     draft, preview = workbook.cached_pdf(*args, True, dossier_id="dossier-1", template_revision=2)
     repeated, reused = workbook.cached_pdf(*args, False, dossier_id="dossier-1", template_revision=2)
@@ -36,6 +48,10 @@ def test_irl_preview_reuses_definitive_pdf_and_revision_changes_invalidate_cache
     assert len(calls) == 1
     assert definitive == repeated and draft == again and definitive != draft
     assert first["cache_hit"] is False and reused["cache_hit"] is True
+    assert first["quality"]["irl_event_date_verified"] is True
+    assert first["quality"]["print_repairs"][0]["sheet"] == "IRL"
+    assert first["quality"]["print_scope"][0]["explicit_area"] is True
+    assert reused["quality"] == first["quality"]
     assert preview["preview_source_sha256"] == first["sha256"]
     assert preview["cache_hit"] is False and draft_reused["cache_hit"] is True
     with fitz.open(stream=definitive, filetype="pdf") as issued:
@@ -45,6 +61,6 @@ def test_irl_preview_reuses_definitive_pdf_and_revision_changes_invalidate_cache
 
     workbook.cached_pdf(*args, False, dossier_id="dossier-1", template_revision=3)
     workbook.cached_pdf(*args, False, dossier_id="dossier-2", template_revision=2)
-    workbook.cached_pdf(args[0], "irl", {"role": "ALBAÑIL"}, args[3], args[4], False,
+    workbook.cached_pdf(args[0], "irl", {**base, "role": "ALBAÑIL"}, args[3], args[4], False,
                         dossier_id="dossier-1", template_revision=2)
     assert len(calls) == 4

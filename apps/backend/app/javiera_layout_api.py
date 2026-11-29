@@ -116,6 +116,8 @@ def source_leaks(raw: bytes, pdf: bytes, data: dict) -> list[str]:
         pdf_lines = [normalized(line) for page in output
                      for line in page.get_text().splitlines() if line.strip()]
     full_text = " ".join(pdf_lines)
+    from .javiera_document_quality import printed_dates
+    dates_in_pdf = printed_dates(full_text)
 
     def exact_phrase(needle: str, text: str) -> bool:
         """Whole-word evidence: 'lota' must not match 'pelota'."""
@@ -204,10 +206,7 @@ def source_leaks(raw: bytes, pdf: bytes, data: dict) -> list[str]:
                 new_date = None
             # Una fecha de entrada vacía no puede ocultar un valor antiguo impreso.
             # Se bloquea si la fecha antigua tampoco es legítima en otro campo.
-            if old_date not in current_dates and old_date != new_date and (
-                old_date.strftime("%d/%m/%Y") in full_text or
-                str(old_date.day) + "/" + str(old_date.month) + "/" + str(old_date.year) in full_text
-            ):
+            if old_date not in current_dates and old_date != new_date and old_date in dates_in_pdf:
                 issues.append(coord)
             continue
         if normalized(original_value).upper() in skip_generic:

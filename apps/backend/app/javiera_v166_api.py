@@ -9,6 +9,7 @@ import hashlib
 import io
 import json
 import time
+from datetime import timezone
 from pathlib import Path
 from uuid import uuid4
 
@@ -25,6 +26,7 @@ from .javiera_api import audit, by_org, pdf_for, template_data
 from .javiera_layout_api import latest_layout, make_pdf
 from .javiera_logic import DOCUMENTS, DOCUMENT_BY_CODE, eligibility, normalize_cargo, render_tokens
 from .javiera_excel import DOC_SHEETS, LayoutError
+from .javiera_document_quality import QUALITY_REVISION, inspect_pdf
 from .javiera_workbook_api import active_workbook, raw_for, original_for, root_for
 from .javiera_workbook import cached_pdf, roles as workbook_roles, resolve_workbook_role, audit_preventive_master, IRL_PDF_ENGINE_REVISION
 from .javiera_matrices import latest_approved_matrix
@@ -32,7 +34,7 @@ from .javiera_irl import preventive_matrix_blocker
 from .javiera_models import JavieraExcelLayout, JavieraMatrix, JavieraTemplate, JavieraIssue, JavieraDossier
 from .javiera_v166_models import (
     JavieraLocalCompany, JavieraLocalPerson, JavieraLocalDossier,
-    JavieraLocalIssue, JavieraLocalBatch,
+    JavieraLocalIssue, JavieraLocalBatch, JavieraQualityCheck,
 )
 from .models import User, utcnow
 from .ops_models import Contractor, ContractorWorksite, Worker, WorkerAssignment, Worksite
@@ -87,15 +89,44 @@ class BatchInput(Strict):
     dossier_id: str
     codes: list[str] = Field(min_length=1, max_length=10)
     reissue_reasons: dict[str, str] = Field(default_factory=dict)
+    expected_revision: int | None = None
 
 
 class PreviewInput(Strict):
     dossier_id: str
     code: str
+    expected_revision: int | None = None
 
 
 def _dossier(db, user, ident):
     return by_org(db, JavieraLocalDossier, ident, user.org_id)
+
+
+def _locked_dossier(db, user, ident):
+    record = db.scalar(select(JavieraLocalDossier).where(
+        JavieraLocalDossier.id == ident,
+        JavieraLocalDossier.org_id == user.org_id,
+    ).with_for_update().execution_options(populate_existing=True))
+    if record is None:
+        raise HTTPException(404, "Expediente no encontrado")
+    return record
+
+
+def _assert_revision(record, expected):
+    if expected is not None and record.revision != expected:
+        raise HTTPException(409, "La ficha fue modificada. Recarga y vuelve a verificar.")
+
+
+def _merge_document_data(previous: dict, updates: dict) -> dict:
+    """Empty UI patches must not erase recovered document-specific fields."""
+    merged = dict(previous)
+    for code, patch in updates.items():
+        old = previous.get(code) or {}
+        merged[code] = {**old, **patch}
+        for section in ("contract", "event", "extra"):
+            if isinstance(old.get(section), dict) and isinstance(patch.get(section), dict):
+                merged[code][section] = {**old[section], **patch[section]}
+    return merged
 
 
 def _safe_data(value: dict, limit: int = 30000):
@@ -584,7 +615,7 @@ def save_dossier(payload: DossierInput, user: User = Depends(administrator), db:
         for code, v in payload.document_data.items()):
         raise HTTPException(422, "Datos específicos inválidos")
     if payload.dossier_id:
-        record = _dossier(db, user, payload.dossier_id)
+        record = _locked_dossier(db, user, payload.dossier_id)
         if record.revision != payload.expected_revision:
             raise HTTPException(409, "La ficha fue modificada. Recarga antes de guardar")
         if (record.site_id, record.company_id, record.person_id, record.relationship) != (
@@ -597,6 +628,7 @@ def save_dossier(payload: DossierInput, user: User = Depends(administrator), db:
         db.add(record)
     new_parent = (payload.parent_name or "").strip() or None
     shared = payload.shared
+    document_data = payload.document_data
     if not payload.dossier_id and company.source_contractor_id:
         # Reutilizar datos de un expediente anterior de la misma identidad exacta,
         # sin vincular el nuevo expediente a tablas operativas ni alterar el original.
@@ -628,13 +660,15 @@ def save_dossier(payload: DossierInput, user: User = Depends(administrator), db:
             old_section, new_section = former.get(section), payload.shared.get(section)
             if isinstance(old_section, dict) and isinstance(new_section, dict):
                 shared[section] = {**old_section, **new_section}
+        document_data = _merge_document_data(record.document_data or {}, document_data)
+        _safe_data({"shared": shared, "document_data": document_data})
         if (record.parent_name, record.shared, record.document_data, record.selected_codes) == (
-                new_parent, shared, payload.document_data, payload.selected_codes):
+                new_parent, shared, document_data, payload.selected_codes):
             return _dossier_dict(record, db, user)
         record.revision += 1
     record.parent_name = new_parent
     record.shared = shared
-    record.document_data = payload.document_data
+    record.document_data = document_data
     record.selected_codes = payload.selected_codes
     record.updated_by = user.id
     record.updated_at = utcnow()
@@ -714,20 +748,27 @@ def evaluate(ident: str, user: User = Depends(administrator), db: Session = Depe
 
 
 @router.post("/dossiers/{ident}/preflight")
-def preflight(ident: str, user: User = Depends(administrator), db: Session = Depends(get_db)):
+def preflight(ident: str, user: User = Depends(administrator), db: Session = Depends(get_db),
+              expected_revision: int | None = None, code: str | None = None):
     """Verify the actual PDF for each selected document before enabling actions."""
-    record = _dossier(db, user, ident)
+    record = _locked_dossier(db, user, ident)
+    _assert_revision(record, expected_revision)
+    if code is not None and code not in record.selected_codes:
+        raise HTTPException(422, "El documento no pertenece a la selección del expediente")
     docs = []
-    for code in record.selected_codes:
+    for code in ([code] if code else record.selected_codes):
+        started = time.perf_counter()
         item, data, previous = _status(db, user, record, code)
         row = {**item, "requires_reissue_reason": bool(previous and item["can_issue"]),
                "last_issue_id": previous.id if previous else None}
         if row["can_issue"]:
             try:
-                raw, _, _ = _build_pdf(db, user, record, code, data, preview=False)
-                with fitz.open(stream=raw, filetype="pdf") as document:
-                    if not document.page_count or not any(page.get_text().strip() for page in document):
-                        raise LayoutError("El PDF está vacío")
+                metrics = {}
+                raw, template_revision, engine = _build_pdf(db, user, record, code, data, preview=False, metrics=metrics)
+                row["template_revision"] = template_revision
+                row["engine"] = engine
+                row["workbook_sha256"] = metrics.get("workbook_sha256")
+                row["quality"] = metrics.get("quality") or inspect_pdf(raw)
             except (HTTPException, LayoutError) as error:
                 detail = error.detail if isinstance(error, HTTPException) else str(error)
                 reason = detail if isinstance(detail, str) else str(
@@ -739,8 +780,29 @@ def preflight(ident: str, user: User = Depends(administrator), db: Session = Dep
                 row.update(status="ERROR_TEMPORAL", can_issue=False,
                            can_preview=False,
                            reason="No se pudo verificar el PDF. Intenta nuevamente o consulta al administrador.")
+        row["elapsed_ms"] = round((time.perf_counter() - started) * 1000, 2)
         docs.append(row)
-    return {"documents": docs, "revision": record.revision}
+    check = JavieraQualityCheck(org_id=user.org_id, dossier_id=record.id,
+                                dossier_revision=record.revision, documents=docs, checked_by=user.id)
+    db.add(check)
+    db.commit()
+    return {"documents": docs, "revision": record.revision, "check_id": check.id}
+
+
+@router.get("/dossiers/{ident}/quality-history")
+def quality_history(ident: str, limit: int = 20, offset: int = 0,
+                    user: User = Depends(administrator), db: Session = Depends(get_db)):
+    record = _dossier(db, user, ident)
+    if not 1 <= limit <= 100 or offset < 0:
+        raise HTTPException(422, "Paginación inválida")
+    checks = db.scalars(select(JavieraQualityCheck).where(
+        JavieraQualityCheck.org_id == user.org_id, JavieraQualityCheck.dossier_id == record.id
+    ).order_by(JavieraQualityCheck.created_at.desc(), JavieraQualityCheck.id.desc())
+      .limit(limit).offset(offset)).all()
+    return {"checks": [{"id": item.id, "revision": item.dossier_revision,
+                         "created_at": item.created_at.replace(tzinfo=item.created_at.tzinfo or timezone.utc).isoformat(),
+                         "documents": item.documents}
+                        for item in checks]}
 
 
 def _build_pdf(db, user, record, code, data, preview=False, metrics=None):
@@ -755,6 +817,7 @@ def _build_pdf(db, user, record, code, data, preview=False, metrics=None):
                                       dossier_id=record.id, template_revision=master.revision)
             if metrics is not None:
                 metrics.update(report)
+                metrics["workbook_sha256"] = master.sha256
         except LayoutError as error:
             raise HTTPException(409, {"reason": str(error), "document": code,
                                       "cargo": str(data.get("role") or "")}) from None
@@ -782,7 +845,8 @@ def _build_pdf(db, user, record, code, data, preview=False, metrics=None):
 
 @router.post("/preview")
 def preview(payload: PreviewInput, user: User = Depends(administrator), db: Session = Depends(get_db)):
-    record = _dossier(db, user, payload.dossier_id)
+    record = _locked_dossier(db, user, payload.dossier_id)
+    _assert_revision(record, payload.expected_revision)
     if payload.code not in record.selected_codes:
         raise HTTPException(422, "Selecciona el documento primero")
     item, data, _ = _status(db, user, record, payload.code)
@@ -798,15 +862,15 @@ def preview(payload: PreviewInput, user: User = Depends(administrator), db: Sess
                              "X-Galant-Elapsed-Ms": str(round((time.perf_counter()-started)*1000, 2))})
 
 
-def _store(db, user, record, code, reason=""):
+def _store(db, user, record, code, reason="", expected_revision=None):
+    record = _locked_dossier(db, user, record.id)
+    _assert_revision(record, expected_revision)
+    if code not in record.selected_codes:
+        raise HTTPException(409, "El documento ya no está seleccionado. Vuelve a verificar.")
     item, data, previous = _status(db, user, record, code)
     if not item["can_issue"]:
         return {"code": code, "ok": False, "reason": item["reason"] or item["status"],
                 "missing_fields": item["missing_fields"], "errors": item["blocking_errors"]}
-    # Lock the documentary dossier while deciding reuse or reissue.
-    db.scalar(select(JavieraLocalDossier.id).where(
-        JavieraLocalDossier.org_id == user.org_id,
-        JavieraLocalDossier.id == record.id).with_for_update())
     layout = latest_layout(db, user.org_id, code)
     template = template_data(db, user.org_id).get(code) or {}
     master = active_workbook(db, user.org_id, published=True, code=code)
@@ -828,7 +892,8 @@ def _store(db, user, record, code, reason=""):
         JavieraLocalIssue.dossier_id == record.id,
         JavieraLocalIssue.code == code).order_by(JavieraLocalIssue.issued_at.desc())).all()
     for old in all_issued:
-        if old.snapshot.get("signature") == signature:
+        if old.snapshot.get("signature") == signature and (old.snapshot.get("conversion") or {}).get("quality_revision") == QUALITY_REVISION:
+            _file(db, user, old.id)
             return {"code": code, "ok": True, "id": old.id, "reused": True,
                     "cache_hit": True}
     if all_issued and len(reason.strip()) < 20:
@@ -839,6 +904,10 @@ def _store(db, user, record, code, reason=""):
     metrics = {}
     raw, revision, source = _build_pdf(db, user, record, code, data,
                                        preview=False, metrics=metrics)
+    try:
+        quality = metrics.get("quality") or inspect_pdf(raw)
+    except LayoutError as exc:
+        raise HTTPException(409, str(exc)) from None
     folder = settings().document_dir / user.org_id / "javiera-v166" / record.id
     try:
         folder.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -859,7 +928,9 @@ def _store(db, user, record, code, reason=""):
             snapshot={"data": data, "signature": signature, "source": source,
                       "conversion": {"cache_hit": metrics.get("cache_hit"),
                                      "elapsed_ms": metrics.get("elapsed_ms"),
-                                     "engine": metrics.get("engine")}},
+                                     "engine": metrics.get("engine"),
+                                     "quality_revision": QUALITY_REVISION,
+                                     "quality": quality}},
             sha256=hashlib.sha256(raw).hexdigest(), storage_path=str(path),
             issued_by=user.id, reissue_reason=reason.strip() or None)
         db.add(row)
@@ -892,6 +963,8 @@ def _file(db, user, ident):
     path = Path(row.storage_path).resolve()
     if not path.is_relative_to(safe) or not path.is_file():
         raise HTTPException(404, "PDF privado no disponible")
+    if hashlib.sha256(path.read_bytes()).hexdigest() != row.sha256:
+        raise HTTPException(409, "El PDF histórico cambió; revisar integridad antes de descargar")
     return row, path
 
 
@@ -900,7 +973,7 @@ def issue_one(payload: PreviewInput, user: User = Depends(administrator), db: Se
     record = _dossier(db, user, payload.dossier_id)
     if payload.code not in record.selected_codes:
         raise HTTPException(422, "Selecciona el documento primero")
-    result = _store(db, user, record, payload.code)
+    result = _store(db, user, record, payload.code, expected_revision=payload.expected_revision)
     if not result["ok"]:
         raise HTTPException(409, {"reason": result["reason"],
                                   "missing_fields": result.get("missing_fields", []),
@@ -908,16 +981,46 @@ def issue_one(payload: PreviewInput, user: User = Depends(administrator), db: Se
     return result
 
 
+def _page_fingerprints(document):
+    """Ordered page signatures: paper, text, rotation and rendered appearance."""
+    signatures = []
+    for page in document:
+        rect = page.rect
+        pixmap = page.get_pixmap(matrix=fitz.Matrix(0.5, 0.5), colorspace=fitz.csRGB, alpha=False)
+        signatures.append((round(rect.width, 3), round(rect.height, 3), page.rotation,
+                           hashlib.sha256(page.get_text().encode("utf-8")).hexdigest(),
+                           pixmap.width, pixmap.height, hashlib.sha256(pixmap.samples).hexdigest()))
+    return signatures
+
+
+def _package_fingerprints(db, user, dossier_id, results):
+    expected = []
+    for result in results:
+        if not result.get("ok"):
+            continue
+        issue, path = _file(db, user, result["id"])
+        if issue.dossier_id != dossier_id or issue.code != result["code"]:
+            raise LayoutError("El documento individual no corresponde al paquete")
+        source = path.read_bytes()
+        if hashlib.sha256(source).hexdigest() != issue.sha256:
+            raise LayoutError("El PDF individual no coincide con su huella")
+        with fitz.open(stream=source, filetype="pdf") as original:
+            expected.extend(_page_fingerprints(original))
+    return expected
+
+
 @router.post("/issue/batch")
 def issue_batch(payload: BatchInput, user: User = Depends(administrator), db: Session = Depends(get_db)):
     record = _dossier(db, user, payload.dossier_id)
     _only_codes(payload.codes)
+    _assert_revision(record, payload.expected_revision)
     if any(c not in record.selected_codes for c in payload.codes):
         raise HTTPException(422, "Los documentos deben estar seleccionados en el expediente")
     results = []
     for code in payload.codes:
         try:
-            results.append(_store(db, user, record, code, payload.reissue_reasons.get(code, "")))
+            results.append(_store(db, user, record, code, payload.reissue_reasons.get(code, ""),
+                                  expected_revision=payload.expected_revision))
         except HTTPException as exc:
             db.rollback()
             result = exc.detail if isinstance(exc.detail, str) else exc.detail.get("reason", "Documento bloqueado")
@@ -936,17 +1039,33 @@ def issue_batch(payload: BatchInput, user: User = Depends(administrator), db: Se
         try:
             output = fitz.open()
             try:
+                expected = []
                 for ident in success:
-                    _, path = _file(db, user, ident)
-                    with fitz.open(str(path)) as original:
+                    issue, path = _file(db, user, ident)
+                    source_bytes = path.read_bytes()
+                    if hashlib.sha256(source_bytes).hexdigest() != issue.sha256:
+                        raise LayoutError("El PDF individual no coincide con su huella")
+                    if issue.dossier_id != record.id:
+                        raise LayoutError("El documento individual no corresponde al expediente")
+                    with fitz.open(stream=source_bytes, filetype="pdf") as original:
+                        expected.extend(_page_fingerprints(original))
                         output.insert_pdf(original)
                 folder = settings().document_dir / user.org_id / "javiera-v166" / record.id
                 folder.mkdir(parents=True, exist_ok=True, mode=0o700)
                 filename = folder / ("paquete-" + batch.id + ".pdf")
+                package = output.tobytes(garbage=4, deflate=True)
+                with fitz.open(stream=package, filetype="pdf") as checked:
+                    if _page_fingerprints(checked) != expected:
+                        raise LayoutError("El paquete PDF difiere de sus documentos originales")
                 with filename.open("xb") as writer:
-                    writer.write(output.tobytes(garbage=4, deflate=True))
+                    writer.write(package)
                 filename.chmod(0o600)
                 batch.storage_path = str(filename)
+                # Persist the exact package digest in existing JSON metadata; no schema migration.
+                first = next(i for i, result in enumerate(results) if result["ok"])
+                batch.results = [{**result, "package_sha256": hashlib.sha256(package).hexdigest()}
+                                 if index == first else dict(result)
+                                 for index, result in enumerate(results)]
             finally:
                 output.close()
         except Exception:
@@ -970,8 +1089,24 @@ def batch_pdf(ident: str, user: User = Depends(administrator), db: Session = Dep
     path = Path(row.storage_path).resolve() if row.storage_path else None
     if not path or not path.is_relative_to(safe) or not path.is_file():
         raise HTTPException(404, "Paquete PDF no disponible")
-    return FileResponse(path, media_type="application/pdf", filename="JAVIERA-paquete.pdf",
-                        content_disposition_type="inline", headers={"Cache-Control": "no-store"})
+    try:
+        raw = path.read_bytes()
+        digest = next((r.get("package_sha256") for r in row.results if r.get("package_sha256")), None)
+        if digest:
+            if hashlib.sha256(raw).hexdigest() != digest:
+                raise LayoutError("El paquete PDF cambió")
+        else:
+            # Older packages have no digest. Verify their ordered pages against
+            # immutable issued documents rather than trust the file name.
+            expected = _package_fingerprints(db, user, row.dossier_id, row.results)
+            with fitz.open(stream=raw, filetype="pdf") as package:
+                if not expected or _page_fingerprints(package) != expected:
+                    raise LayoutError("El paquete histórico difiere de sus documentos originales")
+    except (LayoutError, OSError, RuntimeError, ValueError, KeyError, HTTPException):
+        raise HTTPException(409, "No se pudo comprobar la integridad del paquete. Revisa los documentos individuales.") from None
+    return Response(content=raw, media_type="application/pdf",
+                    headers={"Content-Disposition": 'inline; filename="JAVIERA-paquete.pdf"',
+                             "Cache-Control": "no-store"})
 
 
 @router.get("/issues/{ident}/pdf")

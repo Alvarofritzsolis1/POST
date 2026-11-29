@@ -1,10 +1,12 @@
-import {useEffect,useMemo,useRef,useState} from "react";
+import {useEffect,useMemo,useRef,useState,lazy,Suspense} from "react";
 import {ArrowLeft,CheckCircle2,ClipboardList,Download,Eye,FileSpreadsheet,FileText,FolderOpen,Loader2,Settings2,ShieldAlert,ShieldCheck} from "lucide-react";
 import {request} from "./api";
 import {parseEppDraft,serializeEppDraft,type EppChoice} from "./javiera-epp";
 
 import "./javiera.css";
 import "./javiera-simple.css";
+
+const JavieraPdfViewer=lazy(()=>import("./JavieraPdfViewer"));
 
 type Origin="operational"|"documentary";
 type Company={id:string;site_id:string;name:string;rut:string;origin:Origin;details?:Record<string,string>;source_contractor_id?:string|null};
@@ -14,13 +16,13 @@ type Sources={sites:{id:string;name:string}[];companies:Company[];
 type Library={engine_available:boolean;documents:{code:string;state:string;ready:boolean;sheet:string}[]};
 type RoleList={roles:{cargo:string}[]};
 type Catalog={code:string;title:string;area:string;required_fields:string[]}[];
-type Dossier={id:string;revision:number;shared?:Record<string,unknown>;selected_codes?:string[];document_data?:Record<string,Record<string,unknown>>};
+type Dossier={id:string;revision:number;site_id?:string;company_id?:string;person_id?:string|null;relationship?:"contractor"|"subcontractor";parent_name?:string|null;shared?:Record<string,unknown>;selected_codes?:string[];document_data?:Record<string,Record<string,unknown>>};
 type DossierLookup={found:boolean;dossier:Dossier|null;legacy_shared?:Record<string,unknown>|null};
-type DocumentStatus={code:string;status:string;can_issue:boolean;reason:string;missing_fields:string[];
-  blocking_errors:string[];last_issue_id?:string|null};
+type DocumentStatus={elapsed_ms?:number;template_revision?:number;engine?:string;workbook_sha256?:string|null;code:string;status:string;can_issue:boolean;reason:string;missing_fields:string[];
+  blocking_errors:string[];last_issue_id?:string|null;quality?:{pages:number;warnings:string[];page_sizes:number[][];rendered_pages:number;paper_profile_checked?:boolean;irl_event_date_verified?:boolean;print_repairs?:{sheet:string;area:string;method:string;requires_visual_review:boolean}[];print_scope?:{sheet:string;explicit_area:boolean;areas:string[];paper_code:string|null;orientation:string|null;explicit_margins:boolean;manual_breaks:number}[];page_details?:{page:number;size_pt:number[];min_font_pt:number|null;text_margins_pt:number[]|null;possible_overlap:boolean}[]}};
 type Batch={issued:number;results:{code:string;ok:boolean;id?:string;reason?:string}[];
   pdf_url?:string|null;package_error?:string|null};
-type LocalPreview={url:string;signature:string;elapsedMs:number;cacheHit:boolean};
+type LocalPreview={url:string;signature:string;elapsedMs:number;cacheHit:boolean;code:string};
 const EMPTY:Sources={sites:[],companies:[],operational_companies:[],people:[],operational_people:[]};
 const LABELS:Record<string,string>={
   labor_contract:"Contrato de trabajo",transfer_addendum:"Anexo de traslado",
@@ -110,11 +112,11 @@ function friendly(error:unknown):string{
 function csrf():string{
   return document.cookie.split("; ").find(x=>x.startsWith("galant_post_csrf="))?.split("=")[1]||"";
 }
-async function previewPdf(id:string,code:string):Promise<{blob:Blob;cacheHit:boolean}>{
+async function previewPdf(id:string,code:string,revision:number):Promise<{blob:Blob;cacheHit:boolean}>{
   const response=await fetch("/api/v1/javiera/v166/preview",{
     method:"POST",credentials:"include",cache:"no-store",
     headers:{"Content-Type":"application/json","X-CSRF-Token":csrf()},
-    body:JSON.stringify({dossier_id:id,code})
+    body:JSON.stringify({dossier_id:id,code,expected_revision:revision})
   });
   if(!response.ok){
     const body=await response.json().catch(()=>null) as
@@ -125,7 +127,9 @@ async function previewPdf(id:string,code:string):Promise<{blob:Blob;cacheHit:boo
   }
   if(!response.headers.get("Content-Type")?.includes("application/pdf"))
     throw new Error("El servidor no devolvió un PDF válido.");
-  return {blob:await response.blob(),cacheHit:response.headers.get("X-Galant-Cache")==="hit"};
+  const blob=await response.blob();
+  if(blob.size<8||(await blob.slice(0,5).text())!=="%PDF-")throw new Error("El servidor no devolvió un PDF válido.");
+  return {blob,cacheHit:response.headers.get("X-Galant-Cache")==="hit"};
 }
 async function downloadPdf(url:string,fileName:string):Promise<void>{
   const response=await fetch(url,{credentials:"include",cache:"no-store"});
@@ -165,6 +169,7 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
   const [code,setCode]=useState("irl");
   const [selectedCodes,setSelectedCodes]=useState<string[]>(["irl"]);
   const [date,setDate]=useState(today);
+  const [documentDates,setDocumentDates]=useState<Record<string,string>>({});
   const [filter,setFilter]=useState("");
   const [extras,setExtras]=useState<Record<string,string>>({});
   const [verifiedNoWorkers,setVerifiedNoWorkers]=useState(false);
@@ -176,7 +181,10 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
   const [error,setError]=useState("");
   const [notice,setNotice]=useState("");
   const [preview,setPreview]=useState<LocalPreview|null>(null);
+  const [qualityHistory,setQualityHistory]=useState<{id:string;revision:number;created_at:string;documents:DocumentStatus[]}[]>([]);
+  const [qualityLoading,setQualityLoading]=useState(false);
   const [issued,setIssued]=useState("");
+  const [individualDownloads,setIndividualDownloads]=useState<{code:string;url:string}[]>([]);
   const [history,setHistory]=useState<{issues:{id:string;code:string;issued_at:string}[];
     legacy_issues:{id:string;code:string;issued_at:string}[]}|null>(null);
   const [historyLoading,setHistoryLoading]=useState(false);
@@ -199,21 +207,25 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
   const selectedPerson=locate(people,personToken);
   const layout=library?.documents.find(x=>x.code===code);
   const eppDraft=useMemo(()=>parseEppDraft(extras["event.epp_items"]||"",eppOptions),[extras,eppOptions]);
-  const workerless=code==="sworn_declaration";
+  const workerless=selectedCodes.length===1&&selectedCodes[0]==="sworn_declaration";
+  const requiresRole=selectedCodes.some(selected=>["irl","pts","pts_receipt","ppe_delivery","induction"].includes(selected));
   const ready=!!site&&!!companyToken&&!!companyId&&selectedCodes.length>0&&
     (!!personToken&&!!personId||workerless)&&!!code&&!!date&&
-    (!!role||!["irl","pts","pts_receipt","ppe_delivery","induction"].includes(code))&&
+    selectedCodes.every(selected=>!!(documentDates[selected]??date))&&
+    (!!role.trim()||!requiresRole)&&
     (workerless?verifiedNoWorkers:true);
-  const signature=JSON.stringify({site,companyId,personId:workerless?null:personId,role,code,selectedCodes,date,extras,verifiedNoWorkers});
+  const signature=JSON.stringify({site,companyId,personId:workerless?null:personId,role,code,selectedCodes,date,documentDates,extras,verifiedNoWorkers});
+  const formSignature=useRef(signature);
+  formSignature.current=signature;
   function resetPreview(){
     setPreview(old=>{if(old)URL.revokeObjectURL(old.url);return null;});
-    setIssued("");setMissing([]);setReasons([]);setVerified([]);setNotice("");setError("");
+    setQualityHistory([]);setIssued("");setIndividualDownloads([]);setMissing([]);setReasons([]);setVerified([]);setNotice("");setError("");
   }
   // Al cambiar una ficha se invalidan pruebas PDF anteriores; NO se borra
   // el aviso de guardado que acaba de mostrar la acción de alta o corrección.
   useEffect(()=>{
     setPreview(old=>{if(old)URL.revokeObjectURL(old.url);return null;});
-    setIssued("");setMissing([]);setReasons([]);setVerified([]);setError("");
+    setQualityHistory([]);setIssued("");setIndividualDownloads([]);setMissing([]);setReasons([]);setVerified([]);setError("");
   },[signature]);
   useEffect(()=>{
     let active=true;
@@ -239,7 +251,7 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
     setShowNewCompany(next==="new");setShowNewPerson(false);setRole("");
     setCode(next==="new"?"labor_contract":"irl");
     setSelectedCodes(next==="new"?["labor_contract"]:[]);
-    setDocumentSearch("");setExtras({});setVerifiedNoWorkers(false);
+    setDocumentSearch("");setExtras({});setDate(today());setDocumentDates({});setVerifiedNoWorkers(false);
     current.current=null;resetPreview();
   }
   function fillShared(shared:Record<string,unknown>|null|undefined){
@@ -266,7 +278,15 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
     if(data.found&&data.dossier){
       fillShared(data.dossier.shared);
       const codes=(data.dossier.selected_codes||[]).filter(code=>ORDER.includes(code));
-      if(codes.length){setSelectedCodes(codes);setCode(codes[0]);}
+      if(!selectedCodes.length&&codes.length){setSelectedCodes(codes);setCode(codes[0]);}
+      const recoveredDates:Record<string,string>={};
+      const sharedEvent=data.dossier.shared?.event as Record<string,unknown>|undefined;
+      const common=typeof sharedEvent?.date==="string"?sharedEvent.date.slice(0,10):today();
+      for(const [selected,fields] of Object.entries(data.dossier.document_data||{})){
+        const event=fields.event as Record<string,unknown>|undefined;
+        if(typeof event?.date==="string"&&event.date.slice(0,10)!==common)recoveredDates[selected]=event.date.slice(0,10);
+      }
+      setDocumentDates(recoveredDates);
       const sworn=data.dossier.document_data?.sworn_declaration;
       setVerifiedNoWorkers(sworn?.verified_no_workers===true);
       current.current={signature:"",dossier:data.dossier};
@@ -281,7 +301,7 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
   async function changeSite(value:string){
     const index=++generation.current;
     setSite(value);setCompanyToken("");setCompanyId("");setPersonToken("");setPersonId("");
-    setRole("");setFilter("");setExtras({});setVerifiedNoWorkers(false);
+    setRole("");setFilter("");setExtras({});setDate(today());setDocumentDates({});setVerifiedNoWorkers(false);
     setShowNewCompany(mode==="new");setShowNewPerson(false);
     setSource(old=>({...old,people:[],operational_people:[]}));
     current.current=null;
@@ -294,7 +314,7 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
   async function changeCompany(value:string){
     const index=++generation.current;
     setCompanyToken(value);setCompanyId("");setPersonToken("");setPersonId("");
-    setExtras({});setRole("");setVerifiedNoWorkers(false);
+    setExtras({});setRole("");setDate(today());setDocumentDates({});setVerifiedNoWorkers(false);
     current.current=null;setShowNewPerson(false);setVerified([]);
     if(!value)return;
     const item=locate([...source.companies,...source.operational_companies],value);
@@ -313,13 +333,13 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
       if(index!==generation.current)return;
       setSource(loaded);setCompanyToken(token(linked));
       if(linked.details)fillShared({extra:linked.details});
-      await recoverExisting(site,linked.id,null,index);
+      if(workerless)await recoverExisting(site,linked.id,null,index);
     }catch(e){if(index===generation.current)setError(friendly(e));}
     finally{if(index===generation.current)setBusy(false);}
   }
   async function changePerson(value:string){
     const index=++generation.current;
-    setPersonToken(value);setPersonId("");setRole("");setExtras({});
+    setPersonToken(value);setPersonId("");setRole("");setExtras({});setDate(today());setDocumentDates({});
     setVerifiedNoWorkers(false);current.current=null;setVerified([]);
     if(!value)return;
     const item=locate(people,value);
@@ -377,7 +397,7 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
         "&company_id="+encodeURIComponent(companyId));
       if(index!==generation.current)return;
       setSource(loaded);setPersonToken(token(person));setPersonId(person.id);
-      setRole("");setShowNewPerson(false);setNewPerson({name:"",rut:""});
+      setRole("");setExtras({});setDate(today());setDocumentDates({});setVerifiedNoWorkers(false);setShowNewPerson(false);setNewPerson({name:"",rut:""});
       current.current=null;
       setNotice("Trabajador guardado solo en Proyecto Javiera. No se asignó a una obra operativa.");
     }catch(e){if(index===generation.current)setError(friendly(e));}
@@ -407,33 +427,43 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
     }catch(e){setError(friendly(e));}
     finally{setHistoryLoading(false);}
   }
-  function changeDocument(value:string){
-    setCode(value);setSelectedCodes([value]);setShowExtras(false);
-    if(value==="sworn_declaration"){setPersonToken("");setPersonId("");}
+  function selectDocuments(next:string[],active:string){
+    const companyOnly=next.length===1&&next[0]==="sworn_declaration";
+    if(companyOnly!==workerless){
+      // Company declarations and worker records never share entered data.
+      current.current=null;
+      setPersonToken("");setPersonId("");setRole("");setExtras({});
+      setDate(today());setDocumentDates({});setVerifiedNoWorkers(false);
+      setShowNewPerson(false);
+      setNotice(companyOnly?"Declaración de empresa: completa sus datos propios.":"Selecciona nuevamente el trabajador.");
+    }
+    setSelectedCodes(next);setCode(active);setShowExtras(false);
   }
+  function changeDocument(value:string){selectDocuments([value],value);}
   function toggleDocument(value:string,checked:boolean){
-    setSelectedCodes(old=>{
-      if(value==="sworn_declaration")return checked?["sworn_declaration"]:[];
-      const others=old.filter(code=>code!=="sworn_declaration");
-      return checked?[...new Set([...others,value])]:others.filter(code=>code!==value);
-    });
-    if(checked)setCode(value);
-    else if(code===value)setCode(selectedCodes.find(item=>item!==value)||"irl");
+    const others=selectedCodes.filter(selected=>selected!=="sworn_declaration");
+    const next=value==="sworn_declaration"?(checked?[value]:[]):
+      checked?[...new Set([...others,value])]:others.filter(selected=>selected!==value);
+    selectDocuments(next,checked?value:next.includes(code)?code:next[0]||"irl");
   }
   async function prepare():Promise<Dossier|null>{
     if(!ready){setError("Completa empresa, trabajador, cargo cuando corresponda y selecciona un documento.");return null;}
-    if(current.current?.signature===signature)return current.current.dossier;
+    const previous=current.current;
+    const sameIdentity=previous&&previous.dossier.site_id===site&&previous.dossier.company_id===companyId&&
+      (previous.dossier.person_id||null)===(workerless?null:personId);
+    if(sameIdentity&&previous.signature===signature)return previous.dossier;
     const shared=deep({...extras,role,"event.date":date});
     const dossier=await request<Dossier>(base+"/dossiers",{
       method:"POST",body:JSON.stringify({
         site_id:site,company_id:companyId,person_id:workerless?null:personId,
-        relationship:"contractor",parent_name:null,selected_codes:selectedCodes,
+        relationship:sameIdentity?previous.dossier.relationship||"contractor":"contractor",
+        parent_name:sameIdentity?previous.dossier.parent_name||null:null,selected_codes:selectedCodes,
         shared,document_data:Object.fromEntries(selectedCodes.map(selected=>[
-          selected,selected==="sworn_declaration"?{verified_no_workers:verifiedNoWorkers}:{}
+          selected,{event:{date:documentDates[selected]??date},...(selected==="sworn_declaration"?{verified_no_workers:verifiedNoWorkers}:{})}
         ])),
-        ...(current.current&&{
-          dossier_id:current.current.dossier.id,
-          expected_revision:current.current.dossier.revision,
+        ...(sameIdentity&&{
+          dossier_id:previous.dossier.id,
+          expected_revision:previous.dossier.revision,
         }),
       })
     });
@@ -443,8 +473,9 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
   async function check(id:string,targetCode:string):Promise<boolean>{
     const result=await request<{documents:DocumentStatus[]}>(base+"/dossiers/"+id+"/eligibility");
     const item=result.documents.find(x=>x.code===targetCode);
-    if(!item)return false;
+    if(!item)throw new Error("El servidor no devolvió el estado del documento seleccionado. Vuelve a verificar.");
     if(item.can_issue){setMissing([]);setReasons([]);return true;}
+    setVerified(old=>old.map(previous=>previous.code===targetCode?item:previous));
     setMissing((item.missing_fields||[]).filter(x=>!["worker.name","worker.rut","employer.name","employer.rut","site.name"].includes(x)));
     setReasons([...new Set([item.reason,...(item.blocking_errors||[])].filter(Boolean))]);
     setShowExtras(true);
@@ -452,22 +483,55 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
   }
   async function verifyDocuments(){
     if(actionLock.current)return;actionLock.current=true;
-    setBusy(true);setError("");setNotice("");
+    setBusy(true);setError("");setNotice("");setVerified([]);
+    setPreview(old=>{if(old)URL.revokeObjectURL(old.url);return null;});
     try{
       const dossier=await prepare();
       if(!dossier)return;
-      const result=await request<{documents:DocumentStatus[]}>(base+"/dossiers/"+
-        encodeURIComponent(dossier.id)+"/preflight",{method:"POST"});
+      const result=await request<{documents:DocumentStatus[];revision:number}>(base+"/dossiers/"+
+        encodeURIComponent(dossier.id)+"/preflight?expected_revision="+dossier.revision,{method:"POST"});
+      if(result.revision!==dossier.revision||result.documents.length!==selectedCodes.length||
+        new Set(result.documents.map(item=>item.code)).size!==selectedCodes.length||
+        selectedCodes.some(selected=>!result.documents.some(item=>item.code===selected)))
+        throw new Error("La verificación no corresponde a toda la selección actual. Vuelve a verificar.");
+      if(formSignature.current!==signature)return;
       setVerified(result.documents);
       const unavailable=result.documents.filter(item=>!item.can_issue);
-      setReasons(unavailable.map(item=>
+      setReasons(unavailable.filter(item=>item.missing_fields?.length).map(item=>
         (LABELS[item.code]||item.code)+": "+(item.reason||"Completa la ficha")));
       setMissing([...new Set(unavailable.flatMap(item=>item.missing_fields||[]))
         ].filter(key=>!["worker.name","worker.rut","employer.name","employer.rut","site.name"].includes(key)));
       if(unavailable.length)setShowExtras(true);
       setNotice(unavailable.length?
-        "Ficha guardada. Revisa los campos indicados en los documentos pendientes.":
+        "Ficha guardada. Revisa el estado de los documentos pendientes.":
         "Ficha guardada. Los documentos seleccionados están listos para generar.");
+    }catch(e){setError(friendly(e));}
+    finally{actionLock.current=false;setBusy(false);}
+  }
+  async function loadQualityHistory(){
+    if(!current.current)return;
+    setQualityLoading(true);setError("");
+    try{
+      const result=await request<{checks:typeof qualityHistory}>(base+"/dossiers/"+encodeURIComponent(current.current.dossier.id)+"/quality-history");
+      if(formSignature.current===signature)setQualityHistory(result.checks);
+    }catch(e){setError(friendly(e));}
+    finally{setQualityLoading(false);}
+  }
+  async function recheckDocument(targetCode:string){
+    if(actionLock.current)return;actionLock.current=true;setBusy(true);setError("");
+    setVerified(old=>old.filter(item=>item.code!==targetCode));
+    setPreview(old=>{if(old)URL.revokeObjectURL(old.url);return null;});
+    try{
+      const dossier=await prepare();
+      if(!dossier)return;
+      const result=await request<{documents:DocumentStatus[];revision:number}>(base+"/dossiers/"+encodeURIComponent(dossier.id)+
+        "/preflight?expected_revision="+dossier.revision+"&code="+encodeURIComponent(targetCode),{method:"POST"});
+      if(result.revision!==dossier.revision||result.documents.length!==1||result.documents[0].code!==targetCode)
+        throw new Error("La verificación no corresponde al documento solicitado.");
+      if(formSignature.current!==signature)return;
+      setVerified(old=>[...old.filter(item=>item.code!==targetCode),result.documents[0]]);
+      setPreview(old=>{if(old)URL.revokeObjectURL(old.url);return null;});
+      setQualityHistory([]);
     }catch(e){setError(friendly(e));}
     finally{actionLock.current=false;setBusy(false);}
   }
@@ -477,25 +541,24 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
     let storedIssue=false;
     try{
       const previewSignature=signature+"|"+targetCode;
-      if(action==="preview"&&preview?.signature===previewSignature){
-        setNotice("Vista previa reutilizada: no se volvió a generar el PDF.");return;
-      }
+      // El servidor verifica la revisión publicada incluso si el expediente no cambió.
       const dossier=await prepare();
       if(!dossier)return;
       if(!await check(dossier.id,targetCode))return;
       if(action==="preview"){
         const start=performance.now();
-        const {blob:pdf,cacheHit}=await previewPdf(dossier.id,targetCode);
+        const {blob:pdf,cacheHit}=await previewPdf(dossier.id,targetCode,dossier.revision);
         const elapsed=performance.now()-start;
+        if(formSignature.current!==signature)return;
         if(pdf.size===0)throw new Error("El PDF está vacío.");
         const url=URL.createObjectURL(pdf);
-        setPreview(old=>{if(old)URL.revokeObjectURL(old.url);return {url,signature:previewSignature,elapsedMs:elapsed,cacheHit};});
+        setPreview(old=>{if(old)URL.revokeObjectURL(old.url);return {url,signature:previewSignature,elapsedMs:elapsed,cacheHit,code:targetCode};});
         setNotice((cacheHit?"Borrador recuperado":"Borrador generado")+" en "+
           (elapsed/1000).toFixed(1)+" s. No representa una firma o entrega realizada.");
       }else{
         const started=performance.now();
         const result=await request<{id:string;reused:boolean;cache_hit:boolean}>(base+"/issue",{
-          method:"POST",body:JSON.stringify({dossier_id:dossier.id,code:targetCode})
+          method:"POST",body:JSON.stringify({dossier_id:dossier.id,code:targetCode,expected_revision:dossier.revision})
         });
         storedIssue=true;
         const url="/api/v1/javiera/v166/issues/"+encodeURIComponent(result.id)+"/pdf";
@@ -521,10 +584,15 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
       const codes=selectedCodes.filter(selected=>verified.find(item=>item.code===selected)?.can_issue);
       if(!codes.length)throw new Error("No hay documentos verificados para descargar.");
       const result=await request<Batch>(base+"/issue/batch",{
-        method:"POST",body:JSON.stringify({dossier_id:dossier.id,codes})
+        method:"POST",body:JSON.stringify({dossier_id:dossier.id,codes,expected_revision:dossier.revision})
       });
       const issued=result.results.filter(item=>item.ok&&item.id);
       const failures=result.results.filter(item=>!item.ok);
+      setIndividualDownloads(issued.map(item=>({code:item.code,url:"/api/v1/javiera/v166/issues/"+encodeURIComponent(item.id!)+"/pdf"})));
+      if(failures.length)setVerified(old=>old.map(item=>{
+        const failed=failures.find(result=>result.code===item.code);
+        return failed?{...item,can_issue:false,reason:failed.reason||"Documento bloqueado",blocking_errors:[failed.reason||"Documento bloqueado"]}:item;
+      }));
       if(!issued.length)throw new Error(failures.map(item=>item.reason).filter(Boolean).join(" · ")||
         "No se pudo emitir ninguno de los documentos.");
       if(result.pdf_url){
@@ -532,17 +600,9 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
         await downloadPdf(result.pdf_url,issued.length>1?"GALANT-JAVIERA-documentos.pdf":
           "GALANT-JAVIERA-"+issued[0].code+".pdf");
       }else{
-        for(const item of issued){
-          const url="/api/v1/javiera/v166/issues/"+encodeURIComponent(item.id!)+"/pdf";
-          setIssued(url);
-          await downloadPdf(url,"GALANT-JAVIERA-"+item.code+".pdf");
-        }
+        setIssued("");
       }
-      if(failures.length)setVerified(old=>old.map(item=>{
-        const failed=failures.find(result=>result.code===item.code);
-        return failed?{...item,can_issue:false,reason:failed.reason||"Documento bloqueado"}:item;
-      }));
-      setNotice(issued.length+" documento(s) descargados. La emisión no equivale a firma ni entrega."
+      setNotice(issued.length+(result.pdf_url?" documento(s) preparados para descarga.":" documento(s) emitidos. Descárgalos individualmente desde los enlaces disponibles.")+" La emisión no equivale a firma ni entrega."
         +(result.package_error?" "+result.package_error:"")
         +(failures.length?" Revisa los errores junto a los otros documentos.":""));
     }catch(e){setError(friendly(e));}
@@ -580,22 +640,32 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
     <p className="jv-note">Los documentos preparados aquí no crean contratistas ni asignaciones operativas. La impresión no acredita firmas o entregas reales.</p>
   </section>;
   const selectedCatalog=catalog.filter(item=>selectedCodes.includes(item.code));
-  const verifiedReady=verified.filter(item=>item.can_issue).length;
-  return <section className="jv-module" aria-label="Proyecto Javiera">
-    <div className="jv-hero" style={{display:"grid",gridTemplateColumns:"minmax(0,1fr)",gridAutoFlow:"row",justifyItems:"start",alignContent:"start",rowGap:9}}>
+  const verifiedReady=verified.filter(item=>selectedCodes.includes(item.code)&&item.can_issue).length;
+  const allVerified=selectedCodes.length>0&&verifiedReady===selectedCodes.length;
+  const identityReady=!!site&&!!companyId&&(workerless||!!personId);
+  const activeStep=!selectedCodes.length?0:!identityReady?1:2;
+  const stepLabels=["Documentos","Empresa y trabajador","Verificar PDF"];
+  const completedSteps=[selectedCodes.length>0,identityReady,allVerified];
+  return <section className="jv-module jv-simple-workspace" aria-label="Proyecto Javiera">
+    <header className="jv-compact-header">
       <div className="jv-hero-back-row">
         <button className="jv-back" type="button" disabled={busy} onClick={()=>{
           generation.current+=1;setMode(null);setSite("");setCompanyId("");setPersonId("");
           setCompanyToken("");setPersonToken("");setExtras({});current.current=null;resetPreview();
         }}><ArrowLeft size={17}/> Proyecto JAVIERA</button>
       </div>
-      <small>{mode==="new"?"CONTRATISTA NUEVO":"CONTRATISTA EXISTENTE"} · EXPEDIENTE</small>
-      {onConfig&&<button type="button" disabled={busy} className="jv-back" onClick={onConfig}>
+      <div className="jv-compact-title"><small>{mode==="new"?"CONTRATISTA NUEVO":"CONTRATISTA EXISTENTE"}</small>
+        <h2>Generación documental interactiva</h2></div>
+      {onConfig&&<button type="button" disabled={busy} className="jv-back jv-compact-settings" onClick={onConfig}>
         <Settings2 size={16}/> Editar Excel maestro y plantillas
       </button>}
-      <h2>Generación documental interactiva</h2>
-      <p>Gestiona contratos, anexos, declaraciones, IRL, PTS, EPP, reglamento e inducción desde una misma ficha.</p>
-    </div>
+    </header>
+    <ol className="jv-compact-steps" aria-label="Progreso documental">
+      {stepLabels.map((label,index)=><li key={label} className={completedSteps[index]?"complete":index===activeStep?"current":""} aria-current={!allVerified&&index===activeStep?"step":undefined}>
+        <span className="jv-step-number">{completedSteps[index]?<CheckCircle2 size={16} aria-hidden="true"/>:index+1}</span>
+        <span>{label}<small>{index===0?(selectedCodes.length?"Selección realizada":"Pendiente"):index===1?(identityReady?"Identidad seleccionada":"Pendiente"):allVerified?"Todos listos":verified.length?"Revisar resultados":"Pendiente"}</small></span>
+      </li>)}
+    </ol>
     {error&&<p role="alert" className="jv-error"><ShieldAlert size={16}/>{error}</p>}
     {!error&&notice&&<p role="status" className="jv-success"><CheckCircle2 size={16}/>{notice}</p>}
     {booting?<div className="jv-document-picker" role="status"><Loader2 size={18} className="jsm-spin"/> Cargando obras y plantillas…</div>:<>
@@ -611,18 +681,18 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
         </div>
         <fieldset disabled={busy} className="jv-flow">
           <div className="jv-picker-actions">
-            <button type="button" onClick={()=>{setSelectedCodes(ORDER.filter(x=>x!=="sworn_declaration"));setCode("irl");}}>
+            <button type="button" onClick={()=>{selectDocuments(ORDER.filter(x=>x!=="sworn_declaration"),"irl");}}>
               Seleccionar todos</button>
-            <button type="button" onClick={()=>{setSelectedCodes(["irl","pts","pts_receipt","ppe_delivery","induction"]);setCode("irl");}}>
+            <button type="button" onClick={()=>{selectDocuments(["irl","pts","pts_receipt","ppe_delivery","induction"],"irl");}}>
               Solo prevención</button>
-            <button type="button" onClick={()=>{setSelectedCodes(ORDER.filter(x=>!["sworn_declaration","irl","pts","pts_receipt","ppe_delivery","induction"].includes(x)));setCode("labor_contract");}}>
+            <button type="button" onClick={()=>{selectDocuments(ORDER.filter(x=>!["sworn_declaration","irl","pts","pts_receipt","ppe_delivery","induction"].includes(x)),"labor_contract");}}>
               Solo laborales</button>
-            <button type="button" onClick={()=>setSelectedCodes([])}>Limpiar selección</button>
-            <strong>{selectedCodes.length} seleccionados</strong>
+            <button type="button" onClick={()=>selectDocuments([],"irl")}>Limpiar selección</button>
+            <strong aria-live="polite" aria-atomic="true">{selectedCodes.length} seleccionados</strong>
           </div>
           <div className="jv-picker-grid">
             {catalog.filter(item=>(item.title+" "+item.code).toLocaleLowerCase("es").includes(documentSearch.toLocaleLowerCase("es")))
-              .map(item=><label key={item.code} className={"jv-picker-card "+(selectedCodes.includes(item.code)?"chosen":"")}>
+              .map(item=><label key={item.code} className={"jv-picker-card "+(["irl","pts","pts_receipt","ppe_delivery","induction"].includes(item.code)?"preventive ":"labor ")+(selectedCodes.includes(item.code)?"chosen":"")}>
                 <input type="checkbox" checked={selectedCodes.includes(item.code)}
                   onChange={e=>toggleDocument(item.code,e.target.checked)}/>
                 <span><b>{item.title}</b><small>{item.area||"Documento"}</small></span>
@@ -714,7 +784,7 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
               {personId&&(selectedPerson?.source_worker_id||selectedPerson?.origin==="operational")&&
                 <button type="button" className="jv-inline-action" onClick={()=>void refreshIdentity("person")}>
                   Actualizar trabajador desde GALANT</button>}
-              {companyId&&!workerless&&<label>Cargo o especialidad
+              {companyId&&!workerless&&<label>Cargo o especialidad {requiresRole&&<small>Obligatorio para los documentos de prevención seleccionados.</small>}
                 <input aria-label="Cargo o especialidad" list="javiera-cargos" value={role}
                   onChange={e=>setRole(e.target.value)} placeholder="Ej. TECHUMBRE"/>
                 <datalist id="javiera-cargos">
@@ -731,6 +801,15 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
                 <input aria-label="Fecha efectiva del evento" type="date" value={date}
                   onChange={e=>setDate(e.target.value)}/>
               </label>
+              {!!selectedCodes.length&&<details className="jv-date-details" open={selectedCodes.length===1&&documentDates[selectedCodes[0]]!==undefined?true:undefined}>
+                <summary>Fechas por documento{selectedCodes.some(selected=>documentDates[selected]!==undefined)? " · fechas diferenciadas":""}</summary>
+                <p>La fecha general se usa por defecto. Corrige aquí cada fecha efectiva si es distinta.</p>
+                <div className="jv-paired">{selectedCodes.map(selected=><label key={selected}>{LABELS[selected]||selected}
+                  <input type="date" aria-label={"Fecha de "+(LABELS[selected]||selected)} value={documentDates[selected]??date}
+                    onChange={e=>setDocumentDates(old=>({...old,[selected]:e.target.value}))}/>
+                </label>)}</div>
+                <button type="button" className="jv-inline-action" onClick={()=>setDocumentDates({})}>Aplicar fecha general a todos</button>
+              </details>}
               {workerless&&<label className="jv-check-line">
                 <input type="checkbox" checked={verifiedNoWorkers}
                   onChange={e=>setVerifiedNoWorkers(e.target.checked)}/>
@@ -787,17 +866,17 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
           </fieldset>
         </div>
         <aside className="jv-document-panel" aria-label="Documentos que puedes exportar a PDF">
-          <div className="jv-panel-head">
-            <small>DOCUMENTOS SELECCIONADOS</small>
-            <h3>Preparar y generar PDF</h3>
+          <div className="jv-panel-head jv-simple-panel-head">
+            <div><small>DOCUMENTOS SELECCIONADOS</small>
+            <h3>Preparar y generar PDF</h3></div>
             <p>{!companyId?"Primero registra o selecciona la empresa":
               !personId&&!workerless?"Selecciona o registra el trabajador":
               "Guarda y verifica la ficha para conocer los datos pendientes."}</p>
           </div>
-          {verified.length>0&&<div className="jv-validation-panel" role="status">
+          {verified.length>0&&<div className={"jv-validation-panel "+(allVerified?"jv-validation-ok":"jv-validation-warning")} role="status">
             <strong>{verifiedReady} de {selectedCodes.length} documentos listos</strong>
-            <p>{verifiedReady===selectedCodes.length?"Puedes generar los documentos seleccionados.":
-              "Revisa los campos que se indican en cada documento."}</p>
+            <progress className="jv-real-progress" aria-label="Documentos listos" value={verifiedReady} max={Math.max(1,selectedCodes.length)}/>
+            <p>{allVerified?"Puedes generar los documentos seleccionados.":"Revisa el estado de cada documento."}</p>
           </div>}
           {selectedCodes.length>1&&<button type="button" className="jv-primary jv-batch"
             disabled={!ready||busy||verifiedReady===0}
@@ -811,20 +890,38 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
           <div className="jv-doc-groups">
             {selectedCatalog.map(item=>{
               const state=verified.find(x=>x.code===item.code);
-              const errors=[...(state?.blocking_errors||[]),...(state?.missing_fields||[])];
-              return <div className="jv-doc-card" key={item.code}>
+              const errors=[...new Set((state?.blocking_errors||[]).map(value=>value.trim()).filter(value=>value&&value!==state?.reason?.trim()))];
+              const templateError=state?.status==="BLOQUEADO_PLANTILLA";
+              const temporary=state?.status==="ERROR_TEMPORAL";
+              return <div className={"jv-doc-card "+(state?.can_issue?(state.quality?.warnings.length?"jv-card-warning":"jv-card-ok"):templateError?"jv-card-danger":state?"jv-card-warning":"")} key={item.code}>
                 <div className="jv-doc-title">
                   <FileText size={16}/><b>{item.title}</b>
                 </div>
-                <p className={state?.can_issue?"jv-card-ready":"jv-hint"}>
-                  {state?(state.can_issue?"Listo para PDF":
-                    state.status==="BLOQUEADO_PLANTILLA"?"Error de plantilla":"Pendiente de corrección"):
+                <p className={state?.can_issue&&!state.quality?.warnings.length?"jv-card-ready":"jv-hint"}>
+                  {state?.can_issue&&<CheckCircle2 size={14} aria-hidden="true"/>} {state?(state.can_issue?(state.quality?.warnings.length?"PDF con advertencias":"Listo para PDF"):
+                    templateError?"Error de plantilla":temporary?"Verificación interrumpida":"Pendiente de corrección"):
                     "Guarda la ficha para verificar el PDF"}</p>
-                {state&&!state.can_issue&&<div className="jv-card-problem" role="alert">
-                  <strong>{state.status==="BLOQUEADO_PLANTILLA"?"Documento bloqueado":"Completar información"}</strong>
-                  <p>{state.reason||"Falta información para generar este documento."}</p>
-                  {errors.slice(0,5).map((reason,i)=><p key={i}>{reason}</p>)}
+                {state&&!state.can_issue&&<div className={templateError?"jv-card-problem":"jv-card-missing"} role="alert">
+                  <strong>{templateError?"Documento bloqueado":temporary?"Intenta verificar nuevamente":"Completar información"}</strong>
+                  {templateError?<><p>El documento no superó la revisión de la plantilla. No se puede emitir hasta corregirlo.</p>
+                    <details className="jv-quality-details"><summary>Ver diagnóstico técnico</summary>
+                      <p>{state.reason||"No se pudo validar la plantilla."}</p>
+                      {errors.map(reason=><p key={reason}>{reason}</p>)}
+                    </details></>:<><p>{state.reason||"Falta información para generar este documento."}</p>
+                    {errors.map(reason=><p key={reason}>{reason}</p>)}</>}
+                  {!!state.missing_fields?.length&&<ul className="jv-quality-fields">{[...new Set(state.missing_fields)].map(field=><li key={field}>{FIELDMETA[field]?.label||field}</li>)}</ul>}
+                  {temporary&&<button type="button" disabled={!ready||busy} onClick={()=>void verifyDocuments()}>Volver a verificar</button>}
                 </div>}
+                {state?.can_issue&&state.quality&&<details className={"jv-quality-details "+(state.quality.warnings.length?"jv-quality-warning":"jv-quality-ok")}>
+                  <summary>{state.quality.warnings.length?<ShieldAlert size={15}/>:<CheckCircle2 size={15}/>} {state.quality.warnings.length?"PDF con advertencias":"PDF comprobado"} · {state.quality.pages} {state.quality.pages===1?"página":"páginas"}</summary>
+                  <p>{state.quality.rendered_pages} páginas renderizadas · dimensiones y límites de texto revisados.</p>
+                  <p>{state.quality.paper_profile_checked?"Papel contrastado con perfil de impresión.":"Dimensiones medidas; confirma el tamaño de papel en la vista previa."}</p>
+                  {state.quality.irl_event_date_verified&&<p>Fecha efectiva del encabezado IRL contrastada con C40.</p>}
+                  {state.quality.print_repairs?.map(repair=><p key={repair.sheet}>Área de {repair.sheet} delimitada automáticamente: {repair.area}. Revisar antes de imprimir.</p>)}
+                  {state.quality.print_scope?.map(scope=><p key={scope.sheet}>{scope.sheet}: {scope.explicit_area?"Área definida en Excel":"Área inferida por el motor"} · {scope.paper_code?"Papel definido en Excel":"Papel sin definir"}.</p>)}
+                  {state.quality.page_details?.map(page=><p key={page.page}>Página {page.page}: {(page.size_pt[0]*25.4/72).toFixed(0)} × {(page.size_pt[1]*25.4/72).toFixed(0)} mm{page.min_font_pt!==null?" · letra mínima "+page.min_font_pt+" pt":""}</p>)}
+                  {state.quality.warnings.length>0?<ul>{state.quality.warnings.map(warning=><li key={warning}>{warning}</li>)}</ul>:<p>Sin advertencias en estas comprobaciones. Revisa la presentación antes de imprimir.</p>}
+                </details>}
                 <div className="jv-card-actions jv-document-actions">
                   <button type="button" disabled={!ready||busy||!state?.can_issue}
                     onClick={()=>void run("preview",item.code)}>
@@ -855,10 +952,34 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
           </details>
         </aside>
       </div>
+      {!!verified.length&&<section className="jv-section jv-quality-center" aria-label="Centro de calidad documental">
+        <h3>Centro de calidad documental</h3>
+        <p>Controles automáticos por documento. La fidelidad al Excel y la impresión requieren comparación con la referencia autorizada.</p>
+        {verified.map(item=><div className="jv-doc-card" key={item.code}>
+          <h4>{LABELS[item.code]||item.code}</h4>
+          <p>{!item.can_issue?"🔴 Bloqueado":item.quality?.warnings.length?"🟡 Con advertencias":"🟢 Controles automáticos aprobados"}</p>
+          {!item.can_issue&&<p>{item.reason}</p>}
+          <p>{item.elapsed_ms!==undefined?"Verificación en "+item.elapsed_ms.toFixed(0)+" ms":"Tiempo pendiente"} · Revisión de plantilla {item.template_revision??"pendiente"}</p>
+          {item.workbook_sha256&&<p style={{overflowWrap:"anywhere"}}>SHA-256 del Excel utilizado {item.workbook_sha256}</p>}
+          <p>Fórmulas y fidelidad visual {item.quality?.irl_event_date_verified?"con fecha del encabezado IRL verificada. Resto pendiente de contraste.":"pendientes de contraste completo."}</p>
+          <button type="button" disabled={busy} onClick={()=>void recheckDocument(item.code)}>Volver a comprobar {LABELS[item.code]||item.code}</button>
+          <button type="button" disabled={busy||!item.can_issue} onClick={()=>void run("preview",item.code)}>Ver PDF de {LABELS[item.code]||item.code}</button>
+        </div>)}
+        <button type="button" disabled={busy||qualityLoading} onClick={()=>void loadQualityHistory()}>{qualityLoading?"Cargando verificaciones…":"Consultar últimas 20 verificaciones"}</button>
+        {qualityHistory.map(check=><details key={check.id}><summary>{new Date(check.created_at).toLocaleString("es-CL")} · Ficha revisión {check.revision}</summary>
+          {check.documents.map(item=><p key={item.code}>{LABELS[item.code]||item.code} · {!item.can_issue?"Bloqueado":item.quality?.warnings.length?"Con advertencias":"Controles automáticos aprobados"} · {item.elapsed_ms?.toFixed(0)} ms</p>)}
+        </details>)}
+      </section>}
       {preview&&<section className="jsm-preview" aria-label="Vista previa del PDF">
         <header><div><strong>BORRADOR · Sin firma ni entrega</strong><small>Vista previa PDF · {preview.cacheHit?"caché":"primera generación"} · {Math.round(preview.elapsedMs)} ms</small></div>
           <a href={preview.url} target="_blank" rel="noreferrer">Abrir PDF</a></header>
-        <iframe title="Documento PDF Proyecto Javiera" src={preview.url} loading="eager"/>
+        <Suspense fallback={<p role="status">Cargando visor PDF…</p>}><JavieraPdfViewer url={preview.url} title={LABELS[preview.code]||preview.code}
+          warnings={verified.find(item=>item.code===preview.code)?.quality?.warnings||[]}
+          pageDetails={verified.find(item=>item.code===preview.code)?.quality?.page_details||[]}/></Suspense>
+      </section>}
+      {individualDownloads.length>0&&<section className="jv-section" aria-label="Documentos individuales emitidos">
+        <h3>Documentos individuales disponibles</h3>
+        {individualDownloads.map(item=><p key={item.code}><a href={item.url} target="_blank" rel="noreferrer">{LABELS[item.code]||item.code} · Abrir PDF</a></p>)}
       </section>}
       {issued&&<div className="jsm-issued" role="status">
         <CheckCircle2 size={19}/>
