@@ -138,15 +138,21 @@ def test_single_download_reuses_issue_and_preflight_blocks_bad_pdf(env, monkeypa
     with sessions() as db:
         assert db.scalar(select(func.count(JavieraLocalIssue.id))) == 1
     original = api._build_pdf
-    def broken_pdf(db, user, record, code, data, preview=False):
+    def broken_pdf(db, user, record, code, data, preview=False, metrics=None):
         if code == "labor_contract":
             raise HTTPException(409, {"reason": "La plantilla de prueba no convierte"})
-        return original(db, user, record, code, data, preview)
+        return original(db, user, record, code, data, preview, metrics=metrics)
     monkeypatch.setattr(api, "_build_pdf", broken_pdf)
     blocked = client.post(path, headers=headers).json()["documents"][0]
     assert blocked["status"] == "BLOQUEADO_PLANTILLA"
     assert blocked["can_issue"] is False and blocked["can_preview"] is False
     assert "no convierte" in blocked["reason"]
+    from pathlib import Path
+    with sessions() as db:
+        path = Path(db.get(JavieraLocalIssue, first.json()["id"]).storage_path)
+    path.write_bytes(path.read_bytes() + b"\n% altered synthetic fixture")
+    response = client.get(BASE + "/issues/" + first.json()["id"] + "/pdf", headers=headers)
+    assert response.status_code == 409
 
 
 def test_declaration_is_company_only_and_requires_real_confirmation(env):

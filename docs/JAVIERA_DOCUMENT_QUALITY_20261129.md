@@ -33,3 +33,9 @@ y las suites existentes; no se declaran aprobados por haberlos escrito.
 - Emisión documental v166 verifica el PDF real, registra versión de control y evita reutilizar documentos anteriores a ella. Huella de los PDF individuales comprobada al reutilizar y combinar. Vista previa consulta nuevamente al servidor.
 - CI anterior: navegador falló al comparar literal de duración CSS; se comprueban todas las duraciones computadas, no una representación textual. No se elimina la prueba.
 - Pendiente: matriz de 10 documentos con Calc real y maestro vigente, comparación visual página por página, impresora física, paridad de datos, previsualización/descarga y perfiles por formato. NO PUBLICAR si queda fallo o evidencia pendiente.
+
+## Tercera auditoría — coherencia de resultados e integridad
+- Preflight conserva el informe de calidad del motor en vez de sustituir el perfil de papel verificado. Fallback solo si no existe informe.
+- Revalidar limpia los estados anteriores; una solicitud fallida no conserva botones habilitados por verificaciones viejas. Advertencias de impresión en amarillo, no verde.
+- Descarga directa del histórico y reutilización verifican SHA-256. Los archivos históricos no se modifican. La caché temporal inválida se regenera desde la fuente.
+- Se añade regresión para descarga de un PDF sintético alterado; se mantiene el bloqueo de publicación hasta verificar CI y maestro real.

@@ -725,8 +725,9 @@ def preflight(ident: str, user: User = Depends(administrator), db: Session = Dep
                "last_issue_id": previous.id if previous else None}
         if row["can_issue"]:
             try:
-                raw, _, _ = _build_pdf(db, user, record, code, data, preview=False)
-                row["quality"] = inspect_pdf(raw)
+                metrics = {}
+                raw, _, _ = _build_pdf(db, user, record, code, data, preview=False, metrics=metrics)
+                row["quality"] = metrics.get("quality") or inspect_pdf(raw)
             except (HTTPException, LayoutError) as error:
                 detail = error.detail if isinstance(error, HTTPException) else str(error)
                 reason = detail if isinstance(detail, str) else str(
@@ -828,9 +829,7 @@ def _store(db, user, record, code, reason=""):
         JavieraLocalIssue.code == code).order_by(JavieraLocalIssue.issued_at.desc())).all()
     for old in all_issued:
         if old.snapshot.get("signature") == signature and (old.snapshot.get("conversion") or {}).get("quality_revision") == QUALITY_REVISION:
-            _, old_path = _file(db, user, old.id)
-            if hashlib.sha256(old_path.read_bytes()).hexdigest() != old.sha256:
-                raise HTTPException(409, "El PDF histórico cambió; revisar integridad antes de descargar")
+            _file(db, user, old.id)
             return {"code": code, "ok": True, "id": old.id, "reused": True,
                     "cache_hit": True}
     if all_issued and len(reason.strip()) < 20:
@@ -900,6 +899,8 @@ def _file(db, user, ident):
     path = Path(row.storage_path).resolve()
     if not path.is_relative_to(safe) or not path.is_file():
         raise HTTPException(404, "PDF privado no disponible")
+    if hashlib.sha256(path.read_bytes()).hexdigest() != row.sha256:
+        raise HTTPException(409, "El PDF histórico cambió; revisar integridad antes de descargar")
     return row, path
 
 

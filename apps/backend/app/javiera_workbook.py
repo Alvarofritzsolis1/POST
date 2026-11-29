@@ -1536,9 +1536,13 @@ def cached_pdf(raw: bytes, code: str, data: dict, org_id: str, cache: Path, prev
     with lock:
         path = cache / (key + ".pdf"); meta = cache / (key + ".json")
         if path.is_file() and meta.is_file():
-            report = json.loads(meta.read_text()); pdf = path.read_bytes()
-            if report.get("sha256") == digest(pdf) and (report.get("quality") or {}).get("revision") == QUALITY_REVISION:
-                return pdf, {**report, "cache_hit": True}
+            try:
+                report = json.loads(meta.read_text()); pdf = path.read_bytes()
+                if isinstance(report, dict) and isinstance(report.get("quality"), dict) and report.get("sha256") == digest(pdf) and report["quality"].get("revision") == QUALITY_REVISION:
+                    return pdf, {**report, "cache_hit": True}
+            except (OSError, ValueError):
+                # An incomplete cache is not an issued record; regenerate from source.
+                pass
         if preview:
             # A draft is the verified definitive PDF with a visible mark. It
             # does not require another Calc run or a new issue in the database.

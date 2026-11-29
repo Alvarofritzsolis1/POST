@@ -452,7 +452,7 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
   }
   async function verifyDocuments(){
     if(actionLock.current)return;actionLock.current=true;
-    setBusy(true);setError("");setNotice("");
+    setBusy(true);setError("");setNotice("");setVerified([]);
     try{
       const dossier=await prepare();
       if(!dossier)return;
@@ -841,7 +841,7 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
                   {!!state.missing_fields?.length&&<ul className="jv-quality-fields">{[...new Set(state.missing_fields)].map(field=><li key={field}>{FIELDMETA[field]?.label||field}</li>)}</ul>}
                   {temporary&&<button type="button" disabled={!ready||busy} onClick={()=>void verifyDocuments()}>Volver a verificar</button>}
                 </div>}
-                {state?.can_issue&&state.quality&&<details className="jv-quality-details jv-quality-ok">
+                {state?.can_issue&&state.quality&&<details className={"jv-quality-details "+(state.quality.warnings.length?"jv-quality-warning":"jv-quality-ok")}>
                   <summary>{state.quality.warnings.length?<ShieldAlert size={15}/>:<CheckCircle2 size={15}/>} {state.quality.warnings.length?"PDF con advertencias":"PDF comprobado"} · {state.quality.pages} {state.quality.pages===1?"página":"páginas"}</summary>
                   <p>{state.quality.rendered_pages} páginas renderizadas · dimensiones y límites de texto revisados.</p>
                   <p>{state.quality.paper_profile_checked?"Papel contrastado con perfil de impresión.":"Dimensiones medidas; confirma el tamaño de papel en la vista previa."}</p>
