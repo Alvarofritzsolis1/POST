@@ -595,6 +595,14 @@ jobs:
           set -Eeuo pipefail
           export GALANT_JAVIERA_QA_PASSWORD="$QA_SMOKE_PASSWORD"
           python3 scripts/qa_javiera_v16_browser.py --url http://127.0.0.1:18612 --output "$RUNNER_TEMP/javiera-v16-browser"
+      - name: Verificar worker PDF.js servido por Nginx
+        run: |
+          set -Eeuo pipefail
+          frontend_id="$(docker compose -p galant-post-qa --env-file .env.qa -f docker-compose.preview.yml -f docker-compose.qa.yml ps -q frontend)"
+          worker_path="$(docker exec "$frontend_id" find /usr/share/nginx/html/assets -name 'pdf.worker*.mjs' | head -1)"
+          [[ -n "$worker_path" ]]
+          worker_name="$(basename "$worker_path")"
+          curl -fsSI "http://127.0.0.1:18612/assets/$worker_name" | tr -d '\r' | grep -i '^content-type: application/javascript'
       - name: QA JAVIERA documental — aislamiento operativo, TECHUMBRE, selección y móvil
         env:
           GALANT_JAVIERA_QA_EMAIL: qa-admin@example.test

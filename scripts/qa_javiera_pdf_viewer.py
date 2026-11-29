@@ -38,7 +38,7 @@ function QA(){
  warnings={['Página 2: revisar superposición.']}
  pageDetails={[{page:2,possible_overlap:true,min_font_pt:6,text_margins_pt:[5,20,20,20]}]}/></div></>;
 }
-createRoot(document.getElementById('root')).render(<QA/>);
+createRoot(document.getElementById('root')).render(<React.StrictMode><QA/></React.StrictMode>);
 '''.replace('ENCODED', json.dumps(encoded))
     with NamedTemporaryFile(mode='w', suffix='.tsx', prefix='qa-viewer-', dir=frontend, delete=False) as handle:
         handle.write(entry)
