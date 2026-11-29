@@ -68,3 +68,8 @@ y las suites existentes; no se declaran aprobados por haberlos escrito.
 - El formulario muestra fecha general y fechas efectivas independientes por documento, conserva diferencias recuperadas y permite aplicar la general a todos explícitamente. Cada documento seleccionado envía su fecha efectiva específica y cambiarla invalida el resultado PDF previo.
 - Cambio entre declaración de empresa y documentos de trabajador descarta el expediente activo y limpia los datos de la otra identidad. Al recuperar una ficha se respeta la selección actual si existe; si está vacía se restaura la anterior.
 - QA comprueba persistencia de una fecha IRL independiente después de recuperar la ficha. Pendiente CI y prueba real con maestro autorizado; no publicar.
+
+## Octava revisión — comprobación positiva IRL y caché
+- Copia privada histórica del 14-11: SHA256 81efa702676d0f8e6cee2ab99e1a7ae84c59970efb90c8263298558688993708. Inspección OOXML: 35 hojas; 73 fórmulas IRL; ninguno de los diez formatos tiene área de impresión explícita. A9 usa DAY/MONTH/YEAR de Datos Contrato!C40. No se presupone que esta copia sea el maestro publicado ni se sube el archivo.
+- Para geometrías con la fórmula A9 reconocida, la primera página del PDF definitivo debe contener una única etiqueta FECHA con la fecha efectiva C40; otra fecha legítima en el cuerpo ya no basta. No se aplican anclas desconocidas a formatos diferentes. No certifica todavía el caso ALFOMBRERO.
+- PDF inválido o reparado se bloquea con diagnóstico de plantilla. Escritura de caché con temporales únicos por proceso y reemplazo atómico; revisión v3 invalida controles anteriores. Las pruebas nuevas usan documentos sintéticos. Pendiente área de impresión aprobada por formato, comparación visual y prueba con maestro vigente.

@@ -33,7 +33,7 @@ from .javiera_excel import (DOC_SHEETS, SOURCE_FIELDS, PTS_CELLS, LayoutError, Q
 from .xlsx_package import preserve_namespaces
 from datetime import date
 from .javiera_logic import normalize_cargo
-from .javiera_document_quality import QUALITY_REVISION, inspect_pdf
+from .javiera_document_quality import QUALITY_REVISION, inspect_pdf, verify_irl_event_date
 
 MATRIX_SHEETS = {"IRL": ("MATRIZ IRL", "B"), "PTS": ("MATRIZ PTS", "A"),
     "PUESTOS": ("Matriz IRL Optimizada", "A"),
@@ -1516,6 +1516,33 @@ def convert_pdf(raw: bytes, sheet: str, *, preview: bool = False,
         CONVERSIONS.release()
 
 
+def reviewed_irl_date_header(raw: bytes) -> bool:
+    """Recognize the reviewed A9 formula without assuming other layouts match."""
+    with ZipFile(io.BytesIO(raw)) as z:
+        files = sheet_files(z)
+        name = resolve_sheet(files, "IRL")
+        root = ET.fromstring(z.read(files[name]))
+        cell = root.find(".//" + Q("c") + "[@r='A9']")
+        formula = cell.find(Q("f")) if cell is not None else None
+        expression = (formula.text or "").upper().replace("$", "") if formula is not None else ""
+        return all(token in expression for token in ('"FECHA:', "DAY(", "MONTH(", "YEAR(", "'DATOS CONTRATO'!C40"))
+
+
+def _atomic_cache_write(path: Path, content: bytes) -> None:
+    # Process-local locks do not protect against another worker. Unique temp
+    # names avoid one worker deleting or truncating another worker's file.
+    temp = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, prefix=path.name + ".", suffix=".tmp", delete=False) as writer:
+            temp = Path(writer.name)
+            writer.write(content)
+        temp.chmod(0o600)
+        temp.replace(path)
+    finally:
+        if temp is not None:
+            temp.unlink(missing_ok=True)
+
+
 def cached_pdf(raw: bytes, code: str, data: dict, org_id: str, cache: Path, preview: bool,
                reference: bytes | None = None, *, dossier_id: str = "",
                template_revision: int = 0) -> tuple[bytes, dict]:
@@ -1561,8 +1588,7 @@ def cached_pdf(raw: bytes, code: str, data: dict, org_id: str, cache: Path, prev
                       "preview_source_cache_hit": base_report["cache_hit"],
                       "elapsed_ms": round((time.perf_counter() - started) * 1000, 2)}
             for target, content in ((path, pdf), (meta, json.dumps(report).encode())):
-                temp = target.with_suffix(target.suffix + ".tmp")
-                temp.write_bytes(content); temp.chmod(0o600); temp.replace(target)
+                _atomic_cache_write(target, content)
             return pdf, report
         source_data = data
         if code in {"irl", "pts", "pts_receipt"}:
@@ -1604,9 +1630,11 @@ def cached_pdf(raw: bytes, code: str, data: dict, org_id: str, cache: Path, prev
             "El PDF conserva datos del ejemplo en Datos Contrato!" +
             ", ".join(leaks) + ". Revisa las fórmulas o los valores fijos de la hoja imprimible.")
         report["quality"] = inspect_pdf(pdf, expected_size=(612.0, 792.0) if code == "irl" and any(name.startswith("IRL impresión ") for name in print_sheets) else None)
+        if code == "irl" and reviewed_irl_date_header(raw):
+            verify_irl_event_date(pdf, get_data(data, "event.date"))
+            report["quality"]["irl_event_date_verified"] = True
         cache.mkdir(parents=True, exist_ok=True, mode=0o700)
         report.update({"sha256": digest(pdf), "cache_key": key, "cache_hit": False})
         for target, content in ((path, pdf), (meta, json.dumps(report).encode())):
-            temp = target.with_suffix(target.suffix + ".tmp")
-            temp.write_bytes(content); temp.chmod(0o600); temp.replace(target)
+            _atomic_cache_write(target, content)
         return pdf, report

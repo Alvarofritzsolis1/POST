@@ -65,3 +65,25 @@ def test_overlap_and_tight_margin_are_review_warnings():
     assert report["page_details"][0]["possible_overlap"]
     assert any("márgenes" in warning for warning in report["warnings"])
     assert any("superposición" in warning for warning in report["warnings"])
+
+
+def test_invalid_pdf_is_a_layout_error():
+    with pytest.raises(LayoutError, match="PDF"):
+        inspect_pdf(b"not a PDF")
+
+
+def test_irl_header_date_requires_correct_labeled_value_on_first_page():
+    from app.javiera_document_quality import verify_irl_event_date
+    def make_header(value):
+        with fitz.open() as document:
+            page = document.new_page()
+            page.insert_text((50, 50), value)
+            page.insert_text((50, 100), "Fecha contrato: 29/11/2026")
+            return document.tobytes()
+    verify_irl_event_date(make_header("FECHA: 29/11/2026"), "2026-11-29")
+    with pytest.raises(LayoutError, match="C40"):
+        verify_irl_event_date(make_header("FECHA: 28/11/2026"), "2026-11-29")
+    with pytest.raises(LayoutError, match="C40"):
+        verify_irl_event_date(make_header("IRL sin fecha efectiva"), "2026-11-29")
+    with pytest.raises(LayoutError, match="C40"):
+        verify_irl_event_date(make_header("FECHA: 29/11/2026\nFECHA: 28/11/2026"), "2026-11-29")

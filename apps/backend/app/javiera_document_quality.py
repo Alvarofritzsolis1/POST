@@ -13,7 +13,7 @@ _DATE = re.compile(
 )
 
 
-QUALITY_REVISION = "pdf-print-review-v2"
+QUALITY_REVISION = "pdf-print-review-v3"
 _MONTHS = {name: i for i, name in enumerate(("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"), 1)}
 _MONTHS["setiembre"] = 9
 _WORD_DATE = re.compile(r"(?<!\w)(\d{1,2})\s+de\s+(" + "|".join(_MONTHS) + r")\s+de(?:l)?\s+(\d{4})(?!\w)", re.I)
@@ -37,6 +37,27 @@ def printed_dates(text: str) -> set[date]:
     return result
 
 
+def verify_irl_event_date(raw: bytes, expected: str) -> None:
+    """Positive check for the reviewed IRL header A9, not a global date match."""
+    from .javiera_excel import LayoutError
+    try:
+        wanted = date.fromisoformat(expected)
+    except (TypeError, ValueError):
+        raise LayoutError("La fecha efectiva del IRL (Datos Contrato!C40) no es válida") from None
+    try:
+        with fitz.open(stream=raw, filetype="pdf") as document:
+            if not document.page_count or document.is_encrypted:
+                raise LayoutError("No se puede verificar la fecha efectiva del IRL")
+            header = document[0].get_text()
+    except (RuntimeError, ValueError):
+        raise LayoutError("No se puede leer la primera página del IRL") from None
+    # The original formula prints FECHA: d/m/yyyy. Do not accept a date
+    # elsewhere in the body, or a date that belongs to a different label.
+    labels = re.findall(r"(?im)^\s*FECHA\s*:\s*(\d{1,2}\s*[/.-]\s*\d{1,2}\s*[/.-]\s*\d{4})(?![\d/.-])", header)
+    if len(labels) != 1 or printed_dates(labels[0]) != {wanted}:
+        raise LayoutError("La fecha impresa del IRL (A9) no coincide de forma inequívoca con Datos Contrato!C40")
+
+
 def inspect_pdf(raw: bytes, *, expected_size: tuple[float, float] | None = None) -> dict:
     """Check every page from the actual PDF, preserving its paper dimensions.
 
@@ -48,7 +69,15 @@ def inspect_pdf(raw: bytes, *, expected_size: tuple[float, float] | None = None)
     warnings = []
     sizes = []
     page_details = []
-    with fitz.open(stream=raw, filetype="pdf") as document:
+    if not raw.startswith(b"%PDF-"):
+        raise LayoutError("El motor no devolvió un archivo PDF válido")
+    try:
+        document = fitz.open(stream=raw, filetype="pdf")
+    except (RuntimeError, ValueError):
+        raise LayoutError("El PDF está dañado o no se puede abrir") from None
+    with document:
+        if document.is_repaired:
+            raise LayoutError("El PDF está dañado y requiere reparación")
         if not 1 <= document.page_count <= 120:
             raise LayoutError("Cantidad de páginas fuera del límite")
         if document.is_encrypted:
