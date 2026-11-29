@@ -155,3 +155,45 @@ def test_missing_print_area_repair_skips_graphics_and_excessive_extent():
     book.save(buffer)
     raw = buffer.getvalue()
     assert repair_missing_print_areas(raw, ["IRL", "PTS."]) == (raw, [])
+
+
+@pytest.mark.parametrize("original_valid", [True, False])
+def test_rejected_print_repair_revalidates_original_before_caching(monkeypatch, tmp_path, original_valid):
+    import io
+    from openpyxl import Workbook
+    from app import javiera_layout_api, javiera_workbook
+
+    source = Workbook()
+    sheet = javiera_workbook.DOC_SHEETS["labor_contract"]
+    source.active.title = sheet
+    source.active["A1"] = "Documento sintetico"
+    buffer = io.BytesIO()
+    source.save(buffer)
+    original = buffer.getvalue()
+    attempts = []
+
+    def convert(raw, *_args, **_kwargs):
+        attempts.append(raw)
+        repaired = javiera_workbook.print_scope_review(raw, [sheet])[0]["explicit_area"]
+        return make_pdf(blank=repaired or not original_valid), {}
+
+    monkeypatch.setattr(javiera_workbook, "fill_workbook", lambda raw, *_: raw)
+    monkeypatch.setattr(javiera_workbook, "convert_pdf", convert)
+    monkeypatch.setattr(javiera_layout_api, "source_leaks", lambda *_: [])
+    args = (original, "labor_contract", {}, "org-1", tmp_path, False)
+
+    if original_valid:
+        _, report = javiera_workbook.cached_pdf(*args)
+        assert report["quality"]["pages"] == 1
+        assert report["quality"]["print_repairs"] == []
+        assert not report["quality"]["print_scope"][0]["explicit_area"]
+        assert any("Se descartó" in warning for warning in report["quality"]["warnings"])
+        assert javiera_workbook.cached_pdf(*args)[1]["cache_hit"]
+    else:
+        with pytest.raises(LayoutError, match="Página 2 visualmente vacía"):
+            javiera_workbook.cached_pdf(*args)
+        assert not list(tmp_path.rglob("*.pdf"))
+
+    assert len(attempts) == 2
+    assert attempts[0] != original
+    assert attempts[1] == original

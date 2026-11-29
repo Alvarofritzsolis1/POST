@@ -1713,33 +1713,49 @@ def cached_pdf(raw: bytes, code: str, data: dict, org_id: str, cache: Path, prev
             )
         else:
             print_sheets = continuation_sheets
-        filled, print_repairs = repair_missing_print_areas(filled, [DOC_SHEETS[code], *print_sheets])
-        pdf, report = convert_pdf(
-            filled, DOC_SHEETS[code], preview=preview,
-            extra_sheets=print_sheets, matrix_sheets=continuation_sheets,
-            role=source_data.get("role", ""), code=code,
-        )
-        with fitz.open(stream=pdf,filetype='pdf') as document:
-            printed = ' '.join(' '.join(page.get_text().casefold().split()) for page in document)
-        if 'no emitir:' in printed:raise LayoutError('El Excel solicita antecedentes pendientes; emisión bloqueada')
-        employer = ' '.join(get_data(data,'employer.name').casefold().split())
-        worker = ' '.join(get_data(data,'worker.name').casefold().split())
-        if employer and employer not in printed:raise LayoutError('El PDF no contiene al empleador seleccionado')
-        if worker and code not in {'sworn_declaration','pts'} and worker not in printed:
-            raise LayoutError('El PDF no contiene al trabajador seleccionado')
-        from .javiera_layout_api import source_leaks
-        leaks = source_leaks(reference or raw, pdf, data)
-        # Specialty words are part of the source matrix for the exact verified
-        # role (e.g. carpintería). They are not sample identities in IRL/PTS.
-        if code in {'irl','pts'}: leaks = [ref for ref in leaks if ref != 'C14']
-        if leaks: raise LayoutError(
-            "El PDF conserva datos del ejemplo en Datos Contrato!" +
-            ", ".join(leaks) + ". Revisa las fórmulas o los valores fijos de la hoja imprimible.")
-        report["quality"] = inspect_pdf(pdf, expected_size=(612.0, 792.0) if code == "irl" and any(name.startswith("IRL impresión ") for name in print_sheets) else None)
-        if code == "irl" and reviewed_irl_date_header(raw):
-            verify_irl_event_date(pdf, get_data(data, "event.date"))
-            report["quality"]["irl_event_date_verified"] = True
-        scopes = print_scope_review(filled, [DOC_SHEETS[code], *print_sheets])
+        selected_sheets = [DOC_SHEETS[code], *print_sheets]
+        repaired, print_repairs = repair_missing_print_areas(filled, selected_sheets)
+
+        def render_verified(workbook_bytes: bytes) -> tuple[bytes, dict]:
+            pdf, report = convert_pdf(
+                workbook_bytes, DOC_SHEETS[code], preview=preview,
+                extra_sheets=print_sheets, matrix_sheets=continuation_sheets,
+                role=source_data.get("role", ""), code=code,
+            )
+            report["quality"] = inspect_pdf(pdf, expected_size=(612.0, 792.0) if code == "irl" and any(name.startswith("IRL impresión ") for name in print_sheets) else None)
+            with fitz.open(stream=pdf,filetype='pdf') as document:
+                printed = ' '.join(' '.join(page.get_text().casefold().split()) for page in document)
+            if 'no emitir:' in printed:raise LayoutError('El Excel solicita antecedentes pendientes; emisión bloqueada')
+            employer = ' '.join(get_data(data,'employer.name').casefold().split())
+            worker = ' '.join(get_data(data,'worker.name').casefold().split())
+            if employer and employer not in printed:raise LayoutError('El PDF no contiene al empleador seleccionado')
+            if worker and code not in {'sworn_declaration','pts'} and worker not in printed:
+                raise LayoutError('El PDF no contiene al trabajador seleccionado')
+            from .javiera_layout_api import source_leaks
+            leaks = source_leaks(reference or raw, pdf, data)
+            # Specialty words are part of the source matrix for the exact verified
+            # role (e.g. carpintería). They are not sample identities in IRL/PTS.
+            if code in {'irl','pts'}: leaks = [ref for ref in leaks if ref != 'C14']
+            if leaks: raise LayoutError(
+                "El PDF conserva datos del ejemplo en Datos Contrato!" +
+                ", ".join(leaks) + ". Revisa las fórmulas o los valores fijos de la hoja imprimible.")
+            if code == "irl" and reviewed_irl_date_header(raw):
+                verify_irl_event_date(pdf, get_data(data, "event.date"))
+                report["quality"]["irl_event_date_verified"] = True
+            return pdf, report
+
+        try:
+            pdf, report = render_verified(repaired)
+        except LayoutError:
+            if not print_repairs:
+                raise
+            pdf, report = render_verified(filled)
+            report["quality"]["warnings"].append(
+                "Se descartó el área de impresión inferida porque su PDF no pasó la validación."
+            )
+            repaired = filled
+            print_repairs = []
+        scopes = print_scope_review(repaired, selected_sheets)
         report["quality"]["print_scope"] = scopes
         report["quality"]["print_repairs"] = print_repairs
         if print_repairs:
