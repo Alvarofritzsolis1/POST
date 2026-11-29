@@ -1527,6 +1527,7 @@ def cached_pdf(raw: bytes, code: str, data: dict, org_id: str, cache: Path, prev
         "template_revision": template_revision, "workbook": digest(raw), "code": code,
         "data": printable_data, "preview": preview, 'reference':digest(reference or raw),
         "engine": IRL_PDF_ENGINE_REVISION if code == "irl" else "calc-v20.9-irl-print-map",
+         "quality_revision": "pdf-geometry-dates-v1",
         "converter": 'uno' if settings().javiera_calc_url else 'cli'},
         sort_keys=True, ensure_ascii=False).encode())
     with _locks_guard:
@@ -1596,6 +1597,8 @@ def cached_pdf(raw: bytes, code: str, data: dict, org_id: str, cache: Path, prev
         if leaks: raise LayoutError(
             "El PDF conserva datos del ejemplo en Datos Contrato!" +
             ", ".join(leaks) + ". Revisa las fórmulas o los valores fijos de la hoja imprimible.")
+        from .javiera_document_quality import inspect_pdf
+        report["quality"] = inspect_pdf(pdf)
         cache.mkdir(parents=True, exist_ok=True, mode=0o700)
         report.update({"sha256": digest(pdf), "cache_key": key, "cache_hit": False})
         for target, content in ((path, pdf), (meta, json.dumps(report).encode())):

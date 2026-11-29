@@ -17,7 +17,7 @@ type Catalog={code:string;title:string;area:string;required_fields:string[]}[];
 type Dossier={id:string;revision:number;shared?:Record<string,unknown>;selected_codes?:string[];document_data?:Record<string,Record<string,unknown>>};
 type DossierLookup={found:boolean;dossier:Dossier|null;legacy_shared?:Record<string,unknown>|null};
 type DocumentStatus={code:string;status:string;can_issue:boolean;reason:string;missing_fields:string[];
-  blocking_errors:string[];last_issue_id?:string|null};
+  blocking_errors:string[];last_issue_id?:string|null;quality?:{pages:number;warnings:string[];page_sizes:number[][];rendered_pages:number}};
 type Batch={issued:number;results:{code:string;ok:boolean;id?:string;reason?:string}[];
   pdf_url?:string|null;package_error?:string|null};
 type LocalPreview={url:string;signature:string;elapsedMs:number;cacheHit:boolean};
@@ -460,13 +460,13 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
         encodeURIComponent(dossier.id)+"/preflight",{method:"POST"});
       setVerified(result.documents);
       const unavailable=result.documents.filter(item=>!item.can_issue);
-      setReasons(unavailable.map(item=>
+      setReasons(unavailable.filter(item=>item.missing_fields?.length).map(item=>
         (LABELS[item.code]||item.code)+": "+(item.reason||"Completa la ficha")));
       setMissing([...new Set(unavailable.flatMap(item=>item.missing_fields||[]))
         ].filter(key=>!["worker.name","worker.rut","employer.name","employer.rut","site.name"].includes(key)));
       if(unavailable.length)setShowExtras(true);
       setNotice(unavailable.length?
-        "Ficha guardada. Revisa los campos indicados en los documentos pendientes.":
+        "Ficha guardada. Revisa el estado de los documentos pendientes.":
         "Ficha guardada. Los documentos seleccionados están listos para generar.");
     }catch(e){setError(friendly(e));}
     finally{actionLock.current=false;setBusy(false);}
@@ -582,20 +582,19 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
   const selectedCatalog=catalog.filter(item=>selectedCodes.includes(item.code));
   const verifiedReady=verified.filter(item=>item.can_issue).length;
   return <section className="jv-module" aria-label="Proyecto Javiera">
-    <div className="jv-hero" style={{display:"grid",gridTemplateColumns:"minmax(0,1fr)",gridAutoFlow:"row",justifyItems:"start",alignContent:"start",rowGap:9}}>
+    <header className="jv-compact-header">
       <div className="jv-hero-back-row">
         <button className="jv-back" type="button" disabled={busy} onClick={()=>{
           generation.current+=1;setMode(null);setSite("");setCompanyId("");setPersonId("");
           setCompanyToken("");setPersonToken("");setExtras({});current.current=null;resetPreview();
         }}><ArrowLeft size={17}/> Proyecto JAVIERA</button>
       </div>
-      <small>{mode==="new"?"CONTRATISTA NUEVO":"CONTRATISTA EXISTENTE"} · EXPEDIENTE</small>
-      {onConfig&&<button type="button" disabled={busy} className="jv-back" onClick={onConfig}>
+      <div className="jv-compact-title"><small>{mode==="new"?"CONTRATISTA NUEVO":"CONTRATISTA EXISTENTE"}</small>
+        <h2>Generación documental interactiva</h2></div>
+      {onConfig&&<button type="button" disabled={busy} className="jv-back jv-compact-settings" onClick={onConfig}>
         <Settings2 size={16}/> Editar Excel maestro y plantillas
       </button>}
-      <h2>Generación documental interactiva</h2>
-      <p>Gestiona contratos, anexos, declaraciones, IRL, PTS, EPP, reglamento e inducción desde una misma ficha.</p>
-    </div>
+    </header>
     {error&&<p role="alert" className="jv-error"><ShieldAlert size={16}/>{error}</p>}
     {!error&&notice&&<p role="status" className="jv-success"><CheckCircle2 size={16}/>{notice}</p>}
     {booting?<div className="jv-document-picker" role="status"><Loader2 size={18} className="jsm-spin"/> Cargando obras y plantillas…</div>:<>
@@ -787,9 +786,9 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
           </fieldset>
         </div>
         <aside className="jv-document-panel" aria-label="Documentos que puedes exportar a PDF">
-          <div className="jv-panel-head">
-            <small>DOCUMENTOS SELECCIONADOS</small>
-            <h3>Preparar y generar PDF</h3>
+          <div className="jv-panel-head jv-simple-panel-head">
+            <div><small>DOCUMENTOS SELECCIONADOS</small>
+            <h3>Preparar y generar PDF</h3></div>
             <p>{!companyId?"Primero registra o selecciona la empresa":
               !personId&&!workerless?"Selecciona o registra el trabajador":
               "Guarda y verifica la ficha para conocer los datos pendientes."}</p>
@@ -811,20 +810,33 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
           <div className="jv-doc-groups">
             {selectedCatalog.map(item=>{
               const state=verified.find(x=>x.code===item.code);
-              const errors=[...(state?.blocking_errors||[]),...(state?.missing_fields||[])];
+              const errors=[...new Set((state?.blocking_errors||[]).map(value=>value.trim()).filter(value=>value&&value!==state?.reason?.trim()))];
+              const templateError=state?.status==="BLOQUEADO_PLANTILLA";
+              const temporary=state?.status==="ERROR_TEMPORAL";
               return <div className="jv-doc-card" key={item.code}>
                 <div className="jv-doc-title">
                   <FileText size={16}/><b>{item.title}</b>
                 </div>
                 <p className={state?.can_issue?"jv-card-ready":"jv-hint"}>
                   {state?(state.can_issue?"Listo para PDF":
-                    state.status==="BLOQUEADO_PLANTILLA"?"Error de plantilla":"Pendiente de corrección"):
+                    templateError?"Error de plantilla":temporary?"Verificación interrumpida":"Pendiente de corrección"):
                     "Guarda la ficha para verificar el PDF"}</p>
                 {state&&!state.can_issue&&<div className="jv-card-problem" role="alert">
-                  <strong>{state.status==="BLOQUEADO_PLANTILLA"?"Documento bloqueado":"Completar información"}</strong>
-                  <p>{state.reason||"Falta información para generar este documento."}</p>
-                  {errors.slice(0,5).map((reason,i)=><p key={i}>{reason}</p>)}
+                  <strong>{templateError?"Documento bloqueado":temporary?"Intenta verificar nuevamente":"Completar información"}</strong>
+                  {templateError?<><p>El documento no superó la revisión de la plantilla. No se puede emitir hasta corregirlo.</p>
+                    <details className="jv-quality-details"><summary>Ver diagnóstico técnico</summary>
+                      <p>{state.reason||"No se pudo validar la plantilla."}</p>
+                      {errors.map(reason=><p key={reason}>{reason}</p>)}
+                    </details></>:<><p>{state.reason||"Falta información para generar este documento."}</p>
+                    {errors.map(reason=><p key={reason}>{reason}</p>)}</>}
+                  {!!state.missing_fields?.length&&<ul className="jv-quality-fields">{[...new Set(state.missing_fields)].map(field=><li key={field}>{FIELDMETA[field]?.label||field}</li>)}</ul>}
+                  {temporary&&<button type="button" disabled={!ready||busy} onClick={()=>void verifyDocuments()}>Volver a verificar</button>}
                 </div>}
+                {state?.can_issue&&state.quality&&<details className="jv-quality-details jv-quality-ok">
+                  <summary><CheckCircle2 size={15}/> PDF comprobado · {state.quality.pages} {state.quality.pages===1?"página":"páginas"}</summary>
+                  <p>{state.quality.rendered_pages} páginas renderizadas · dimensiones y límites de texto revisados.</p>
+                  {state.quality.warnings.length>0?<ul>{state.quality.warnings.map(warning=><li key={warning}>{warning}</li>)}</ul>:<p>Sin advertencias en estas comprobaciones. Revisa la presentación antes de imprimir.</p>}
+                </details>}
                 <div className="jv-card-actions jv-document-actions">
                   <button type="button" disabled={!ready||busy||!state?.can_issue}
                     onClick={()=>void run("preview",item.code)}>

@@ -725,9 +725,8 @@ def preflight(ident: str, user: User = Depends(administrator), db: Session = Dep
         if row["can_issue"]:
             try:
                 raw, _, _ = _build_pdf(db, user, record, code, data, preview=False)
-                with fitz.open(stream=raw, filetype="pdf") as document:
-                    if not document.page_count or not any(page.get_text().strip() for page in document):
-                        raise LayoutError("El PDF está vacío")
+                from .javiera_document_quality import inspect_pdf
+                row["quality"] = inspect_pdf(raw)
             except (HTTPException, LayoutError) as error:
                 detail = error.detail if isinstance(error, HTTPException) else str(error)
                 reason = detail if isinstance(detail, str) else str(
