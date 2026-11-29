@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from .db import get_db
 from .ine_models import IneChange, IneOriginal, IneRow, IneSheet
+from .ine_excel_calc import derived_value, ratio_basis
 from .models import User, uid, utcnow
 from .network_models import NetworkMember, NetworkMembership
 from .ops_models import Worksite
@@ -173,6 +174,38 @@ def config(user: User = Depends(authorized_user), db: Session = Depends(get_db))
     }
 
 
+def attach_excel_calculations(db, org_id, items, result):
+    """Shared calculation and provenance for on-screen and backup data."""
+    source_names = {r.source_sheet for r in items if r.source_row > 0}
+    sheets = db.scalars(select(IneSheet).where(IneSheet.org_id == org_id,
+                        IneSheet.sheet_name.in_(source_names))).all() if source_names else []
+    sources = defaultdict(list)
+    for sheet in sheets:
+        sources[sheet.sheet_name].append({line["row"]: line["cells"] for line in sheet.cells})
+    for row, view in zip(items, result):
+        candidates = sources.get(row.source_sheet, [])
+        cells = candidates[0].get(row.source_row, {}) if len(candidates) == 1 else {}
+        if isinstance((row.original_values or {}).get("formulas"), dict):
+            cells = row.original_values["formulas"]
+        values = snapshot(row)
+        original = row.original_values or {}
+        original_cells = {key: number_or_none(value) for key, value in original.get("cells", {}).items()}
+        for col, name in (("I", "total"), ("J", "percent")):
+            formula = cells.get(col)
+            formula = formula if isinstance(formula, str) and formula.startswith("=") else None
+            view["excel_"+name+"_formula"] = formula
+            view["excel_"+name], view["excel_"+name+"_status"] = derived_value(
+                formula, row.source_row, values, original_cells, original.get(name),
+                view.get("excel_total"), original.get("total"))
+        basis, denominator = ratio_basis(view["excel_percent_formula"], row.source_row, values, view.get("excel_total"))
+        if (view["excel_percent"] is not None and denominator and values["ind"] is not None
+                and abs(view["excel_percent"] - values["ind"]/denominator) <= 1e-9):
+            view["excel_ratio_basis"], view["excel_ratio_denominator"] = basis, denominator
+        else:
+            view["excel_ratio_basis"], view["excel_ratio_denominator"] = None, None
+
+
+
 @router.get("/rows")
 def rows(period: str, user: User = Depends(authorized_user), db: Session = Depends(get_db)):
     access(user)
@@ -183,6 +216,8 @@ def rows(period: str, user: User = Depends(authorized_user), db: Session = Depen
     # Todos los perfiles INE pueden consultar las cifras históricas de todas las obras.
     # La autorización para escribir sigue siendo por rol, mes y asignación.
     result = [row_view(r, user, allowed) for r in items]
+    attach_excel_calculations(db, user.org_id, items, result)
+
     known_ids = {r.site_id for r in items if r.site_id}
     known_names = {normalized(r.site_name) for r in items}
     site_query = select(Worksite).where(Worksite.org_id == user.org_id).order_by(Worksite.name)
@@ -406,6 +441,7 @@ async def import_source(
                 values = {cell.column_letter: serialize(cell.value) for cell in row if cell.value is not None}
                 if values:
                     literal_rows.append({"row": row_number, "cells": values})
+            literal_by_row = {item["row"]: item["cells"] for item in literal_rows}
             db.add(IneSheet(org_id=user.org_id, original_id=source.id,
                             position=position, sheet_name=worksheet.title, cells=literal_rows))
             if worksheet.title not in {str(i) for i in range(1, 13)}:
@@ -425,8 +461,16 @@ async def import_source(
                 # En el Excel original las obras tienen total en columna I;
                 # las tablas de totales generales no tienen ese campo.
                 original_total = row_cells[8].value
-                if not isinstance(original_total, (int, float)) or isinstance(original_total, bool):
+                source_cells = literal_by_row.get(line, {})
+                formula_i = source_cells.get("I")
+                # Explicit work labels or a unique GALANT match allow uncached source formulas.
+                explicit_work = bool(re.match(r"^\s*OBRA\s+", name, flags=re.I)) or len(names.get(normalized(name), [])) == 1
+                is_summary = bool(re.search(r"\b(TOTAL|SUBTOTAL|RESUMEN|PROMEDIO)\b", name, flags=re.I))
+                if is_summary:
                     continue
+                if not isinstance(original_total, (int, float)) or isinstance(original_total, bool):
+                    if not (explicit_work and isinstance(formula_i, str) and formula_i.startswith("=")):
+                        continue
                 values = {field: row_cells[col - 1].value for field, col in zip(FIELDS, range(4, 9))}
                 exact = names.get(normalized(name), [])
                 # Nunca se corrige ni se deduce una obra ambigua.
@@ -443,6 +487,8 @@ async def import_source(
                         "total": serialize(row_cells[8].value),
                         "percent": serialize(row_cells[9].value),
                         "cells": {key: serialize(val) for key, val in values.items()},
+                        "formulas": {col: source_cells[col] for col in ("I","J") if isinstance(source_cells.get(col),str) and source_cells[col].startswith("=")},
+                        "original_id": source.id,
                     },
                     **{key: number_or_none(val) for key, val in values.items()},
                 ))
@@ -527,20 +573,33 @@ def export_current(year: int, user: User = Depends(administrator), db: Session =
     for month in range(1, 13):
         ws = workbook.create_sheet(str(month))
         ws.append(["Supervisor", "Obras", "CCT", "CESP", "IND", "TH", "TM",
-                   "Total original Excel", "% original Excel", "Origen", "Fila original"])
+                   "Total original Excel", "% original Excel", "Origen", "Fila original",
+                   "Total Excel vigente", "% IND Excel vigente", "Estado total", "Estado porcentaje",
+                   "Fórmula I (texto)", "Fórmula J (texto)"])
         period = f"{year}-{month:02d}"
         data = db.scalars(select(IneRow).where(IneRow.org_id == user.org_id,
                                                IneRow.period == period)
                           .order_by(IneRow.source_row, IneRow.site_name)).all()
-        for row in data:
+        derived = [{} for _ in data]
+        attach_excel_calculations(db, user.org_id, data, derived)
+        for row, calculated in zip(data, derived):
             original = row.original_values or {}
             ws.append([
                 row.supervisor, row.site_name, *[getattr(row, key) for key in FIELDS],
                 original.get("total"), original.get("percent"), row.source_sheet, row.source_row,
+                calculated["excel_total"], calculated["excel_percent"],
+                calculated["excel_total_status"], calculated["excel_percent_status"],
+                calculated["excel_total_formula"], calculated["excel_percent_formula"],
             ])
+            # The source expressions are documentation, not executable formulas in this different layout.
+            for cell in ws[ws.max_row]:
+                if isinstance(cell.value, str):
+                    cell.data_type = "s"
+            ws.cell(ws.max_row, 13).number_format = "0.00%"
         ws.freeze_panes = "C2"
         for col, width in {"A": 24, "B": 44, "C": 12, "D": 12, "E": 12,
-                           "F": 12, "G": 12, "H": 22, "I": 20, "J": 14, "K": 18}.items():
+                           "F": 12, "G": 12, "H": 22, "I": 20, "J": 14, "K": 18,
+                           "L": 22, "M": 22, "N": 24, "O": 24, "P": 32, "Q": 32}.items():
             ws.column_dimensions[col].width = width
     data = BytesIO()
     workbook.save(data)
