@@ -14,6 +14,8 @@ def fake_rows(period):
         result.append(dict(id=f"{period}-{i}",period=period,site_id=f"site-{i}",site_name=f"Obra prueba {i:02}",supervisor="Supervisor A" if i%2 else "Supervisor B",complete=not missing,editable=True,version=1,source_sheet=period[-2:],source_row=i+3,source_total=None,source_percent=None,source_status=None,excel_total=None if missing else 46+i,excel_percent=None if missing else 1/denominator,excel_ratio_basis=None if missing else "D+F",excel_ratio_denominator=None if missing else denominator,**fields))
     return result
 
+saved = {}
+
 def route_api(route):
     from urllib.parse import urlsplit,parse_qs
     u=urlsplit(route.request.url)
@@ -21,7 +23,17 @@ def route_api(route):
     if u.path.endswith("/config"):
         route.fulfill(json=dict(role="admin",current_month="2026-11",previous_month="2026-10",available_periods=[],sites=[],source=dict(id="qa",name="synthetic.xlsx",sha256="qa")))
     elif u.path.endswith("/rows"):
-        route.fulfill(json=dict(rows=fake_rows(q["period"][0])))
+        rows=fake_rows(q["period"][0])
+        route.fulfill(json=dict(rows=[saved.get(r["id"],r) for r in rows]))
+    elif "/rows/" in u.path and route.request.method == "PUT":
+        key=u.path.split("/")[-1]
+        period=key.rsplit("-",1)[0]
+        original=next(r for r in fake_rows(period) if r["id"]==key)
+        values=route.request.post_data_json
+        fields={k:values[k] for k in ("cct","cesp","ind","th","tm")}
+        updated={**original,**fields,"version":values["version"]+1,"complete":all(v is not None for v in fields.values())}
+        saved[key]=updated
+        route.fulfill(json=updated)
     elif u.path.endswith("/summary"):
         route.fulfill(json=dict(year=2026,months=[]))
     else:
@@ -30,6 +42,7 @@ def route_api(route):
 with sync_playwright() as p:
     browser=p.chromium.launch()
     for width,height in [(1920,1080),(1366,768),(1280,720),(768,1024),(390,844)]:
+        saved.clear()
         page=browser.new_page(viewport={"width":width,"height":height},reduced_motion="reduce")
         errors=[]
         page.on("pageerror",lambda e: errors.append(str(e)))
@@ -76,6 +89,12 @@ with sync_playwright() as p:
         page.get_by_role("button",name="Análisis y evolución").click()
         expect(page.get_by_label("Obra",exact=True)).to_have_value("site:site-1")
         expect(page.locator("[data-metric=ind]")).to_have_attribute("aria-pressed","true")
+        page.get_by_role("button",name="Rellenar y consultar").click()
+        page.locator(".ine-control-table tbody tr").first.get_by_role("button",name="Rellenar").click()
+        page.locator(".ine-control-table input").first.fill("19")
+        page.locator(".ine-control-table").get_by_role("button",name="Guardar",exact=True).click()
+        expect(page.get_by_role("status").filter(has_text="Cambios guardados")).to_be_visible()
+        assert saved["2026-10-0"]["cct"]==19
         assert not errors, errors
         page.close()
     browser.close()

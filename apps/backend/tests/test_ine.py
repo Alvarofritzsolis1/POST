@@ -6,7 +6,7 @@ from io import BytesIO
 
 import pytest
 from fastapi.testclient import TestClient
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 
@@ -291,3 +291,39 @@ def test_supervisor_can_read_old_month_but_only_write_current_and_previous(conte
     assert ctx["call"](ctx["supervisor"], "POST", "/rows",
         json={"version": 0, "site_id": ctx["brisas"], "period": "2026-10",
               "cct": 3, "cesp": 1, "ind": 0, "th": 10, "tm": 0}).status_code == 403
+
+def test_uncached_original_formulas_recalculate_and_export_without_modifying_source(context):
+    ctx = context
+    wb = load_workbook(BytesIO(ctx["source"]))
+    ws = wb["1"]
+    ws["I3"] = "=SUM(D3:H3)"
+    ws["J3"] = "=F3/(D3+F3)"
+    stream = BytesIO()
+    wb.save(stream)
+    original = stream.getvalue()
+    response = ctx["call"](ctx["admin"], "POST", "/import", files={
+        "file": ("formulas.xlsx", original, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+    }, data={"year":"2026"})
+    assert response.status_code == 200, response.text
+    def get_row():
+        response = ctx["call"](ctx["admin"], "GET", "/rows?period=2026-01")
+        assert response.status_code == 200, response.text
+        return next(r for r in response.json()["rows"] if r["source_row"] == 3)
+    row = get_row()
+    assert row["excel_total"] == 46
+    assert row["excel_percent"] == pytest.approx(1/9)
+    edit = ctx["call"](ctx["admin"], "PUT", "/rows/"+row["id"], json={
+        "version":row["version"],"cct":8,"cesp":2,"ind":2,"th":35,"tm":0,
+    })
+    assert edit.status_code == 200, edit.text
+    row = get_row()
+    assert row["excel_total"] == 47
+    assert row["excel_percent"] == pytest.approx(.2)
+    assert row["excel_ratio_denominator"] == 10
+    backup = ctx["call"](ctx["admin"], "GET", "/export?year=2026")
+    assert backup.status_code == 200, backup.text
+    exported = load_workbook(BytesIO(backup.content))
+    line = next(r for r in exported["1"].iter_rows(min_row=2) if r[10].value == 3)
+    assert line[11].value == 47 and line[12].value == pytest.approx(.2)
+    assert line[16].data_type == "s" and line[16].value == "=F3/(D3+F3)"
+    assert ctx["call"](ctx["admin"], "GET", "/original").content == original
