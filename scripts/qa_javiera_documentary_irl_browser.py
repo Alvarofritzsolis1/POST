@@ -84,7 +84,11 @@ def main():
             page.get_by_role("button", name="Solo prevención").click()
             expect(page.get_by_text("5 seleccionados", exact=False)).to_be_visible()
             expect(page.locator(".jv-picker-card.preventive.chosen")).to_have_count(5)
-            assert page.locator(".jv-picker-card.chosen").first.evaluate("(el) => getComputedStyle(el).transitionDuration.split(',').every(value => parseFloat(value) === 0)")
+            assert page.evaluate("matchMedia('(prefers-reduced-motion: reduce)').matches")
+            durations = page.locator(".jv-picker-card.chosen").evaluate_all(
+                "(els) => els.map(el => getComputedStyle(el).transitionDuration)")
+            assert all(all(float(value.strip().removesuffix("s")) == 0 for value in duration.split(",")) for duration in durations), durations
+            report["scenarios"]["reduced_motion_no_transition"] = "PASS"
             page.get_by_role("button", name="Limpiar selección").click()
             page.get_by_label("Buscar documento").fill("IRL")
             expect(page.locator(".jv-picker-card")).to_have_count(1)

@@ -119,6 +119,6 @@
 @keyframes jv-feedback-in{from{opacity:.6;transform:translateY(3px)}to{opacity:1;transform:translateY(0)}}
 @media(hover:hover){.jv-simple-workspace .jv-picker-card:not(:has(input:disabled)):hover{box-shadow:0 2px 8px #163e5920;border-color:#467caa}.jv-simple-workspace .jv-picker-actions button:not(:disabled):hover{background:#e9f1fa;border-color:#668eb6}}
 @media(max-width:700px){.jv-compact-steps{gap:4px}.jv-compact-steps li{flex-direction:column;align-items:flex-start;gap:3px;padding:6px;font-size:.72rem}.jv-compact-steps small{display:none}.jv-simple-workspace .jv-document-picker{padding:12px}}
-@media(prefers-reduced-motion:reduce){.jv-simple-workspace .jv-picker-card,.jv-simple-workspace .jv-picker-actions button,.jv-simple-workspace .jv-doc-card{transition:none}.jv-simple-workspace .jv-card-problem,.jv-simple-workspace .jv-card-missing,.jv-simple-workspace .jv-quality-ok{animation:none}}
+@media(prefers-reduced-motion:reduce){.jv-simple-workspace .jv-picker-card,.jv-simple-workspace .jv-picker-actions button,.jv-simple-workspace .jv-doc-card{transition:none!important;transition-duration:0s!important}.jv-simple-workspace .jv-card-problem,.jv-simple-workspace .jv-card-missing,.jv-simple-workspace .jv-quality-ok,.jv-simple-workspace .jv-quality-warning{animation:none!important;animation-duration:0s!important}}
 
 .jv-simple-workspace .jv-quality-warning{border:1px solid #c58b28;background:#fff8e9;color:#80510c;padding:10px;border-radius:9px}

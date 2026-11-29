@@ -59,3 +59,7 @@ y las suites existentes; no se declaran aprobados por haberlos escrito.
 - Se actualizan errores de emisión incluso si fallan todos los documentos. Se muestran enlaces individuales explícitos en vez de disparar múltiples descargas automáticas que el navegador puede bloquear. Los enlaces se conservan si falla la descarga del paquete.
 - Regresión: manipular bytes de un paquete emitido bloquea su descarga. La revisión de huellas comprueba equivalencia entre PDF individuales y paquete, no exactitud del maestro Excel.
 - Pendiente CI del nuevo commit, edición independiente de fechas, validación visual y maestro vigente. No publicar.
+
+### Fallo real CI de accesibilidad (SHA 610fc4b333)
+- Trabajo 141428105306, QA JAVIERA documental: transición distinta de 0 con prefers-reduced-motion. premium.css impone transition-duration:.01ms!important a todos los elementos; la regla local anterior no podía prevalecer. La corrección específica de Javiera tiene prioridad y mantiene la exigencia de cero transiciones.
+- QA verifica que el navegador realmente simula reducción de movimiento y comprueba todos los elementos seleccionados, con duración medida en caso de error. No se elimina ni relaja la prueba. Pendiente ejecución del nuevo SHA.
