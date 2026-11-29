@@ -108,3 +108,50 @@ def test_print_scope_review_distinguishes_explicit_and_inferred_settings():
     assert actual[0]["paper_code"] == "1"
     assert actual[1]["explicit_area"] is False
     assert actual[1]["paper_code"] is None
+
+
+def test_missing_print_area_repair_keeps_merged_and_styled_cells():
+    import io
+    from zipfile import ZipFile
+    from openpyxl import Workbook
+    from openpyxl.styles import Font
+    from app.javiera_workbook import repair_missing_print_areas, print_scope_review
+    book = Workbook()
+    first = book.active
+    first.title = "Contrato Imprimible"
+    first["A1"] = "=1+1"
+    first.merge_cells("B6:E8")
+    first["F12"].font = Font(bold=True)
+    second = book.create_sheet("PTS.")
+    second["A1"] = "Synthetic approved scope"
+    second.print_area = "A1:D10"
+    buffer = io.BytesIO()
+    book.save(buffer)
+    raw = buffer.getvalue()
+    repaired, changes = repair_missing_print_areas(raw, ["Contrato Imprimible", "PTS."])
+    assert changes == [{"sheet": "Contrato Imprimible", "area": "$A$1:$F$12",
+                        "method": "all_cells_and_merges", "requires_visual_review": True}]
+    assert print_scope_review(repaired, ["Contrato Imprimible", "PTS."])[0]["explicit_area"]
+    with ZipFile(io.BytesIO(raw)) as before, ZipFile(io.BytesIO(repaired)) as after:
+        for name in before.namelist():
+            if name != "xl/workbook.xml":
+                assert before.read(name) == after.read(name), name
+    assert repair_missing_print_areas(repaired, ["Contrato Imprimible", "PTS."]) == (repaired, [])
+
+
+def test_missing_print_area_repair_skips_graphics_and_excessive_extent():
+    import io
+    from openpyxl import Workbook
+    from openpyxl.chart import BarChart
+    from app.javiera_workbook import repair_missing_print_areas
+    book = Workbook()
+    first = book.active
+    first.title = "IRL"
+    first["A1"] = 1
+    first.add_chart(BarChart(), "E8")
+    second = book.create_sheet("PTS.")
+    second["A3000"] = "Outside repair limit"
+    buffer = io.BytesIO()
+    book.save(buffer)
+    raw = buffer.getvalue()
+    assert repair_missing_print_areas(raw, ["IRL", "PTS."]) == (raw, [])

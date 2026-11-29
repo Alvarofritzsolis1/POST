@@ -13,7 +13,7 @@ _DATE = re.compile(
 )
 
 
-QUALITY_REVISION = "pdf-print-review-v4"
+QUALITY_REVISION = "pdf-print-review-v5"
 _MONTHS = {name: i for i, name in enumerate(("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"), 1)}
 _MONTHS["setiembre"] = 9
 _WORD_DATE = re.compile(r"(?<!\w)(\d{1,2})\s+de\s+(" + "|".join(_MONTHS) + r")\s+de(?:l)?\s+(\d{4})(?!\w)", re.I)

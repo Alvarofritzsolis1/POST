@@ -1389,6 +1389,88 @@ def validate_calculated(raw: bytes, selected: str | list[str]) -> dict:
         return {"sheets_calculated": sorted({name for name, _ in visited}), "formulas_checked": formulas, "errors": []}
 
 
+def repair_missing_print_areas(raw: bytes, selected: list[str]) -> tuple[bytes, list[dict]]:
+    """Bounded, non-destructive repair on disposable OOXML only.
+
+    Include every stored cell (even styled blanks), every merged endpoint,
+    and the declared dimension. Do not guess drawing, object, or comment
+    geometry. Do not change an existing print area, page style, or master.
+    """
+    def point(value):
+        match = re.fullmatch(r"\$?([A-Z]{1,3})\$?([1-9]\d*)", value or "")
+        if not match:
+            raise ValueError("Invalid coordinate")
+        column = 0
+        for letter in match[1]:
+            column = 26 * column + ord(letter) - 64
+        row = int(match[2])
+        if not 1 <= column <= 16384 or not 1 <= row <= 1048576:
+            raise ValueError("Coordinate outside worksheet")
+        return column, row
+
+    def address(column, row):
+        letters = ""
+        while column:
+            column, rest = divmod(column - 1, 26)
+            letters = chr(65 + rest) + letters
+        return "$" + letters + "$" + str(row)
+
+    with ZipFile(io.BytesIO(raw)) as z:
+        files = sheet_files(z)
+        book = ET.fromstring(z.read("xl/workbook.xml"))
+        definitions = book.find(Q("definedNames"))
+        repairs = []
+        for requested in selected:
+            name = resolve_sheet(files, requested)
+            index = str(list(files).index(name))
+            existing = [] if definitions is None else [
+                node for node in definitions.findall(Q("definedName"))
+                if node.get("name") == "_xlnm.Print_Area" and node.get("localSheetId") == index
+            ]
+            if existing:
+                continue  # even ambiguous definitions require explicit human review
+            root = ET.fromstring(z.read(files[name]))
+            if any(root.find(Q(kind)) is not None for kind in (
+                "drawing", "legacyDrawing", "legacyDrawingHF", "oleObjects", "controls",
+                "picture", "extLst", "tableParts"
+            )):
+                continue
+            if any(node.get("comment") for node in root.findall(".//" + Q("c"))):
+                continue
+            coordinates = [cell.get("r") for cell in root.findall(".//" + Q("c"))]
+            if not coordinates:
+                continue
+            ranges = [node.get("ref") for node in root.findall(".//" + Q("mergeCell"))]
+            dimension = root.find(Q("dimension"))
+            if dimension is not None:
+                ranges.append(dimension.get("ref"))
+            try:
+                points = [point(value) for value in coordinates]
+                for area in ranges:
+                    points.extend(point(value) for value in (area or "").split(":"))
+            except ValueError:
+                continue
+            last_col = max(col for col, _ in points)
+            last_row = max(row for _, row in points)
+            # Never replace an accidental whole-sheet range by a huge print job.
+            if last_col > 64 or last_row > 2000 or last_col * last_row > 50000:
+                continue
+            if definitions is None:
+                definitions = ET.Element(Q("definedNames"))
+                calc = book.find(Q("calcPr"))
+                if calc is not None:
+                    book.insert(list(book).index(calc), definitions)
+                else:
+                    book.append(definitions)
+            area = "$A$1:" + address(last_col, last_row)
+            node = ET.SubElement(definitions, Q("definedName"), {
+                "name": "_xlnm.Print_Area", "localSheetId": index})
+            node.text = "'" + name.replace("'", "''") + "'!" + area
+            repairs.append({"sheet": name, "area": area, "method": "all_cells_and_merges",
+                            "requires_visual_review": True})
+        return (pack(z, {"xl/workbook.xml": xml(book)}), repairs) if repairs else (raw, [])
+
+
 def print_scope_review(raw: bytes, selected: list[str]) -> list[dict]:
     """Report explicit source settings; never infer an approved print area."""
     with ZipFile(io.BytesIO(raw)) as z:
@@ -1631,6 +1713,7 @@ def cached_pdf(raw: bytes, code: str, data: dict, org_id: str, cache: Path, prev
             )
         else:
             print_sheets = continuation_sheets
+        filled, print_repairs = repair_missing_print_areas(filled, [DOC_SHEETS[code], *print_sheets])
         pdf, report = convert_pdf(
             filled, DOC_SHEETS[code], preview=preview,
             extra_sheets=print_sheets, matrix_sheets=continuation_sheets,
@@ -1658,6 +1741,9 @@ def cached_pdf(raw: bytes, code: str, data: dict, org_id: str, cache: Path, prev
             report["quality"]["irl_event_date_verified"] = True
         scopes = print_scope_review(filled, [DOC_SHEETS[code], *print_sheets])
         report["quality"]["print_scope"] = scopes
+        report["quality"]["print_repairs"] = print_repairs
+        if print_repairs:
+            report["quality"]["warnings"].append("Área de impresión delimitada automáticamente sin recortar celdas; requiere comparación visual con el original.")
         if any(not item["explicit_area"] for item in scopes):
             report["quality"]["warnings"].append("Área de impresión no definida en todas las hojas: el motor infiere el contenido; requiere revisión visual.")
         if any(not item["paper_code"] for item in scopes):
