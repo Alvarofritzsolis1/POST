@@ -38,12 +38,24 @@ def test_burst_replay_and_worker_restart(network, monkeypatch):
     assert incoming(network, "Instalo aislación acústica", mid="test-acoustic").status_code == 200
     assert incoming(network, "Nos movemos por Cabrero", mid="test-location").status_code == 200
     assert incoming(network, "Nos movemos por Cabrero", mid="test-location").status_code == 200
-    assert not process_chat_next(sessions)
+    # The HTTP requests and database commits can take longer than the 700 ms
+    # debounce on CI. Exercise the queue against a controlled clock instead.
+    queued_at = utcnow()
     with sessions.begin() as db:
         rows = list(db.scalars(select(FacebookChatMessage).where(FacebookChatMessage.state == "ai_pending")))
         assert len(rows) == 1
         assert db.scalar(select(func.count()).select_from(FacebookChatMessage).where(
             FacebookChatMessage.direction == "inbound")) == 2
+        rows[0].created_at = queued_at
+        rows[0].updated_at = queued_at
+    with monkeypatch.context() as clock:
+        clock.setattr("app.facebook_chat_worker.utcnow", lambda: queued_at)
+        assert not process_chat_next(sessions)
+        clock.setattr("app.facebook_chat_worker.utcnow", lambda: queued_at + timedelta(milliseconds=699))
+        assert not process_chat_next(sessions)
+    with sessions.begin() as db:
+        rows = list(db.scalars(select(FacebookChatMessage).where(FacebookChatMessage.state == "ai_pending")))
+        assert len(rows) == 1
         rows[0].state = "drafting"
         rows[0].updated_at = utcnow() - timedelta(seconds=160)
 
