@@ -53,6 +53,7 @@ with sync_playwright() as p:
         assert page.locator(".ine-simple-header").bounding_box()["height"]<110
         assert table.locator("tbody tr").first.bounding_box()["height"]<90
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+2"),f"Registro desborda {width}"
+        assert table.locator("tbody tr").first.bounding_box()["y"] < height, f"Primera obra fuera de pantalla {width}"
         page.screenshot(path=str(OUT/f"registro-{width}.png"),full_page=True)
         page.get_by_role("button",name="Por rellenar",exact=False).first.click()
         expect(table.locator("tbody tr")).to_have_count(12)
@@ -68,6 +69,7 @@ with sync_playwright() as p:
         page.once("dialog",lambda dialog:dialog.accept())
         table.get_by_role("button",name="Cerrar",exact=True).click()
         expect(table.locator("input")).to_have_count(0)
+        expect(page.get_by_role("alert")).to_have_count(0)
         page.get_by_role("button",name="Análisis y evolución").click()
         expect(page.locator(".ine-pro-kpis button")).to_have_count(10)
         expect(page.locator("[data-metric=contractors]").locator("b")).to_have_text("276")
@@ -83,6 +85,10 @@ with sync_playwright() as p:
         expect(page.get_by_label("Obra",exact=True)).to_have_value("site:site-1")
         expect(page.locator("[data-metric=ind]")).to_have_attribute("aria-pressed","true")
         expect(page.get_by_role("heading",name="Análisis · octubre de 2026")).to_be_visible()
+        ticks=page.get_by_role("img",name="Evolución Independientes").locator("[data-axis-tick]").all_text_contents()
+        assert ticks and len(ticks)==len(set(ticks)),ticks
+        expect(page.get_by_label("Seleccionar mes")).to_have_value("10")
+        expect(page.get_by_role("alert")).to_have_count(0)
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+2"),f"Análisis desborda {width}"
         page.screenshot(path=str(OUT/f"analisis-{width}.png"),full_page=True)
         page.get_by_role("button",name="Rellenar y consultar").click()
