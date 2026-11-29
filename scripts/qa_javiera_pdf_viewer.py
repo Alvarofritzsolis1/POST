@@ -45,7 +45,9 @@ createRoot(document.getElementById('root')).render(<QA/>);
         entry_path = Path(handle.name)
     try:
         with sync_playwright() as pw:
-            browser = pw.chromium.launch(headless=True, executable_path=os.getenv('GALANT_QA_BROWSER_EXECUTABLE') or None)
+            browser = pw.chromium.launch(headless=True,
+                channel=None if os.getenv('GALANT_QA_BROWSER_EXECUTABLE') else 'chromium',
+                executable_path=os.getenv('GALANT_QA_BROWSER_EXECUTABLE') or None)
             page = browser.new_page(viewport={'width':1280, 'height':900})
             errors = []
             page.on('pageerror', lambda error: errors.append(str(error)))
