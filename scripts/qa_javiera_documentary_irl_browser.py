@@ -75,7 +75,7 @@ def main():
             page.get_by_role("button", name="Solo prevención").click()
             expect(page.get_by_text("5 seleccionados", exact=False)).to_be_visible()
             expect(page.locator(".jv-picker-card.preventive.chosen")).to_have_count(5)
-            assert page.locator(".jv-picker-card.chosen").first.evaluate("(el) => getComputedStyle(el).transitionDuration") == "0s"
+            assert page.locator(".jv-picker-card.chosen").first.evaluate("(el) => getComputedStyle(el).transitionDuration.split(',').every(value => parseFloat(value) === 0)")
             page.get_by_role("button", name="Limpiar selección").click()
             page.get_by_label("Buscar documento").fill("IRL")
             expect(page.locator(".jv-picker-card")).to_have_count(1)

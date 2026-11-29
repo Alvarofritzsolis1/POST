@@ -13,6 +13,12 @@ _DATE = re.compile(
 )
 
 
+QUALITY_REVISION = "pdf-print-review-v2"
+_MONTHS = {name: i for i, name in enumerate(("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"), 1)}
+_MONTHS["setiembre"] = 9
+_WORD_DATE = re.compile(r"(?<!\w)(\d{1,2})\s+de\s+(" + "|".join(_MONTHS) + r")\s+de(?:l)?\s+(\d{4})(?!\w)", re.I)
+
+
 def printed_dates(text: str) -> set[date]:
     result = set()
     for match in _DATE.finditer(text):
@@ -23,10 +29,15 @@ def printed_dates(text: str) -> set[date]:
                             int(groups["d"] or groups["dd"])))
         except ValueError:
             continue
+    for match in _WORD_DATE.finditer(text):
+        try:
+            result.add(date(int(match[3]), _MONTHS[match[2].casefold()], int(match[1])))
+        except ValueError:
+            continue
     return result
 
 
-def inspect_pdf(raw: bytes) -> dict:
+def inspect_pdf(raw: bytes, *, expected_size: tuple[float, float] | None = None) -> dict:
     """Check every page from the actual PDF, preserving its paper dimensions.
 
     Rendering is bounded, does not expose document text or keep page images.
@@ -36,6 +47,7 @@ def inspect_pdf(raw: bytes) -> dict:
 
     warnings = []
     sizes = []
+    page_details = []
     with fitz.open(stream=raw, filetype="pdf") as document:
         if not 1 <= document.page_count <= 120:
             raise LayoutError("Cantidad de páginas fuera del límite")
@@ -46,20 +58,58 @@ def inspect_pdf(raw: bytes) -> dict:
             sizes.append([round(rect.width, 2), round(rect.height, 2)])
             if rect.is_empty or rect.is_infinite:
                 raise LayoutError(f"Dimensiones inválidas en página {number}")
+            if expected_size and any(abs(actual - expected) > 2 for actual, expected in zip((rect.width, rect.height), expected_size)):
+                raise LayoutError(f"Página {number}: tamaño de papel distinto del perfil de impresión")
             for block in page.get_text("blocks"):
                 bounds = fitz.Rect(block[:4]) * page.rotation_matrix
                 if (bounds.x0 < rect.x0 - 1 or bounds.y0 < rect.y0 - 1 or
                         bounds.x1 > rect.x1 + 1 or bounds.y1 > rect.y1 + 1):
                     raise LayoutError(f"Contenido fuera de la página {number}")
-            scale = min(1.0, 1200 / max(rect.width, rect.height))
+            scale = min(2.0, 1600 / max(rect.width, rect.height))
             rendered = page.get_pixmap(matrix=fitz.Matrix(scale, scale),
                                        colorspace=fitz.csGRAY, alpha=False)
             if not rendered.samples or min(rendered.samples) >= 250:
                 raise LayoutError(f"Página {number} visualmente vacía")
             blocks = page.get_text("dict", flags=fitz.TEXTFLAGS_DICT & ~fitz.TEXT_PRESERVE_IMAGES)["blocks"]
-            if any(span["size"] < 7 and span["text"].strip()
-                   for block in blocks for line in block.get("lines", [])
-                   for span in line.get("spans", [])):
+            spans = [span for block in blocks for line in block.get("lines", [])
+                     for span in line.get("spans", []) if span["text"].strip()]
+            min_font = min((span["size"] for span in spans), default=None)
+            if min_font is not None and min_font < 7:
                 warnings.append(f"Página {number}: revisar legibilidad de texto inferior a 7 pt.")
+            bounds = [fitz.Rect(span["bbox"]) * page.rotation_matrix for span in spans]
+            margins = None
+            if bounds:
+                margins = [min(b.x0 - rect.x0 for b in bounds),
+                           min(b.y0 - rect.y0 for b in bounds),
+                           min(rect.x1 - b.x1 for b in bounds),
+                           min(rect.y1 - b.y1 for b in bounds)]
+                if min(margins) < 9:
+                    warnings.append(f"Página {number}: texto muy próximo al borde; revisar márgenes de la impresora.")
+            # Geometric overlaps are potential defects, not proof of visual collision.
+            candidates = sorted(zip(bounds, (s["text"] for s in spans)), key=lambda item: item[0].y0)
+            overlaps = False
+            active = []
+            for box, value in candidates:
+                active = [(other, text) for other, text in active if other.y1 > box.y0]
+                for other, text in active:
+                    if value == text or box.is_empty or other.is_empty:
+                        continue
+                    intersection = box & other
+                    if (not intersection.is_empty and
+                        intersection.get_area() >= 0.55 * min(box.get_area(), other.get_area())):
+                        overlaps = True
+                        break
+                if overlaps:
+                    break
+                active.append((box, value))
+            if overlaps:
+                warnings.append(f"Página {number}: posible superposición de texto; revisar visualmente.")
+            page_details.append({"page": number, "size_pt": sizes[-1],
+                                 "min_font_pt": round(min_font, 2) if min_font is not None else None,
+                                 "text_margins_pt": [round(v, 2) for v in margins] if margins else None,
+                                 "possible_overlap": overlaps})
         return {"pages": document.page_count, "page_sizes": sizes,
-                "rendered_pages": document.page_count, "warnings": warnings}
+                "rendered_pages": document.page_count, "warnings": warnings,
+                "page_details": page_details,
+                "paper_profile_checked": expected_size is not None,
+                "revision": QUALITY_REVISION}

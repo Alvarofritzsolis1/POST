@@ -17,7 +17,7 @@ type Catalog={code:string;title:string;area:string;required_fields:string[]}[];
 type Dossier={id:string;revision:number;shared?:Record<string,unknown>;selected_codes?:string[];document_data?:Record<string,Record<string,unknown>>};
 type DossierLookup={found:boolean;dossier:Dossier|null;legacy_shared?:Record<string,unknown>|null};
 type DocumentStatus={code:string;status:string;can_issue:boolean;reason:string;missing_fields:string[];
-  blocking_errors:string[];last_issue_id?:string|null;quality?:{pages:number;warnings:string[];page_sizes:number[][];rendered_pages:number}};
+  blocking_errors:string[];last_issue_id?:string|null;quality?:{pages:number;warnings:string[];page_sizes:number[][];rendered_pages:number;paper_profile_checked?:boolean;page_details?:{page:number;size_pt:number[];min_font_pt:number|null;text_margins_pt:number[]|null;possible_overlap:boolean}[]}};
 type Batch={issued:number;results:{code:string;ok:boolean;id?:string;reason?:string}[];
   pdf_url?:string|null;package_error?:string|null};
 type LocalPreview={url:string;signature:string;elapsedMs:number;cacheHit:boolean};
@@ -477,9 +477,7 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
     let storedIssue=false;
     try{
       const previewSignature=signature+"|"+targetCode;
-      if(action==="preview"&&preview?.signature===previewSignature){
-        setNotice("Vista previa reutilizada: no se volvió a generar el PDF.");return;
-      }
+      // El servidor verifica la revisión publicada incluso si el expediente no cambió.
       const dossier=await prepare();
       if(!dossier)return;
       if(!await check(dossier.id,targetCode))return;
@@ -844,8 +842,10 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
                   {temporary&&<button type="button" disabled={!ready||busy} onClick={()=>void verifyDocuments()}>Volver a verificar</button>}
                 </div>}
                 {state?.can_issue&&state.quality&&<details className="jv-quality-details jv-quality-ok">
-                  <summary><CheckCircle2 size={15}/> PDF comprobado · {state.quality.pages} {state.quality.pages===1?"página":"páginas"}</summary>
+                  <summary>{state.quality.warnings.length?<ShieldAlert size={15}/>:<CheckCircle2 size={15}/>} {state.quality.warnings.length?"PDF con advertencias":"PDF comprobado"} · {state.quality.pages} {state.quality.pages===1?"página":"páginas"}</summary>
                   <p>{state.quality.rendered_pages} páginas renderizadas · dimensiones y límites de texto revisados.</p>
+                  <p>{state.quality.paper_profile_checked?"Papel contrastado con perfil de impresión.":"Dimensiones medidas; confirma el tamaño de papel en la vista previa."}</p>
+                  {state.quality.page_details?.map(page=><p key={page.page}>Página {page.page}: {(page.size_pt[0]*25.4/72).toFixed(0)} × {(page.size_pt[1]*25.4/72).toFixed(0)} mm{page.min_font_pt!==null?" · letra mínima "+page.min_font_pt+" pt":""}</p>)}
                   {state.quality.warnings.length>0?<ul>{state.quality.warnings.map(warning=><li key={warning}>{warning}</li>)}</ul>:<p>Sin advertencias en estas comprobaciones. Revisa la presentación antes de imprimir.</p>}
                 </details>}
                 <div className="jv-card-actions jv-document-actions">

@@ -33,6 +33,7 @@ from .javiera_excel import (DOC_SHEETS, SOURCE_FIELDS, PTS_CELLS, LayoutError, Q
 from .xlsx_package import preserve_namespaces
 from datetime import date
 from .javiera_logic import normalize_cargo
+from .javiera_document_quality import QUALITY_REVISION, inspect_pdf
 
 MATRIX_SHEETS = {"IRL": ("MATRIZ IRL", "B"), "PTS": ("MATRIZ PTS", "A"),
     "PUESTOS": ("Matriz IRL Optimizada", "A"),
@@ -1527,7 +1528,7 @@ def cached_pdf(raw: bytes, code: str, data: dict, org_id: str, cache: Path, prev
         "template_revision": template_revision, "workbook": digest(raw), "code": code,
         "data": printable_data, "preview": preview, 'reference':digest(reference or raw),
         "engine": IRL_PDF_ENGINE_REVISION if code == "irl" else "calc-v20.9-irl-print-map",
-         "quality_revision": "pdf-geometry-dates-v1",
+        "quality_revision": QUALITY_REVISION,
         "converter": 'uno' if settings().javiera_calc_url else 'cli'},
         sort_keys=True, ensure_ascii=False).encode())
     with _locks_guard:
@@ -1536,7 +1537,8 @@ def cached_pdf(raw: bytes, code: str, data: dict, org_id: str, cache: Path, prev
         path = cache / (key + ".pdf"); meta = cache / (key + ".json")
         if path.is_file() and meta.is_file():
             report = json.loads(meta.read_text()); pdf = path.read_bytes()
-            if report.get("sha256") == digest(pdf): return pdf, {**report, "cache_hit": True}
+            if report.get("sha256") == digest(pdf) and (report.get("quality") or {}).get("revision") == QUALITY_REVISION:
+                return pdf, {**report, "cache_hit": True}
         if preview:
             # A draft is the verified definitive PDF with a visible mark. It
             # does not require another Calc run or a new issue in the database.
@@ -1597,8 +1599,7 @@ def cached_pdf(raw: bytes, code: str, data: dict, org_id: str, cache: Path, prev
         if leaks: raise LayoutError(
             "El PDF conserva datos del ejemplo en Datos Contrato!" +
             ", ".join(leaks) + ". Revisa las fórmulas o los valores fijos de la hoja imprimible.")
-        from .javiera_document_quality import inspect_pdf
-        report["quality"] = inspect_pdf(pdf)
+        report["quality"] = inspect_pdf(pdf, expected_size=(612.0, 792.0) if code == "irl" and any(name.startswith("IRL impresión ") for name in print_sheets) else None)
         cache.mkdir(parents=True, exist_ok=True, mode=0o700)
         report.update({"sha256": digest(pdf), "cache_key": key, "cache_hit": False})
         for target, content in ((path, pdf), (meta, json.dumps(report).encode())):

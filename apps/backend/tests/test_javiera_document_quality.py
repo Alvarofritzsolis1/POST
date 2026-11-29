@@ -26,8 +26,11 @@ def test_exact_dates():
 
 def test_real_pdf_preserves_original_paper_and_checks_all_pages():
     report = inspect_pdf(make_pdf())
-    assert report == {"pages": 1, "page_sizes": [[612.0, 792.0]],
-                      "rendered_pages": 1, "warnings": []}
+    assert report["pages"] == report["rendered_pages"] == 1
+    assert report["page_sizes"] == [[612.0, 792.0]]
+    assert report["warnings"] == []
+    assert report["page_details"][0]["min_font_pt"] == 12
+    assert not report["paper_profile_checked"]
 
 
 def test_blank_final_page_is_blocked():
@@ -41,3 +44,24 @@ def test_small_font_warns_without_claiming_failure():
 
 def test_rotated_page_uses_actual_dimensions():
     assert inspect_pdf(make_pdf(rotated=True))["page_sizes"] == [[792.0, 612.0]]
+
+
+def test_reviewed_paper_size_is_enforced():
+    assert inspect_pdf(make_pdf(), expected_size=(612, 792))["paper_profile_checked"]
+    with pytest.raises(LayoutError, match="tamaño de papel"):
+        inspect_pdf(make_pdf(), expected_size=(595, 842))
+
+
+def test_dates_in_spanish_words():
+    assert printed_dates("Fecha: 29 de noviembre de 2026") == {date(2026, 11, 29)}
+
+
+def test_overlap_and_tight_margin_are_review_warnings():
+    with fitz.open() as doc:
+        page = doc.new_page(width=612, height=792)
+        page.insert_text((5, 100), "Primera frase", fontsize=12)
+        page.insert_text((5, 100), "Segunda frase", fontsize=12)
+        report = inspect_pdf(doc.tobytes())
+    assert report["page_details"][0]["possible_overlap"]
+    assert any("márgenes" in warning for warning in report["warnings"])
+    assert any("superposición" in warning for warning in report["warnings"])

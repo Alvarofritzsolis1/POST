@@ -26,3 +26,10 @@ y las suites existentes; no se declaran aprobados por haberlos escrito.
 - Tarjetas laborales en azul y preventivas en verde; estados diferenciados con texto, foco visible y transiciones de 160–180 ms desactivadas por prefers-reduced-motion.
 - Pruebas de navegador: ausencia del widget, altura de cabecera, selección preventiva, movimiento reducido y capturas.
 - Referencias: https://www.nngroup.com/articles/4-principles-reduce-cognitive-load/ ; https://www.nngroup.com/articles/complex-application-design/ ; https://atlassian.design/foundations/motion ; https://www.w3.org/TR/WCAG22/ . No certificación WCAG ni puntuación UX sin pruebas.
+
+## Segunda auditoría — impresión y acciones
+- Copia histórica: SHA256 2a6657a0f6c7d78731565ecbb59485542343629903aaf161aacfbea405da5edd, 21 hojas. Cinco formatos sin área explícita: contrato, extensión, recepción PTS, reglamento y declaración. No imponer rangos antiguos a la revisión privada actual. C36 y C40 comparten valor de ejemplo; IRL A9 depende de C40. Falta reproducir incidente de producción.
+- Inspección por página con márgenes de texto, tamaño mínimo y posibles superposiciones; papel Letter exigido solo para geometría IRL ya revisada. Advertencias geométricas NO equivalen a certificación de fidelidad.
+- Emisión documental v166 verifica el PDF real, registra versión de control y evita reutilizar documentos anteriores a ella. Huella de los PDF individuales comprobada al reutilizar y combinar. Vista previa consulta nuevamente al servidor.
+- CI anterior: navegador falló al comparar literal de duración CSS; se comprueban todas las duraciones computadas, no una representación textual. No se elimina la prueba.
+- Pendiente: matriz de 10 documentos con Calc real y maestro vigente, comparación visual página por página, impresora física, paridad de datos, previsualización/descarga y perfiles por formato. NO PUBLICAR si queda fallo o evidencia pendiente.

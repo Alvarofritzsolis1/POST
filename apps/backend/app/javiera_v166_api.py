@@ -25,6 +25,7 @@ from .javiera_api import audit, by_org, pdf_for, template_data
 from .javiera_layout_api import latest_layout, make_pdf
 from .javiera_logic import DOCUMENTS, DOCUMENT_BY_CODE, eligibility, normalize_cargo, render_tokens
 from .javiera_excel import DOC_SHEETS, LayoutError
+from .javiera_document_quality import QUALITY_REVISION, inspect_pdf
 from .javiera_workbook_api import active_workbook, raw_for, original_for, root_for
 from .javiera_workbook import cached_pdf, roles as workbook_roles, resolve_workbook_role, audit_preventive_master, IRL_PDF_ENGINE_REVISION
 from .javiera_matrices import latest_approved_matrix
@@ -725,7 +726,6 @@ def preflight(ident: str, user: User = Depends(administrator), db: Session = Dep
         if row["can_issue"]:
             try:
                 raw, _, _ = _build_pdf(db, user, record, code, data, preview=False)
-                from .javiera_document_quality import inspect_pdf
                 row["quality"] = inspect_pdf(raw)
             except (HTTPException, LayoutError) as error:
                 detail = error.detail if isinstance(error, HTTPException) else str(error)
@@ -827,7 +827,10 @@ def _store(db, user, record, code, reason=""):
         JavieraLocalIssue.dossier_id == record.id,
         JavieraLocalIssue.code == code).order_by(JavieraLocalIssue.issued_at.desc())).all()
     for old in all_issued:
-        if old.snapshot.get("signature") == signature:
+        if old.snapshot.get("signature") == signature and (old.snapshot.get("conversion") or {}).get("quality_revision") == QUALITY_REVISION:
+            _, old_path = _file(db, user, old.id)
+            if hashlib.sha256(old_path.read_bytes()).hexdigest() != old.sha256:
+                raise HTTPException(409, "El PDF histórico cambió; revisar integridad antes de descargar")
             return {"code": code, "ok": True, "id": old.id, "reused": True,
                     "cache_hit": True}
     if all_issued and len(reason.strip()) < 20:
@@ -838,6 +841,10 @@ def _store(db, user, record, code, reason=""):
     metrics = {}
     raw, revision, source = _build_pdf(db, user, record, code, data,
                                        preview=False, metrics=metrics)
+    try:
+        quality = metrics.get("quality") or inspect_pdf(raw)
+    except LayoutError as exc:
+        raise HTTPException(409, str(exc)) from None
     folder = settings().document_dir / user.org_id / "javiera-v166" / record.id
     try:
         folder.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -858,7 +865,9 @@ def _store(db, user, record, code, reason=""):
             snapshot={"data": data, "signature": signature, "source": source,
                       "conversion": {"cache_hit": metrics.get("cache_hit"),
                                      "elapsed_ms": metrics.get("elapsed_ms"),
-                                     "engine": metrics.get("engine")}},
+                                     "engine": metrics.get("engine"),
+                                     "quality_revision": QUALITY_REVISION,
+                                     "quality": quality}},
             sha256=hashlib.sha256(raw).hexdigest(), storage_path=str(path),
             issued_by=user.id, reissue_reason=reason.strip() or None)
         db.add(row)
@@ -936,14 +945,21 @@ def issue_batch(payload: BatchInput, user: User = Depends(administrator), db: Se
             output = fitz.open()
             try:
                 for ident in success:
-                    _, path = _file(db, user, ident)
-                    with fitz.open(str(path)) as original:
+                    issue, path = _file(db, user, ident)
+                    source_bytes = path.read_bytes()
+                    if hashlib.sha256(source_bytes).hexdigest() != issue.sha256:
+                        raise LayoutError("El PDF individual no coincide con su huella")
+                    with fitz.open(stream=source_bytes, filetype="pdf") as original:
                         output.insert_pdf(original)
                 folder = settings().document_dir / user.org_id / "javiera-v166" / record.id
                 folder.mkdir(parents=True, exist_ok=True, mode=0o700)
                 filename = folder / ("paquete-" + batch.id + ".pdf")
+                package = output.tobytes(garbage=4, deflate=True)
+                with fitz.open(stream=package, filetype="pdf") as checked:
+                    if checked.page_count != output.page_count:
+                        raise LayoutError("El paquete PDF perdió páginas")
                 with filename.open("xb") as writer:
-                    writer.write(output.tobytes(garbage=4, deflate=True))
+                    writer.write(package)
                 filename.chmod(0o600)
                 batch.storage_path = str(filename)
             finally:
