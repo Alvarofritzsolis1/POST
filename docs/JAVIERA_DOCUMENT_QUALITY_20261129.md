@@ -46,3 +46,10 @@ y las suites existentes; no se declaran aprobados por haberlos escrito.
 - Revalidar descarta la vista previa previa. Si elegibilidad cambia, se actualiza el estado del documento; ausencia de respuesta explícita no se trata como éxito.
 - Regresiones de navegador: fecha anterior no permanece al cambiar de obra; selección mixta exige cargo aunque contrato sea el último elegido.
 - La prueba de navegador previa solo comprobaba botones visibles y bloqueo, no la descarga real de un IRL válido; sigue pendiente la verificación real de los diez documentos y de ALFOMBRERO. No declarar aprobado ni publicar.
+
+## Quinta auditoría — conservación y concurrencia
+- La actualización de expediente conserva antecedentes específicos omitidos por el formulario (incluidos eventos diferentes), y permite parches explícitos de valores. El tamaño final combinado también se limita.
+- Guardado y emisión toman bloqueo de fila antes de verificar revisión y elegibilidad. Vista previa y emisión desde el modo simple envían revisión esperada; API anterior conserva compatibilidad. En lote se verifica cada documento después de cada commit; puede existir éxito parcial informado.
+- El modo simple evita reasignar el ID de expediente a otra identidad, conserva relación y mandante recuperados, no recupera automáticamente declaraciones de empresa al elegir un trabajador, y valida cabecera real de PDF en vista previa.
+- Regresión nueva: preservar campos específicos y rechazar guardado, preview, emisión y lote con revisión antigua.
+- Pendientes explícitos: edición visual de fechas individuales y demás overrides, confirmación de cambio entre declaración y trabajador, integridad persistente del paquete, comparación visual de los diez formatos vigentes, acceso al maestro privado y prueba física. No publicar.

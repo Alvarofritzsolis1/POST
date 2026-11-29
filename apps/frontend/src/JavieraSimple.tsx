@@ -14,7 +14,7 @@ type Sources={sites:{id:string;name:string}[];companies:Company[];
 type Library={engine_available:boolean;documents:{code:string;state:string;ready:boolean;sheet:string}[]};
 type RoleList={roles:{cargo:string}[]};
 type Catalog={code:string;title:string;area:string;required_fields:string[]}[];
-type Dossier={id:string;revision:number;shared?:Record<string,unknown>;selected_codes?:string[];document_data?:Record<string,Record<string,unknown>>};
+type Dossier={id:string;revision:number;site_id?:string;company_id?:string;person_id?:string|null;relationship?:"contractor"|"subcontractor";parent_name?:string|null;shared?:Record<string,unknown>;selected_codes?:string[];document_data?:Record<string,Record<string,unknown>>};
 type DossierLookup={found:boolean;dossier:Dossier|null;legacy_shared?:Record<string,unknown>|null};
 type DocumentStatus={code:string;status:string;can_issue:boolean;reason:string;missing_fields:string[];
   blocking_errors:string[];last_issue_id?:string|null;quality?:{pages:number;warnings:string[];page_sizes:number[][];rendered_pages:number;paper_profile_checked?:boolean;page_details?:{page:number;size_pt:number[];min_font_pt:number|null;text_margins_pt:number[]|null;possible_overlap:boolean}[]}};
@@ -110,11 +110,11 @@ function friendly(error:unknown):string{
 function csrf():string{
   return document.cookie.split("; ").find(x=>x.startsWith("galant_post_csrf="))?.split("=")[1]||"";
 }
-async function previewPdf(id:string,code:string):Promise<{blob:Blob;cacheHit:boolean}>{
+async function previewPdf(id:string,code:string,revision:number):Promise<{blob:Blob;cacheHit:boolean}>{
   const response=await fetch("/api/v1/javiera/v166/preview",{
     method:"POST",credentials:"include",cache:"no-store",
     headers:{"Content-Type":"application/json","X-CSRF-Token":csrf()},
-    body:JSON.stringify({dossier_id:id,code})
+    body:JSON.stringify({dossier_id:id,code,expected_revision:revision})
   });
   if(!response.ok){
     const body=await response.json().catch(()=>null) as
@@ -125,7 +125,9 @@ async function previewPdf(id:string,code:string):Promise<{blob:Blob;cacheHit:boo
   }
   if(!response.headers.get("Content-Type")?.includes("application/pdf"))
     throw new Error("El servidor no devolvió un PDF válido.");
-  return {blob:await response.blob(),cacheHit:response.headers.get("X-Galant-Cache")==="hit"};
+  const blob=await response.blob();
+  if(blob.size<8||(await blob.slice(0,5).text())!=="%PDF-")throw new Error("El servidor no devolvió un PDF válido.");
+  return {blob,cacheHit:response.headers.get("X-Galant-Cache")==="hit"};
 }
 async function downloadPdf(url:string,fileName:string):Promise<void>{
   const response=await fetch(url,{credentials:"include",cache:"no-store"});
@@ -314,7 +316,7 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
       if(index!==generation.current)return;
       setSource(loaded);setCompanyToken(token(linked));
       if(linked.details)fillShared({extra:linked.details});
-      await recoverExisting(site,linked.id,null,index);
+      if(workerless)await recoverExisting(site,linked.id,null,index);
     }catch(e){if(index===generation.current)setError(friendly(e));}
     finally{if(index===generation.current)setBusy(false);}
   }
@@ -423,18 +425,22 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
   }
   async function prepare():Promise<Dossier|null>{
     if(!ready){setError("Completa empresa, trabajador, cargo cuando corresponda y selecciona un documento.");return null;}
-    if(current.current?.signature===signature)return current.current.dossier;
+    const previous=current.current;
+    const sameIdentity=previous&&previous.dossier.site_id===site&&previous.dossier.company_id===companyId&&
+      (previous.dossier.person_id||null)===(workerless?null:personId);
+    if(sameIdentity&&previous.signature===signature)return previous.dossier;
     const shared=deep({...extras,role,"event.date":date});
     const dossier=await request<Dossier>(base+"/dossiers",{
       method:"POST",body:JSON.stringify({
         site_id:site,company_id:companyId,person_id:workerless?null:personId,
-        relationship:"contractor",parent_name:null,selected_codes:selectedCodes,
+        relationship:sameIdentity?previous.dossier.relationship||"contractor":"contractor",
+        parent_name:sameIdentity?previous.dossier.parent_name||null:null,selected_codes:selectedCodes,
         shared,document_data:Object.fromEntries(selectedCodes.map(selected=>[
           selected,selected==="sworn_declaration"?{verified_no_workers:verifiedNoWorkers}:{}
         ])),
-        ...(current.current&&{
-          dossier_id:current.current.dossier.id,
-          expected_revision:current.current.dossier.revision,
+        ...(sameIdentity&&{
+          dossier_id:previous.dossier.id,
+          expected_revision:previous.dossier.revision,
         }),
       })
     });
@@ -486,7 +492,7 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
       if(!await check(dossier.id,targetCode))return;
       if(action==="preview"){
         const start=performance.now();
-        const {blob:pdf,cacheHit}=await previewPdf(dossier.id,targetCode);
+        const {blob:pdf,cacheHit}=await previewPdf(dossier.id,targetCode,dossier.revision);
         const elapsed=performance.now()-start;
         if(pdf.size===0)throw new Error("El PDF está vacío.");
         const url=URL.createObjectURL(pdf);
@@ -496,7 +502,7 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
       }else{
         const started=performance.now();
         const result=await request<{id:string;reused:boolean;cache_hit:boolean}>(base+"/issue",{
-          method:"POST",body:JSON.stringify({dossier_id:dossier.id,code:targetCode})
+          method:"POST",body:JSON.stringify({dossier_id:dossier.id,code:targetCode,expected_revision:dossier.revision})
         });
         storedIssue=true;
         const url="/api/v1/javiera/v166/issues/"+encodeURIComponent(result.id)+"/pdf";
@@ -522,7 +528,7 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
       const codes=selectedCodes.filter(selected=>verified.find(item=>item.code===selected)?.can_issue);
       if(!codes.length)throw new Error("No hay documentos verificados para descargar.");
       const result=await request<Batch>(base+"/issue/batch",{
-        method:"POST",body:JSON.stringify({dossier_id:dossier.id,codes})
+        method:"POST",body:JSON.stringify({dossier_id:dossier.id,codes,expected_revision:dossier.revision})
       });
       const issued=result.results.filter(item=>item.ok&&item.id);
       const failures=result.results.filter(item=>!item.ok);

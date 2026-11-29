@@ -273,3 +273,25 @@ def test_library_reports_all_ten_links_and_requires_real_approval(env):
     assert all(entry["linked"] for entry in payload["documents"])
     assert all(entry["state"] == "not_imported" for entry in payload["documents"])
     assert all(not entry["ready"] for entry in payload["documents"])
+
+
+def test_document_specific_fields_survive_empty_ui_patch_and_stale_actions(env):
+    client, _ = env
+    headers = login(client, "a@example.cl")
+    _, _, record, payload = setup_dossier(client, headers)
+    edited = {**payload, "dossier_id": record["id"], "expected_revision": record["revision"],
+              "shared": {**payload["shared"], "contract": {"salary": "950000"}},
+              "document_data": {"labor_contract": {}, "transfer_addendum": {"event": {"date": "2026-11-29"}}}}
+    response = client.post(BASE + "/dossiers", headers=headers, json=edited)
+    assert response.status_code == 200, response.text
+    saved = response.json()
+    assert saved["document_data"]["labor_contract"]["event"]["date"] == "2026-11-08"
+    assert saved["document_data"]["transfer_addendum"]["contract"]["transfer_date"] == "2026-11-09"
+    assert saved["document_data"]["transfer_addendum"]["event"]["date"] == "2026-11-29"
+    assert saved["revision"] > record["revision"]
+    assert client.post(BASE + "/dossiers", headers=headers, json=edited).status_code == 409
+    action = {"dossier_id": record["id"], "code": "labor_contract", "expected_revision": record["revision"]}
+    assert client.post(BASE + "/preview", headers=headers, json=action).status_code == 409
+    assert client.post(BASE + "/issue", headers=headers, json=action).status_code == 409
+    batch = {"dossier_id": record["id"], "codes": ["labor_contract"], "expected_revision": record["revision"]}
+    assert client.post(BASE + "/issue/batch", headers=headers, json=batch).status_code == 409

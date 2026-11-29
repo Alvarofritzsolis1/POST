@@ -88,15 +88,44 @@ class BatchInput(Strict):
     dossier_id: str
     codes: list[str] = Field(min_length=1, max_length=10)
     reissue_reasons: dict[str, str] = Field(default_factory=dict)
+    expected_revision: int | None = None
 
 
 class PreviewInput(Strict):
     dossier_id: str
     code: str
+    expected_revision: int | None = None
 
 
 def _dossier(db, user, ident):
     return by_org(db, JavieraLocalDossier, ident, user.org_id)
+
+
+def _locked_dossier(db, user, ident):
+    record = db.scalar(select(JavieraLocalDossier).where(
+        JavieraLocalDossier.id == ident,
+        JavieraLocalDossier.org_id == user.org_id,
+    ).with_for_update().execution_options(populate_existing=True))
+    if record is None:
+        raise HTTPException(404, "Expediente no encontrado")
+    return record
+
+
+def _assert_revision(record, expected):
+    if expected is not None and record.revision != expected:
+        raise HTTPException(409, "La ficha fue modificada. Recarga y vuelve a verificar.")
+
+
+def _merge_document_data(previous: dict, updates: dict) -> dict:
+    """Empty UI patches must not erase recovered document-specific fields."""
+    merged = dict(previous)
+    for code, patch in updates.items():
+        old = previous.get(code) or {}
+        merged[code] = {**old, **patch}
+        for section in ("contract", "event", "extra"):
+            if isinstance(old.get(section), dict) and isinstance(patch.get(section), dict):
+                merged[code][section] = {**old[section], **patch[section]}
+    return merged
 
 
 def _safe_data(value: dict, limit: int = 30000):
@@ -585,7 +614,7 @@ def save_dossier(payload: DossierInput, user: User = Depends(administrator), db:
         for code, v in payload.document_data.items()):
         raise HTTPException(422, "Datos específicos inválidos")
     if payload.dossier_id:
-        record = _dossier(db, user, payload.dossier_id)
+        record = _locked_dossier(db, user, payload.dossier_id)
         if record.revision != payload.expected_revision:
             raise HTTPException(409, "La ficha fue modificada. Recarga antes de guardar")
         if (record.site_id, record.company_id, record.person_id, record.relationship) != (
@@ -598,6 +627,7 @@ def save_dossier(payload: DossierInput, user: User = Depends(administrator), db:
         db.add(record)
     new_parent = (payload.parent_name or "").strip() or None
     shared = payload.shared
+    document_data = payload.document_data
     if not payload.dossier_id and company.source_contractor_id:
         # Reutilizar datos de un expediente anterior de la misma identidad exacta,
         # sin vincular el nuevo expediente a tablas operativas ni alterar el original.
@@ -629,13 +659,15 @@ def save_dossier(payload: DossierInput, user: User = Depends(administrator), db:
             old_section, new_section = former.get(section), payload.shared.get(section)
             if isinstance(old_section, dict) and isinstance(new_section, dict):
                 shared[section] = {**old_section, **new_section}
+        document_data = _merge_document_data(record.document_data or {}, document_data)
+        _safe_data({"shared": shared, "document_data": document_data})
         if (record.parent_name, record.shared, record.document_data, record.selected_codes) == (
-                new_parent, shared, payload.document_data, payload.selected_codes):
+                new_parent, shared, document_data, payload.selected_codes):
             return _dossier_dict(record, db, user)
         record.revision += 1
     record.parent_name = new_parent
     record.shared = shared
-    record.document_data = payload.document_data
+    record.document_data = document_data
     record.selected_codes = payload.selected_codes
     record.updated_by = user.id
     record.updated_at = utcnow()
@@ -782,7 +814,8 @@ def _build_pdf(db, user, record, code, data, preview=False, metrics=None):
 
 @router.post("/preview")
 def preview(payload: PreviewInput, user: User = Depends(administrator), db: Session = Depends(get_db)):
-    record = _dossier(db, user, payload.dossier_id)
+    record = _locked_dossier(db, user, payload.dossier_id)
+    _assert_revision(record, payload.expected_revision)
     if payload.code not in record.selected_codes:
         raise HTTPException(422, "Selecciona el documento primero")
     item, data, _ = _status(db, user, record, payload.code)
@@ -798,15 +831,15 @@ def preview(payload: PreviewInput, user: User = Depends(administrator), db: Sess
                              "X-Galant-Elapsed-Ms": str(round((time.perf_counter()-started)*1000, 2))})
 
 
-def _store(db, user, record, code, reason=""):
+def _store(db, user, record, code, reason="", expected_revision=None):
+    record = _locked_dossier(db, user, record.id)
+    _assert_revision(record, expected_revision)
+    if code not in record.selected_codes:
+        raise HTTPException(409, "El documento ya no está seleccionado. Vuelve a verificar.")
     item, data, previous = _status(db, user, record, code)
     if not item["can_issue"]:
         return {"code": code, "ok": False, "reason": item["reason"] or item["status"],
                 "missing_fields": item["missing_fields"], "errors": item["blocking_errors"]}
-    # Lock the documentary dossier while deciding reuse or reissue.
-    db.scalar(select(JavieraLocalDossier.id).where(
-        JavieraLocalDossier.org_id == user.org_id,
-        JavieraLocalDossier.id == record.id).with_for_update())
     layout = latest_layout(db, user.org_id, code)
     template = template_data(db, user.org_id).get(code) or {}
     master = active_workbook(db, user.org_id, published=True, code=code)
@@ -909,7 +942,7 @@ def issue_one(payload: PreviewInput, user: User = Depends(administrator), db: Se
     record = _dossier(db, user, payload.dossier_id)
     if payload.code not in record.selected_codes:
         raise HTTPException(422, "Selecciona el documento primero")
-    result = _store(db, user, record, payload.code)
+    result = _store(db, user, record, payload.code, expected_revision=payload.expected_revision)
     if not result["ok"]:
         raise HTTPException(409, {"reason": result["reason"],
                                   "missing_fields": result.get("missing_fields", []),
@@ -921,12 +954,14 @@ def issue_one(payload: PreviewInput, user: User = Depends(administrator), db: Se
 def issue_batch(payload: BatchInput, user: User = Depends(administrator), db: Session = Depends(get_db)):
     record = _dossier(db, user, payload.dossier_id)
     _only_codes(payload.codes)
+    _assert_revision(record, payload.expected_revision)
     if any(c not in record.selected_codes for c in payload.codes):
         raise HTTPException(422, "Los documentos deben estar seleccionados en el expediente")
     results = []
     for code in payload.codes:
         try:
-            results.append(_store(db, user, record, code, payload.reissue_reasons.get(code, "")))
+            results.append(_store(db, user, record, code, payload.reissue_reasons.get(code, ""),
+                                  expected_revision=payload.expected_revision))
         except HTTPException as exc:
             db.rollback()
             result = exc.detail if isinstance(exc.detail, str) else exc.detail.get("reason", "Documento bloqueado")
