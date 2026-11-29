@@ -12,9 +12,13 @@ on:
 permissions:
   contents: read
 jobs:
-  gradiente_cpu:
-    name: Actualizar pesos sintéticos realmente con Qwen 2B en 5 GiB
-    runs-on: ubuntu-24.04
+  gradiente_cpu_candidates:
+    name: Laboratorio LoRA CPU (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-22.04]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
@@ -24,7 +28,46 @@ jobs:
         run: |
           set -Eeuo pipefail
           docker build -f infrastructure/Dockerfile.cpu-lora -t galant-cpu-lora-smoke:ci .
+      - name: Medir rendimiento BF16 real con el mismo contenedor y límites
+        id: cpu_probe
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          lscpu | grep -E '^(Architecture|Model name|Vendor ID|Flags):' || true
+          set +e
+          timeout 60s docker run --rm -i --name galant-cpu-lora-probe \
+            --memory 5g --memory-swap 5g --cpus 2 --pids-limit 96 \
+            --security-opt no-new-privileges --cap-drop ALL \
+            --entrypoint python galant-cpu-lora-smoke:ci - <<'PY'
+          import time
+          import torch
+          import torch.nn.functional as F
+          torch.set_num_threads(2)
+          torch.set_num_interop_threads(1)
+          torch.manual_seed(42)
+          weight = torch.randn(8192, 2048, dtype=torch.bfloat16)
+          started = time.monotonic()
+          for _ in range(2):
+              x = torch.randn(96, 2048, dtype=torch.bfloat16, requires_grad=True)
+              result = F.linear(x, weight)
+              result.float().square().mean().backward()
+              assert x.grad is not None and torch.isfinite(x.grad).all(), "BF16 gradient invalid"
+          elapsed = time.monotonic() - started
+          print(f"BF16_LINEAR_FORWARD_BACKWARD_SECONDS={elapsed:.3f}", flush=True)
+          raise SystemExit(42 if elapsed > 8.0 else 0)
+          PY
+          rc=$?
+          docker rm -f galant-cpu-lora-probe >/dev/null 2>&1 || true
+          set -e
+          case "$rc" in
+            0) echo "qualified=true" >> "$GITHUB_OUTPUT" ;;
+            42|124)
+              echo "::notice::CPU no apta para la ventana del laboratorio BF16; no se certifican pesos en esta máquina."
+              echo "qualified=false" >> "$GITHUB_OUTPUT" ;;
+            *) echo "Error real del preflight BF16: $rc" >&2; exit "$rc" ;;
+          esac
       - name: Resolver versión del corpus desde el código
+        if: steps.cpu_probe.outputs.qualified == 'true'
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -32,6 +75,7 @@ jobs:
           [[ "$version" =~ ^[a-zA-Z0-9._-]+$ ]]
           echo "LAB_DIR=synthetic-lab-$version" >> "$GITHUB_ENV"
       - name: Crear volumen aislado para datos sintéticos verificables
+        if: steps.cpu_probe.outputs.qualified == 'true'
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -43,12 +87,14 @@ jobs:
             --entrypoint python galant-cpu-lora-smoke:ci \
             -c 'import sys;sys.path.insert(0,"/src/scripts");sys.path.insert(0,"/src/apps/backend");from max_power_synthetic_lab import prepare_lab;from pathlib import Path;r,b=prepare_lab(Path("/private/ci"));print("CASOS:",sum(b["sizes"].values()),"PARTICIONES:",b["sizes"],"TIPO:",b["data_kind"])'
       - name: Medir cgroup y memoria, sin entrenar
+        if: steps.cpu_probe.outputs.qualified == 'true'
         run: |
           set -Eeuo pipefail
           docker run --rm --memory 5g --memory-swap 5g --cpus 2 \
             -v "$RUNNER_TEMP/maxpower-private:/private" \
             galant-cpu-lora-smoke:ci --preflight
       - name: Ejecutar los 4 pasos REALES de LoRA del supervisor de MAX POWER
+        if: steps.cpu_probe.outputs.qualified == 'true'
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -63,6 +109,7 @@ jobs:
             --execute --synthetic-development --max-steps 4 \
             --checkpoint-steps 2 --max-tokens 96
       - name: Verificar pasos, pesos, checkpoints, holdout y ausencia de promoción
+        if: steps.cpu_probe.outputs.qualified == 'true'
         run: |
           set -Eeuo pipefail
           docker run --rm --memory 5g --memory-swap 5g --cpus 2 \
@@ -96,6 +143,7 @@ jobs:
           print("LO-RA CPU: PESOS MODIFICADOS Y ADAPTADOR RECUPERABLE EN LABORATORIO")
           '
       - name: Probar supervisor real y sus 4 gradientes detrás de MAX POWER ON
+        if: steps.cpu_probe.outputs.qualified == 'true'
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -107,6 +155,7 @@ jobs:
             --entrypoint python galant-cpu-lora-smoke:ci \
             /src/scripts/max_power_end_to_end_smoke.py
       - name: Interrumpir Qwen LoRA a mitad de entrenamiento y comprobar checkpoint 2
+        if: steps.cpu_probe.outputs.qualified == 'true'
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -151,6 +200,7 @@ jobs:
           fi
           echo "MAX_POWER_INTERRUPTED=checkpoint_2_saved_and_not_finished"
       - name: Reanudar los 2 pasos restantes sin borrar pesos ni metadatos
+        if: steps.cpu_probe.outputs.qualified == 'true'
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -164,6 +214,7 @@ jobs:
             --execute --synthetic-development --resume \
             --max-steps 4 --checkpoint-steps 2 --max-tokens 96
       - name: Validar recuperación desde checkpoint 2 y solo 2 actualizaciones nuevas
+        if: steps.cpu_probe.outputs.qualified == 'true'
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -186,6 +237,17 @@ jobs:
           assert report["production_promoted"] is False
           print("MAX_POWER_RESUME=checkpoint_2_to_4_with_real_weight_changes")
           '
+      - name: Registrar evidencia solo después de todas las pruebas reales
+        if: steps.cpu_probe.outputs.qualified == 'true'
+        run: printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/lora-proof.txt"
+      - name: Publicar constancia de validación, sin datos ni pesos
+        if: steps.cpu_probe.outputs.qualified == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: lora-proof-${{ matrix.runner }}
+          path: ${{ runner.temp }}/lora-proof.txt
+          if-no-files-found: error
+          retention-days: 3
       - name: Limpiar procesos temporales de pausa
         if: always()
         run: docker rm -f galant-cpu-lora-interrupt >/dev/null 2>&1 || true
@@ -194,6 +256,37 @@ jobs:
         shell: bash
         run: |
           sudo rm -rf -- "$RUNNER_TEMP/maxpower-private"
+
+  gradiente_cpu:
+    name: Actualizar pesos sintéticos realmente con Qwen 2B en 5 GiB
+    needs: gradiente_cpu_candidates
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Rechazar cualquier fallo real de los candidatos
+        env:
+          CANDIDATES_RESULT: ${{ needs.gradiente_cpu_candidates.result }}
+        run: test "$CANDIDATES_RESULT" = success
+      - name: Recoger evidencia de los laboratorios completos
+        uses: actions/download-artifact@v4
+        with:
+          pattern: lora-proof-*
+          path: lora-proof
+      - name: Exigir al menos una ejecución integral real de este SHA
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          shopt -s nullglob
+          proofs=(lora-proof/*/lora-proof.txt)
+          if (( ${#proofs[@]} == 0 )); then
+            echo "::error::Ningún runner apto completó las pruebas reales de LoRA; se requiere otro entorno."
+            exit 1
+          fi
+          for proof in "${proofs[@]}"; do
+            test "$(cat "$proof")" = "$GITHUB_SHA"
+          done
+          echo "LORA_REAL_VALIDATED=${#proofs[@]}"
 
   qwen2b_aislado:
     name: Inferencia REAL Qwen 3.5 2B aislada; sin datos ni servicios de GALANT
