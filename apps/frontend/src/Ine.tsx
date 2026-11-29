@@ -233,6 +233,15 @@ export default function Ine({ user, version, onBack, logout }: {
       return { ...previous, [key]: { ...(previous[key] || initial), [field]: next } };
     });
   }
+  function pasteRow(row: SheetRow, index: number, text: string) {
+    const normalized=text.replace(/\r\n/g,"\n").replace(/\n$/,"");
+    if(!normalized.includes("\t")&&!normalized.includes("\n"))return false;
+    const pieces=normalized.split("\t");
+    if(normalized.includes("\n")||pieces.length>fields.length-index){setError("Pega una sola fila, con hasta cinco cifras desde la casilla seleccionada.");return true;}
+    if(pieces.some(part=>part.trim()!==""&&(!/^\d+$/.test(part.trim())||Number(part)>1000000))){setError("El rango contiene valores inválidos. No se cambió ninguna casilla.");return true;}
+    setDrafts(old=>{const current=Object.fromEntries(fields.map(c=>[c.key,value(row,c.key)])) as Record<Field,string>;pieces.forEach((part,i)=>{current[fields[index+i].key]=part.trim();});return {...old,[rowKey(row)]:current};});
+    setError("");return true;
+  }
   async function saveRow(row: SheetRow) {
     if (busy || !row.editable || loading) return;
     const key = rowKey(row);
@@ -345,7 +354,7 @@ export default function Ine({ user, version, onBack, logout }: {
   const assignedNames = [...new Set(rows.map(row => row.supervisor.trim() || "Sin responsable definido"))];
   const openRow = (row: SheetRow) => {
     if (!row.editable || busy || loading) return;
-    if (rowKey(chosen||row) !== rowKey(row) && hasUnsaved) {
+    if (hasUnsaved && (!chosen || rowKey(chosen) !== rowKey(row))) {
       setError("Guarda los cambios de la obra seleccionada antes de continuar."); return;
     }
     setExpandedRow(rowKey(row)); setEditingDetails("");
@@ -494,7 +503,7 @@ export default function Ine({ user, version, onBack, logout }: {
       <section id="ine-all-rows" className="ine-all-rows">
         <div className="ine-dashboard-section-head">
           <div><span className="ine-eyebrow">REGISTRO MENSUAL</span><h2>Todas las obras</h2>
-            <p>Selecciona una obra para rellenar sus cifras directamente en la tabla.</p></div>
+            <p>Selecciona una obra. Puedes pegar sus cifras desde Excel y avanzar con Enter o Tab.</p></div>
           {admin && <button type="button" className="ine-primary-action" disabled={hasUnsaved||!!busy} onClick={() => {
             setShowNew(true);
             window.setTimeout(() => document.querySelector(".ine-simple-new")?.scrollIntoView({behavior:"smooth"}), 50);
@@ -511,14 +520,14 @@ export default function Ine({ user, version, onBack, logout }: {
           </div>
           <select aria-label="Responsable" disabled={hasUnsaved} value={ownerFilter} onChange={e=>setOwnerFilter(e.target.value)}><option value="">Todos los responsables</option>{assignedNames.map(n=><option key={n}>{n}</option>)}</select><span className="ine-table-count">{filteredRows.length} obras</span>
         </div>
-        <div className="ine-table-wrap"><table className="ine-control-table">
-          <thead><tr><th>Obra / responsable</th>{tracking && <><th>Estado</th><th>Avance</th></>}
-            {fields.map(col=><th key={col.key} title={col.hint}>{col.label}</th>)}<th>Total Excel</th><th>% IND Excel</th><th></th></tr></thead>
+        <div className="ine-table-wrap" tabIndex={0} role="region" aria-label="Registro de obras, desplazamiento horizontal"><table className="ine-control-table" aria-label="Registro mensual de obras">
+          <thead><tr><th scope="col">Obra / responsable</th>{tracking && <><th>Estado</th><th>Avance</th></>}
+            {fields.map(col=><th scope="col" key={col.key} title={col.hint}>{col.label}</th>)}<th>Total Excel</th><th>% IND Excel</th><th scope="col">Acciones</th></tr></thead>
           <tbody>{filteredRows.map(row=>{
             const filled=fields.filter(col=>row[col.key]!==null).length;
             const editing = expandedRow === rowKey(row) && row.editable;
             return <tr key={rowKey(row)} className={(tracking ? row.complete ? "ine-ux-done" : reported(row) ? "ine-ux-part" : "ine-ux-empty" : "") + (editing ? " ine-ux-editing" : "")}>
-              <td><strong>{row.site_name}</strong><small>{row.supervisor || "—"}</small></td>
+              <th scope="row" className="ine-row-name"><strong>{row.site_name}</strong><small>{row.supervisor || "—"}</small></th>
               {tracking && <><td><span className={"ine-table-status "+(row.complete?"done":reported(row)?"part":"empty")}>
                 {row.complete?<><CheckCircle2 size={13}/> Completa</>:reported(row)?"En progreso":"Por rellenar"}</span></td>
               <td><div className="ine-table-progress"><span style={{width:(filled/5*100)+"%"}}/></div><small>{filled}/5</small></td></>}
@@ -527,6 +536,7 @@ export default function Ine({ user, version, onBack, logout }: {
                   id={"ine-cell-"+rowKey(row)+"-"+col.key} type="number" min={0} max={1000000} step={1}
                   aria-label={col.hint+" de "+row.site_name} placeholder="—" disabled={!!busy}
                   value={value(row,col.key)} onChange={event=>setValue(row,col.key,event.target.value)}
+                  onPaste={event=>{if(pasteRow(row,index,event.clipboardData.getData("text/plain")))event.preventDefault();}}
                   onKeyDown={event=>{
                     if(event.key==="Enter"){event.preventDefault();const next=fields[index+1];
                       if(next) document.getElementById("ine-cell-"+rowKey(row)+"-"+next.key)?.focus();
@@ -654,6 +664,8 @@ function aggregate(data:SheetRow[],m:Metric):number|null{
   return values.length?values.reduce((n,v)=>n+v,0):null;
 }
 function IneAnalytics({period,rows,loadingMonth,monthError,metric,setMetric,site,setSite,owner,setOwner,onMonth}:{period:string;rows:SheetRow[];loadingMonth:boolean;monthError:string;metric:Metric;setMetric:(m:Metric)=>void;site:string;setSite:(s:string)=>void;owner:string;setOwner:(s:string)=>void;onMonth:(p:string)=>void}){
+  const [compare,setCompare]=useState<string[]>([]);
+  const [showAnnual,setShowAnnual]=useState(false);
   const [history,setHistory]=useState<Record<string,SheetRow[]>>({}),[historyError,setHistoryError]=useState(""),[waiting,setWaiting]=useState(true);
   const year=period.slice(0,4),periods=monthsShort.map((_,i)=>year+"-"+String(i+1).padStart(2,"0"));
   const identity=(r:SheetRow)=>r.site_id?"site:"+r.site_id:"name:"+r.site_name.trim().toLocaleUpperCase("es-CL");
@@ -666,9 +678,12 @@ function IneAnalytics({period,rows,loadingMonth,monthError,metric,setMetric,site
   const selected=scope(monthError?[]:loadingMonth?history[period]||[]:rows),monthly=periods.map(p=>scope(p===period?monthError?[]:loadingMonth?history[p]||[]:rows:history[p]||[])),series:Metric[]=metric==="contractors"?["cct","cesp","ind","contractors"]:[metric];
   const trend=(data:SheetRow[],m:Metric)=>aggregate(metric==="contractors"?data.filter(r=>observed(r,"contractors")!==null):data,m);
   const points=monthly.map(data=>aggregate(data,metric)),max=Math.max(1,...monthly.flatMap(data=>series.map(m=>trend(data,m)??0))),index=periods.indexOf(period),now=points[index]??null,prev=points[index-1]??null,delta=now!==null&&prev!==null?now-prev:null;
+  const comparison=compare.map(key=>({key,name:sites.find(r=>identity(r)===key)?.site_name||key,values:periods.map(p=>aggregate((p===period&&!loadingMonth&&!monthError?rows:history[p]||[]).filter(r=>identity(r)===key),metric))}));
+  const compareMax=Math.max(1,...comparison.flatMap(s=>s.values.map(v=>v??0)));
+  const compareColors=["#2563a8","#078783","#9254bc"];
   const ranked=selected.map(r=>({r,v:observed(r,metric)})).filter((x):x is {r:SheetRow;v:number}=>x.v!==null).sort((a,b)=>b.v-a.v),rankMax=Math.max(1,...ranked.map(x=>x.v));
   return <section className="ine-ux-analysis ine-pro-analysis">
-    <div className="ine-ux-chart-head"><div><h2>Análisis · {monthLabel(period)}</h2><p>{monthError?"No se pudo consultar el mes":loadingMonth?"Actualizando mes…":selected.filter(reported).length+"/"+selected.length+" obras con datos"}</p></div><label>Obra<select value={site} onChange={e=>setSite(e.target.value)}><option value="">Todas las obras</option>{sites.map(r=><option key={identity(r)} value={identity(r)}>{r.site_name}</option>)}</select></label><label>Responsable<select value={owner} onChange={e=>setOwner(e.target.value)}><option value="">Todos</option>{owners.map(n=><option key={n}>{n}</option>)}</select></label><button className="ine-table-edit" onClick={()=>{setSite("");setOwner("");}}>Limpiar filtros</button></div>
+    <div className="ine-ux-chart-head"><div><h2>Análisis · {monthLabel(period)}</h2><p>{monthError?"No se pudo consultar el mes":loadingMonth?"Actualizando mes…":selected.filter(reported).length+"/"+selected.length+" obras con datos"}</p></div><label>Obra<select aria-label="Obra" value={site} onChange={e=>setSite(e.target.value)}><option value="">Todas las obras</option>{sites.map(r=><option key={identity(r)} value={identity(r)}>{r.site_name}</option>)}</select></label><label>Responsable<select aria-label="Responsable" value={owner} onChange={e=>setOwner(e.target.value)}><option value="">Todos</option>{owners.map(n=><option key={n}>{n}</option>)}</select></label><button className="ine-table-edit" onClick={()=>{setSite("");setOwner("");}}>Limpiar filtros</button></div>
     <div className="ine-pro-kpis">{metrics.map(m=><button key={m} data-metric={m} type="button" aria-pressed={metric===m} style={{borderLeftColor:colors[m]}} onClick={()=>setMetric(m)}><span>{labels[m]}</span><b>{formatMetric(aggregate(selected,m),m)}</b><small>{m==="excel_percent"&&selected.length!==1?"Ponderado si la base coincide; no total oficial":selected.filter(r=>observed(r,m)!==null).length+"/"+selected.length+" obras con cifra"}</small></button>)}</div>
     <section className="ine-simple-chart"><h3>Evolución {year} · {labels[metric]}</h3>{metric==="contractors"&&<p>Las cuatro series usan únicamente obras con CCT, CESP e IND informados.</p>}{waiting&&<p role="status">Cargando meses…</p>}{historyError&&<p role="alert">{historyError}</p>}
     <div className="ine-pro-legend">{series.map(m=><span key={m} style={{color:colors[m]}}>● {labels[m]}</span>)}</div>
@@ -679,6 +694,8 @@ function IneAnalytics({period,rows,loadingMonth,monthError,metric,setMetric,site
     {monthsShort.map((n,i)=><text key={n} x={60+i*59} y="224" fontSize="11" fill="#475569" textAnchor="middle">{n}</text>)}</svg></div>
     <div className="ine-ux-month-values">{periods.map((p,i)=><button key={p} type="button" aria-pressed={p===period} onClick={()=>onMonth(p)}><span>{monthsShort[i]}</span><b>{formatMetric(points[i],metric)}</b></button>)}</div>
     <div className="ine-ux-insights"><strong>Lectura del período</strong><p>{now===null?"Sin cifra comparable para "+monthLabel(period):delta===null?"Sin cifra del mes inmediatamente anterior.":metric==="share"||metric==="excel_percent"?"Variación: "+(delta*100).toFixed(2)+" puntos porcentuales.":"Variación: "+(delta>0?"+":"")+fmtNumber(delta)+(prev?" ("+(delta/prev*100).toFixed(1)+"%).":".")}</p><p>La cobertura de obras puede variar. El % Excel consolidado se pondera solo si todas las obras informadas comparten una misma base verificable; no representa necesariamente el total oficial de la hoja.</p></div></section>
+    <section className="ine-simple-chart ine-compare"><h3>Comparar obras · {labels[metric]}</h3><p>Elige hasta tres obras para ver sus cifras en paralelo, sin cambiar la selección principal.</p><div className="ine-compare-controls">{[0,1,2].map(i=><label key={i}>Obra {i+1}<select aria-label={"Comparar obra "+(i+1)} value={compare[i]||""} onChange={e=>setCompare(old=>{const next=[old[0]||"",old[1]||"",old[2]||""];next[i]=e.target.value;return next;})}><option value="">Sin seleccionar</option>{sites.filter(r=>!compare.includes(identity(r))||compare[i]===identity(r)).map(r=><option key={identity(r)} value={identity(r)}>{r.site_name}</option>)}</select></label>)}</div>{comparison.some(s=>s.key)&&<><div className="ine-pro-legend">{comparison.map((s,i)=>s.key&&<span key={s.key} style={{color:compareColors[i]}}>● {s.name}</span>)}</div><div className="ine-ux-line-scroll"><svg viewBox="0 0 760 245" role="img" aria-label="Comparación anual entre obras">{[0,.25,.5,.75,1].map(f=><g key={f}><line x1="55" x2="735" y1={200-f*165} y2={200-f*165} stroke="#dce5ec"/><text x="48" y={204-f*165} textAnchor="end" fontSize="11" fill="#475569">{formatMetric(metric==="share"||metric==="excel_percent"?compareMax*f:Math.round(compareMax*f),metric)}</text></g>)}{comparison.map((s,j)=>s.key&&s.values.map((v,i)=>v===null?null:<g key={s.key+i}>{i>0&&s.values[i-1]!==null&&<line x1={60+(i-1)*59} y1={200-(s.values[i-1]??0)/compareMax*165} x2={60+i*59} y2={200-v/compareMax*165} stroke={compareColors[j]} strokeWidth="2"/>}<circle cx={60+i*59} cy={200-v/compareMax*165} r="4" fill={compareColors[j]}><title>{s.name} · {monthsShort[i]}: {formatMetric(v,metric)}</title></circle></g>))}{monthsShort.map((n,i)=><text key={n} x={60+i*59} y="224" fontSize="11" fill="#475569" textAnchor="middle">{n}</text>)}</svg></div><div className="ine-table-scroll" tabIndex={0} role="region" aria-label="Valores de comparación"><table className="ine-stats"><thead><tr><th scope="col">Obra</th>{monthsShort.map(m=><th scope="col" key={m}>{m}</th>)}</tr></thead><tbody>{comparison.filter(s=>s.key).map(s=><tr key={s.key}><th scope="row">{s.name}</th>{s.values.map((v,i)=><td key={i}>{formatMetric(v,metric)}</td>)}</tr>)}</tbody></table></div></>}</section>
+    <section className="ine-simple-chart"><button type="button" className="ine-table-edit" aria-expanded={showAnnual} onClick={()=>setShowAnnual(v=>!v)}>{showAnnual?"Ocultar":"Ver"} matriz anual por obra</button>{showAnnual&&<><h3>Mapa de cifras · {labels[metric]}</h3><p>Selecciona una cifra para consultar esa obra y ese mes. Los meses sin datos no se consideran cero.</p><div className="ine-table-scroll" tabIndex={0} role="region" aria-label="Matriz anual"><table className="ine-stats ine-heatmap"><thead><tr><th scope="col">Obra</th>{monthsShort.map(m=><th key={m} scope="col">{m}</th>)}</tr></thead><tbody>{sites.filter(r=>!owner||(r.supervisor.trim()||"Sin responsable definido")===owner).map(r=><tr key={identity(r)}><th scope="row">{r.site_name}</th>{periods.map((p,i)=>{const data=(p===period&&!loadingMonth&&!monthError?rows:history[p]||[]).filter(x=>identity(x)===identity(r)),v=data.length===1?observed(data[0],metric):null;return <td key={p}><button type="button" className={v===null?"ine-heat-empty":"ine-heat-value"} aria-label={r.site_name+" · "+monthsShort[i]+" · "+formatMetric(v,metric)} style={v===null?undefined:{backgroundColor:"rgba(22,127,119,"+(0.08+0.35*Math.min(1,v/Math.max(1,max)))+")"}} onClick={()=>{setSite(identity(r));onMonth(p);}}>{formatMetric(v,metric)}</button></td>})}</tr>)}</tbody></table></div></>}</section>
     <div className="ine-ux-analysis-grid"><section className="ine-simple-chart"><h3>Comparación por obra</h3>{ranked.length?ranked.map(({r,v})=><button key={rowKey(r)} type="button" className="ine-ux-bar-row ine-ux-rank" onClick={()=>setSite(identity(r))}><span>{r.site_name}</span><div><i style={{width:v/rankMax*100+"%",background:colors[metric]}}/></div><b>{formatMetric(v,metric)}</b></button>):<p>Sin cifras comparables.</p>}</section>
     <section className="ine-simple-chart"><h3>Composición de las tres categorías</h3>{(["cct","cesp","ind"] as Field[]).map(m=>{const complete=selected.filter(r=>observed(r,"contractors")!==null),total=aggregate(complete,"contractors"),v=aggregate(complete,m);return <button key={m} className="ine-ux-bar-row ine-ux-rank" type="button" onClick={()=>setMetric(m)}><span>{labels[m]}</span><div><i style={{width:total&&v!==null?v/total*100+"%":"0%",background:colors[m]}}/></div><b>{formatMetric(v,m)}</b></button>})}<p>Solo obras con las tres categorías informadas.</p></section></div>
     <section className="ine-simple-chart"><h3>Detalle por obra · cálculos y origen</h3><div className="ine-table-scroll"><table className="ine-stats"><thead><tr><th>Obra</th>{metrics.map(m=><th key={m}>{labels[m]}</th>)}<th>Fórmulas I / J</th></tr></thead><tbody>{selected.map(r=><tr key={rowKey(r)}><td><button className="ine-table-edit" type="button" onClick={()=>setSite(identity(r))}>{r.site_name}</button></td>{metrics.map(m=><td key={m}>{formatMetric(observed(r,m),m)}</td>)}<td><details><summary>{r.source_sheet||"Sin origen"} · {r.source_row||"—"}</summary><div>I: {r.excel_total_formula||"No disponible"} · {r.excel_total_status||"Sin origen"}</div><div>J: {r.excel_percent_formula||"No disponible"} · {r.excel_percent_status||"Sin origen"}</div><div>Original I: {String(r.source_total??"—")} · J: {String(r.source_percent??"—")}</div></details></td></tr>)}</tbody></table></div><p>Fórmulas no verificables y divisiones por cero: sin cifra. El Excel original no cambia.</p></section>

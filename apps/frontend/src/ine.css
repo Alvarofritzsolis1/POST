@@ -574,3 +574,12 @@
 .ine-pro-analysis .ine-ux-month-values button{min-width:0}
 @media(max-width:950px){.ine-pro-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:600px){.ine-pro-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.ine-pro-kpis b{font-size:19px}.ine-simplified.ine-analytics-ux .ine-control-table td:first-child,.ine-simplified.ine-analytics-ux .ine-control-table th:first-child{max-width:140px;min-width:120px}.ine-pro-analysis .ine-ux-line-scroll svg{min-width:500px}}
+
+.ine-simplified.ine-analytics-ux .ine-control-table .ine-row-name{position:sticky;left:0;background:#fff;z-index:1;min-width:155px;max-width:260px;text-align:left;white-space:normal;font-weight:500;box-shadow:2px 0 4px #19344d0c}
+.ine-row-name strong,.ine-row-name small{display:block}.ine-row-name small{font-size:11px;color:#53677d;margin-top:3px}
+.ine-compare-controls{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.ine-compare-controls label{display:grid;gap:5px;font-size:12px;color:#344b60;min-width:0}
+.ine-compare-controls select{width:100%;min-width:0;border:1px solid #ccd9e3;border-radius:8px;padding:9px;color:#17364f;background:white}
+.ine-heatmap td{padding:3px}.ine-heatmap button{min-width:50px;min-height:32px;border:1px solid #dce5ed;border-radius:5px;color:#17364f;font-variant-numeric:tabular-nums;background:#f1f4f7}.ine-heatmap button:hover{outline:2px solid #236eae}
+.ine-analytics-ux .ine-table-wrap:focus-visible,.ine-analytics-ux .ine-table-scroll:focus-visible{outline:2px solid #236eae;outline-offset:2px}
+@media(max-width:600px){.ine-compare-controls{grid-template-columns:1fr}.ine-simplified.ine-analytics-ux .ine-control-table .ine-row-name{min-width:120px;max-width:140px}}
