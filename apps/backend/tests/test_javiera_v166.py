@@ -3,7 +3,7 @@ import fitz
 from fastapi import HTTPException
 from sqlalchemy import func, select, inspect
 from app.javiera_models import JavieraTemplate
-from app.javiera_v166_models import JavieraLocalCompany, JavieraLocalPerson, JavieraLocalIssue
+from app.javiera_v166_models import JavieraLocalCompany, JavieraLocalPerson, JavieraLocalIssue, JavieraLocalBatch
 from app.models import User
 from app.ops_models import Contractor, Worker, WorkerAssignment
 from test_control_api import env, login, create_company
@@ -85,6 +85,13 @@ def test_documentary_multi_issue_packet_reuse_and_immutable_reissue(env):
         text = " ".join(page.get_text() for page in file)
         assert len(file) >= 2
         assert "Contrato sintético" in text and "Anexo sintético" in text
+    from pathlib import Path
+    with sessions() as db:
+        batch = db.get(JavieraLocalBatch, result.json()["id"])
+        assert any(r.get("package_sha256") for r in batch.results)
+        package_path = Path(batch.storage_path)
+    package_path.write_bytes(package_path.read_bytes() + b"\n% altered package fixture")
+    assert client.get(result.json()["pdf_url"]).status_code == 409
     initial_ids = [r["id"] for r in result.json()["results"]]
     repeat = client.post(BASE + "/issue/batch", headers=headers,
                          json={"dossier_id": doc["id"], "codes": payload["selected_codes"]})

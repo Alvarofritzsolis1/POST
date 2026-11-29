@@ -179,6 +179,7 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
   const [notice,setNotice]=useState("");
   const [preview,setPreview]=useState<LocalPreview|null>(null);
   const [issued,setIssued]=useState("");
+  const [individualDownloads,setIndividualDownloads]=useState<{code:string;url:string}[]>([]);
   const [history,setHistory]=useState<{issues:{id:string;code:string;issued_at:string}[];
     legacy_issues:{id:string;code:string;issued_at:string}[]}|null>(null);
   const [historyLoading,setHistoryLoading]=useState(false);
@@ -210,13 +211,13 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
   const signature=JSON.stringify({site,companyId,personId:workerless?null:personId,role,code,selectedCodes,date,extras,verifiedNoWorkers});
   function resetPreview(){
     setPreview(old=>{if(old)URL.revokeObjectURL(old.url);return null;});
-    setIssued("");setMissing([]);setReasons([]);setVerified([]);setNotice("");setError("");
+    setIssued("");setIndividualDownloads([]);setMissing([]);setReasons([]);setVerified([]);setNotice("");setError("");
   }
   // Al cambiar una ficha se invalidan pruebas PDF anteriores; NO se borra
   // el aviso de guardado que acaba de mostrar la acción de alta o corrección.
   useEffect(()=>{
     setPreview(old=>{if(old)URL.revokeObjectURL(old.url);return null;});
-    setIssued("");setMissing([]);setReasons([]);setVerified([]);setError("");
+    setIssued("");setIndividualDownloads([]);setMissing([]);setReasons([]);setVerified([]);setError("");
   },[signature]);
   useEffect(()=>{
     let active=true;
@@ -532,6 +533,11 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
       });
       const issued=result.results.filter(item=>item.ok&&item.id);
       const failures=result.results.filter(item=>!item.ok);
+      setIndividualDownloads(issued.map(item=>({code:item.code,url:"/api/v1/javiera/v166/issues/"+encodeURIComponent(item.id!)+"/pdf"})));
+      if(failures.length)setVerified(old=>old.map(item=>{
+        const failed=failures.find(result=>result.code===item.code);
+        return failed?{...item,can_issue:false,reason:failed.reason||"Documento bloqueado",blocking_errors:[failed.reason||"Documento bloqueado"]}:item;
+      }));
       if(!issued.length)throw new Error(failures.map(item=>item.reason).filter(Boolean).join(" · ")||
         "No se pudo emitir ninguno de los documentos.");
       if(result.pdf_url){
@@ -539,17 +545,9 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
         await downloadPdf(result.pdf_url,issued.length>1?"GALANT-JAVIERA-documentos.pdf":
           "GALANT-JAVIERA-"+issued[0].code+".pdf");
       }else{
-        for(const item of issued){
-          const url="/api/v1/javiera/v166/issues/"+encodeURIComponent(item.id!)+"/pdf";
-          setIssued(url);
-          await downloadPdf(url,"GALANT-JAVIERA-"+item.code+".pdf");
-        }
+        setIssued("");
       }
-      if(failures.length)setVerified(old=>old.map(item=>{
-        const failed=failures.find(result=>result.code===item.code);
-        return failed?{...item,can_issue:false,reason:failed.reason||"Documento bloqueado"}:item;
-      }));
-      setNotice(issued.length+" documento(s) descargados. La emisión no equivale a firma ni entrega."
+      setNotice(issued.length+(result.pdf_url?" documento(s) preparados para descarga.":" documento(s) emitidos. Descárgalos individualmente desde los enlaces disponibles.")+" La emisión no equivale a firma ni entrega."
         +(result.package_error?" "+result.package_error:"")
         +(failures.length?" Revisa los errores junto a los otros documentos.":""));
     }catch(e){setError(friendly(e));}
@@ -891,6 +889,10 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
         <header><div><strong>BORRADOR · Sin firma ni entrega</strong><small>Vista previa PDF · {preview.cacheHit?"caché":"primera generación"} · {Math.round(preview.elapsedMs)} ms</small></div>
           <a href={preview.url} target="_blank" rel="noreferrer">Abrir PDF</a></header>
         <iframe title="Documento PDF Proyecto Javiera" src={preview.url} loading="eager"/>
+      </section>}
+      {individualDownloads.length>0&&<section className="jv-section" aria-label="Documentos individuales emitidos">
+        <h3>Documentos individuales disponibles</h3>
+        {individualDownloads.map(item=><p key={item.code}><a href={item.url} target="_blank" rel="noreferrer">{LABELS[item.code]||item.code} · Abrir PDF</a></p>)}
       </section>}
       {issued&&<div className="jsm-issued" role="status">
         <CheckCircle2 size={19}/>

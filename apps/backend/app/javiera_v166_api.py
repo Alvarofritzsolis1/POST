@@ -950,6 +950,34 @@ def issue_one(payload: PreviewInput, user: User = Depends(administrator), db: Se
     return result
 
 
+def _page_fingerprints(document):
+    """Ordered page signatures: paper, text, rotation and rendered appearance."""
+    signatures = []
+    for page in document:
+        rect = page.rect
+        pixmap = page.get_pixmap(matrix=fitz.Matrix(0.5, 0.5), colorspace=fitz.csRGB, alpha=False)
+        signatures.append((round(rect.width, 3), round(rect.height, 3), page.rotation,
+                           hashlib.sha256(page.get_text().encode("utf-8")).hexdigest(),
+                           pixmap.width, pixmap.height, hashlib.sha256(pixmap.samples).hexdigest()))
+    return signatures
+
+
+def _package_fingerprints(db, user, dossier_id, results):
+    expected = []
+    for result in results:
+        if not result.get("ok"):
+            continue
+        issue, path = _file(db, user, result["id"])
+        if issue.dossier_id != dossier_id or issue.code != result["code"]:
+            raise LayoutError("El documento individual no corresponde al paquete")
+        source = path.read_bytes()
+        if hashlib.sha256(source).hexdigest() != issue.sha256:
+            raise LayoutError("El PDF individual no coincide con su huella")
+        with fitz.open(stream=source, filetype="pdf") as original:
+            expected.extend(_page_fingerprints(original))
+    return expected
+
+
 @router.post("/issue/batch")
 def issue_batch(payload: BatchInput, user: User = Depends(administrator), db: Session = Depends(get_db)):
     record = _dossier(db, user, payload.dossier_id)
@@ -980,24 +1008,33 @@ def issue_batch(payload: BatchInput, user: User = Depends(administrator), db: Se
         try:
             output = fitz.open()
             try:
+                expected = []
                 for ident in success:
                     issue, path = _file(db, user, ident)
                     source_bytes = path.read_bytes()
                     if hashlib.sha256(source_bytes).hexdigest() != issue.sha256:
                         raise LayoutError("El PDF individual no coincide con su huella")
+                    if issue.dossier_id != record.id:
+                        raise LayoutError("El documento individual no corresponde al expediente")
                     with fitz.open(stream=source_bytes, filetype="pdf") as original:
+                        expected.extend(_page_fingerprints(original))
                         output.insert_pdf(original)
                 folder = settings().document_dir / user.org_id / "javiera-v166" / record.id
                 folder.mkdir(parents=True, exist_ok=True, mode=0o700)
                 filename = folder / ("paquete-" + batch.id + ".pdf")
                 package = output.tobytes(garbage=4, deflate=True)
                 with fitz.open(stream=package, filetype="pdf") as checked:
-                    if checked.page_count != output.page_count:
-                        raise LayoutError("El paquete PDF perdió páginas")
+                    if _page_fingerprints(checked) != expected:
+                        raise LayoutError("El paquete PDF difiere de sus documentos originales")
                 with filename.open("xb") as writer:
                     writer.write(package)
                 filename.chmod(0o600)
                 batch.storage_path = str(filename)
+                # Persist the exact package digest in existing JSON metadata; no schema migration.
+                first = next(i for i, result in enumerate(results) if result["ok"])
+                batch.results = [{**result, "package_sha256": hashlib.sha256(package).hexdigest()}
+                                 if index == first else dict(result)
+                                 for index, result in enumerate(results)]
             finally:
                 output.close()
         except Exception:
@@ -1021,8 +1058,24 @@ def batch_pdf(ident: str, user: User = Depends(administrator), db: Session = Dep
     path = Path(row.storage_path).resolve() if row.storage_path else None
     if not path or not path.is_relative_to(safe) or not path.is_file():
         raise HTTPException(404, "Paquete PDF no disponible")
-    return FileResponse(path, media_type="application/pdf", filename="JAVIERA-paquete.pdf",
-                        content_disposition_type="inline", headers={"Cache-Control": "no-store"})
+    try:
+        raw = path.read_bytes()
+        digest = next((r.get("package_sha256") for r in row.results if r.get("package_sha256")), None)
+        if digest:
+            if hashlib.sha256(raw).hexdigest() != digest:
+                raise LayoutError("El paquete PDF cambió")
+        else:
+            # Older packages have no digest. Verify their ordered pages against
+            # immutable issued documents rather than trust the file name.
+            expected = _package_fingerprints(db, user, row.dossier_id, row.results)
+            with fitz.open(stream=raw, filetype="pdf") as package:
+                if not expected or _page_fingerprints(package) != expected:
+                    raise LayoutError("El paquete histórico difiere de sus documentos originales")
+    except (LayoutError, OSError, RuntimeError, ValueError, KeyError, HTTPException):
+        raise HTTPException(409, "No se pudo comprobar la integridad del paquete. Revisa los documentos individuales.") from None
+    return Response(content=raw, media_type="application/pdf",
+                    headers={"Content-Disposition": 'inline; filename="JAVIERA-paquete.pdf"',
+                             "Cache-Control": "no-store"})
 
 
 @router.get("/issues/{ident}/pdf")

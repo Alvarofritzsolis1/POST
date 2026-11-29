@@ -53,3 +53,9 @@ y las suites existentes; no se declaran aprobados por haberlos escrito.
 - El modo simple evita reasignar el ID de expediente a otra identidad, conserva relación y mandante recuperados, no recupera automáticamente declaraciones de empresa al elegir un trabajador, y valida cabecera real de PDF en vista previa.
 - Regresión nueva: preservar campos específicos y rechazar guardado, preview, emisión y lote con revisión antigua.
 - Pendientes explícitos: edición visual de fechas individuales y demás overrides, confirmación de cambio entre declaración y trabajador, integridad persistente del paquete, comparación visual de los diez formatos vigentes, acceso al maestro privado y prueba física. No publicar.
+
+## Sexta revisión — paquetes y descarga recuperable
+- Paquete verificado contra huellas ordenadas de páginas de los PDF individuales: dimensiones, rotación, texto y representación RGB a 36 dpi. Se guarda SHA-256 del paquete en metadatos existentes; los paquetes históricos sin huella se contrastan con los originales al descargarse. No se modifica el histórico.
+- Se actualizan errores de emisión incluso si fallan todos los documentos. Se muestran enlaces individuales explícitos en vez de disparar múltiples descargas automáticas que el navegador puede bloquear. Los enlaces se conservan si falla la descarga del paquete.
+- Regresión: manipular bytes de un paquete emitido bloquea su descarga. La revisión de huellas comprueba equivalencia entre PDF individuales y paquete, no exactitud del maestro Excel.
+- Pendiente CI del nuevo commit, edición independiente de fechas, validación visual y maestro vigente. No publicar.
