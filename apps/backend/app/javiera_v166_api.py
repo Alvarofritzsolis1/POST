@@ -33,7 +33,7 @@ from .javiera_irl import preventive_matrix_blocker
 from .javiera_models import JavieraExcelLayout, JavieraMatrix, JavieraTemplate, JavieraIssue, JavieraDossier
 from .javiera_v166_models import (
     JavieraLocalCompany, JavieraLocalPerson, JavieraLocalDossier,
-    JavieraLocalIssue, JavieraLocalBatch,
+    JavieraLocalIssue, JavieraLocalBatch, JavieraQualityCheck,
 )
 from .models import User, utcnow
 from .ops_models import Contractor, ContractorWorksite, Worker, WorkerAssignment, Worksite
@@ -748,19 +748,25 @@ def evaluate(ident: str, user: User = Depends(administrator), db: Session = Depe
 
 @router.post("/dossiers/{ident}/preflight")
 def preflight(ident: str, user: User = Depends(administrator), db: Session = Depends(get_db),
-              expected_revision: int | None = None):
+              expected_revision: int | None = None, code: str | None = None):
     """Verify the actual PDF for each selected document before enabling actions."""
     record = _locked_dossier(db, user, ident)
     _assert_revision(record, expected_revision)
+    if code is not None and code not in record.selected_codes:
+        raise HTTPException(422, "El documento no pertenece a la selección del expediente")
     docs = []
-    for code in record.selected_codes:
+    for code in ([code] if code else record.selected_codes):
+        started = time.perf_counter()
         item, data, previous = _status(db, user, record, code)
         row = {**item, "requires_reissue_reason": bool(previous and item["can_issue"]),
                "last_issue_id": previous.id if previous else None}
         if row["can_issue"]:
             try:
                 metrics = {}
-                raw, _, _ = _build_pdf(db, user, record, code, data, preview=False, metrics=metrics)
+                raw, template_revision, engine = _build_pdf(db, user, record, code, data, preview=False, metrics=metrics)
+                row["template_revision"] = template_revision
+                row["engine"] = engine
+                row["workbook_sha256"] = metrics.get("workbook_sha256")
                 row["quality"] = metrics.get("quality") or inspect_pdf(raw)
             except (HTTPException, LayoutError) as error:
                 detail = error.detail if isinstance(error, HTTPException) else str(error)
@@ -773,8 +779,28 @@ def preflight(ident: str, user: User = Depends(administrator), db: Session = Dep
                 row.update(status="ERROR_TEMPORAL", can_issue=False,
                            can_preview=False,
                            reason="No se pudo verificar el PDF. Intenta nuevamente o consulta al administrador.")
+        row["elapsed_ms"] = round((time.perf_counter() - started) * 1000, 2)
         docs.append(row)
-    return {"documents": docs, "revision": record.revision}
+    check = JavieraQualityCheck(org_id=user.org_id, dossier_id=record.id,
+                                dossier_revision=record.revision, documents=docs, checked_by=user.id)
+    db.add(check)
+    db.commit()
+    return {"documents": docs, "revision": record.revision, "check_id": check.id}
+
+
+@router.get("/dossiers/{ident}/quality-history")
+def quality_history(ident: str, limit: int = 20, offset: int = 0,
+                    user: User = Depends(administrator), db: Session = Depends(get_db)):
+    record = _dossier(db, user, ident)
+    if not 1 <= limit <= 100 or offset < 0:
+        raise HTTPException(422, "Paginación inválida")
+    checks = db.scalars(select(JavieraQualityCheck).where(
+        JavieraQualityCheck.org_id == user.org_id, JavieraQualityCheck.dossier_id == record.id
+    ).order_by(JavieraQualityCheck.created_at.desc(), JavieraQualityCheck.id.desc())
+      .limit(limit).offset(offset)).all()
+    return {"checks": [{"id": item.id, "revision": item.dossier_revision,
+                         "created_at": item.created_at.isoformat(), "documents": item.documents}
+                        for item in checks]}
 
 
 def _build_pdf(db, user, record, code, data, preview=False, metrics=None):
@@ -789,6 +815,7 @@ def _build_pdf(db, user, record, code, data, preview=False, metrics=None):
                                       dossier_id=record.id, template_revision=master.revision)
             if metrics is not None:
                 metrics.update(report)
+                metrics["workbook_sha256"] = master.sha256
         except LayoutError as error:
             raise HTTPException(409, {"reason": str(error), "document": code,
                                       "cargo": str(data.get("role") or "")}) from None

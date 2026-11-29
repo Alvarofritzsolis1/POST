@@ -304,3 +304,42 @@ def test_document_specific_fields_survive_empty_ui_patch_and_stale_actions(env):
     assert client.post(BASE + "/issue", headers=headers, json=action).status_code == 409
     batch = {"dossier_id": record["id"], "codes": ["labor_contract"], "expected_revision": record["revision"]}
     assert client.post(BASE + "/issue/batch", headers=headers, json=batch).status_code == 409
+
+
+def test_quality_checks_keep_history_and_scope_rechecks_to_selected_documents(env):
+    client, sessions = env
+    headers = login(client, "a@example.cl")
+    _, _, dossier, _ = setup_dossier(client, headers)
+    path = BASE + "/dossiers/" + dossier["id"]
+    assert client.post(path + "/preflight?code=induction", headers=headers).status_code == 422
+    checked = client.post(path + "/preflight?code=labor_contract", headers=headers)
+    assert checked.status_code == 200, checked.text
+    result = checked.json()
+    assert len(result["documents"]) == 1
+    assert result["documents"][0]["elapsed_ms"] >= 0
+    history = client.get(path + "/quality-history").json()["checks"]
+    assert len(history) == 1
+    assert history[0]["id"] == result["check_id"]
+    assert history[0]["documents"] == result["documents"]
+    assert history[0]["revision"] == dossier["revision"]
+    assert client.get(path + "/quality-history?limit=101").status_code == 422
+    assert client.get(path + "/quality-history?offset=-1").status_code == 422
+    login(client, "b@example.cl")
+    assert client.get(path + "/quality-history").json()["checks"] == history
+    login(client, "outside@example.cl")
+    assert client.get(path + "/quality-history").status_code == 404
+
+
+def test_quality_check_migration_is_additive_and_repeatable(env):
+    from app.migrations.javiera_quality_checks import upgrade
+    from app.javiera_v166_models import JavieraQualityCheck
+    client, sessions = env
+    headers = login(client, "a@example.cl")
+    _, _, dossier, _ = setup_dossier(client, headers)
+    client.post(BASE + "/dossiers/" + dossier["id"] + "/preflight", headers=headers)
+    with sessions.begin() as db:
+        before = db.scalar(select(func.count(JavieraQualityCheck.id)))
+        upgrade(db.connection())
+        upgrade(db.connection())
+        assert db.scalar(select(func.count(JavieraQualityCheck.id))) == before == 1
+        assert db.scalar(select(func.count(JavieraLocalCompany.id))) >= 1

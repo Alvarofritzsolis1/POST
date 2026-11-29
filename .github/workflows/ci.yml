@@ -221,6 +221,26 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm run build
       - run: npm run test:logic
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - name: QA visor PDF multipágina con Chromium y datos sintéticos
+        run: |
+          set -Eeuo pipefail
+          python -m pip install playwright pymupdf
+          python -m playwright install --with-deps chromium
+          ./node_modules/.bin/vite --host 127.0.0.1 --port 18712 --strictPort > "$RUNNER_TEMP/viewer-vite.log" 2>&1 &
+          viewer_pid=$!
+          trap 'kill "$viewer_pid" 2>/dev/null || true' EXIT
+          for i in {1..30}; do
+            if curl -fsS http://127.0.0.1:18712 >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          python ../../scripts/qa_javiera_pdf_viewer.py --url http://127.0.0.1:18712 --output "$RUNNER_TEMP/javiera-pdf-viewer"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: javiera-pdf-viewer
+          path: ${{ runner.temp }}/javiera-pdf-viewer
   compose:
     runs-on: ubuntu-latest
     steps:

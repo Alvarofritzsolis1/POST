@@ -21,6 +21,7 @@ from . import facebook_publication_models  # cache/queue without Page Access Tok
 from . import galancito_knowledge_models
 from . import ai_models
 from .migrations import v20_7_5_galancito_learning, v20_8_0_ai_control_center, v20_8_1_ai_collaboration, v20_8_7_global_lightning, v20_8_8_galancito_intake
+from .migrations import javiera_quality_checks
 from .migrations import galancito_training
 from .migrations import v20_9_32_employee_count
 from .migrations import v20_9_0_galancito_links, v20_9_1_galancito_memory, v20_9_4_facebook_contact_sheet, v20_9_7_facebook_publications, v20_9_8_facebook_interactions, v20_9_9_network_candidates, v20_9_14_contact_email, v20_9_14_internal_conversation
@@ -41,6 +42,9 @@ def record_verified_backup(db, sha256: str):
 def migrate(db):
     """Versioned, additive 0.6 migration; leaves all historical tables intact."""
     SchemaVersion.__table__.create(bind=db.connection(), checkfirst=True)
+    if not db.get(SchemaVersion, javiera_quality_checks.MIGRATION_ID):
+        javiera_quality_checks.upgrade(db.connection())
+        db.add(SchemaVersion(version=javiera_quality_checks.MIGRATION_ID))
     if not db.get(SchemaVersion, v0_6_0.MIGRATION_ID):
         v0_6_0.upgrade(db.connection())
         db.add(SchemaVersion(version=v0_6_0.MIGRATION_ID))

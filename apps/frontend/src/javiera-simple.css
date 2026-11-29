@@ -124,3 +124,9 @@
 .jv-simple-workspace .jv-quality-warning{border:1px solid #c58b28;background:#fff8e9;color:#80510c;padding:10px;border-radius:9px}
 
 .jv-simple-workspace .jv-date-details{border:1px solid #dce4ec;border-radius:9px;padding:10px;margin:10px 0;background:#f8fafc}.jv-simple-workspace .jv-date-details summary{font-weight:600;cursor:pointer;color:#234b79}.jv-simple-workspace .jv-date-details p{font-size:.8rem;margin:8px 0}.jv-simple-workspace .jv-date-details .jv-paired{margin-bottom:8px}
+
+.jv-quality-center{margin-top:20px;padding:18px;background:#fff;border:1px solid var(--jsm-line);border-radius:14px;scroll-margin-top:150px}
+.jv-quality-center .jv-doc-card{display:grid;gap:8px;margin:12px 0}
+.jv-quality-center button{font:inherit;min-height:42px;padding:9px 12px;border:1px solid #b8cce3;border-radius:8px;background:#f5f9fe;color:#234f80;font-weight:650;cursor:pointer}
+.jv-quality-center button:disabled{opacity:.5;cursor:default}
+.jv-quality-center details{margin:10px 0;padding:10px;background:#f5f9fe;border:1px solid var(--jsm-line);border-radius:8px}

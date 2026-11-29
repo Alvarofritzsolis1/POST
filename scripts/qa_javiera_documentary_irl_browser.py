@@ -100,7 +100,7 @@ def main():
             expect(date_field).to_have_value("2026-11-17")
             page.get_by_role("button",name="Guardar ficha y verificar").click()
             expect(page.get_by_text("Ficha guardada.",exact=False)).to_be_visible(timeout=16000)
-            card = page.locator(".jv-doc-card").filter(has_text="IRL")
+            card = page.locator(".jv-doc-groups .jv-doc-card").filter(has_text="IRL")
             actions = card.locator(".jv-document-actions button")
             expect(actions).to_have_count(2)
             expect(actions.nth(0)).to_have_text("Previsualizar")
@@ -110,6 +110,22 @@ def main():
                 assert actions.nth(0).is_disabled() and actions.nth(1).is_disabled()
             report["scenarios"]["document_actions_direct_and_guarded"] = "PASS"
             report["scenarios"]["techumbre_and_multi_document"] = "PASS"
+            quality = page.get_by_role("region", name="Centro de calidad documental")
+            expect(quality).to_be_visible()
+            quality.get_by_role("button", name="Consultar últimas 20 verificaciones").click()
+            expect(quality.locator("details")).to_have_count(1)
+            with page.expect_response(lambda response: "/preflight?" in response.url and "&code=irl" in response.url) as rechecked:
+                quality.get_by_role("button", name="Volver a comprobar Información de riesgos laborales (IRL)", exact=True).click()
+            assert rechecked.value.status == 200
+            expect(quality.get_by_role("button", name="Consultar últimas 20 verificaciones")).to_be_enabled()
+            quality.get_by_role("button", name="Consultar últimas 20 verificaciones").click()
+            expect(quality.locator("details")).to_have_count(2)
+            report["scenarios"]["quality_history_and_single_document_recheck"] = "PASS"
+            quality.screenshot(path=str(args.output / "javiera-quality-desktop.png"))
+            page.set_viewport_size({"width":390,"height":844})
+            assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+2")
+            quality.screenshot(path=str(args.output / "javiera-quality-mobile.png"))
+            page.set_viewport_size({"width":1440,"height":940})
             # Existing contractor must retrieve the same independent identity.
             page.get_by_role("region",name="Proyecto Javiera").get_by_role("button",name="Proyecto JAVIERA").click()
             page.get_by_role("button", name="Contratista existente").click()
