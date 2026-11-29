@@ -9,6 +9,7 @@ import hashlib
 import io
 import json
 import time
+from datetime import timezone
 from pathlib import Path
 from uuid import uuid4
 
@@ -799,7 +800,8 @@ def quality_history(ident: str, limit: int = 20, offset: int = 0,
     ).order_by(JavieraQualityCheck.created_at.desc(), JavieraQualityCheck.id.desc())
       .limit(limit).offset(offset)).all()
     return {"checks": [{"id": item.id, "revision": item.dossier_revision,
-                         "created_at": item.created_at.isoformat(), "documents": item.documents}
+                         "created_at": item.created_at.replace(tzinfo=item.created_at.tzinfo or timezone.utc).isoformat(),
+                         "documents": item.documents}
                         for item in checks]}
 
 

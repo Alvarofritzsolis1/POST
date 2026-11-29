@@ -319,6 +319,8 @@ def test_quality_checks_keep_history_and_scope_rechecks_to_selected_documents(en
     assert result["documents"][0]["elapsed_ms"] >= 0
     history = client.get(path + "/quality-history").json()["checks"]
     assert len(history) == 1
+    from datetime import datetime, timedelta
+    assert datetime.fromisoformat(history[0]["created_at"]).utcoffset() == timedelta(0)
     assert history[0]["id"] == result["check_id"]
     assert history[0]["documents"] == result["documents"]
     assert history[0]["revision"] == dossier["revision"]
