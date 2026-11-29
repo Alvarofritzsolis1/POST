@@ -39,3 +39,10 @@ y las suites existentes; no se declaran aprobados por haberlos escrito.
 - Revalidar limpia los estados anteriores; una solicitud fallida no conserva botones habilitados por verificaciones viejas. Advertencias de impresión en amarillo, no verde.
 - Descarga directa del histórico y reutilización verifican SHA-256. Los archivos históricos no se modifican. La caché temporal inválida se regenera desde la fuente.
 - Se añade regresión para descarga de un PDF sintético alterado; se mantiene el bloqueo de publicación hasta verificar CI y maestro real.
+
+## Cuarta auditoría — aislamiento de ficha y selección múltiple
+- El cargo requerido se deriva de todos los documentos seleccionados, no del último clic. La declaración sin trabajador se identifica por la selección exclusiva.
+- Reiniciar identidad/obra limpia fechas heredadas y datos del trabajador anterior; la recuperación explícita de una ficha guardada conserva sus datos. La fecha por defecto sigue siendo la del día y debe comprobarse como fecha efectiva.
+- Revalidar descarta la vista previa previa. Si elegibilidad cambia, se actualiza el estado del documento; ausencia de respuesta explícita no se trata como éxito.
+- Regresiones de navegador: fecha anterior no permanece al cambiar de obra; selección mixta exige cargo aunque contrato sea el último elegido.
+- La prueba de navegador previa solo comprobaba botones visibles y bloqueo, no la descarga real de un IRL válido; sigue pendiente la verificación real de los diez documentos y de ALFOMBRERO. No declarar aprobado ni publicar.

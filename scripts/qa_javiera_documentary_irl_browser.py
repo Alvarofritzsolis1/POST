@@ -52,7 +52,9 @@ def main():
             assert page.locator(".jv-compact-header").bounding_box()["height"] <= 115
             expect(page.locator(".galancito-trigger")).to_have_count(0)
             page.screenshot(path=str(args.output / "javiera-compact-selection.png"), full_page=True)
+            page.get_by_label("Fecha efectiva del evento").fill("2000-01-01")
             page.get_by_role("combobox", name="Obra", exact=True).select_option(site["id"])
+            expect(page.get_by_label("Fecha efectiva del evento")).not_to_have_value("2000-01-01")
             suffix = uuid4().hex[:8]
             page.get_by_label("Razón social", exact=True).fill("JAVIERA DOCUMENTAL QA " + suffix)
             page.get_by_label("RUT de empresa", exact=True).fill(_rut(78000000 + int(suffix, 16) % 999999))
@@ -70,8 +72,15 @@ def main():
             assert not any("RENE SINTETICO " + suffix == x.get("name") for x in operational_workers)
             report["scenarios"]["worker_never_creates_operational_assignment"] = "PASS"
 
+            page.get_by_role("button", name="Solo prevención").click()
+            page.get_by_label("Buscar documento").fill("Contrato de trabajo")
+            page.locator(".jv-picker-card input").check()
+            page.get_by_label("Buscar documento").fill("")
+            expect(page.get_by_role("button",name="Guardar ficha y verificar")).to_be_disabled()
             page.get_by_label("Cargo o especialidad").fill("TECHUMBRE")
             expect(page.get_by_label("Cargo o especialidad")).to_have_value("TECHUMBRE")
+            expect(page.get_by_role("button",name="Guardar ficha y verificar")).to_be_enabled()
+            report["scenarios"]["mixed_selection_role_required_independent_of_order"] = "PASS"
             page.get_by_role("button", name="Solo prevención").click()
             expect(page.get_by_text("5 seleccionados", exact=False)).to_be_visible()
             expect(page.locator(".jv-picker-card.preventive.chosen")).to_have_count(5)

@@ -199,10 +199,11 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
   const selectedPerson=locate(people,personToken);
   const layout=library?.documents.find(x=>x.code===code);
   const eppDraft=useMemo(()=>parseEppDraft(extras["event.epp_items"]||"",eppOptions),[extras,eppOptions]);
-  const workerless=code==="sworn_declaration";
+  const workerless=selectedCodes.length===1&&selectedCodes[0]==="sworn_declaration";
+  const requiresRole=selectedCodes.some(selected=>["irl","pts","pts_receipt","ppe_delivery","induction"].includes(selected));
   const ready=!!site&&!!companyToken&&!!companyId&&selectedCodes.length>0&&
     (!!personToken&&!!personId||workerless)&&!!code&&!!date&&
-    (!!role||!["irl","pts","pts_receipt","ppe_delivery","induction"].includes(code))&&
+    (!!role.trim()||!requiresRole)&&
     (workerless?verifiedNoWorkers:true);
   const signature=JSON.stringify({site,companyId,personId:workerless?null:personId,role,code,selectedCodes,date,extras,verifiedNoWorkers});
   function resetPreview(){
@@ -239,7 +240,7 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
     setShowNewCompany(next==="new");setShowNewPerson(false);setRole("");
     setCode(next==="new"?"labor_contract":"irl");
     setSelectedCodes(next==="new"?["labor_contract"]:[]);
-    setDocumentSearch("");setExtras({});setVerifiedNoWorkers(false);
+    setDocumentSearch("");setExtras({});setDate(today());setVerifiedNoWorkers(false);
     current.current=null;resetPreview();
   }
   function fillShared(shared:Record<string,unknown>|null|undefined){
@@ -281,7 +282,7 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
   async function changeSite(value:string){
     const index=++generation.current;
     setSite(value);setCompanyToken("");setCompanyId("");setPersonToken("");setPersonId("");
-    setRole("");setFilter("");setExtras({});setVerifiedNoWorkers(false);
+    setRole("");setFilter("");setExtras({});setDate(today());setVerifiedNoWorkers(false);
     setShowNewCompany(mode==="new");setShowNewPerson(false);
     setSource(old=>({...old,people:[],operational_people:[]}));
     current.current=null;
@@ -294,7 +295,7 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
   async function changeCompany(value:string){
     const index=++generation.current;
     setCompanyToken(value);setCompanyId("");setPersonToken("");setPersonId("");
-    setExtras({});setRole("");setVerifiedNoWorkers(false);
+    setExtras({});setRole("");setDate(today());setVerifiedNoWorkers(false);
     current.current=null;setShowNewPerson(false);setVerified([]);
     if(!value)return;
     const item=locate([...source.companies,...source.operational_companies],value);
@@ -319,7 +320,7 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
   }
   async function changePerson(value:string){
     const index=++generation.current;
-    setPersonToken(value);setPersonId("");setRole("");setExtras({});
+    setPersonToken(value);setPersonId("");setRole("");setExtras({});setDate(today());
     setVerifiedNoWorkers(false);current.current=null;setVerified([]);
     if(!value)return;
     const item=locate(people,value);
@@ -377,7 +378,7 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
         "&company_id="+encodeURIComponent(companyId));
       if(index!==generation.current)return;
       setSource(loaded);setPersonToken(token(person));setPersonId(person.id);
-      setRole("");setShowNewPerson(false);setNewPerson({name:"",rut:""});
+      setRole("");setExtras({});setDate(today());setVerifiedNoWorkers(false);setShowNewPerson(false);setNewPerson({name:"",rut:""});
       current.current=null;
       setNotice("Trabajador guardado solo en Proyecto Javiera. No se asignó a una obra operativa.");
     }catch(e){if(index===generation.current)setError(friendly(e));}
@@ -443,8 +444,9 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
   async function check(id:string,targetCode:string):Promise<boolean>{
     const result=await request<{documents:DocumentStatus[]}>(base+"/dossiers/"+id+"/eligibility");
     const item=result.documents.find(x=>x.code===targetCode);
-    if(!item)return false;
+    if(!item)throw new Error("El servidor no devolvió el estado del documento seleccionado. Vuelve a verificar.");
     if(item.can_issue){setMissing([]);setReasons([]);return true;}
+    setVerified(old=>old.map(previous=>previous.code===targetCode?item:previous));
     setMissing((item.missing_fields||[]).filter(x=>!["worker.name","worker.rut","employer.name","employer.rut","site.name"].includes(x)));
     setReasons([...new Set([item.reason,...(item.blocking_errors||[])].filter(Boolean))]);
     setShowExtras(true);
@@ -453,6 +455,7 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
   async function verifyDocuments(){
     if(actionLock.current)return;actionLock.current=true;
     setBusy(true);setError("");setNotice("");setVerified([]);
+    setPreview(old=>{if(old)URL.revokeObjectURL(old.url);return null;});
     try{
       const dossier=await prepare();
       if(!dossier)return;
@@ -722,7 +725,7 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
               {personId&&(selectedPerson?.source_worker_id||selectedPerson?.origin==="operational")&&
                 <button type="button" className="jv-inline-action" onClick={()=>void refreshIdentity("person")}>
                   Actualizar trabajador desde GALANT</button>}
-              {companyId&&!workerless&&<label>Cargo o especialidad
+              {companyId&&!workerless&&<label>Cargo o especialidad {requiresRole&&<small>Obligatorio para los documentos de prevención seleccionados.</small>}
                 <input aria-label="Cargo o especialidad" list="javiera-cargos" value={role}
                   onChange={e=>setRole(e.target.value)} placeholder="Ej. TECHUMBRE"/>
                 <datalist id="javiera-cargos">
