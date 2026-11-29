@@ -259,7 +259,7 @@ def test_additive_migration_idempotent_and_persistent_after_reopen(tmp_path):
                   "galancito_training_rounds", "galancito_training_cases", "galancito_training_worker",
                   "ai_real_practice_trials",
                    "network_candidate_followups", "galancito_internal_conversations"}
-    Base.metadata.create_all(engine, tables=[t for t in Base.metadata.sorted_tables if t.name not in new_tables and not t.name.startswith("network_")])
+    Base.metadata.create_all(engine, tables=[t for t in Base.metadata.sorted_tables if t.name not in new_tables and not t.name.startswith(("network_", "javiera_local_"))])
     with Session(engine) as db:
         db.add(Organization(id="legacy-org", name="Organización histórica"))
         db.commit()

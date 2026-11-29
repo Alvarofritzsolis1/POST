@@ -744,7 +744,7 @@ def test_migration_from_existing_schema_is_additive_and_reopen_preserves_data(ne
     # Al simular un esquema antiguo se deben retirar también esas tablas hijas.
     future_tables = [
         t for t in Base.metadata.sorted_tables
-        if t.name.startswith(("network_", "facebook_", "galancito_", "ai_")) or t.name == "javiera_quality_checks"
+        if t.name.startswith(("network_", "facebook_", "galancito_", "ai_", "javiera_local_")) or t.name == "javiera_quality_checks"
     ]
     Base.metadata.drop_all(n["engine"], tables=list(reversed(future_tables)))
     for _ in range(2):

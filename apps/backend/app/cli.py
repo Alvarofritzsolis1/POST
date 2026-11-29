@@ -42,9 +42,6 @@ def record_verified_backup(db, sha256: str):
 def migrate(db):
     """Versioned, additive 0.6 migration; leaves all historical tables intact."""
     SchemaVersion.__table__.create(bind=db.connection(), checkfirst=True)
-    if not db.get(SchemaVersion, javiera_quality_checks.MIGRATION_ID):
-        javiera_quality_checks.upgrade(db.connection())
-        db.add(SchemaVersion(version=javiera_quality_checks.MIGRATION_ID))
     if not db.get(SchemaVersion, v0_6_0.MIGRATION_ID):
         v0_6_0.upgrade(db.connection())
         db.add(SchemaVersion(version=v0_6_0.MIGRATION_ID))
@@ -163,6 +160,10 @@ def migrate(db):
     if not db.get(SchemaVersion, v20_9_32_employee_count.MIGRATION_ID):
         v20_9_32_employee_count.upgrade(db.connection())
         db.add(SchemaVersion(version=v20_9_32_employee_count.MIGRATION_ID))
+    if not db.get(SchemaVersion, javiera_quality_checks.MIGRATION_ID):
+        javiera_quality_checks.upgrade(db.connection())
+        db.add(SchemaVersion(version=javiera_quality_checks.MIGRATION_ID))
+
 
 
 
