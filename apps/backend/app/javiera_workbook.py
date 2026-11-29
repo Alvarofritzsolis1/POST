@@ -1389,6 +1389,29 @@ def validate_calculated(raw: bytes, selected: str | list[str]) -> dict:
         return {"sheets_calculated": sorted({name for name, _ in visited}), "formulas_checked": formulas, "errors": []}
 
 
+def print_scope_review(raw: bytes, selected: list[str]) -> list[dict]:
+    """Report explicit source settings; never infer an approved print area."""
+    with ZipFile(io.BytesIO(raw)) as z:
+        files = sheet_files(z)
+        book = ET.fromstring(z.read("xl/workbook.xml"))
+        definitions = book.findall(".//" + Q("definedName"))
+        result = []
+        for requested in selected:
+            name = resolve_sheet(files, requested)
+            root = ET.fromstring(z.read(files[name]))
+            index = list(files).index(name)
+            areas = [node.text for node in definitions if node.get("name") == "_xlnm.Print_Area"
+                     and node.get("localSheetId") == str(index) and node.text and node.text.strip()]
+            setup = root.find(Q("pageSetup"))
+            margins = root.find(Q("pageMargins"))
+            result.append({"sheet": name, "explicit_area": bool(areas), "areas": areas,
+                           "paper_code": setup.get("paperSize") if setup is not None else None,
+                           "orientation": setup.get("orientation") if setup is not None else None,
+                           "explicit_margins": margins is not None,
+                           "manual_breaks": len(root.findall(".//" + Q("brk")))})
+        return result
+
+
 def select_print_sheet(raw: bytes, selected: str | list[str]) -> bytes:
     """Formula calculation already happened. Only sheet visibility/print scope changes.
 
@@ -1633,6 +1656,12 @@ def cached_pdf(raw: bytes, code: str, data: dict, org_id: str, cache: Path, prev
         if code == "irl" and reviewed_irl_date_header(raw):
             verify_irl_event_date(pdf, get_data(data, "event.date"))
             report["quality"]["irl_event_date_verified"] = True
+        scopes = print_scope_review(filled, [DOC_SHEETS[code], *print_sheets])
+        report["quality"]["print_scope"] = scopes
+        if any(not item["explicit_area"] for item in scopes):
+            report["quality"]["warnings"].append("Área de impresión no definida en todas las hojas: el motor infiere el contenido; requiere revisión visual.")
+        if any(not item["paper_code"] for item in scopes):
+            report["quality"]["warnings"].append("Tamaño de papel no definido en todas las hojas: confirma el formato físico.")
         cache.mkdir(parents=True, exist_ok=True, mode=0o700)
         report.update({"sha256": digest(pdf), "cache_key": key, "cache_hit": False})
         for target, content in ((path, pdf), (meta, json.dumps(report).encode())):

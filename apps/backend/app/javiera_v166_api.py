@@ -747,9 +747,11 @@ def evaluate(ident: str, user: User = Depends(administrator), db: Session = Depe
 
 
 @router.post("/dossiers/{ident}/preflight")
-def preflight(ident: str, user: User = Depends(administrator), db: Session = Depends(get_db)):
+def preflight(ident: str, user: User = Depends(administrator), db: Session = Depends(get_db),
+              expected_revision: int | None = None):
     """Verify the actual PDF for each selected document before enabling actions."""
-    record = _dossier(db, user, ident)
+    record = _locked_dossier(db, user, ident)
+    _assert_revision(record, expected_revision)
     docs = []
     for code in record.selected_codes:
         item, data, previous = _status(db, user, record, code)

@@ -87,3 +87,24 @@ def test_irl_header_date_requires_correct_labeled_value_on_first_page():
         verify_irl_event_date(make_header("IRL sin fecha efectiva"), "2026-11-29")
     with pytest.raises(LayoutError, match="C40"):
         verify_irl_event_date(make_header("FECHA: 29/11/2026\nFECHA: 28/11/2026"), "2026-11-29")
+
+
+def test_print_scope_review_distinguishes_explicit_and_inferred_settings():
+    import io
+    from openpyxl import Workbook
+    from app.javiera_workbook import print_scope_review
+    book = Workbook()
+    first = book.active
+    first.title = "IRL"
+    first["A1"] = "synthetic"
+    first.print_area = "A1:D20"
+    first.page_setup.paperSize = first.PAPERSIZE_LETTER
+    second = book.create_sheet("PTS.")
+    second["A1"] = "synthetic"
+    buffer = io.BytesIO()
+    book.save(buffer)
+    actual = print_scope_review(buffer.getvalue(), ["IRL", "PTS."])
+    assert actual[0]["explicit_area"] is True
+    assert actual[0]["paper_code"] == "1"
+    assert actual[1]["explicit_area"] is False
+    assert actual[1]["paper_code"] is None

@@ -298,6 +298,8 @@ def test_document_specific_fields_survive_empty_ui_patch_and_stale_actions(env):
     assert saved["revision"] > record["revision"]
     assert client.post(BASE + "/dossiers", headers=headers, json=edited).status_code == 409
     action = {"dossier_id": record["id"], "code": "labor_contract", "expected_revision": record["revision"]}
+    assert client.post(BASE + "/dossiers/" + record["id"] + "/preflight", headers=headers,
+                       params={"expected_revision": record["revision"]}).status_code == 409
     assert client.post(BASE + "/preview", headers=headers, json=action).status_code == 409
     assert client.post(BASE + "/issue", headers=headers, json=action).status_code == 409
     batch = {"dossier_id": record["id"], "codes": ["labor_contract"], "expected_revision": record["revision"]}
