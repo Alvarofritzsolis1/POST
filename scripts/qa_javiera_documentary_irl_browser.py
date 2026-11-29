@@ -94,6 +94,10 @@ def main():
             expect(page.locator(".jv-picker-card")).to_have_count(1)
             page.locator(".jv-picker-card input").check()
             page.get_by_label("Buscar documento").fill("")
+            page.get_by_text("Fechas por documento",exact=True).click()
+            date_field = page.get_by_label("Fecha de Información de riesgos laborales (IRL)",exact=True)
+            date_field.fill("2026-11-17")
+            expect(date_field).to_have_value("2026-11-17")
             page.get_by_role("button",name="Guardar ficha y verificar").click()
             expect(page.get_by_text("Ficha guardada.",exact=False)).to_be_visible(timeout=16000)
             card = page.locator(".jv-doc-card").filter(has_text="IRL")
@@ -124,6 +128,8 @@ def main():
             expect(page.locator(".jv-hint").filter(has_text="RENE SINTETICO " + suffix)).to_be_visible()
             expect(page.get_by_label("Cargo o especialidad")).to_have_value("TECHUMBRE",timeout=15000)
             expect(page.get_by_text("Ficha anterior recuperada.",exact=False)).to_be_visible()
+            expect(page.get_by_label("Fecha de Información de riesgos laborales (IRL)",exact=True)).to_have_value("2026-11-17")
+            report["scenarios"]["document_event_date_persists"] = "PASS"
             report["scenarios"]["original_new_existing_entry_reuses_documentary_identity"]="PASS"
 
             page.screenshot(path=str(args.output / "javiera-documental-desktop.png"), full_page=True)

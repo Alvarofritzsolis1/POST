@@ -122,3 +122,5 @@
 @media(prefers-reduced-motion:reduce){.jv-simple-workspace .jv-picker-card,.jv-simple-workspace .jv-picker-actions button,.jv-simple-workspace .jv-doc-card{transition:none!important;transition-duration:0s!important}.jv-simple-workspace .jv-card-problem,.jv-simple-workspace .jv-card-missing,.jv-simple-workspace .jv-quality-ok,.jv-simple-workspace .jv-quality-warning{animation:none!important;animation-duration:0s!important}}
 
 .jv-simple-workspace .jv-quality-warning{border:1px solid #c58b28;background:#fff8e9;color:#80510c;padding:10px;border-radius:9px}
+
+.jv-simple-workspace .jv-date-details{border:1px solid #dce4ec;border-radius:9px;padding:10px;margin:10px 0;background:#f8fafc}.jv-simple-workspace .jv-date-details summary{font-weight:600;cursor:pointer;color:#234b79}.jv-simple-workspace .jv-date-details p{font-size:.8rem;margin:8px 0}.jv-simple-workspace .jv-date-details .jv-paired{margin-bottom:8px}

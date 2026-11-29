@@ -167,6 +167,7 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
   const [code,setCode]=useState("irl");
   const [selectedCodes,setSelectedCodes]=useState<string[]>(["irl"]);
   const [date,setDate]=useState(today);
+  const [documentDates,setDocumentDates]=useState<Record<string,string>>({});
   const [filter,setFilter]=useState("");
   const [extras,setExtras]=useState<Record<string,string>>({});
   const [verifiedNoWorkers,setVerifiedNoWorkers]=useState(false);
@@ -206,9 +207,10 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
   const requiresRole=selectedCodes.some(selected=>["irl","pts","pts_receipt","ppe_delivery","induction"].includes(selected));
   const ready=!!site&&!!companyToken&&!!companyId&&selectedCodes.length>0&&
     (!!personToken&&!!personId||workerless)&&!!code&&!!date&&
+    selectedCodes.every(selected=>!!(documentDates[selected]??date))&&
     (!!role.trim()||!requiresRole)&&
     (workerless?verifiedNoWorkers:true);
-  const signature=JSON.stringify({site,companyId,personId:workerless?null:personId,role,code,selectedCodes,date,extras,verifiedNoWorkers});
+  const signature=JSON.stringify({site,companyId,personId:workerless?null:personId,role,code,selectedCodes,date,documentDates,extras,verifiedNoWorkers});
   function resetPreview(){
     setPreview(old=>{if(old)URL.revokeObjectURL(old.url);return null;});
     setIssued("");setIndividualDownloads([]);setMissing([]);setReasons([]);setVerified([]);setNotice("");setError("");
@@ -243,7 +245,7 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
     setShowNewCompany(next==="new");setShowNewPerson(false);setRole("");
     setCode(next==="new"?"labor_contract":"irl");
     setSelectedCodes(next==="new"?["labor_contract"]:[]);
-    setDocumentSearch("");setExtras({});setDate(today());setVerifiedNoWorkers(false);
+    setDocumentSearch("");setExtras({});setDate(today());setDocumentDates({});setVerifiedNoWorkers(false);
     current.current=null;resetPreview();
   }
   function fillShared(shared:Record<string,unknown>|null|undefined){
@@ -270,7 +272,15 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
     if(data.found&&data.dossier){
       fillShared(data.dossier.shared);
       const codes=(data.dossier.selected_codes||[]).filter(code=>ORDER.includes(code));
-      if(codes.length){setSelectedCodes(codes);setCode(codes[0]);}
+      if(!selectedCodes.length&&codes.length){setSelectedCodes(codes);setCode(codes[0]);}
+      const recoveredDates:Record<string,string>={};
+      const sharedEvent=data.dossier.shared?.event as Record<string,unknown>|undefined;
+      const common=typeof sharedEvent?.date==="string"?sharedEvent.date.slice(0,10):today();
+      for(const [selected,fields] of Object.entries(data.dossier.document_data||{})){
+        const event=fields.event as Record<string,unknown>|undefined;
+        if(typeof event?.date==="string"&&event.date.slice(0,10)!==common)recoveredDates[selected]=event.date.slice(0,10);
+      }
+      setDocumentDates(recoveredDates);
       const sworn=data.dossier.document_data?.sworn_declaration;
       setVerifiedNoWorkers(sworn?.verified_no_workers===true);
       current.current={signature:"",dossier:data.dossier};
@@ -285,7 +295,7 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
   async function changeSite(value:string){
     const index=++generation.current;
     setSite(value);setCompanyToken("");setCompanyId("");setPersonToken("");setPersonId("");
-    setRole("");setFilter("");setExtras({});setDate(today());setVerifiedNoWorkers(false);
+    setRole("");setFilter("");setExtras({});setDate(today());setDocumentDates({});setVerifiedNoWorkers(false);
     setShowNewCompany(mode==="new");setShowNewPerson(false);
     setSource(old=>({...old,people:[],operational_people:[]}));
     current.current=null;
@@ -298,7 +308,7 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
   async function changeCompany(value:string){
     const index=++generation.current;
     setCompanyToken(value);setCompanyId("");setPersonToken("");setPersonId("");
-    setExtras({});setRole("");setDate(today());setVerifiedNoWorkers(false);
+    setExtras({});setRole("");setDate(today());setDocumentDates({});setVerifiedNoWorkers(false);
     current.current=null;setShowNewPerson(false);setVerified([]);
     if(!value)return;
     const item=locate([...source.companies,...source.operational_companies],value);
@@ -323,7 +333,7 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
   }
   async function changePerson(value:string){
     const index=++generation.current;
-    setPersonToken(value);setPersonId("");setRole("");setExtras({});setDate(today());
+    setPersonToken(value);setPersonId("");setRole("");setExtras({});setDate(today());setDocumentDates({});
     setVerifiedNoWorkers(false);current.current=null;setVerified([]);
     if(!value)return;
     const item=locate(people,value);
@@ -381,7 +391,7 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
         "&company_id="+encodeURIComponent(companyId));
       if(index!==generation.current)return;
       setSource(loaded);setPersonToken(token(person));setPersonId(person.id);
-      setRole("");setExtras({});setDate(today());setVerifiedNoWorkers(false);setShowNewPerson(false);setNewPerson({name:"",rut:""});
+      setRole("");setExtras({});setDate(today());setDocumentDates({});setVerifiedNoWorkers(false);setShowNewPerson(false);setNewPerson({name:"",rut:""});
       current.current=null;
       setNotice("Trabajador guardado solo en Proyecto Javiera. No se asignó a una obra operativa.");
     }catch(e){if(index===generation.current)setError(friendly(e));}
@@ -411,18 +421,24 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
     }catch(e){setError(friendly(e));}
     finally{setHistoryLoading(false);}
   }
-  function changeDocument(value:string){
-    setCode(value);setSelectedCodes([value]);setShowExtras(false);
-    if(value==="sworn_declaration"){setPersonToken("");setPersonId("");}
+  function selectDocuments(next:string[],active:string){
+    const companyOnly=next.length===1&&next[0]==="sworn_declaration";
+    if(companyOnly!==workerless){
+      // Company declarations and worker records never share entered data.
+      current.current=null;
+      setPersonToken("");setPersonId("");setRole("");setExtras({});
+      setDate(today());setDocumentDates({});setVerifiedNoWorkers(false);
+      setShowNewPerson(false);
+      setNotice(companyOnly?"Declaración de empresa: completa sus datos propios.":"Selecciona nuevamente el trabajador.");
+    }
+    setSelectedCodes(next);setCode(active);setShowExtras(false);
   }
+  function changeDocument(value:string){selectDocuments([value],value);}
   function toggleDocument(value:string,checked:boolean){
-    setSelectedCodes(old=>{
-      if(value==="sworn_declaration")return checked?["sworn_declaration"]:[];
-      const others=old.filter(code=>code!=="sworn_declaration");
-      return checked?[...new Set([...others,value])]:others.filter(code=>code!==value);
-    });
-    if(checked)setCode(value);
-    else if(code===value)setCode(selectedCodes.find(item=>item!==value)||"irl");
+    const others=selectedCodes.filter(selected=>selected!=="sworn_declaration");
+    const next=value==="sworn_declaration"?(checked?[value]:[]):
+      checked?[...new Set([...others,value])]:others.filter(selected=>selected!==value);
+    selectDocuments(next,checked?value:next.includes(code)?code:next[0]||"irl");
   }
   async function prepare():Promise<Dossier|null>{
     if(!ready){setError("Completa empresa, trabajador, cargo cuando corresponda y selecciona un documento.");return null;}
@@ -437,7 +453,7 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
         relationship:sameIdentity?previous.dossier.relationship||"contractor":"contractor",
         parent_name:sameIdentity?previous.dossier.parent_name||null:null,selected_codes:selectedCodes,
         shared,document_data:Object.fromEntries(selectedCodes.map(selected=>[
-          selected,selected==="sworn_declaration"?{verified_no_workers:verifiedNoWorkers}:{}
+          selected,{event:{date:documentDates[selected]??date},...(selected==="sworn_declaration"?{verified_no_workers:verifiedNoWorkers}:{})}
         ])),
         ...(sameIdentity&&{
           dossier_id:previous.dossier.id,
@@ -626,13 +642,13 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
         </div>
         <fieldset disabled={busy} className="jv-flow">
           <div className="jv-picker-actions">
-            <button type="button" onClick={()=>{setSelectedCodes(ORDER.filter(x=>x!=="sworn_declaration"));setCode("irl");}}>
+            <button type="button" onClick={()=>{selectDocuments(ORDER.filter(x=>x!=="sworn_declaration"),"irl");}}>
               Seleccionar todos</button>
-            <button type="button" onClick={()=>{setSelectedCodes(["irl","pts","pts_receipt","ppe_delivery","induction"]);setCode("irl");}}>
+            <button type="button" onClick={()=>{selectDocuments(["irl","pts","pts_receipt","ppe_delivery","induction"],"irl");}}>
               Solo prevención</button>
-            <button type="button" onClick={()=>{setSelectedCodes(ORDER.filter(x=>!["sworn_declaration","irl","pts","pts_receipt","ppe_delivery","induction"].includes(x)));setCode("labor_contract");}}>
+            <button type="button" onClick={()=>{selectDocuments(ORDER.filter(x=>!["sworn_declaration","irl","pts","pts_receipt","ppe_delivery","induction"].includes(x)),"labor_contract");}}>
               Solo laborales</button>
-            <button type="button" onClick={()=>setSelectedCodes([])}>Limpiar selección</button>
+            <button type="button" onClick={()=>selectDocuments([],"irl")}>Limpiar selección</button>
             <strong aria-live="polite" aria-atomic="true">{selectedCodes.length} seleccionados</strong>
           </div>
           <div className="jv-picker-grid">
@@ -746,6 +762,15 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
                 <input aria-label="Fecha efectiva del evento" type="date" value={date}
                   onChange={e=>setDate(e.target.value)}/>
               </label>
+              {!!selectedCodes.length&&<details className="jv-date-details" open={selectedCodes.length===1&&documentDates[selectedCodes[0]]!==undefined?true:undefined}>
+                <summary>Fechas por documento{selectedCodes.some(selected=>documentDates[selected]!==undefined)? " · fechas diferenciadas":""}</summary>
+                <p>La fecha general se usa por defecto. Corrige aquí cada fecha efectiva si es distinta.</p>
+                <div className="jv-paired">{selectedCodes.map(selected=><label key={selected}>{LABELS[selected]||selected}
+                  <input type="date" aria-label={"Fecha de "+(LABELS[selected]||selected)} value={documentDates[selected]??date}
+                    onChange={e=>setDocumentDates(old=>({...old,[selected]:e.target.value}))}/>
+                </label>)}</div>
+                <button type="button" className="jv-inline-action" onClick={()=>setDocumentDates({})}>Aplicar fecha general a todos</button>
+              </details>}
               {workerless&&<label className="jv-check-line">
                 <input type="checkbox" checked={verifiedNoWorkers}
                   onChange={e=>setVerifiedNoWorkers(e.target.checked)}/>

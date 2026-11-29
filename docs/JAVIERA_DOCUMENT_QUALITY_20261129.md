@@ -63,3 +63,8 @@ y las suites existentes; no se declaran aprobados por haberlos escrito.
 ### Fallo real CI de accesibilidad (SHA 610fc4b333)
 - Trabajo 141428105306, QA JAVIERA documental: transición distinta de 0 con prefers-reduced-motion. premium.css impone transition-duration:.01ms!important a todos los elementos; la regla local anterior no podía prevalecer. La corrección específica de Javiera tiene prioridad y mantiene la exigencia de cero transiciones.
 - QA verifica que el navegador realmente simula reducción de movimiento y comprueba todos los elementos seleccionados, con duración medida en caso de error. No se elimina ni relaja la prueba. Pendiente ejecución del nuevo SHA.
+
+## Séptima revisión — fechas y separación de identidad
+- El formulario muestra fecha general y fechas efectivas independientes por documento, conserva diferencias recuperadas y permite aplicar la general a todos explícitamente. Cada documento seleccionado envía su fecha efectiva específica y cambiarla invalida el resultado PDF previo.
+- Cambio entre declaración de empresa y documentos de trabajador descarta el expediente activo y limpia los datos de la otra identidad. Al recuperar una ficha se respeta la selección actual si existe; si está vacía se restaura la anterior.
+- QA comprueba persistencia de una fecha IRL independiente después de recuperar la ficha. Pendiente CI y prueba real con maestro autorizado; no publicar.
