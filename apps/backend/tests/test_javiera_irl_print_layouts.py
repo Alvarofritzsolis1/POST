@@ -231,3 +231,41 @@ def test_readable_irl_real_calc_keeps_all_thirteen_risks_and_signatures(tmp_path
         for number in range(1, 14):
             assert re.search(rf"\bTAREA SINTETICA {number}\b", text)
         assert report["pages"] == len(document) == len(names)+1
+
+
+@pytest.mark.skipif(shutil.which("libreoffice") is None, reason="Requiere Calc real")
+def test_irl_measures_recalculated_identity_and_prints_effective_date(tmp_path):
+    import fitz
+    from app.javiera_workbook import cached_pdf
+    book = load_workbook(io.BytesIO(reviewed_print_source()))
+    sheet = book["IRL"]
+    sheet["A8"] = '=\"Trabajador: \" & \'Datos Contrato\'!C17'
+    sheet.merge_cells("A8:B8")
+    sheet["C8"] = '=\"RUT: \" & \'Datos Contrato\'!C18'
+    sheet["A9"] = '=\"FECHA: \" & DAY(TODAY()) & \"/\" & MONTH(TODAY()) & \"/\" & YEAR(TODAY())'
+    sheet["C9"] = '=\"CARGO: \" & \'Datos Contrato\'!C29'
+    sheet["A10"] = '=\"EMPRESA: \" & \'Datos Contrato\'!C5 & \"                      RUT EMPRESA: \" & \'Datos Contrato\'!C6'
+    sheet["A21"] = "RIESGOS INHERENTES A LA ACTIVIDAD REALIZADA"
+    buffer = io.BytesIO()
+    book.save(buffer)
+    data = {"role":"ALFOMBRERO", "worker":{"name":"PERSONA SINTETICA DE NOMBRE EXTENSO PARA VERIFICAR EL AJUSTE", "rut":"12.345.678-5"},
+            "employer":{"name":"EMPRESA SINTETICA CON RAZON SOCIAL COMPLETA PARA VERIFICAR EL AJUSTE", "rut":"76.543.210-3"},
+            "event":{"date":"2026-04-17"}}
+    pdf, report = cached_pdf(buffer.getvalue(), "irl", data, "synthetic-org", tmp_path, False)
+    assert report["quality"]["irl_event_date_verified"]
+    assert not report["quality"]["warnings"]
+    with fitz.open(stream=pdf, filetype="pdf") as document:
+        text = " ".join(" ".join(page.get_text() for page in document).split())
+        for value in (data["worker"]["name"], data["employer"]["name"], "17/4/2026", "12.345.678-5", "76.543.210-3"):
+            assert value in text
+
+
+def test_irl_does_not_merge_over_adjacent_field_content():
+    from app.javiera_workbook import irl_print_sections
+    book = load_workbook(io.BytesIO(reviewed_print_source()))
+    book["IRL"]["C8"] = '=\"RUT: \" & \'Datos Contrato\'!C18'
+    book["IRL"]["D8"] = "ANTECEDENTE ADYACENTE QUE NO DEBE PERDERSE"
+    buffer = io.BytesIO()
+    book.save(buffer)
+    with pytest.raises(LayoutError, match="contenido adyacente"):
+        irl_print_sections(buffer.getvalue(), "ALFOMBRERO", [])

@@ -41,12 +41,18 @@ def check_release_diff(old, new, branch, changed, parent, base):
 def active_deployments():
     active = []
     for workflow in DEPLOY_WORKFLOWS:
-        # Pagination is unnecessary for the active checks if queried by status;
-        # each nonterminal status must be checked explicitly.
-        for status in ("queued", "in_progress", "requested", "waiting", "pending"):
-            data = gh(f"actions/workflows/{workflow}/runs?branch=main&status={status}&per_page=1")
-            if data["total_count"]:
-                active.append(data["workflow_runs"][0]["html_url"])
+        # GitHub can return a stale total_count with an empty status-filtered
+        # list. Read the actual runs, including older queued/waiting releases.
+        page = 1
+        while True:
+            data = gh(f"actions/workflows/{workflow}/runs?branch=main&per_page=100&page={page}")
+            runs = data["workflow_runs"]
+            if page == 1 and data["total_count"] and not runs:
+                raise ValueError("GitHub no devolvió las ejecuciones de " + workflow + "; no se puede comprobar el despliegue activo.")
+            active.extend(run["html_url"] for run in runs if run["status"] != "completed")
+            if len(runs) < 100:
+                break
+            page += 1
     return active
 
 def git_source(ref):

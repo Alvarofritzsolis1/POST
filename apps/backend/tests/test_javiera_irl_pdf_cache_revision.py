@@ -27,7 +27,7 @@ def test_irl_preview_reuses_definitive_pdf_and_revision_changes_invalidate_cache
     monkeypatch.setattr(workbook, "resolve_workbook_role", lambda _, role, __: role)
     monkeypatch.setattr(workbook, "fill_workbook", lambda raw, *_: raw)
     monkeypatch.setattr(workbook, "irl_continuations", lambda raw, _: (raw, []))
-    monkeypatch.setattr(workbook, "irl_print_sections", lambda raw, *_: (raw, []))
+    monkeypatch.setattr(workbook, "irl_print_sections", lambda raw, *_, **_kwargs: (raw, []))
     monkeypatch.setattr(workbook, "convert_pdf", convert)
     monkeypatch.setattr(javiera_layout_api, "source_leaks", lambda *_: [])
 
