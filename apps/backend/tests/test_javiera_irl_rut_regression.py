@@ -269,9 +269,16 @@ def test_irl_13_risks_recalculate_and_print_without_duplicates():
     }
     filled = fill_workbook(realistic_irl_13_risks(), data, "irl")
     expanded, names = irl_continuations(filled, data["role"])
-    # This wide synthetic layout previously printed below seven points.
+    # Deliberately exceed the page width so the guard is verified with both
+    # DejaVu and metric-compatible Arial/Calibri substitutes.
+    oversized = load_workbook(io.BytesIO(expanded))
+    for name in ["IRL", *names]:
+        for column in "ABCD":
+            oversized[name].column_dimensions[column].width = 100
+    invalid = io.BytesIO()
+    oversized.save(invalid)
     with pytest.raises(LayoutError, match="inferior a 7"):
-        convert_pdf(expanded, "IRL", extra_sheets=names, role=data["role"], code="irl")
+        convert_pdf(invalid.getvalue(), "IRL", extra_sheets=names, role=data["role"], code="irl")
     # Keep its formula positions and all thirteen records on a readable copy.
     printable = load_workbook(io.BytesIO(expanded))
     for name in ["IRL", *names]:
