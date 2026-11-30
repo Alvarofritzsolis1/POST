@@ -6,11 +6,12 @@ import "./javiera-pdf-viewer.css";
 GlobalWorkerOptions.workerSrc = workerUrl;
 
 type PageReview = {page:number; possible_overlap:boolean; min_font_pt:number|null; text_margins_pt:number[]|null};
-type Props = {url:string; title:string; warnings:string[]; pageDetails:PageReview[]};
+type Props = {url:string; title:string; warnings:string[]; pageDetails:PageReview[]; onReady?:()=>void; onError?:(message:string)=>void};
 
-function PdfPage({document, page, width, zoom}:{document:PDFDocumentProxy; page:number; width:number; zoom?:number}) {
+function PdfPage({document, page, width, zoom, onError}:{document:PDFDocumentProxy; page:number; width:number; zoom?:number; onError?:(message:string)=>void}) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [error, setError] = useState("");
+  useEffect(()=>{if(error)onError?.(error);},[error,onError]);
   useEffect(() => {
     let active = true;
     let render:RenderTask|undefined;
@@ -37,16 +38,18 @@ function PdfPage({document, page, width, zoom}:{document:PDFDocumentProxy; page:
     void draw();
     return () => {active = false; render?.cancel();};
   }, [document, page, width, zoom]);
-  return <>{error && <p role="alert">{error}</p>}<canvas ref={canvas} role="img" aria-label={`Página ${page} de ${document.numPages}`}/></>;
+  return <>{error && <p role={onError?undefined:"alert"}>{error}</p>}<canvas ref={canvas} role="img" aria-label={`Página ${page} de ${document.numPages}`}/></>;
 }
 
-export default function JavieraPdfViewer({url, title, warnings, pageDetails}:Props) {
+export default function JavieraPdfViewer({url, title, warnings, pageDetails, onReady, onError}:Props) {
   const [document, setDocument] = useState<PDFDocumentProxy|null>(null);
   const [page, setPage] = useState(1);
   const [zoom, setZoom] = useState(1);
   const [fit, setFit] = useState(true);
   const [width, setWidth] = useState(600);
   const [error, setError] = useState("");
+  useEffect(()=>{if(document)onReady?.();},[document,onReady]);
+  useEffect(()=>{if(error)onError?.(error);},[error,onError]);
   const [fullscreen, setFullscreen] = useState(false);
   const root = useRef<HTMLElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
@@ -104,16 +107,16 @@ export default function JavieraPdfViewer({url, title, warnings, pageDetails}:Pro
       <button type="button" disabled={!printReady} onClick={print}>Imprimir</button>
       <a href={url} target="_blank" rel="noreferrer">Abrir PDF</a>
     </div>
-    {error && <p role="alert">{error}</p>}
+    {error && <p role={onError?undefined:"alert"}>{error}</p>}
     {!document && !error && <p role="status">Cargando páginas…</p>}
     <div className="jv-pdf-body">
       {document && <nav className="jv-pdf-thumbnails" aria-label="Miniaturas de páginas">
         {Array.from({length:document.numPages}, (_, index) => index + 1).map(number => <button key={number} type="button"
           aria-label={`Ir a página ${number}`} aria-current={page === number ? "page" : undefined} onClick={() => setPage(number)}>
-          <PdfPage document={document} page={number} width={96}/><span>{number}</span>
+          <PdfPage document={document} page={number} width={96} onError={setError}/><span>{number}</span>
         </button>)}
       </nav>}
-      <div className="jv-pdf-page" ref={viewport}>{document && <PdfPage key={page} document={document} page={page} width={width} zoom={fit ? undefined : zoom}/>}</div>
+      <div className="jv-pdf-page" ref={viewport}>{document && <PdfPage key={page} document={document} page={page} width={width} zoom={fit ? undefined : zoom} onError={setError}/>}</div>
     </div>
     {review && <div className="jv-pdf-review" role="status">
       <strong>Revisión de página {page}</strong>

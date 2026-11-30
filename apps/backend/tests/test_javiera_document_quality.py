@@ -197,3 +197,21 @@ def test_rejected_print_repair_revalidates_original_before_caching(monkeypatch, 
     assert len(attempts) == 2
     assert attempts[0] != original
     assert attempts[1] == original
+
+
+def test_irl_blocks_unreadable_body_and_header_border_collision():
+    from app.javiera_document_quality import verify_irl_print_layout
+    with fitz.open() as doc:
+        page = doc.new_page(width=612, height=792)
+        page.insert_text((30, 140), "Texto preventivo sintetico demasiado pequeno", fontsize=5.4)
+        with pytest.raises(LayoutError, match="inferior a 7"):
+            verify_irl_print_layout(doc.tobytes())
+    with fitz.open() as doc:
+        page = doc.new_page(width=612, height=792)
+        page.draw_line((18, 50), (594, 50))
+        page.draw_line((18, 95), (594, 95))
+        page.insert_text((30, 70), "DEPARTAMENTO DE PREVENCION")
+        page.insert_text((330, 85), "DPR-IRL-03")
+        page.insert_text((30, 100), "Obligaciones preventivas sinteticas", fontsize=9)
+        with pytest.raises(LayoutError, match="borde del encabezado"):
+            verify_irl_print_layout(doc.tobytes())

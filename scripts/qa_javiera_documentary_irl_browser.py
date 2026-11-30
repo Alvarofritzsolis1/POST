@@ -77,6 +77,18 @@ def main():
             page.locator(".jv-picker-card input").check()
             page.get_by_label("Buscar documento").fill("")
             expect(page.get_by_role("button",name="Guardar ficha y verificar")).to_be_disabled()
+            role_select=page.get_by_role("combobox",name="Cargo o especialidad")
+            role_select.fill("alfom")
+            expect(page.get_by_role("option",name="ALFOMBRERO",exact=True)).to_be_visible()
+            assert page.locator("datalist#javiera-cargos").count()==0
+            page.screenshot(path=str(args.output / "javiera-role-picker.png"))
+            role_select.press("Enter")
+            expect(role_select).to_have_value("ALFOMBRERO")
+            page.get_by_role("button",name="Mostrar cargos",exact=True).click()
+            expect(page.get_by_role("option",name="TECHUMBRE",exact=True)).to_be_visible()
+            expect(page.get_by_role("option",name="ALFOMBRERO",exact=True)).to_be_visible()
+            role_select.press("Escape")
+            report["scenarios"]["searchable_role_picker_keyboard"]="PASS"
             page.get_by_label("Cargo o especialidad").fill("TECHUMBRE")
             expect(page.get_by_label("Cargo o especialidad")).to_have_value("TECHUMBRE")
             expect(page.get_by_role("button",name="Guardar ficha y verificar")).to_be_enabled()
@@ -100,6 +112,21 @@ def main():
             expect(date_field).to_have_value("2026-11-17")
             page.get_by_role("button",name="Guardar ficha y verificar").click()
             expect(page.get_by_text("Ficha guardada.",exact=False)).to_be_visible(timeout=16000)
+            toast=page.locator(".jv-feedback-toast")
+            expect(toast).to_be_visible()
+            bounds=toast.bounding_box()
+            assert bounds and 12<=bounds["x"]<=24
+            assert page.viewport_size["height"]-40<=bounds["y"]+bounds["height"]<=page.viewport_size["height"]-8
+            assert page.locator(".jv-simple-workspace > .jv-error").count()==0
+            page.screenshot(path=str(args.output / "javiera-feedback-bottom-left.png"))
+            report["scenarios"]["feedback_bottom_left"]="PASS"
+            page.evaluate("window.scrollTo(0,document.querySelector('.jv-form').getBoundingClientRect().top+scrollY+220)")
+            panel=page.get_by_role("complementary",name="Documentos que puedes exportar a PDF")
+            header=page.locator(".topbar").bounding_box()
+            panel_bounds=panel.bounding_box()
+            assert header and panel_bounds and panel_bounds["y"]>=header["y"]+header["height"]-1
+            page.screenshot(path=str(args.output / "javiera-panel-scroll.png"))
+            report["scenarios"]["export_panel_tracks_header"]="PASS"
             card = page.locator(".jv-doc-groups .jv-doc-card").filter(has_text="IRL")
             actions = card.locator(".jv-document-actions button")
             expect(actions).to_have_count(2)
@@ -150,6 +177,17 @@ def main():
 
             page.screenshot(path=str(args.output / "javiera-documental-desktop.png"), full_page=True)
             page.set_viewport_size({"width": 390, "height": 844})
+            page.get_by_role("button",name="Guardar ficha y verificar").click()
+            mobile_toast=page.locator(".jv-feedback-toast")
+            expect(mobile_toast).to_be_visible()
+            mobile_bounds=mobile_toast.bounding_box()
+            assert mobile_bounds and mobile_bounds["x"]>=12 and mobile_bounds["x"]+mobile_bounds["width"]<=378
+            assert 804<=mobile_bounds["y"]+mobile_bounds["height"]<=836
+            page.screenshot(path=str(args.output / "javiera-feedback-mobile.png"))
+            mobile_panel=page.get_by_role("complementary",name="Documentos que puedes exportar a PDF").bounding_box()
+            mobile_header=page.locator(".topbar").bounding_box()
+            assert mobile_panel and mobile_header and mobile_panel["y"]>=mobile_header["y"]+mobile_header["height"]-1
+            report["scenarios"]["mobile_feedback_visible"]="PASS"
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+2")
             buttons = page.locator(".jv-doc-card .jv-document-actions button")
             expect(buttons).to_have_count(2)

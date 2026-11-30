@@ -4,6 +4,8 @@ Verifica maquetas antiguas, del Excel fuente y de la revisión del usuario.
 Los ejemplos utilizan únicamente datos sintéticos.
 """
 import io
+import re
+import shutil
 from xml.etree import ElementTree as ET
 
 import pytest
@@ -126,3 +128,106 @@ def test_13th_risk_uses_same_detected_rows_in_continuation_sheet():
     assert "'MATRIZ IRL'!$C$13" in first["A67"]["formula"]
     assert "'MATRIZ IRL'!$C$14" in continued["A45"]["formula"]
     assert "'MATRIZ IRL'!$E$14" in continued["C45"]["formula"]
+
+
+def reviewed_print_source():
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "IRL"
+    for col, width in zip("ABCD", (24, 40, 31, 47)):
+        sheet.column_dimensions[col].width = width
+    for index, row in enumerate((2, 39, 71, 100, 136, 168), 1):
+        sheet[f"A{row}"] = "DEPARTAMENTO DE PREVENCION DE RIESGOS"
+        sheet.merge_cells(f"A{row}:A{row+1}")
+        sheet[f"B{row}"] = "INFORMACION DE RIESGOS LABORALES"
+        sheet[f"C{row+1}"] = "DPR-IRL-03"
+        sheet[f"D{row+1}"] = f"Página: {index}"
+        sheet.row_dimensions[row].height = 24
+        sheet.row_dimensions[row+1].height = 24
+    sheet["A5"] = "DATOS SINTETICOS DEL IRL"
+    sheet.merge_cells("A5:D5")
+    sheet["A42"] = "2 - RIESGOS Y MEDIDAS PREVENTIVAS"
+    sheet.merge_cells("A42:D42")
+    matrix = book.create_sheet("MATRIZ IRL")
+    matrix.append(["N", "Cargo", "Actividad", "Peligro", "Riesgo", "Medida"])
+    for index in range(1, 14):
+        matrix.append([index, "ALFOMBRERO", f"TAREA SINTETICA {index}",
+                       f"PELIGRO SINTETICO {index} " + "Peligro y control del entorno. " * 4,
+                       f"RIESGO SINTETICO {index} " + "Consecuencia del trabajo. " * 4,
+                       f"MEDIDA SINTETICA {index} " + "Medida preventiva documentada. " * 8])
+    book.create_sheet("Datos Contrato")["C29"] = "ALFOMBRERO"
+    for row in REPORTED_LAYOUT:
+        for dest, source in zip("ABCD", "CDEF"):
+            sheet[f"{dest}{row-1}"] = {"A":"Actividad", "B":"Riesgos Detectados", "C":"Consecuencias Potenciales", "D":"Medidas Preventivas Obligatorias"}[dest]
+            sheet[f"{dest}{row}"] = f'=IF(\'MATRIZ IRL\'!$B$2=\'Datos Contrato\'!$C$29,\'MATRIZ IRL\'!${source}$2,"")'
+    sheet["A75"] = "CARACTERÍSTICAS DE PRODUCTOS Y SUSTANCIAS"
+    sheet.merge_cells("A75:D75")
+    sheet["A103"] = "CONTENIDO PREVENTIVO SINTETICO"
+    sheet.merge_cells("A103:D103")
+    sheet["A140"] = "REGISTRO DE INFORMACION SINTETICO"
+    sheet.merge_cells("A140:D140")
+    sheet["A173"] = "REGISTRO ADICIONAL SINTETICO"
+    sheet.merge_cells("A173:D173")
+    sheet["A200"] = "OBLIGACIONES SINTETICAS QUE DEBEN CONSERVARSE " + "Control preventivo documentado. " * 15
+    sheet.merge_cells("A200:D207")
+    sheet["A210"] = "FIRMA TRABAJADOR"
+    sheet.merge_cells("A210:D210")
+    sheet["A212"] = "PERSONA SINTETICA"
+    sheet.merge_cells("A212:D212")
+    for row in sheet:
+        for cell in row:
+            cell.font = Font(name="Arial", size=7)
+            cell.alignment = Alignment(wrap_text=True, vertical="center")
+    for number in REPORTED_LAYOUT:
+        for cell in sheet[number-1]:
+            cell.font = Font(name="Arial", size=7, bold=True, color="FFFFFF")
+            cell.fill = PatternFill("solid", fgColor="234B79")
+            cell.border = Border(bottom=Side(style="thin", color="234B79"))
+    sheet.column_dimensions["A"].font = Font(name="Arial", size=10, color="123456")
+    sheet["A6"] = "ESTILO HEREDADO DE COLUMNA"
+    sheet["A6"]._style = None
+    sheet.print_area = "A1:D214"
+    buffer = io.BytesIO()
+    book.save(buffer)
+    return buffer.getvalue()
+
+
+def test_readable_irl_prints_complete_records_without_overwriting_signature_text():
+    from app.javiera_workbook import irl_print_sections
+    output, pages = irl_print_sections(reviewed_print_source(), "ALFOMBRERO", [])
+    book = load_workbook(io.BytesIO(output))
+    assert len(pages) >= 4
+    assert "RIESGOS Y MEDIDAS" in book[pages[0]]["A42"].value
+    assert book["IRL"]["A6"].font.sz == 10
+    assert book["IRL"]["A6"].font.color.rgb == "00123456"
+    assert book["IRL"].column_dimensions["A"].font.color.rgb == "00123456"
+    assert any("OBLIGACIONES SINTETICAS" in str(sheet["A200"].value) for sheet in book if sheet.title in pages)
+    for sheet in (book["IRL"], *(book[name] for name in pages)):
+        for row in sheet:
+            for cell in row:
+                if cell.value is not None:
+                    assert cell.font.sz >= 8
+    assert any(book[name]["A44"].fill.fgColor.rgb == "00234B79" for name in pages)
+    assert any("$168:$169" in str(book[name].print_title_rows) for name in pages)
+
+
+@pytest.mark.skipif(shutil.which("libreoffice") is None, reason="Requiere Calc real")
+def test_readable_irl_real_calc_keeps_all_thirteen_risks_and_signatures(tmp_path):
+    import fitz
+    from app.javiera_workbook import irl_print_sections, convert_pdf
+    from app.javiera_document_quality import verify_irl_print_layout
+    prepared, continuation = irl_continuations(reviewed_print_source(), "ALFOMBRERO")
+    raw, names = irl_print_sections(prepared, "ALFOMBRERO", continuation)
+    pdf, report = convert_pdf(raw, "IRL", extra_sheets=names, matrix_sheets=continuation, role="ALFOMBRERO", code="irl")
+    assert verify_irl_print_layout(pdf)
+    (tmp_path / "readable-irl.pdf").write_bytes(pdf)
+    with fitz.open(stream=pdf, filetype="pdf") as document:
+        text = " ".join(" ".join(page.get_text() for page in document).split())
+        assert "OBLIGACIONES SINTETICAS" in text
+        assert "FIRMA TRABAJADOR" in text
+        assert text.count("Control preventivo documentado.") == 15
+        for number in range(1, 14):
+            assert re.search(rf"\bTAREA SINTETICA {number}\b", text)
+        assert report["pages"] == len(document) == len(names)+1
