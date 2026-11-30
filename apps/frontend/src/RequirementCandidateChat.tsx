@@ -32,8 +32,9 @@ export default function RequirementCandidateChat({
 }) {
   const [thread, setThread] = useState<Thread | null>(null);
   const [draft, setDraft] = useState("");
-  const [preferredChannel, setPreferredChannel] = useState<"messenger" | "internal">("messenger");
-  const channel = thread?.can_reply ? preferredChannel : "internal";
+  const [preferredChannel, setPreferredChannel] = useState<"messenger" | "internal" | null>(null);
+  const channel = preferredChannel ?? (thread?.can_reply ? "messenger" : "internal");
+  const canSubmit = Boolean(thread?.can_write && (channel === "internal" || thread.can_reply));
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -49,6 +50,8 @@ export default function RequirementCandidateChat({
     try {
       const result = await net<Thread>(chatPath);
       setThread(result);
+      // Select only at initial load; polling must never turn a private draft into a Meta reply.
+      setPreferredChannel(previous => previous ?? (result.can_reply ? "messenger" : "internal"));
       setError("");
     } catch (err) {
       setError(errorText(err));
@@ -58,7 +61,7 @@ export default function RequirementCandidateChat({
   useEffect(() => {
     setThread(null);
     followBottom.current = true;
-    setPreferredChannel("messenger");
+    setPreferredChannel(null);
     setDraft("");
     setError("");
     setNotice("");
@@ -79,7 +82,7 @@ export default function RequirementCandidateChat({
 
   async function send() {
     const message = draft.trim();
-    if (!message || busy || !thread?.can_write) return;
+    if (!message || busy || !canSubmit) return;
     setBusy(true); setNotice(""); setError("");
     try {
       await change(chatPath, {message, channel});
@@ -114,7 +117,7 @@ export default function RequirementCandidateChat({
       <button type="button" onClick={()=>void refresh()}>Reintentar</button></div>}
     {loading && !thread ?
       <div className="nwc-empty"><LoaderCircle size={22} className="nwc-spin"/> Cargando mensajes…</div> :
-      <div className="nwc-chat-timeline" role="log" aria-label="Historial de Messenger" aria-live="polite" onScroll={event => { const list = event.currentTarget; followBottom.current = list.scrollHeight - list.scrollTop - list.clientHeight < 60; }}>
+      <div className="nwc-chat-timeline" role="log" aria-label="Historial de Messenger y mensajes internos" aria-live="polite" onScroll={event => { const list = event.currentTarget; followBottom.current = list.scrollHeight - list.scrollTop - list.clientHeight < 60; }}>
         {thread?.messages.length ? thread.messages.map(message =>
           <div key={message.id} className={"nwc-chat-line " + (message.direction === "outbound" ? "out" : "in") + (message.channel === "internal" ? " internal" : message.author_name ? " human" : "")}>
             <div className="nwc-chat-bubble">
@@ -145,7 +148,7 @@ export default function RequirementCandidateChat({
           placeholder={thread?.can_write ? "Escribe tu mensaje…" : "Solo lectura"}
           disabled={!thread?.can_write || busy} value={draft}
           onChange={e=>setDraft(e.target.value)} onKeyDown={keyDown}/>
-        <button type="submit" disabled={!thread?.can_write || busy || !draft.trim()}
+        <button type="submit" disabled={!canSubmit || busy || !draft.trim()}
           title={channel === "internal" ? "Guardar mensaje interno" : "Enviar mensaje por Messenger"}>
           {busy ? <LoaderCircle size={17} className="nwc-spin"/> : <Send size={17}/>} {channel === "internal" ? "Guardar" : "Enviar"}
         </button>
