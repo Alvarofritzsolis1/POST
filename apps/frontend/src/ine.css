@@ -622,3 +622,57 @@
   .ine-pro-analysis .ine-ux-chart-head{gap:7px}
   .ine-pro-kpis>button{padding:6px 8px;gap:3px}
 }
+
+/* Smart dashboard: bounded workspace, actionable missing fields and compact analytics. */
+.ine-simplified.ine-analytics-ux .ine-all-rows{padding:9px;margin:5px 0}
+.ine-simplified.ine-analytics-ux .ine-dashboard-section-head{margin:0 0 6px;align-items:center}
+.ine-simplified.ine-analytics-ux .ine-dashboard-section-head h2{font-size:17px;margin:0}
+.ine-simplified.ine-analytics-ux .ine-all-filters{margin-bottom:6px;gap:6px}
+.ine-compact-help{font-size:11px;color:#415c70;margin:3px 0}
+.ine-compact-help summary{display:inline-flex;gap:5px;align-items:center;cursor:pointer}
+.ine-compact-help p{margin:5px 0}
+.ine-owner-strip{display:flex;gap:6px;overflow:auto;scrollbar-width:thin;padding:3px 2px 6px;margin:0 0 3px;scroll-padding-inline:4px}
+.ine-owner-strip button{flex:0 0 auto;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:8px;row-gap:0;border:1px solid #e6b7b7;background:#fff3f3;color:#8f2929;min-height:42px;max-width:210px;border-radius:8px;padding:5px 9px;text-align:left;cursor:pointer;font:inherit;font-size:12px;transition:background .16s,border-color .16s}
+.ine-owner-strip button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.ine-owner-strip button b{font-variant-numeric:tabular-nums}
+.ine-owner-strip button small{font-size:10px;grid-column:1/-1}
+.ine-owner-strip button.done{background:#e8f7ef;color:#17654e;border-color:#a5d7bd}
+.ine-owner-strip button[aria-pressed=true]{outline:2px solid currentColor;outline-offset:-2px}
+.ine-owner-strip button:disabled{opacity:.65;cursor:not-allowed}
+.ine-owner-strip:focus-visible,.ine-compact-help summary:focus-visible{outline:2px solid #236eae;outline-offset:2px}
+.ine-missing-fields{display:flex;flex-wrap:wrap;gap:2px;margin-top:3px;max-width:165px}
+.ine-missing-fields span{font-size:10px;line-height:1.2;border-radius:3px;background:#fce5e5;color:#902e2e;padding:2px 3px;font-weight:600}
+.ine-ux-part .ine-missing-fields span{background:#fff0d6;color:#805619}
+.ine-simplified.ine-analytics-ux .ine-control-table .ine-ux-empty .ine-null{background:#fff0ef;color:#9b3030}
+.ine-simplified.ine-analytics-ux .ine-control-table .ine-table-status.empty{background:#fce8e6;color:#a23f3f}
+.ine-simplified.ine-analytics-ux .ine-control-table tbody .ine-row-name{border-left:3px solid transparent}
+.ine-simplified.ine-analytics-ux .ine-control-table .ine-ux-empty .ine-row-name{border-left-color:#bc4141}
+.ine-simplified.ine-analytics-ux .ine-control-table .ine-ux-part .ine-row-name{border-left-color:#c28a35}
+.ine-simplified.ine-analytics-ux .ine-control-table .ine-ux-done .ine-row-name{border-left-color:#27836a}
+.ine-simplified.ine-analytics-ux .ine-table-wrap{max-height:clamp(210px,calc(100dvh - 390px),640px);overflow:auto}
+.ine-pro-analysis{gap:8px}
+.ine-pro-analysis .ine-simple-chart{padding:10px 13px;margin:0}
+.ine-pro-analysis .ine-simple-chart h3{margin:0 0 5px}
+.ine-pro-analysis .ine-pro-kpis{gap:5px}
+.ine-pro-analysis .ine-pro-kpis>button{padding:5px 8px;gap:1px}
+.ine-pro-analysis .ine-pro-kpis b{font-size:20px}
+.ine-pro-analysis .ine-pro-kpis small{font-size:10px;line-height:1.2}
+.ine-pro-analysis .ine-pro-legend{margin:5px 0}
+.ine-pro-analysis .ine-ux-line-scroll svg{max-height:210px;margin-top:2px}
+.ine-pro-analysis .ine-ux-month-values{margin:3px 0;gap:4px}
+.ine-pro-analysis .ine-ux-month-values button{min-height:35px;gap:0;padding:4px}
+.ine-pro-analysis .ine-ux-insights{margin-top:4px;padding:5px 9px}
+.ine-pro-analysis .ine-ux-insights details{font-size:11px;color:#415c70}
+@media(min-width:901px){
+ .ine-simplified.ine-analytics-ux .ine-period-controls label:first-child{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+ .ine-simplified.ine-analytics-ux .ine-period-controls label:first-child:focus-within{position:static;width:auto;height:auto;overflow:visible;clip-path:none}
+ .ine-pro-analysis .ine-pro-kpis{grid-template-columns:repeat(10,minmax(0,1fr))}
+ .ine-pro-analysis .ine-pro-kpis span{font-size:11px;line-height:1.2}
+}
+@media(max-width:600px){
+ .ine-simplified.ine-analytics-ux .ine-table-wrap{max-height:clamp(230px,calc(100dvh - 470px),600px)}
+ .ine-owner-strip button{max-width:160px}
+ .ine-missing-fields{max-width:130px}
+ .ine-pro-analysis .ine-ux-line-scroll svg{max-height:none}
+}
+@media(prefers-reduced-motion:reduce){.ine-owner-strip button{transition:none}}
