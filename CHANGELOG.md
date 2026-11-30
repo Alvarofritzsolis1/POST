@@ -1,3 +1,9 @@
+## 20.9.48-rc1 — Publicación coordinada INE y Javiera
+
+- INE: PR #210 y #211, control mensual compacto, análisis, comparación de obras, matriz anual y mejoras visuales.
+- Javiera: PR #212, visor PDF y centro de calidad documental, con las dependencias ya integradas.
+- Publicación central desde main, sin reemplazar código funcional. Validar CI completa y despliegue exacto antes de confirmar producción.
+
 ## 20.9.47-rc1 — Reparación de fichas y configuración de Messenger
 
 - La autorización local documentada llega de forma coherente a API, worker y publicador por Docker Compose. El instalador la solicita al responsable y el panel muestra su estado; no se concede consentimiento individual ni acceso a proveedores externos.
