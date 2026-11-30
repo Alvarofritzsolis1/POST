@@ -13,7 +13,7 @@ _DATE = re.compile(
 )
 
 
-QUALITY_REVISION = "pdf-print-review-v6"
+QUALITY_REVISION = "pdf-print-review-v7"
 _MONTHS = {name: i for i, name in enumerate(("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"), 1)}
 _MONTHS["setiembre"] = 9
 _WORD_DATE = re.compile(r"(?<!\w)(\d{1,2})\s+de\s+(" + "|".join(_MONTHS) + r")\s+de(?:l)?\s+(\d{4})(?!\w)", re.I)
@@ -142,3 +142,42 @@ def inspect_pdf(raw: bytes, *, expected_size: tuple[float, float] | None = None)
                 "page_details": page_details,
                 "paper_profile_checked": expected_size is not None,
                 "revision": QUALITY_REVISION}
+
+
+def verify_irl_print_layout(raw: bytes) -> bool:
+    """Block unreadable body text and text crossing the IRL header border."""
+    from .javiera_excel import LayoutError
+    try:
+        document = fitz.open(stream=raw, filetype="pdf")
+    except (OSError, RuntimeError, ValueError):
+        raise LayoutError("No se pudo comprobar la integridad del IRL") from None
+    with document:
+        if document.is_encrypted or document.is_repaired or not document.page_count:
+            raise LayoutError("No se pudo comprobar la integridad del IRL")
+        for number, page in enumerate(document, 1):
+            spans = [span for block in page.get_text("dict", flags=fitz.TEXTFLAGS_DICT & ~fitz.TEXT_PRESERVE_IMAGES)["blocks"]
+                     for line in block.get("lines", []) for span in line.get("spans", []) if span["text"].strip()]
+            header_bottom = 0.0
+            text = " ".join(page.get_text().split())
+            if "DEPARTAMENTO DE" in text and "DPR-IRL" in text:
+                borders = sorted({round(item["rect"].y0, 1) for item in page.get_drawings()
+                                  if item["type"] == "s" and item["rect"].width > page.rect.width * 0.75
+                                  and item["rect"].height < 1 and 10 < item["rect"].y0 < 120})
+                if len(borders) >= 2:
+                    top, header_bottom = borders[:2]
+                    if any(top < span["bbox"][1] < header_bottom - 1 and span["bbox"][3] > header_bottom + 1 for span in spans):
+                        raise LayoutError(f"Página {number}: texto superpuesto al borde del encabezado IRL. Revisa la distribución de filas del Excel.")
+            active = []
+            for span in sorted(spans, key=lambda item: item["bbox"][1]):
+                box = fitz.Rect(span["bbox"])
+                active = [other for other in active if other[0].y1 > box.y0]
+                for other, text in active:
+                    intersection = box & other
+                    if (span["text"] != text and not box.is_empty and not other.is_empty
+                            and not intersection.is_empty
+                            and intersection.get_area() >= 0.55 * min(box.get_area(), other.get_area())):
+                        raise LayoutError(f"Página {number}: superposición de texto en el IRL. Revisa las alturas de las filas del Excel.")
+                active.append((box, span["text"]))
+            if any(span["size"] < 6.9 and span["bbox"][1] >= header_bottom and len(span["text"].strip()) >= 8 for span in spans):
+                raise LayoutError(f"Página {number}: texto del IRL inferior a 7 puntos. La escala de impresión requiere corrección antes de emitir.")
+    return True

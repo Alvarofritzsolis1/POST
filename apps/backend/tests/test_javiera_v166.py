@@ -345,3 +345,35 @@ def test_quality_check_migration_is_additive_and_repeatable(env):
         upgrade(db.connection())
         assert db.scalar(select(func.count(JavieraQualityCheck.id))) == before == 1
         assert db.scalar(select(func.count(JavieraLocalCompany.id))) >= 1
+
+
+def test_historical_irl_requires_readable_pdf_and_keeps_original(env):
+    from app.config import settings
+    import hashlib
+    client, sessions = env
+    headers = login(client, "a@example.cl")
+    _, _, dossier, _ = setup_dossier(client, headers)
+    with fitz.open() as document:
+        page = document.new_page(width=612, height=792)
+        page.insert_text((40, 140), "Antecedente preventivo sintetico ilegible", fontsize=5.4)
+        raw = document.tobytes()
+    with sessions.begin() as db:
+        user = db.scalar(select(User).where(User.email == "a@example.cl"))
+        folder = settings().document_dir / user.org_id / "javiera-v166"
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / "historical-irl-synthetic.pdf"
+        path.write_bytes(raw)
+        issue = JavieraLocalIssue(org_id=user.org_id, dossier_id=dossier["id"], code="irl",
+            dossier_revision=1, template_revision=1, snapshot={},
+            sha256=hashlib.sha256(raw).hexdigest(), storage_path=str(path), issued_by=user.id)
+        db.add(issue)
+        db.flush()
+        ident = issue.id
+    response = client.get(BASE + "/issues/" + ident + "/pdf", headers=headers)
+    assert response.status_code == 409
+    assert "necesita regenerarse" in response.text
+    assert path.read_bytes() == raw
+    with sessions() as db:
+        assert db.get(JavieraLocalIssue, ident) is not None
+    login(client, "outside@example.cl")
+    assert client.get(BASE + "/issues/" + ident + "/pdf").status_code == 404

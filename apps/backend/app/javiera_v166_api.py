@@ -26,7 +26,7 @@ from .javiera_api import audit, by_org, pdf_for, template_data
 from .javiera_layout_api import latest_layout, make_pdf
 from .javiera_logic import DOCUMENTS, DOCUMENT_BY_CODE, eligibility, normalize_cargo, render_tokens
 from .javiera_excel import DOC_SHEETS, LayoutError
-from .javiera_document_quality import QUALITY_REVISION, inspect_pdf
+from .javiera_document_quality import QUALITY_REVISION, inspect_pdf, verify_irl_print_layout
 from .javiera_workbook_api import active_workbook, raw_for, original_for, root_for
 from .javiera_workbook import cached_pdf, roles as workbook_roles, resolve_workbook_role, audit_preventive_master, IRL_PDF_ENGINE_REVISION
 from .javiera_matrices import latest_approved_matrix
@@ -805,6 +805,14 @@ def quality_history(ident: str, limit: int = 20, offset: int = 0,
                         for item in checks]}
 
 
+def _check_irl_pdf(code: str, raw: bytes) -> None:
+    if code == "irl":
+        try:
+            verify_irl_print_layout(raw)
+        except LayoutError as error:
+            raise HTTPException(409, {"reason": str(error), "document": code}) from None
+
+
 def _build_pdf(db, user, record, code, data, preview=False, metrics=None):
     # Único motor Excel publicado para el flujo documental y el sistema:
     # IRL paginado sin sobrescribir encabezados y sin usar filas heredadas.
@@ -824,7 +832,9 @@ def _build_pdf(db, user, record, code, data, preview=False, metrics=None):
         return pdf, master.revision, "workbook"
     layout = latest_layout(db, user.org_id, code)
     if layout:
-        return make_pdf(db, user, layout, data, preview=preview), layout.revision, "excel"
+        pdf = make_pdf(db, user, layout, data, preview=preview)
+        _check_irl_pdf(code, pdf)
+        return pdf, layout.revision, "excel"
     template = db.scalar(select(JavieraTemplate).where(
         JavieraTemplate.org_id == user.org_id, JavieraTemplate.code == code))
     if not template or template.published_version <= 0 or not template.body:
@@ -840,7 +850,9 @@ def _build_pdf(db, user, record, code, data, preview=False, metrics=None):
             output += "\n\n" + kind + " · " + matrix.cargo + " · Revisión " + str(matrix.revision)
             for index, section in enumerate(matrix.sections, 1):
                 output += "\n\n" + str(index) + ". " + str(section)
-    return pdf_for(template.title, output, preview, template.layout), template.published_version, "structured"
+    pdf = pdf_for(template.title, output, preview, template.layout)
+    _check_irl_pdf(code, pdf)
+    return pdf, template.published_version, "structured"
 
 
 @router.post("/preview")
@@ -1112,6 +1124,11 @@ def batch_pdf(ident: str, user: User = Depends(administrator), db: Session = Dep
 @router.get("/issues/{ident}/pdf")
 def issued_pdf(ident: str, user: User = Depends(administrator), db: Session = Depends(get_db)):
     row, path = _file(db, user, ident)
+    if row.code == "irl":
+        try:
+            verify_irl_print_layout(path.read_bytes())
+        except LayoutError as error:
+            raise HTTPException(409, "El IRL histórico necesita regenerarse. " + str(error)) from None
     return FileResponse(path, media_type="application/pdf",
                         filename="JAVIERA-" + row.code + ".pdf",
                         content_disposition_type="inline", headers={"Cache-Control": "no-store"})

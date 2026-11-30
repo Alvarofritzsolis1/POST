@@ -269,14 +269,24 @@ def test_irl_13_risks_recalculate_and_print_without_duplicates():
     }
     filled = fill_workbook(realistic_irl_13_risks(), data, "irl")
     expanded, names = irl_continuations(filled, data["role"])
-    pdf, report = convert_pdf(expanded, "IRL", extra_sheets=names,
+    # This wide synthetic layout previously printed below seven points.
+    with pytest.raises(LayoutError, match="inferior a 7"):
+        convert_pdf(expanded, "IRL", extra_sheets=names, role=data["role"], code="irl")
+    # Keep its formula positions and all thirteen records on a readable copy.
+    printable = load_workbook(io.BytesIO(expanded))
+    for name in ["IRL", *names]:
+        for column in "ABCD":
+            printable[name].column_dimensions[column].width = 16
+    buffer = io.BytesIO()
+    printable.save(buffer)
+    pdf, report = convert_pdf(buffer.getvalue(), "IRL", extra_sheets=names,
                               role=data["role"], code="irl")
     assert report["matrix_verified"] is True
     assert report["printed_matrix_fields"] == 52
     assert report["pages"] >= 1
     import fitz
     with fitz.open(stream=pdf, filetype="pdf") as document:
-        text = " ".join(page.get_text() for page in document)
+        text = " ".join(" ".join(page.get_text() for page in document).split())
         for source_row in range(2, 15):
             assert text.count(f"Actividad sintetica unica {source_row}") == 1, source_row
             assert text.count(f"Medida sintetica unica {source_row}") == 1, source_row

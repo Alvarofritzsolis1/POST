@@ -28,13 +28,20 @@ def main():
     entry = '''import React from 'react';
 import {createRoot} from 'react-dom/client';
 import Viewer from './src/JavieraPdfViewer';
+import Notice from './src/JavieraNotice';
+import './src/javiera-simple.css';
 const bytes=Uint8Array.from(atob(ENCODED),c=>c.charCodeAt(0));
 const url=URL.createObjectURL(new Blob([bytes],{type:'application/pdf'}));
 function QA(){
  const [current,setCurrent]=React.useState(url);
+ const [ready,setReady]=React.useState(false);
+ const [error,setError]=React.useState('');
+ const onReady=React.useCallback(()=>setReady(true),[]);
+ const dismiss=React.useCallback(()=>setError(''),[]);
  return <><button onClick={()=>setCurrent(URL.createObjectURL(new Blob(['invalid PDF'],{type:'application/pdf'})))}>QA invalid</button>
  <button onClick={()=>setCurrent(url)}>QA restore</button>
- <div className="jsm-preview"><Viewer url={current} title="QA"
+ <Notice message={error} error={true} onDismiss={dismiss}/>
+ <div className="jsm-preview" data-ready={ready}><Viewer url={current} title="QA" onReady={onReady} onError={setError}
  warnings={['Página 2: revisar superposición.']}
  pageDetails={[{page:2,possible_overlap:true,min_font_pt:6,text_margins_pt:[5,20,20,20]}]}/></div></>;
 }
@@ -61,6 +68,7 @@ window.__vite_plugin_react_preamble_installed__=true;
                 f'<script type="module" src="/{entry_path.name}"></script>'))
             page.goto(args.url + '/__viewer_qa.html')
             expect(page.get_by_role('button', name='Ir a página 2')).to_be_visible(timeout=20000)
+            expect(page.locator('.jsm-preview')).to_have_attribute('data-ready', 'true')
             expect(page.get_by_role('img', name='Página 1 de 2').last).to_be_visible()
             page.get_by_role('button', name='Siguiente', exact=True).click()
             expect(page.get_by_label('Página del PDF')).to_have_value('2')
@@ -94,14 +102,20 @@ window.__vite_plugin_react_preamble_installed__=true;
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
             page.screenshot(path=str(args.output / 'viewer-mobile.png'), full_page=True)
             page.get_by_role('button', name='QA invalid', exact=True).click()
-            expect(page.get_by_text('No se pudo cargar el visor. Abre o descarga el PDF para revisarlo.')).to_be_visible()
+            toast = page.get_by_role('alert')
+            expect(toast).to_have_count(1)
+            expect(toast).to_contain_text('No se pudo cargar el visor. Abre o descarga el PDF para revisarlo.')
+            bounds = toast.bounding_box()
+            assert bounds and bounds['x'] <= 24 and 800 <= bounds['y'] + bounds['height'] <= 836
+            toast.get_by_role('button', name='Cerrar aviso').click()
+            expect(toast).to_have_count(0)
             page.get_by_role('button', name='QA restore', exact=True).click()
             expect(page.get_by_role('button', name='Ir a página 2')).to_be_visible()
             expect(page.get_by_label('Página del PDF')).to_have_value('1')
             assert not errors, errors
             browser.close()
         (args.output / 'report.json').write_text(json.dumps({'status':'PASS', 'pages':2,
-            'checks':['navigation','thumbnails','zoom','fit','page warnings','download bytes','print control','mobile overflow','browser errors']}, indent=2))
+            'checks':['navigation','thumbnails','zoom','fit','page warnings','download bytes','print control','mobile overflow','browser errors','ready callback','bottom-left viewer failure']}, indent=2))
         print('PASS Javiera PDF viewer')
     finally:
         entry_path.unlink(missing_ok=True)
