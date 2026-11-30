@@ -1296,6 +1296,7 @@ export default function RedDeObras({ user }: { user: Profile }) {
           )}
           {panel === "detail" && selectedReq && (
             <RequirementWorkspace
+              canDeleteContact={user.role === "admin"}
               requirement={selectedReq}
               onEdit={() => setPanel("request-form")}
               onDelete={selectedReq.can_delete ? () => void removeRequirement(selectedReq) : undefined}

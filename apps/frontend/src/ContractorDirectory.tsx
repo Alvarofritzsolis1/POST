@@ -40,6 +40,10 @@ export default function ContractorDirectory({specialties}:{specialties:string[]}
     window.addEventListener("galant-contractor-removed",removed);
     return()=>{window.clearInterval(timer);window.removeEventListener("focus",refresh);window.removeEventListener("galant-contractor-removed",removed);};
   },[load]);
+  useEffect(()=>{
+    window.dispatchEvent(new CustomEvent("galant-network-chat-draft",{detail:dirty}));
+    return()=>{window.dispatchEvent(new CustomEvent("galant-network-chat-draft",{detail:false}));};
+  },[dirty]);
   function close(){if(dirty&&!window.confirm("Hay un mensaje sin guardar. ¿Salir?"))return;setSelected(null);setChat(false);setDirty(false);}
   function open(person:Person, mode:boolean){setSelected(person);setChat(mode);setDirty(false);}
   return <section className="nw-directory">
@@ -72,7 +76,7 @@ export default function ContractorDirectory({specialties}:{specialties:string[]}
         <h3>Ficha inteligente</h3><p>{selected.summary}</p>
         <dl>{Object.entries({"Oficios":selected.trades.join(", "),"Comunas":selected.work_communes.join(", ")||selected.work_area,"Experiencia":selected.experience,"Dotación":selected.workers,"Disponibilidad declarada":selected.availability,"Teléfono":selected.phone,"Correo":selected.email}).map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v===null||v===""?"Por confirmar":v}</dd></div>)}</dl>
         {!!selected.missing.length&&<p>Por confirmar: {selected.missing.join(" · ")}</p>}
-        <button className="nw-btn nw-primary" onClick={()=>setChat(true)}><MessageCircle size={16}/> Conversar</button>
+        <div className="nw-row nw-wrap"><button className="nw-btn nw-primary" onClick={()=>setChat(true)}><MessageCircle size={16}/> Conversar</button>{selected.phone&&<a className="nw-btn" href={"tel:"+selected.phone}>Llamar</a>}{selected.email&&<a className="nw-btn" href={"mailto:"+selected.email}>Correo</a>}</div>
         {data?.can_delete&&<DeleteContractorProfile key={selected.id} id={selected.id} name={selected.name} onRemoved={()=>{setSelected(null);void load();}}/>}
       </div>}
     </Drawer>}

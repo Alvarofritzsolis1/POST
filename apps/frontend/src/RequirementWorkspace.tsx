@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import DeleteContractorProfile from "./DeleteContractorProfile";
 import {
   ArrowRight, Check, CheckCircle2, CircleAlert, Clock3, Mail, Phone, MessageCircle,
   ExternalLink, FileText, Facebook, Filter, LoaderCircle, MessageSquare,
@@ -49,7 +50,7 @@ const init = (candidate: Candidate | undefined) => ({
 const easyDate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) ? dateText(value) : value || "Por confirmar";
 
 export default function RequirementWorkspace({
-  requirement, children, onCapacity, onEdit, onDelete, deleting, deleteError,
+  requirement, children, onCapacity, onEdit, onDelete, deleting, deleteError, canDeleteContact = false,
 }: {
   requirement: Requirement;
   children: ReactNode;
@@ -58,6 +59,7 @@ export default function RequirementWorkspace({
   onDelete?: () => void;
   deleting?: boolean;
   deleteError?: string;
+  canDeleteContact?: boolean;
 }) {
   const [tab, setTab] = useState<"candidates" | "facebook" | "admin">("candidates");
   const [data, setData] = useState<CandidatesResponse | null>(null);
@@ -91,6 +93,17 @@ export default function RequirementWorkspace({
   }, [requirement.id]);
 
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    const removed = (event: Event) => {
+      const id = (event as CustomEvent<string>).detail;
+      setData(prev => prev ? {...prev, candidates: prev.candidates.filter(c => c.id !== id)} : prev);
+      setSelectedId(prev => prev === id ? "" : prev);
+      setChatLeadId(prev => prev === id ? "" : prev);
+      void load(true);
+    };
+    window.addEventListener("galant-contractor-removed", removed);
+    return () => window.removeEventListener("galant-contractor-removed", removed);
+  }, [load]);
   const candidates = data?.candidates || [];
   const selected = candidates.find(candidate => candidate.id === selectedId);
   const formChanged = !!selected && (
@@ -315,6 +328,7 @@ export default function RequirementWorkspace({
               <button type="submit" disabled={!formChanged || saving}>{saving ? <LoaderCircle className="nwc-spin" size={16}/> : <Check size={16}/>} Guardar seguimiento</button>
             </div>
           </form>
+          {canDeleteContact && <DeleteContractorProfile key={selected.id} id={selected.id} name={selected.name} onRemoved={()=>{setNotice("Ficha e historial eliminados de GALANT.");}}/>}
         </>}
       </section>
     </div>}

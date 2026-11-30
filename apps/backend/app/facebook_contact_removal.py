@@ -2,13 +2,17 @@
 from hashlib import sha256
 import json
 from fastapi import HTTPException
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, select, text, or_
 from .facebook_crm_models import (
     FacebookLead, FacebookChatMessage, FacebookLeadTrade, FacebookNeedAssociation,
     FacebookLeadTrace, FacebookRemovedContact, FacebookDirectoryNote,
 )
 from .network_models import NetworkCandidateFollowUp, NetworkCandidateChatNote, NetworkNotification
 from .ops_models import OpsChange
+from .models import AuditEvent
+from .galancito_knowledge_models import AssistantRun
+from .ai_quality_models import AIResponseReview, AIRealPracticeTrial
+from .max_power_models import MaxPowerMessengerTrial
 
 
 def identity_digest(page_id, psid):
@@ -29,17 +33,51 @@ def remove_contact(db, user, lead_id):
     ).with_for_update())
     if lead is None:
         raise HTTPException(404, "Ficha no encontrada")
-    busy = db.scalar(select(FacebookChatMessage.id).where(
+    # Lock each chat row before checking status; a worker cannot claim a
+    # pending message between this check and deletion.
+    messages = list(db.scalars(select(FacebookChatMessage).where(
         FacebookChatMessage.org_id == user.org_id,
         FacebookChatMessage.lead_id == lead_id,
-        FacebookChatMessage.state.in_(["sending", "drafting"]),
-    ).limit(1))
-    if busy:
+    ).order_by(FacebookChatMessage.id).with_for_update()))
+    if any(row.state in {"sending", "drafting"} for row in messages):
         raise HTTPException(409, "Hay un mensaje en proceso. Reintenta cuando termine.")
     marker = FacebookRemovedContact(org_id=user.org_id,
                                     identity_digest=identity_digest(lead.page_id, lead.psid))
     if db.get(FacebookRemovedContact, (marker.org_id, marker.identity_digest)) is None:
         db.add(marker)
+    message_ids = {row.id for row in messages}
+    # Reviews and real practice reference exact message/run IDs, not lead FKs.
+    # Do not delete unrelated organization-wide metrics or synthetic training.
+    if message_ids:
+        run_ids = {run.id for run in db.scalars(select(AssistantRun).where(
+            AssistantRun.org_id == user.org_id, AssistantRun.channel == "messenger",
+        )) if (run.timings or {}).get("outbound_message_id") in message_ids}
+        review_ids = set(db.scalars(select(AIResponseReview.id).where(
+            AIResponseReview.org_id == user.org_id,
+            AIResponseReview.channel == "messenger",
+            or_(AIResponseReview.evidence_id.in_(message_ids),
+                AIResponseReview.run_id.in_(run_ids)),
+        )))
+        db.execute(delete(MaxPowerMessengerTrial).where(
+            MaxPowerMessengerTrial.org_id == user.org_id,
+            or_(MaxPowerMessengerTrial.review_id.in_(review_ids),
+                MaxPowerMessengerTrial.source_run_id.in_(run_ids)),
+        ))
+        if review_ids:
+            db.execute(delete(AIRealPracticeTrial).where(
+                AIRealPracticeTrial.org_id == user.org_id,
+                AIRealPracticeTrial.review_id.in_(review_ids)))
+            db.execute(delete(AIResponseReview).where(
+                AIResponseReview.org_id == user.org_id, AIResponseReview.id.in_(review_ids)))
+        if run_ids:
+            db.execute(delete(AssistantRun).where(
+                AssistantRun.org_id == user.org_id, AssistantRun.id.in_(run_ids)))
+        db.execute(delete(AuditEvent).where(
+            AuditEvent.org_id == user.org_id,
+            AuditEvent.resource_id.in_(message_ids | run_ids | review_ids | {lead_id})))
+    else:
+        db.execute(delete(AuditEvent).where(
+            AuditEvent.org_id == user.org_id, AuditEvent.resource_id == lead_id))
     for model in (FacebookDirectoryNote, NetworkCandidateChatNote, NetworkCandidateFollowUp,
                   FacebookLeadTrace, FacebookNeedAssociation, FacebookLeadTrade, FacebookChatMessage):
         db.execute(delete(model).where(model.org_id == user.org_id, model.lead_id == lead_id))
