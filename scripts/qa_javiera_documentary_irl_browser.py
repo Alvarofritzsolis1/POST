@@ -84,6 +84,10 @@ def main():
             page.screenshot(path=str(args.output / "javiera-role-picker.png"))
             role_select.press("Enter")
             expect(role_select).to_have_value("ALFOMBRERO")
+            page.get_by_role("button",name="Mostrar cargos",exact=True).click()
+            expect(page.get_by_role("option",name="TECHUMBRE",exact=True)).to_be_visible()
+            expect(page.get_by_role("option",name="ALFOMBRERO",exact=True)).to_be_visible()
+            role_select.press("Escape")
             report["scenarios"]["searchable_role_picker_keyboard"]="PASS"
             page.get_by_label("Cargo o especialidad").fill("TECHUMBRE")
             expect(page.get_by_label("Cargo o especialidad")).to_have_value("TECHUMBRE")

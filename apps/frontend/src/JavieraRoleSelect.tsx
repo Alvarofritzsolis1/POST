@@ -16,13 +16,15 @@ export default function JavieraRoleSelect({value, options, onChange, disabled=fa
   const id = useId();
   const root = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const [above, setAbove] = useState(false);
   const [height, setHeight] = useState(220);
   const choices = [...new Set(["TECHUMBRE", ...options])]
-    .filter(item=>normalize(item).includes(normalize(value.trim())));
+    .filter(item=>normalize(item).includes(normalize(query.trim())));
 
-  useEffect(()=>{setActive(0);}, [value]);
+  useEffect(()=>{setActive(0);}, [query]);
+  useEffect(()=>{if (!open) setQuery("");}, [open]);
   useEffect(()=>{
     if (!open) return;
     function position() {
@@ -68,7 +70,8 @@ export default function JavieraRoleSelect({value, options, onChange, disabled=fa
       <input aria-label="Cargo o especialidad" role="combobox" aria-autocomplete="list" aria-expanded={open}
         aria-controls={id} aria-activedescendant={open && choices.length ? `${id}-${active}` : undefined}
         value={value} disabled={disabled} autoComplete="off" placeholder="Buscar cargo o especialidad"
-        onFocus={()=>setOpen(true)} onChange={event=>{onChange(event.target.value);setOpen(true);}}
+        onFocus={()=>{setQuery("");setOpen(true);}}
+        onChange={event=>{setQuery(event.target.value);onChange(event.target.value);setOpen(true);}}
         onKeyDown={event=>{
           if (event.key === "Escape") setOpen(false);
           if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -86,6 +89,7 @@ export default function JavieraRoleSelect({value, options, onChange, disabled=fa
         }}/>
       <button type="button" aria-label="Mostrar cargos" disabled={disabled} tabIndex={-1} onClick={()=>{
         const next = !open;
+        if (next) setQuery("");
         root.current?.querySelector("input")?.focus();
         setOpen(next);
       }}><ChevronDown size={17}/></button>
