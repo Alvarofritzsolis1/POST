@@ -10,7 +10,8 @@ type Message = {
   channel?: "messenger" | "internal"; author_name?: string; author_role?: string;
 };
 type Thread = { lead_id: string; name: string; messages: Message[];
-  can_reply: boolean; can_write: boolean; reply_notice: string };
+  can_reply: boolean; can_write: boolean; reply_notice: string; revision: string };
+type ThreadResponse = Omit<Thread, "messages"> & {messages: Message[] | null};
 const stateLabel = (state: string) => ({
   pending: "En cola", ai_pending: "Preparando", drafting: "Preparando",
   sending: "Enviando", sent: "Enviado por Meta",
@@ -41,24 +42,42 @@ export default function RequirementCandidateChat({
   const [notice, setNotice] = useState("");
   const endRef = useRef<HTMLDivElement | null>(null);
   const followBottom = useRef(true);
+  const revisionRef = useRef<string | null>(null);
+  const requestSequence = useRef(0);
+  const refreshBusy = useRef(false);
+  const sendingRef = useRef(false);
+  const mounted = useRef(false);
   useEffect(() => { onDraftDirty(Boolean(draft.trim())); }, [draft, onDraftDirty]);
   const chatPath = "/requirements/" + encodeURIComponent(requirementId) +
     "/candidates/" + encodeURIComponent(leadId) + "/chat";
 
   const refresh = useCallback(async (quiet = false) => {
+    if (quiet && refreshBusy.current) return;
+    const sequence = ++requestSequence.current;
+    refreshBusy.current = true;
     if (!quiet) setLoading(true);
     try {
-      const result = await net<Thread>(chatPath);
-      setThread(result);
-      // Select only at initial load; polling must never turn a private draft into a Meta reply.
+      const revision = quiet ? revisionRef.current : null;
+      const result = await net<ThreadResponse>(chatPath + (revision ? "?known_revision=" + encodeURIComponent(revision) : ""));
+      if (!mounted.current || sequence !== requestSequence.current) return;
+      revisionRef.current = result.revision;
+      setThread(previous => ({...result, messages: result.messages ?? previous?.messages ?? []}));
+      // Polling must never turn a private draft into a Meta reply.
       setPreferredChannel(previous => previous ?? (result.can_reply ? "messenger" : "internal"));
-      setError("");
+      if (!quiet) setError("");
     } catch (err) {
-      setError(errorText(err));
-    } finally { if (!quiet) setLoading(false); }
+      if (mounted.current && sequence === requestSequence.current && !quiet) setError(errorText(err));
+    } finally {
+      if (sequence === requestSequence.current) {
+        refreshBusy.current = false;
+        if (mounted.current) setLoading(false);
+      }
+    }
   }, [chatPath]);
 
   useEffect(() => {
+    mounted.current = true;
+    revisionRef.current = null;
     setThread(null);
     followBottom.current = true;
     setPreferredChannel(null);
@@ -66,9 +85,10 @@ export default function RequirementCandidateChat({
     setError("");
     setNotice("");
     void refresh();
+    return () => { mounted.current = false; ++requestSequence.current; refreshBusy.current = false; };
   }, [refresh]);
   useEffect(() => {
-    const poll = () => { if (!document.hidden) void refresh(true); };
+    const poll = () => { if (!document.hidden && !sendingRef.current) void refresh(true); };
     const interval = window.setInterval(poll, 6000);
     window.addEventListener("focus", poll);
     return () => { window.clearInterval(interval); window.removeEventListener("focus", poll); };
@@ -82,22 +102,35 @@ export default function RequirementCandidateChat({
 
   async function send() {
     const message = draft.trim();
-    if (!message || busy || !canSubmit) return;
+    if (!message || sendingRef.current || !canSubmit) return;
+    sendingRef.current = true;
     setBusy(true); setNotice(""); setError("");
     try {
-      await change(chatPath, {message, channel});
+      const saved = await change<Message>(chatPath, {message, channel});
+      if (!mounted.current) return;
+      ++requestSequence.current;
+      refreshBusy.current = false;
+      revisionRef.current = null;
+      setThread(previous => previous ? {...previous, messages: [...previous.messages.filter(item => item.id !== saved.id), saved]} : previous);
       followBottom.current = true;
       setDraft("");
       setNotice(channel === "internal" ? "Mensaje interno guardado. No se envió al contacto." : "Mensaje en cola. Revisa su estado para confirmar el envío.");
       await refresh(true);
-    } catch (err) { setError(errorText(err)); }
-    finally { setBusy(false); }
+    } catch (err) { if (mounted.current) setError(errorText(err)); }
+    finally { sendingRef.current = false; if (mounted.current) setBusy(false); }
   }
   function keyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
       void send();
     }
+  }
+  function chooseChannel(next: "messenger" | "internal") {
+    if (next === channel) return;
+    if (draft.trim() && !window.confirm(next === "messenger"
+      ? "El texto actual pasará a ser una respuesta al contacto. ¿Cambiar a Messenger?"
+      : "El texto actual quedará como mensaje privado del equipo. ¿Cambiar a interno?")) return;
+    setPreferredChannel(next);
   }
   function suggest() {
     setDraft("Podemos seguir coordinando por acá. Si te acomoda, también puedes dejar un teléfono o correo para que el equipo pueda contactarte. Es opcional.");
@@ -136,12 +169,12 @@ export default function RequirementCandidateChat({
         {thread?.reply_notice || "Cargando autorización para responder…"}</div>}
       {thread?.can_write && <div className="nwc-chat-modes" role="group" aria-label="Destino del mensaje">
         <button type="button" disabled={!thread.can_reply || busy} aria-pressed={channel === "messenger"}
-          onClick={() => setPreferredChannel("messenger")}>Messenger</button>
+          onClick={() => chooseChannel("messenger")}>Messenger</button>
         <button type="button" disabled={busy} aria-pressed={channel === "internal"}
-          onClick={() => setPreferredChannel("internal")}>Mensaje interno</button>
+          onClick={() => chooseChannel("internal")}>Mensaje interno</button>
       </div>}
       {contactMissing && thread?.can_reply && channel === "messenger" && <button type="button" className="nwc-chat-suggestion"
-        onClick={suggest}>Sugerir cómo pedir un medio de contacto <span>Opcional</span></button>}
+        disabled={busy} onClick={suggest}>Sugerir cómo pedir un medio de contacto <span>Opcional</span></button>}
       <label htmlFor="nwc-chat-text">{channel === "internal" ? "Mensaje interno · visible para el equipo autorizado" : "Mensaje al contacto"}</label>
       <div className="nwc-chat-compose-row">
         <textarea id="nwc-chat-text" rows={3} maxLength={550}

@@ -639,6 +639,11 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                      or messenger_contact_ai_source(db, current, cfg) != ai_source))):
                 if current_job and current_job.state == "drafting" and aware(current_job.updated_at) == aware(claimed_at):
                     current_job.state, current_job.error = "cancelled", "La conversación cambió antes del envío"
+                if (not automated_reply and current_job and current_job.state == "sending"
+                        and aware(current_job.updated_at) == aware(claimed_at)):
+                    # No network send was attempted, so this is a confirmed failure.
+                    current_job.state, current_job.error = "failed", "La ventana de Messenger finalizó antes del envío o el contacto no está disponible"
+                    current_job.updated_at = utcnow()
                 if automated_reply:
                     record_run(db, org_id=org_id, channel="messenger", source="cancelled",
                                intent=intent, started=started, db_ms=db_ms,

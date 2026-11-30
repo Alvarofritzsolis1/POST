@@ -5,7 +5,9 @@ Internal notes never leave the requirement workspace.
 """
 from __future__ import annotations
 
-from datetime import date, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
+from hashlib import sha256
+import json
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -424,9 +426,10 @@ def _can_message(lead: FacebookLead) -> bool:
     config = settings()
     return (
         config.facebook_messaging_enabled
+        and bool(config.facebook_page_token)
         and config.facebook_page_id == lead.page_id
         and config.facebook_org_id == lead.org_id
-        and last >= utcnow() - timedelta(hours=24)
+        and utcnow() - timedelta(hours=24) <= last <= utcnow()
     )
 
 
@@ -466,6 +469,7 @@ def _internal_message(row: NetworkCandidateChatNote) -> dict:
 def candidate_chat(
     requirement_id: str,
     lead_id: str,
+    known_revision: str | None = Query(default=None, max_length=64),
     user: User = Depends(authorized_user),
     db: Session = Depends(get_db),
 ):
@@ -483,19 +487,20 @@ def candidate_chat(
                for operator_id in {row.operator_id for row in rows if row.operator_id}}
     history = [_chat_message(row, authors.get(row.operator_id)) for row in rows]
     history.extend(_internal_message(note) for note in notes)
-    from datetime import datetime
     def sort_key(message):
         stamp = datetime.fromisoformat(message["created_at"])
         if stamp.tzinfo is None:
             stamp = stamp.replace(tzinfo=timezone.utc)
         return stamp, message["id"]
     history.sort(key=sort_key)
+    revision = sha256(json.dumps(history, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
     can_write = user.role in {"admin", "resident"}
     can_reply = can_write and _can_message(lead)
     return {
         "lead_id": lead.id,
         "name": lead.display_name,
-        "messages": history,
+        "messages": None if known_revision == revision else history,
+        "revision": revision,
         "can_write": can_write,
         "can_reply": can_reply,
         "reply_notice": (
@@ -520,7 +525,7 @@ def candidate_reply(
     db: Session = Depends(get_db),
 ):
     if user.role not in {"admin", "resident"}:
-        raise HTTPException(403, "No tienes permiso para escribir por Messenger")
+        raise HTTPException(403, "No tienes permiso para escribir en esta conversación")
     lead = _scoped_chat_lead(db, user, requirement_id, lead_id)
     # Prevent concurrent manual and AI pending drafts for the same conversation.
     db.refresh(lead, with_for_update=True)
@@ -554,12 +559,12 @@ def candidate_reply(
         FacebookChatMessage.org_id == user.org_id,
         FacebookChatMessage.lead_id == lead.id,
         FacebookChatMessage.direction == "outbound",
-        FacebookChatMessage.state == "pending",
+        FacebookChatMessage.state.in_(["pending", "sending", "sent", "uncertain"]),
         FacebookChatMessage.operator_id == user.id,
         FacebookChatMessage.created_at >= utcnow() - timedelta(seconds=20),
     )):
         if earlier.body.strip() == message_text:
-            raise HTTPException(409, "Este mensaje ya está en cola de envío")
+            raise HTTPException(409, "Este mensaje ya está registrado; revisa su estado en el historial")
     for pending in db.scalars(select(FacebookChatMessage).where(
         FacebookChatMessage.org_id == user.org_id,
         FacebookChatMessage.lead_id == lead.id,
