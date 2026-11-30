@@ -23,6 +23,7 @@ from .facebook_ai import messenger_contact_ai_source, local_first_messenger
 from .facebook_availability_reply import availability_reply
 from .facebook_worksite_reply import is_worksite_question, worksite_reply, application_reply, digital_help_reply
 from .facebook_crm_models import FacebookChatMessage, FacebookLead
+from .facebook_contact_removal import removed_contact
 from .facebook_lead_insights import trace_unique_requirement
 from .galancito_flow import apply_permission_reply, messenger_model_authorized, explain_permission, wants_human
 from .galancito_escalation import flag_for_human
@@ -141,6 +142,8 @@ def sync_page_inbox(*, page_id: str, page_token: str, org_id: str,
         latest_new = {}
         aliases = approved_trade_aliases(db, org_id)
         for mid, psid, body, timestamp, cid in collected:
+            if removed_contact(db, org_id, page_id, psid):
+                continue
             if db.scalar(select(FacebookChatMessage.id).where(
                     FacebookChatMessage.page_id == page_id,
                     FacebookChatMessage.remote_id == mid)):
