@@ -1,3 +1,7 @@
+## 20.9.49-rc1 — Publicación coordinada
+
+- Candidata: IRL legible, selector de cargos y avisos visibles de Javiera (#215); ajustes compactos del dashboard INE (#214). Pendiente integrar la validación adicional del Excel y cotejo documental antes de publicar.
+
 ## 20.9.48-rc1 — Publicación coordinada INE y Javiera
 
 - INE: PR #210 y #211, control mensual compacto, análisis, comparación de obras, matriz anual y mejoras visuales.
