@@ -63,6 +63,7 @@ import { NetworkQuickForm } from "./NetworkQuickForm";
 const FacebookCenter = lazy(() => import("./FacebookCenter"));
 import GalancitoWidget from "./GalancitoWidget";
 import RequirementWorkspace from "./RequirementWorkspace";
+import ContractorDirectory from "./ContractorDirectory";
 import {
   Badge,
   dateText,
@@ -80,6 +81,7 @@ const tabs = [
   ["home", "Inicio", LayoutDashboard],
   ["requirements", "Necesidades", Building2],
   ["capacities", "Disponibles", Users],
+  ["contractors", "Contratistas", Users],
   ["matches", "Seguimiento", Sparkles],
   ["facebook", "Facebook", Facebook],
 ] as const;
@@ -656,7 +658,7 @@ export default function RedDeObras({ user }: { user: Profile }) {
         )}
       </div>}
       <nav className="nw-tabs" aria-label="Red de Obras">
-        {tabs.filter(([id]) => id !== "facebook" || user.role === "admin").map(([id, label, Icon]) => (
+        {tabs.filter(([id]) => (id !== "facebook" || user.role === "admin") && (id !== "contractors" || ["admin", "resident"].includes(user.role))).map(([id, label, Icon]) => (
           <button
             key={id}
             aria-current={(tab === id || (id === "matches" && ["awards", "messages", "calendar"].includes(tab))) ? "page" : undefined}
@@ -668,6 +670,7 @@ export default function RedDeObras({ user }: { user: Profile }) {
           </button>
         ))}
       </nav>
+      {tab === "contractors" && <ContractorDirectory specialties={catalog.specialties} />}
       {tab === "home" && canPublish && (
         <section className="nw-publish-hub" aria-label="Publicación rápida">
           <div className="nw-publish-choices">
