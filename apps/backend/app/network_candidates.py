@@ -426,7 +426,8 @@ def _can_message(lead: FacebookLead) -> bool:
     config = settings()
     return (
         config.facebook_messaging_enabled
-        and bool(config.facebook_page_token)
+        # The token is intentionally absent in the API container. Only the worker
+        # can verify delivery; these flags authorize queueing, not delivery.
         and config.facebook_page_id == lead.page_id
         and config.facebook_org_id == lead.org_id
         and utcnow() - timedelta(hours=24) <= last <= utcnow()
@@ -504,7 +505,7 @@ def candidate_chat(
         "can_write": can_write,
         "can_reply": can_reply,
         "reply_notice": (
-            "Messenger disponible." if can_reply else
+            "Puedes enviar a la cola de Messenger. Revisa la confirmación de Meta." if can_reply else
             "Messenger no disponible. Puedes guardar un mensaje interno; no se enviará al contacto."
             if can_write else "Tu perfil puede consultar el historial."
         ),

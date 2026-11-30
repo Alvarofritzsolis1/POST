@@ -127,7 +127,7 @@ def test_worksite_scoped_chat_and_resident_reply_queue(network, monkeypatch):
 
     monkeypatch.setattr(workspace, "settings", lambda: SimpleNamespace(
         facebook_messaging_enabled=True, facebook_page_id=page_id,
-        facebook_org_id=org_id, facebook_page_token="synthetic-token",
+        facebook_org_id=org_id,
     ))
     ready = n["send"](n["a"], path, method="GET")
     assert ready.status_code == 200 and ready.json()["can_reply"]
@@ -230,7 +230,12 @@ def test_resident_manual_delivery_and_expired_claim(network, monkeypatch):
     with n["Session"]() as db:
         assert db.get(FacebookChatMessage, second.json()["id"]).state == "failed"
     assert delivered == ["Visita mañana"]
+    # Production API does not receive the sender token. Do not regress to read-only.
     monkeypatch.setenv("FACEBOOK_PAGE_TOKEN", "")
+    settings.cache_clear()
+    api_only = n["send"](n["a"], path, method="GET").json()
+    assert api_only["can_write"] and api_only["can_reply"]
+    monkeypatch.setenv("FACEBOOK_MESSAGING_ENABLED", "false")
     settings.cache_clear()
     blocked = n["send"](n["a"], path, method="GET").json()
     assert blocked["can_write"] and not blocked["can_reply"]
