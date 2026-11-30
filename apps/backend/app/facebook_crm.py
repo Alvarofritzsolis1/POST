@@ -393,7 +393,7 @@ def ingest_facebook_payload(db, payload, cfg, *, notices=None):
             FacebookChatMessage.remote_id == mid))
         if already:
             continue
-        if removed_contact(db, cfg.facebook_org_id, cfg.facebook_page_id, psid):
+        if removed_contact(db, cfg.facebook_org_id, cfg.facebook_page_id, psid, event_at):
             continue
         lead = db.scalar(select(FacebookLead).where(
             FacebookLead.org_id == cfg.facebook_org_id,

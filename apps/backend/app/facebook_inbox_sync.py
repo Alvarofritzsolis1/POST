@@ -142,7 +142,7 @@ def sync_page_inbox(*, page_id: str, page_token: str, org_id: str,
         latest_new = {}
         aliases = approved_trade_aliases(db, org_id)
         for mid, psid, body, timestamp, cid in collected:
-            if removed_contact(db, org_id, page_id, psid):
+            if removed_contact(db, org_id, page_id, psid, timestamp):
                 continue
             if db.scalar(select(FacebookChatMessage.id).where(
                     FacebookChatMessage.page_id == page_id,

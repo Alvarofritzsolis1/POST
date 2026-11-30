@@ -1,5 +1,7 @@
 """Directory access and erasure regression with real database transactions."""
 from sqlalchemy import select
+from datetime import timedelta
+from app.models import utcnow
 from app.facebook_crm_models import FacebookLead, FacebookChatMessage, FacebookLeadTrade, FacebookDirectoryNote, FacebookNeedAssociation, FacebookLeadTrace
 from app.network_models import NetworkCandidateFollowUp, NetworkCandidateChatNote
 from test_network import request_body
@@ -44,3 +46,5 @@ def test_directory_shared_and_admin_erasure(network):
                       FacebookLeadTrace, NetworkCandidateFollowUp, NetworkCandidateChatNote):
             assert db.scalar(select(model.id).where(model.lead_id == lead_id)) is None
         assert removed_contact(db, org, page, psid)
+        assert removed_contact(db, org, page, psid, utcnow()-timedelta(days=1))
+        assert not removed_contact(db, org, page, psid, utcnow()+timedelta(days=1))

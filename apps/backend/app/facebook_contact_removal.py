@@ -1,5 +1,6 @@
 """Transactional local erasure and suppression; never deletes posts or work records."""
 from hashlib import sha256
+from datetime import timezone
 import json
 from fastapi import HTTPException
 from sqlalchemy import delete, select, text, or_
@@ -9,7 +10,7 @@ from .facebook_crm_models import (
 )
 from .network_models import NetworkCandidateFollowUp, NetworkCandidateChatNote, NetworkNotification
 from .ops_models import OpsChange
-from .models import AuditEvent
+from .models import AuditEvent, utcnow
 from .galancito_knowledge_models import AssistantRun
 from .ai_quality_models import AIResponseReview, AIRealPracticeTrial
 from .max_power_models import MaxPowerMessengerTrial
@@ -19,8 +20,20 @@ def identity_digest(page_id, psid):
     return sha256(json.dumps([page_id, psid], separators=(",", ":")).encode()).hexdigest()
 
 
-def removed_contact(db, org_id, page_id, psid):
-    return db.get(FacebookRemovedContact, (org_id, identity_digest(page_id, psid))) is not None
+def removed_contact(db, org_id, page_id, psid, event_at=None):
+    marker = db.get(FacebookRemovedContact, (org_id, identity_digest(page_id, psid)))
+    if marker is None:
+        return False
+    if event_at is None:
+        return True
+    cutoff = marker.created_at
+    if cutoff.tzinfo is None:
+        cutoff = cutoff.replace(tzinfo=timezone.utc)
+    if event_at.tzinfo is None:
+        event_at = event_at.replace(tzinfo=timezone.utc)
+    # Historical replay must not restore the erased conversation. A genuinely
+    # new message may establish a fresh contact, without the deleted history.
+    return event_at <= cutoff
 
 
 def remove_contact(db, user, lead_id):
@@ -43,8 +56,11 @@ def remove_contact(db, user, lead_id):
         raise HTTPException(409, "Hay un mensaje en proceso. Reintenta cuando termine.")
     marker = FacebookRemovedContact(org_id=user.org_id,
                                     identity_digest=identity_digest(lead.page_id, lead.psid))
-    if db.get(FacebookRemovedContact, (marker.org_id, marker.identity_digest)) is None:
+    previous = db.get(FacebookRemovedContact, (marker.org_id, marker.identity_digest))
+    if previous is None:
         db.add(marker)
+    else:
+        previous.created_at = utcnow()
     message_ids = {row.id for row in messages}
     # Reviews and real practice reference exact message/run IDs, not lead FKs.
     # Do not delete unrelated organization-wide metrics or synthetic training.
