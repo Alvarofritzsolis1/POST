@@ -33,6 +33,7 @@ from .javiera_excel import (DOC_SHEETS, SOURCE_FIELDS, PTS_CELLS, LayoutError, Q
     apply_changes, cell_text, ensure_cell, set_numeric, set_text, shared_strings,
     sheet_files, typed_input, validate_xlsx, validate_cell_text, get_data, MANDANTE_PATTERN, protect_induction_evaluation_header)
 from .xlsx_package import preserve_namespaces
+from .javiera_print_graphics import drop_duplicate_signature_labels
 from datetime import date
 from .javiera_logic import normalize_cargo
 from .javiera_document_quality import QUALITY_REVISION, inspect_pdf, verify_irl_event_date, verify_irl_print_layout
@@ -45,7 +46,7 @@ CONVERSIONS = threading.BoundedSemaphore(2)
 _locks: weakref.WeakValueDictionary = weakref.WeakValueDictionary()
 _locks_guard = threading.Lock()
 ERRORS = {"#REF!", "#VALUE!", "#NAME?", "#DIV/0!", "#N/A", "#NUM!", "#SPILL!", "#NULL!"}
-IRL_PDF_ENGINE_REVISION = "irl-letter-readable-rows-v2"
+IRL_PDF_ENGINE_REVISION = "irl-letter-readable-rows-v3"
 
 
 def digest(raw: bytes) -> str:
@@ -559,12 +560,22 @@ def fill_workbook(raw: bytes, data: dict, code: str) -> bytes:
             set_text(context, 'B2', get_data(data, 'extra.principal_company'))
             set_text(context, 'B4', get_data(data, 'extra.representative_nationality'))
             changes[files['GALANT Datos']] = xml(context)
-        if code == 'induction': protect_induction_evaluation_header(target, shared_strings(z))
+        if code == 'induction':
+            protect_induction_evaluation_header(target, shared_strings(z))
+            drop_duplicate_signature_labels(z, files[target_name], target, shared_strings(z))
         if code == 'ppe_delivery':
             for index, amount in enumerate(delivery_quantities(get_data(data, 'event.epp_items')), 12):
                 set_text(target, 'D' + str(index), str(amount) if amount else '')
         if code == "irl":
             bind_irl_summary_lookup(z, files, target, get_data(data, "role"))
+            header = target.find(".//" + Q("c") + "[@r='A9']/" + Q("f"))
+            if header is not None and all(token in (header.text or "").upper() for token in
+                    ('"FECHA:', 'DAY(TODAY())', 'MONTH(TODAY())', 'YEAR(TODAY())')):
+                header.text = re.sub(r"TODAY\(\)", "'Datos Contrato'!C40", header.text, flags=re.I)
+            company = target.find(".//" + Q("c") + "[@r='A10']/" + Q("f"))
+            expression = (company.text or "").upper().replace("$", "") if company is not None else ""
+            if all(token in expression for token in ('"EMPRESA:', 'RUT EMPRESA:', "'DATOS CONTRATO'!C5", "'DATOS CONTRATO'!C6")):
+                company.text = '\"EMPRESA: \" & \'Datos Contrato\'!C5 & CHAR(10) & \"RUT EMPRESA: \" & \'Datos Contrato\'!C6'
         # Every supplied context is written including blanks, so examples cannot leak.
         changes.update({files[name]: xml(root), files[target_name]: xml(target)})
         return pack(z, changes)
@@ -743,7 +754,7 @@ def repair_master(raw: bytes) -> tuple[bytes, list[str]]:
                     formula.text = expression; changed = True
                     notes.append(name+'!'+cell.get('r')+': dato fijo vinculado al expediente')
             if name.strip() == 'INDUCCION PREVENCION' and protect_induction_evaluation_header(target, strings):
-                changed = True; notes.append(name+': salto antes de fila 468 para conservar el encabezado completo de la evaluación')
+                changed = True; notes.append(name+': saltos de página para conservar completos los encabezados reconocidos')
             if changed:changes[path]=xml(target)
         return pack(z, changes), notes
 
@@ -1146,10 +1157,12 @@ def _irl_text_height(text: str, width: float, size: float, font: fitz.Font | Non
 
 
 def _irl_readable_geometry(root: ET.Element, styles: ET.Element, strings: list[str],
-                           risk_values: dict[str, str] | None = None) -> None:
-    """Keep Letter and the source margins, wrapping at readable type sizes.
+                           risk_values: dict[str, str] | None = None, *,
+                           column_count: int = 4, paper_width: float = 612,
+                           unbroken_header: str | None = None) -> None:
+    """Keep the reviewed paper and margins, wrapping at readable type sizes.
 
-    Only the disposable, recognized IRL layout is formatted. Merged cell text
+    Only disposable, recognized layouts are formatted. Merged cell text
     expands its row group, so Calc need not shrink the whole sheet to fit width.
     """
     margins = root.find(Q("pageMargins"))
@@ -1157,17 +1170,17 @@ def _irl_readable_geometry(root: ET.Element, styles: ET.Element, strings: list[s
         margins = ET.SubElement(root, Q("pageMargins"), {
             "left": "0.7", "right": "0.7", "top": "0.75", "bottom": "0.75",
             "header": "0.3", "footer": "0.3"})
-    usable = 612 - 72 * (float(margins.get("left", "0.7")) + float(margins.get("right", "0.7"))) - 8
+    usable = paper_width - 72 * (float(margins.get("left", "0.7")) + float(margins.get("right", "0.7"))) - 8
     if usable < 250:
-        raise LayoutError("Los márgenes IRL no dejan espacio suficiente para imprimir de forma legible")
+        raise LayoutError("Los márgenes del formato no dejan espacio suficiente para imprimir de forma legible")
     columns = root.find(Q("cols"))
     if columns is None:
         columns = ET.Element(Q("cols"))
         root.insert(list(root).index(root.find(Q("sheetData"))), columns)
-    widths = [13.0] * 4
-    column_attributes = [{} for _ in range(4)]
+    widths = [13.0] * column_count
+    column_attributes = [{} for _ in range(column_count)]
     for column in columns:
-        for index in range(4):
+        for index in range(column_count):
             if int(column.get("min", "1")) <= index + 1 <= int(column.get("max", "1")):
                 widths[index] = float(column.get("width", "13"))
                 column_attributes[index] = dict(column.attrib)
@@ -1183,10 +1196,29 @@ def _irl_readable_geometry(root: ET.Element, styles: ET.Element, strings: list[s
     digit_width = max(normal.text_length(digit, fontsize=size) for digit in "0123456789")
     points = [width * digit_width + 3.75 for width in widths]
     points = [value * usable / sum(points) for value in points]
+    header = root.find(".//" + Q("c") + "[@r='" + unbroken_header + "']") if unbroken_header else None
+    if header is not None and cell_text(header, strings).strip():
+        xf = styles.find(Q("cellXfs"))[int(header.get("s", "0"))]
+        font = styles.find(Q("fonts"))[int(xf.get("fontId", "0"))]
+        name, size_node = font.find(Q("name")), font.find(Q("sz"))
+        family = name.get("val", "Calibri") if name is not None else "Calibri"
+        face = [label for tag, label in (("b", "Bold"), ("i", "Italic"))
+                if (flag := font.find(Q(tag))) is not None and flag.get("val", "1") != "0"]
+        if face:
+            family += ":style=" + " ".join(face)
+        header_size = max(8, float(size_node.get("val", "11")) if size_node is not None else 11)
+        needed = _irl_font(family).text_length(cell_text(header, strings), fontsize=header_size) * 1.08 + 12
+        index = ord(unbroken_header[0]) - 65
+        if needed > points[index]:
+            remaining = usable - needed
+            if remaining < 20 * (column_count - 1):
+                raise LayoutError("El encabezado de la tabla no cabe con su tipografía actual")
+            factor = remaining / (usable - points[index])
+            points = [needed if i == index else width * factor for i, width in enumerate(points)]
     for column in list(columns):
-        if int(column.get("min", "1")) <= 4:
-            if int(column.get("max", "1")) > 4:
-                column.set("min", "5")
+        if int(column.get("min", "1")) <= column_count:
+            if int(column.get("max", "1")) > column_count:
+                column.set("min", str(column_count + 1))
             else:
                 columns.remove(column)
     for index, width in enumerate(points, 1):
@@ -1197,15 +1229,16 @@ def _irl_readable_geometry(root: ET.Element, styles: ET.Element, strings: list[s
     default = root.find(Q("sheetFormatPr"))
     default_height = float(default.get("defaultRowHeight", "15")) if default is not None else 15
     merged = []
+    last_column = chr(64 + column_count)
     for cell in root.findall(".//" + Q("mergeCell")):
-        match = re.fullmatch(r"([A-D])(\d+):([A-D])(\d+)", cell.get("ref", ""))
+        match = re.fullmatch(r"([A-" + last_column + r"])(\d+):([A-" + last_column + r"])(\d+)", cell.get("ref", ""))
         if match:
             merged.append((match[1] + match[2], ord(match[1]) - 65, int(match[2]),
                            ord(match[3]) - 65, int(match[4])))
     formatted = {}
     measured_fonts = {}
     for cell in root.findall(".//" + Q("c")):
-        match = re.fullmatch(r"([A-D])(\d+)", cell.get("r", ""))
+        match = re.fullmatch(r"([A-" + last_column + r"])(\d+)", cell.get("r", ""))
         if not match:
             continue
         if "s" not in cell.attrib:
@@ -1265,6 +1298,90 @@ def _irl_readable_geometry(root: ET.Element, styles: ET.Element, strings: list[s
     data[:] = sorted(data, key=lambda row: int(row.get("r", "0")))
 
 
+def _measure_formula_values(raw: bytes, source: ET.Element, name: str) -> None:
+    """Transfer only recalculated values, retaining source XML and graphics."""
+    if not CONVERSIONS.acquire(timeout=15):
+        raise LayoutError("El motor está ocupado; vuelve a intentarlo")
+    try:
+        with tempfile.TemporaryDirectory(prefix="galant-measure-") as tmp:
+            calculated = run_calc(raw, Path(tmp))
+        with ZipFile(io.BytesIO(calculated)) as computed:
+            files = sheet_files(computed)
+            root = ET.fromstring(computed.read(files[resolve_sheet(files, name)]))
+            strings = shared_strings(computed)
+            values = {c.get("r"): cell_text(c, strings) for c in root.findall(".//" + Q("c"))}
+        for cell in source.findall(".//" + Q("c")):
+            if cell.find(Q("f")) is not None and cell.get("r") in values:
+                for old in list(cell.findall(Q("v"))):
+                    cell.remove(old)
+                cell.set("t", "str")
+                ET.SubElement(cell, Q("v")).text = values[cell.get("r")]
+    finally:
+        CONVERSIONS.release()
+
+
+def readable_form_profile(raw: bytes, code: str) -> bytes:
+    """Correct the two reviewed wide forms on disposable OOXML only."""
+    expected = {"sworn_declaration": ("S35", 1, 16), "ppe_delivery": ("E30", 5, 30)}
+    if code not in expected:
+        return raw
+    area_end, columns, last_row = expected[code]
+    with ZipFile(io.BytesIO(raw)) as z:
+        files = sheet_files(z)
+        name = resolve_sheet(files, DOC_SHEETS[code])
+        source = ET.fromstring(z.read(files[name]))
+        strings = shared_strings(z)
+        book = ET.fromstring(z.read("xl/workbook.xml"))
+        index = list(files).index(name)
+        area = next((node for node in book.findall(".//" + Q("definedName"))
+                     if node.get("name") == "_xlnm.Print_Area" and node.get("localSheetId") == str(index)), None)
+        if area is None or not (area.text or "").replace("$", "").endswith("!A1:" + area_end):
+            return raw
+        if any(source.find(Q(tag)) is not None for tag in ("drawing", "legacyDrawing", "oleObjects", "controls", "tableParts")):
+            return raw
+        references = {"A4": ("C7", "C8", "C5", "C6")} if code == "sworn_declaration" else {
+            "B4": ("C17",), "D4": ("C18",), "B7": ("C5",), "D7": ("C6",)}
+        for address, required in references.items():
+            formula = source.find(".//" + Q("c") + "[@r='" + address + "']/" + Q("f"))
+            expression = (formula.text or "").upper().replace("$", "") if formula is not None else ""
+            if not all("'DATOS CONTRATO'!" + ref in expression for ref in required):
+                return raw
+        for cell in source.findall(".//" + Q("c")):
+            match = re.fullmatch(r"([A-Z]+)(\d+)", cell.get("r", ""))
+            if (cell.find(Q("f")) is not None or cell_text(cell, strings).strip()) and (
+                    match is None or len(match[1]) != 1 or ord(match[1]) - 64 > columns or int(match[2]) > last_row):
+                return raw
+        setup = source.find(Q("pageSetup"))
+        if setup is None:
+            setup = ET.SubElement(source, Q("pageSetup"))
+        # A4 is the observed native output of these two supplied forms. Keep
+        # an explicit Letter choice; leave unfamiliar paper profiles untouched.
+        paper = setup.get("paperSize", "9")
+        if paper not in {"1", "9"}:
+            return raw
+        width, height = (612, 792) if paper == "1" else (595.28, 841.89)
+        if setup.get("orientation") == "landscape":
+            width = height
+        setup.set("paperSize", paper)
+        setup.set("fitToWidth", "1")
+        setup.set("fitToHeight", "0")
+        props = source.find(Q("sheetPr"))
+        if props is None:
+            props = ET.Element(Q("sheetPr"))
+            source.insert(0, props)
+        fit = props.find(Q("pageSetUpPr"))
+        if fit is None:
+            fit = ET.SubElement(props, Q("pageSetUpPr"))
+        fit.set("fitToPage", "1")
+        _measure_formula_values(raw, source, name)
+        styles = ET.fromstring(z.read("xl/styles.xml"))
+        quantity = source.find(".//" + Q("c") + "[@r='D11']")
+        header = "D11" if code == "ppe_delivery" and quantity is not None and cell_text(quantity, strings).strip().upper() == "CANTIDAD" else None
+        _irl_readable_geometry(source, styles, strings, column_count=columns, paper_width=width, unbroken_header=header)
+        area.text = "'" + name.replace("'", "''") + "'!$A$1:$" + chr(64 + columns) + "$" + str(last_row)
+        return pack(z, {files[name]: xml(source), "xl/styles.xml": xml(styles), "xl/workbook.xml": xml(book)})
+
+
 def _irl_page_ranges(root: ET.Element, first: int, last: int,
                      header: tuple[int, int], keep_together: tuple[int, int] | None = None) -> list[tuple[int, int]]:
     """Pack measured rows without splitting merged paragraphs or signatures."""
@@ -1312,7 +1429,7 @@ def _irl_page_ranges(root: ET.Element, first: int, last: int,
 
 
 def irl_print_sections(raw: bytes, role: str,
-                       continuations: list[str]) -> tuple[bytes, list[str]]:
+                       continuations: list[str], *, measure_formulas: bool = False) -> tuple[bytes, list[str]]:
     """Print the reviewed IRL blocks in order on disposable Letter sheets.
 
     The supplied workbook has six separately drawn headers, but no manual
@@ -1351,6 +1468,40 @@ def irl_print_sections(raw: bytes, role: str,
         if area is None or not area.text or "$D$214" not in area.text.upper():
             raise LayoutError("El área de impresión IRL no incluye firmas y secciones finales")
 
+        # Identity formulas occupy adjacent blank cells visually in
+        # Excel. Explicit spans are needed once wrapping replaces text overflow.
+        spans = {"A8": ("B8", '"TRABAJADOR:', "C17"),
+                 "C8": ("D8", '"RUT:', "C18"),
+                 "A9": ("B9", '"FECHA:', "C40"),
+                 "C9": ("D9", '"CARGO:', "C29"),
+                 "A10": ("D10", '"EMPRESA:', "C5"),
+                 "A21": ("D21", "RIESGOS INHERENTES A LA ACTIVIDAD REALIZADA", "")}
+        merges = source.find(Q("mergeCells"))
+        for start, (end, label, reference) in spans.items():
+            cell = source.find(".//" + Q("c") + "[@r='" + start + "']")
+            formula = cell.find(Q("f")) if cell is not None else None
+            expression = (formula.text or "").upper().replace("$", "") if formula is not None else cell_text(cell, strings).upper() if cell is not None else ""
+            if label not in expression or reference and "'DATOS CONTRATO'!" + reference not in expression:
+                continue
+            target_ref = start + ":" + end
+            row_number = re.search(r"\d+", start).group()
+            covered = [chr(column) + row_number for column in range(ord(start[0]) + 1, ord(end[0]) + 1)]
+            if any((other := source.find(".//" + Q("c") + "[@r='" + ref + "']")) is not None
+                   and (other.find(Q("f")) is not None or cell_text(other, strings).strip()) for ref in covered):
+                raise LayoutError("No se puede ampliar el campo IRL " + start + ": hay contenido adyacente")
+            existing = [node.get("ref") for node in source.findall(".//" + Q("mergeCell"))]
+            if target_ref not in existing:
+                for ref in existing:
+                    match = re.fullmatch(r"([A-Z]+)(\d+):([A-Z]+)(\d+)", ref)
+                    if (match and int(match[2]) <= int(row_number) <= int(match[4])
+                            and match[1] <= end[0] and match[3] >= start[0]):
+                        raise LayoutError("La combinación del campo IRL requiere revisión")
+                if merges is None:
+                    merges = ET.SubElement(source, Q("mergeCells"))
+                ET.SubElement(merges, Q("mergeCell"), {"ref": target_ref})
+                merges.set("count", str(len(merges)))
+        if measure_formulas:
+            _measure_formula_values(raw, source, "IRL")
         styles = ET.fromstring(z.read("xl/styles.xml"))
         _irl_readable_geometry(source, styles, strings)
         front = deepcopy(source)
@@ -1925,14 +2076,14 @@ def cached_pdf(raw: bytes, code: str, data: dict, org_id: str, cache: Path, prev
                 "IRL" if code == "irl" else "PTS",
             )
             source_data = {**data, "role": source_role}
-        filled = fill_workbook(raw, source_data, code)
+        filled = readable_form_profile(fill_workbook(raw, source_data, code), code)
         continuation_sheets = []
         if code == "irl":
             filled, continuation_sheets = irl_continuations(
                 filled, source_data.get("role", "")
             )
             filled, print_sheets = irl_print_sections(
-                filled, source_data.get("role", ""), continuation_sheets
+                filled, source_data.get("role", ""), continuation_sheets, measure_formulas=True
             )
         else:
             print_sheets = continuation_sheets
@@ -1964,7 +2115,7 @@ def cached_pdf(raw: bytes, code: str, data: dict, org_id: str, cache: Path, prev
                 ", ".join(leaks) + ". Revisa las fórmulas o los valores fijos de la hoja imprimible.")
             if code == "irl":
                 report["quality"]["irl_readability_verified"] = verify_irl_print_layout(pdf)
-            if code == "irl" and reviewed_irl_date_header(raw):
+            if code == "irl" and reviewed_irl_date_header(filled):
                 verify_irl_event_date(pdf, get_data(data, "event.date"))
                 report["quality"]["irl_event_date_verified"] = True
             return pdf, report

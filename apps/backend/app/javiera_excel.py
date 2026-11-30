@@ -62,8 +62,8 @@ INDUCTION_FORM_START_ROWS = (9, 58, 116, 159, 206, 262, 304, 355, 404, 452)
 # A shape-based corporate header precedes each textual heading. Excel drawing
 # anchors are zero-indexed, hence the source form starts at these 1-based rows.
 INDUCTION_SECTION_FIRST_ROWS = (1, 48, 104, 149, 197, 253, 298, 345, 394, 442)
-# Header at row 298 is a drawing whose manual break creates a separate
-# header-only page in LibreOffice. The automatic break safely joins its text.
+# The drawing at row 298 needs a guarded break once its exact form is
+# recognized by protect_induction_evaluation_header below.
 INDUCTION_MANUAL_BREAK_STARTS = (48, 104, 149, 197, 253, 345, 394, 442)
 
 
@@ -142,28 +142,60 @@ def set_document_print_profile(target: ET.Element, book: ET.Element, code: str, 
 
 
 def protect_induction_evaluation_header(target: ET.Element, strings: list[str]) -> bool:
-    """Keep the original evaluation's second masthead on its own page.
+    """Keep recognized induction mastheads with their following content.
 
     The real form anchors a header at row 468. Calc's automatic break cuts
     through that shape. An explicit break before it preserves the full header,
     text, paper size and scale; generic workbooks are left untouched.
     """
-    if target.find(Q("drawing")) is None: return False
+    if target.find(Q("drawing")) is None:
+        return False
     def text(ref):
         cell=target.find(".//"+Q("c")+"[@r='"+ref+"']")
         return cell_text(cell,strings).upper() if cell is not None else ""
-    if "TEST DE APRENDIZAJE" not in " ".join(text("A458").split()) or "ENFERMEDADES PROFESIONALES" not in text("A470"):
+    wanted = []
+    title = " ".join(text("A304").split())
+    if "DECLARACIÓN" in title and "PROCEDIMIENTOS DE TRABAJO SEGURO" in title:
+        wanted.append(297)
+    if "TEST DE APRENDIZAJE" in " ".join(text("A458").split()) and "ENFERMEDADES PROFESIONALES" in text("A470"):
+        wanted.append(467)
+    if not wanted:
         return False
     breaks=target.find(Q("rowBreaks"))
     if breaks is None:
         breaks=ET.Element(Q("rowBreaks"))
         tail={Q(name) for name in ("colBreaks","customProperties","cellWatches","ignoredErrors","smartTags","drawing","legacyDrawing","legacyDrawingHF","picture","oleObjects","controls","webPublishItems","tableParts","extLst")}
-        index=next((i for i,child in enumerate(target) if child.tag in tail),len(target));target.insert(index,breaks)
-    if any(node.get("id")=="467" for node in breaks): return False
-    entry=ET.Element(Q("brk"),{"id":"467","min":"0","max":"3","man":"1"})
-    index=next((i for i,node in enumerate(breaks) if int(node.get("id","0"))>467),len(breaks));breaks.insert(index,entry)
-    breaks.set("count",str(len(breaks)));breaks.set("manualBreakCount",str(sum(node.get("man")=="1" for node in breaks)))
-    return True
+        index=next((i for i,child in enumerate(target) if child.tag in tail),len(target))
+        target.insert(index,breaks)
+    changed = False
+    for boundary in wanted:
+        if any(node.get("id")==str(boundary) for node in breaks):
+            continue
+        entry=ET.Element(Q("brk"),{"id":str(boundary),"min":"0","max":"3","man":"1"})
+        index=next((i for i,node in enumerate(breaks) if int(node.get("id","0"))>boundary),len(breaks))
+        breaks.insert(index,entry)
+        changed = True
+    # The final form's drawing ends below its nominal last row. Preserve the
+    # drawing and use the reviewed empty spacer before its personal-data title.
+    if 467 in wanted and text("A452").strip() == "IDENTIFICACION PERSONAL":
+        spacer = target.find(".//" + Q("row") + "[@r='450']")
+        empty = spacer is None or not any(c.find(Q("f")) is not None or cell_text(c, strings).strip()
+                                         for c in spacer.findall(Q("c")))
+        if empty and (spacer is None or spacer.get("hidden") not in {"1", "true"}):
+            if spacer is None:
+                data = target.find(Q("sheetData"))
+                spacer = ET.Element(Q("row"), {"r":"450"})
+                index = next((i for i, row in enumerate(data) if int(row.get("r", "0")) > 450), len(data))
+                data.insert(index, spacer)
+            defaults = target.find(Q("sheetFormatPr"))
+            default_height = defaults.get("defaultRowHeight", "15") if defaults is not None else "15"
+            if float(spacer.get("ht", default_height)) < 40:
+                spacer.set("ht", "40")
+                spacer.set("customHeight", "1")
+                changed = True
+    breaks.set("count",str(len(breaks)))
+    breaks.set("manualBreakCount",str(sum(node.get("man")=="1" for node in breaks)))
+    return changed
 
 
 def configure_induction_sections(target: ET.Element, book: ET.Element,
