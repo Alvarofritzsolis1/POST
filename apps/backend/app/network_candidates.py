@@ -1,11 +1,13 @@
 """Scoped, explainable candidate workspace for a single Red de Obras requirement.
 
-All suggestions are advisory. This module never hires, replies on Messenger,
-modifies a Facebook lead or changes an adjudication.
+Suggestions are advisory; only explicit authorized human replies enter Messenger.
+Internal notes never leave the requirement workspace.
 """
 from __future__ import annotations
 
-from datetime import date, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
+from hashlib import sha256
+import json
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -17,9 +19,9 @@ from .config import settings
 from .db import get_db
 from .models import User, utcnow
 from .security import authorized_user
-from .network_service import requirement_for, capacity_view, event, today, lock_org
+from .network_service import requirement_for, capacity_view, event, today, lock_org, actor_name
 from .network_models import (
-    NetworkCandidateFollowUp, NetworkMatch, NetworkCapacity,
+    NetworkCandidateFollowUp, NetworkCandidateChatNote, NetworkMatch, NetworkCapacity,
     NetworkFacebookPost,
 )
 from .facebook_crm_models import (
@@ -424,22 +426,43 @@ def _can_message(lead: FacebookLead) -> bool:
     config = settings()
     return (
         config.facebook_messaging_enabled
+        # The token is intentionally absent in the API container. Only the worker
+        # can verify delivery; these flags authorize queueing, not delivery.
         and config.facebook_page_id == lead.page_id
         and config.facebook_org_id == lead.org_id
-        and last >= utcnow() - timedelta(hours=24)
+        and utcnow() - timedelta(hours=24) <= last <= utcnow()
     )
 
 
-def _chat_message(row: FacebookChatMessage) -> dict:
+def _operator(db: Session, operator_id: str | None, org_id: str) -> dict:
+    operator = db.get(User, operator_id) if operator_id else None
+    if operator is None or operator.org_id != org_id:
+        return {"author_name": "Equipo GALANT", "author_role": "staff"}
+    return {"author_name": actor_name(db, operator.id), "author_role": operator.role}
+
+
+def _chat_message(row: FacebookChatMessage, author: dict | None = None) -> dict:
     return {
         "id": row.id,
         "direction": row.direction,
         "state": row.state,
         "body": row.body,
         "automated": row.direction == "outbound" and row.operator_id is None,
+        "channel": "messenger",
+        **(author or {}),
         "created_at": row.created_at.isoformat(),
         "updated_at": row.updated_at.isoformat() if row.updated_at else row.created_at.isoformat(),
         "error": row.error if row.state in {"failed", "uncertain"} else None,
+    }
+
+
+def _internal_message(row: NetworkCandidateChatNote) -> dict:
+    return {
+        "id": row.id, "direction": "outbound", "state": "internal",
+        "body": row.body, "automated": False, "channel": "internal",
+        "author_name": row.author_name, "author_role": row.author_role,
+        "created_at": row.created_at.isoformat(),
+        "updated_at": row.created_at.isoformat(), "error": None,
     }
 
 
@@ -447,29 +470,51 @@ def _chat_message(row: FacebookChatMessage) -> dict:
 def candidate_chat(
     requirement_id: str,
     lead_id: str,
+    known_revision: str | None = Query(default=None, max_length=64),
     user: User = Depends(authorized_user),
     db: Session = Depends(get_db),
 ):
     lead = _scoped_chat_lead(db, user, requirement_id, lead_id)
-    recent = list(db.scalars(select(FacebookChatMessage).where(
+    rows = list(db.scalars(select(FacebookChatMessage).where(
         FacebookChatMessage.org_id == user.org_id,
         FacebookChatMessage.lead_id == lead.id,
-    ).order_by(FacebookChatMessage.created_at.desc(), FacebookChatMessage.id.desc()).limit(120)))
+    )))
+    notes = list(db.scalars(select(NetworkCandidateChatNote).where(
+        NetworkCandidateChatNote.org_id == user.org_id,
+        NetworkCandidateChatNote.requirement_id == requirement_id,
+        NetworkCandidateChatNote.lead_id == lead.id,
+    )))
+    authors = {operator_id: _operator(db, operator_id, user.org_id)
+               for operator_id in {row.operator_id for row in rows if row.operator_id}}
+    history = [_chat_message(row, authors.get(row.operator_id)) for row in rows]
+    history.extend(_internal_message(note) for note in notes)
+    def sort_key(message):
+        stamp = datetime.fromisoformat(message["created_at"])
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=timezone.utc)
+        return stamp, message["id"]
+    history.sort(key=sort_key)
+    revision = sha256(json.dumps(history, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+    can_write = user.role in {"admin", "resident"}
+    can_reply = can_write and _can_message(lead)
     return {
         "lead_id": lead.id,
         "name": lead.display_name,
-        "messages": [_chat_message(row) for row in reversed(recent)],
-        "can_reply": _can_message(lead),
+        "messages": None if known_revision == revision else history,
+        "revision": revision,
+        "can_write": can_write,
+        "can_reply": can_reply,
         "reply_notice": (
-            "Puedes responder por Messenger. Confirma el envío en el estado del mensaje."
-            if _can_message(lead) else
-            "Mensajería no habilitada para responder o la ventana de 24 horas finalizó. Puedes revisar el historial."
+            "Puedes enviar a la cola de Messenger. Revisa la confirmación de Meta." if can_reply else
+            "Messenger no disponible. Puedes guardar un mensaje interno; no se enviará al contacto."
+            if can_write else "Tu perfil puede consultar el historial."
         ),
     }
 
 
 class ResidentReply(BaseModel):
     message: str = Field(min_length=1, max_length=550)
+    channel: Literal["messenger", "internal"] = "messenger"
 
 
 @router.post("/requirements/{requirement_id}/candidates/{lead_id}/chat", status_code=202)
@@ -481,25 +526,46 @@ def candidate_reply(
     db: Session = Depends(get_db),
 ):
     if user.role not in {"admin", "resident"}:
-        raise HTTPException(403, "No tienes permiso para escribir por Messenger")
+        raise HTTPException(403, "No tienes permiso para escribir en esta conversación")
     lead = _scoped_chat_lead(db, user, requirement_id, lead_id)
     # Prevent concurrent manual and AI pending drafts for the same conversation.
     db.refresh(lead, with_for_update=True)
-    if not _can_message(lead):
-        raise HTTPException(409, "Messenger no permite responder ahora: verifica la conexión y la ventana de 24 horas")
     message_text = body.message.strip()
     if not message_text:
         raise HTTPException(422, "Escribe un mensaje")
+    if body.channel == "internal":
+        duplicate = db.scalar(select(NetworkCandidateChatNote.id).where(
+            NetworkCandidateChatNote.org_id == user.org_id,
+            NetworkCandidateChatNote.requirement_id == requirement_id,
+            NetworkCandidateChatNote.lead_id == lead.id,
+            NetworkCandidateChatNote.author_id == user.id,
+            NetworkCandidateChatNote.body == message_text,
+            NetworkCandidateChatNote.created_at >= utcnow() - timedelta(seconds=20),
+        ).limit(1))
+        if duplicate:
+            raise HTTPException(409, "Este mensaje interno ya está registrado")
+        note = NetworkCandidateChatNote(
+            org_id=user.org_id, requirement_id=requirement_id, lead_id=lead.id,
+            author_id=user.id, author_name=actor_name(db, user.id),
+            author_role=user.role, body=message_text,
+        )
+        db.add(note)
+        db.flush()
+        result = _internal_message(note)
+        db.commit()
+        return result
+    if not _can_message(lead):
+        raise HTTPException(409, "Messenger no permite responder ahora. Puedes guardar un mensaje interno.")
     for earlier in db.scalars(select(FacebookChatMessage).where(
         FacebookChatMessage.org_id == user.org_id,
         FacebookChatMessage.lead_id == lead.id,
         FacebookChatMessage.direction == "outbound",
-        FacebookChatMessage.state == "pending",
+        FacebookChatMessage.state.in_(["pending", "sending", "sent", "uncertain"]),
         FacebookChatMessage.operator_id == user.id,
         FacebookChatMessage.created_at >= utcnow() - timedelta(seconds=20),
     )):
         if earlier.body.strip() == message_text:
-            raise HTTPException(409, "Este mensaje ya está en cola de envío")
+            raise HTTPException(409, "Este mensaje ya está registrado; revisa su estado en el historial")
     for pending in db.scalars(select(FacebookChatMessage).where(
         FacebookChatMessage.org_id == user.org_id,
         FacebookChatMessage.lead_id == lead.id,
@@ -515,4 +581,4 @@ def candidate_reply(
     )
     db.add(message)
     db.commit()
-    return _chat_message(message)
+    return _chat_message(message, _operator(db, user.id, user.org_id))

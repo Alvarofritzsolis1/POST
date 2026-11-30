@@ -134,6 +134,8 @@ def test_worksite_scoped_chat_and_resident_reply_queue(network, monkeypatch):
     queued = n["send"](n["a"], path, {"message": "Hola, ¿te acomoda conversar por aquí?"}, method="POST")
     assert queued.status_code == 202, queued.text
     assert queued.json()["state"] == "pending"
+    assert queued.json()["author_role"] == "resident"
+    assert queued.json()["author_name"] == "Residente A"
     assert n["send"](n["a"], path, {"message": "Hola, ¿te acomoda conversar por aquí?"}, method="POST").status_code == 409
     with n["Session"]() as db:
         row = db.get(FacebookChatMessage, queued.json()["id"])
@@ -154,3 +156,86 @@ def test_candidate_contact_opt_out_is_respected(network):
     assert candidate["phone_opt_out"]
     assert "Prefirió no facilitar" in candidate["contact_action"]
     assert "ofrecer compartir" not in candidate["contact_action"]
+
+
+def test_resident_internal_chat_always_available_and_history_complete(network):
+    from datetime import datetime, timedelta, timezone
+    from app.facebook_crm_models import FacebookChatMessage
+    from app.network_models import NetworkCandidateChatNote
+    n = network
+    requirement = n["send"](n["a"], "/requirements", request_body(n)).json()
+    lead_id = _lead(n)
+    with n["Session"].begin() as db:
+        lead = db.get(FacebookLead, lead_id)
+        lead.last_inbound_at = datetime.now(timezone.utc) - timedelta(days=30)
+        for i in range(125):
+            db.add(FacebookChatMessage(
+                org_id=lead.org_id, lead_id=lead.id, page_id=lead.page_id,
+                direction="inbound", state="received", body=f"Historial {i}",
+                created_at=lead.last_inbound_at + timedelta(seconds=i),
+            ))
+    path = "/requirements/" + requirement["id"] + "/candidates/" + lead_id + "/chat"
+    read = n["send"](n["a"], path, method="GET").json()
+    assert read["can_write"] and not read["can_reply"]
+    assert len(read["messages"]) == 125
+    assert read["messages"][0]["body"] == "Historial 0"
+    assert n["send"](n["a"], path, {"message": "No permitido"}).status_code == 409
+    saved = n["send"](n["a"], path, {"message": "Coordinar visita", "channel": "internal"})
+    assert saved.status_code == 202, saved.text
+    assert saved.json()["state"] == "internal"
+    assert saved.json()["author_role"] == "resident"
+    assert saved.json()["author_name"] == "Residente A"
+    assert n["send"](n["b"], path, {"message": "Ajeno", "channel": "internal"}).status_code == 403
+    assert n["send"](n["a"], path, {"message": "Coordinar visita", "channel": "internal"}).status_code == 409
+    history = n["send"](n["a"], path, method="GET").json()["messages"]
+    assert len(history) == 126 and history[-1]["channel"] == "internal"
+    admin = n["send"](n["admin"], path, method="GET").json()
+    assert admin["messages"] == history
+    unchanged = n["send"](n["a"], path + "?known_revision=" + admin["revision"], method="GET").json()
+    assert unchanged["messages"] is None and unchanged["can_write"]
+    with n["Session"]() as db:
+        assert db.query(FacebookChatMessage).filter_by(lead_id=lead_id).count() == 125
+        note = db.query(NetworkCandidateChatNote).filter_by(lead_id=lead_id).one()
+        assert note.author_id and note.requirement_id == requirement["id"]
+
+
+def test_resident_manual_delivery_and_expired_claim(network, monkeypatch):
+    from datetime import datetime, timezone
+    from app.config import settings
+    from app.facebook_crm_models import FacebookChatMessage
+    import app.facebook_chat_worker as worker
+    from test_facebook_crm import enable_messaging
+    n = network
+    enable_messaging(n, monkeypatch)
+    req = n["send"](n["a"], "/requirements", request_body(n)).json()
+    lead_id = _lead(n, page_id=settings().facebook_page_id, psid="123456789012345",
+                    last_inbound_at=datetime.now(timezone.utc))
+    path = "/requirements/" + req["id"] + "/candidates/" + lead_id + "/chat"
+    delivered = []
+    monkeypatch.setattr(worker, "graph_send", lambda *args: delivered.append(args[2]) or "synthetic-delivery")
+    monkeypatch.setattr(worker, "graph_sender_action", lambda *args: None)
+    first = n["send"](n["a"], path, {"message": "Visita mañana"})
+    assert first.status_code == 202, first.text
+    assert worker.process_chat_next(n["Session"])
+    assert delivered == ["Visita mañana"]
+    history = n["send"](n["admin"], path, method="GET").json()
+    assert history["messages"][-1]["state"] == "sent"
+    assert history["messages"][-1]["author_name"] == "Residente A"
+    assert n["send"](n["a"], path, {"message": "Visita mañana"}).status_code == 409
+    second = n["send"](n["a"], path, {"message": "Otra coordinación"})
+    assert second.status_code == 202, second.text
+    window = iter([True, False])
+    monkeypatch.setattr(worker, "_within_24h", lambda lead: next(window))
+    assert worker.process_chat_next(n["Session"])
+    with n["Session"]() as db:
+        assert db.get(FacebookChatMessage, second.json()["id"]).state == "failed"
+    assert delivered == ["Visita mañana"]
+    # Production API does not receive the sender token. Do not regress to read-only.
+    monkeypatch.setenv("FACEBOOK_PAGE_TOKEN", "")
+    settings.cache_clear()
+    api_only = n["send"](n["a"], path, method="GET").json()
+    assert api_only["can_write"] and api_only["can_reply"]
+    monkeypatch.setenv("FACEBOOK_MESSAGING_ENABLED", "false")
+    settings.cache_clear()
+    blocked = n["send"](n["a"], path, method="GET").json()
+    assert blocked["can_write"] and not blocked["can_reply"]

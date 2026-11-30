@@ -334,3 +334,17 @@ class NetworkCandidateFollowUp(Record, Base):
     updated_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+
+
+class NetworkCandidateChatNote(Record, Base):
+    """Private team message, isolated from Meta delivery and AI processing."""
+    __tablename__ = "network_candidate_chat_notes"
+    __table_args__ = (
+        Index("ix_network_candidate_chat_scope", "org_id", "requirement_id", "lead_id", "created_at"),
+    )
+    requirement_id: Mapped[str] = mapped_column(ForeignKey("network_requirements.id"), nullable=False)
+    lead_id: Mapped[str] = mapped_column(ForeignKey("facebook_leads.id"), nullable=False)
+    author_id: Mapped[str] = mapped_column(ForeignKey("users.id"), nullable=False)
+    author_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    author_role: Mapped[str] = mapped_column(String(16), nullable=False)
+    body: Mapped[str] = mapped_column(Text, nullable=False)

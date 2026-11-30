@@ -230,3 +230,12 @@
  .nwc-chat-compose-row button { padding:11px; }
 }
 @media(prefers-reduced-motion:reduce){.nwc-open-chat{transition:none}}
+
+.nwc-chat-line.human .nwc-chat-bubble { background:#e8efff; border-color:#c9d9f6; }
+.nwc-chat-line.internal .nwc-chat-bubble { background:#f1ebff; border-color:#d9cdf6; }
+.nwc-chat-author { display:block; font-size:11px; font-weight:750; color:#284a84; margin-bottom:4px; overflow-wrap:anywhere; }
+.nwc-chat-line.internal .nwc-chat-author { color:#59369a; }
+.nwc-chat-modes { display:flex; flex-wrap:wrap; gap:6px; }
+.nwc-chat-modes button { border:1px solid #d6e1ed; background:white; color:#385e6d; padding:7px 12px; border-radius:8px; font-size:12px; }
+.nwc-chat-modes button[aria-pressed="true"] { border-color:#8da9df; background:#e8efff; color:#284a84; font-weight:700; }
+.nwc-chat-modes button:disabled { opacity:.55; cursor:not-allowed; }
