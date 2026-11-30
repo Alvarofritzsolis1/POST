@@ -165,3 +165,17 @@ def test_rut_no_se_fabrica_al_concatenar_numeros_distintos_en_pdf():
 def test_receipt_exige_comuna_antes_de_generar_pdf():
     from app.javiera_logic import LAYOUT_REQUIRED
     assert "extra.employer_commune" in LAYOUT_REQUIRED["internal_rules_receipt"]
+
+
+def test_sample_date_is_not_a_suffix_of_a_different_day():
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Datos Contrato"
+    ws["C36"] = (date(2026, 11, 1) - date(1899, 12, 30)).days
+    ws["C40"] = (date(2026, 11, 2) - date(1899, 12, 30)).days
+    output = io.BytesIO()
+    wb.save(output)
+    data = {"event": {"date": "2026-11-29"}}
+    assert source_leaks(output.getvalue(), pdf_date_text("11/11/2026 12/11/2026"), data) == []
+    assert source_leaks(output.getvalue(), pdf_date_text("1/11/2026 02-11-2026"), data) == ["C36", "C40"]
+    assert source_leaks(output.getvalue(), pdf_date_text("2026-11-01"), data) == ["C36"]

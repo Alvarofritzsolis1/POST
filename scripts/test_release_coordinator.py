@@ -9,6 +9,12 @@ class ReleaseCoordinatorTest(unittest.TestCase):
     def test_feature_does_not_bump(self):
         self.assertFalse(check_release_diff("20.9.47-rc2", "20.9.47-rc2", "feat/ine", ["src/ine.tsx"], "old", "base"))
 
+    def test_feature_dependency_update_preserves_version(self):
+        self.assertFalse(check_release_diff(
+            "20.9.47-rc2", "20.9.47-rc2", "feat/javiera",
+            ["apps/frontend/package.json", "apps/frontend/package-lock.json", "src/viewer.tsx"],
+            "old", "base"))
+
     def test_release_valid(self):
         self.assertTrue(check_release_diff("20.9.47-rc2", "20.9.48-rc1", "release/20.9.48-rc1", list(FILES)+["CHANGELOG.md"], "base", "base"))
 

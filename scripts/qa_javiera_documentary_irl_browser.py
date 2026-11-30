@@ -42,10 +42,19 @@ def main():
             page.goto(args.url + "/proyecto-javiera", wait_until="domcontentloaded")
             expect(page.get_by_role("button", name="Contratista nuevo")).to_be_visible()
             expect(page.get_by_role("button", name="Contratista existente")).to_be_visible()
+            expect(page.locator(".galancito-trigger")).to_have_count(0)
             page.get_by_role("button", name="Contratista nuevo").click()
             expect(page.get_by_role("heading", name="Generación documental interactiva")).to_be_visible()
             expect(page.get_by_role("heading", name="¿Qué necesitas generar?")).to_be_visible()
+            expect(page.locator(".jv-compact-header")).to_be_visible()
+            expect(page.locator(".jv-module .jv-hero")).to_have_count(0)
+            expect(page.locator(".jv-compact-steps li")).to_have_count(3)
+            assert page.locator(".jv-compact-header").bounding_box()["height"] <= 115
+            expect(page.locator(".galancito-trigger")).to_have_count(0)
+            page.screenshot(path=str(args.output / "javiera-compact-selection.png"), full_page=True)
+            page.get_by_label("Fecha efectiva del evento").fill("2000-01-01")
             page.get_by_role("combobox", name="Obra", exact=True).select_option(site["id"])
+            expect(page.get_by_label("Fecha efectiva del evento")).not_to_have_value("2000-01-01")
             suffix = uuid4().hex[:8]
             page.get_by_label("Razón social", exact=True).fill("JAVIERA DOCUMENTAL QA " + suffix)
             page.get_by_label("RUT de empresa", exact=True).fill(_rut(78000000 + int(suffix, 16) % 999999))
@@ -63,18 +72,35 @@ def main():
             assert not any("RENE SINTETICO " + suffix == x.get("name") for x in operational_workers)
             report["scenarios"]["worker_never_creates_operational_assignment"] = "PASS"
 
+            page.get_by_role("button", name="Solo prevención").click()
+            page.get_by_label("Buscar documento").fill("Contrato de trabajo")
+            page.locator(".jv-picker-card input").check()
+            page.get_by_label("Buscar documento").fill("")
+            expect(page.get_by_role("button",name="Guardar ficha y verificar")).to_be_disabled()
             page.get_by_label("Cargo o especialidad").fill("TECHUMBRE")
             expect(page.get_by_label("Cargo o especialidad")).to_have_value("TECHUMBRE")
+            expect(page.get_by_role("button",name="Guardar ficha y verificar")).to_be_enabled()
+            report["scenarios"]["mixed_selection_role_required_independent_of_order"] = "PASS"
             page.get_by_role("button", name="Solo prevención").click()
             expect(page.get_by_text("5 seleccionados", exact=False)).to_be_visible()
+            expect(page.locator(".jv-picker-card.preventive.chosen")).to_have_count(5)
+            assert page.evaluate("matchMedia('(prefers-reduced-motion: reduce)').matches")
+            durations = page.locator(".jv-picker-card.chosen").evaluate_all(
+                "(els) => els.map(el => getComputedStyle(el).transitionDuration)")
+            assert all(all(float(value.strip().removesuffix("s")) == 0 for value in duration.split(",")) for duration in durations), durations
+            report["scenarios"]["reduced_motion_no_transition"] = "PASS"
             page.get_by_role("button", name="Limpiar selección").click()
             page.get_by_label("Buscar documento").fill("IRL")
             expect(page.locator(".jv-picker-card")).to_have_count(1)
             page.locator(".jv-picker-card input").check()
             page.get_by_label("Buscar documento").fill("")
+            page.get_by_text("Fechas por documento",exact=True).click()
+            date_field = page.get_by_label("Fecha de Información de riesgos laborales (IRL)",exact=True)
+            date_field.fill("2026-11-17")
+            expect(date_field).to_have_value("2026-11-17")
             page.get_by_role("button",name="Guardar ficha y verificar").click()
             expect(page.get_by_text("Ficha guardada.",exact=False)).to_be_visible(timeout=16000)
-            card = page.locator(".jv-doc-card").filter(has_text="IRL")
+            card = page.locator(".jv-doc-groups .jv-doc-card").filter(has_text="IRL")
             actions = card.locator(".jv-document-actions button")
             expect(actions).to_have_count(2)
             expect(actions.nth(0)).to_have_text("Previsualizar")
@@ -84,6 +110,22 @@ def main():
                 assert actions.nth(0).is_disabled() and actions.nth(1).is_disabled()
             report["scenarios"]["document_actions_direct_and_guarded"] = "PASS"
             report["scenarios"]["techumbre_and_multi_document"] = "PASS"
+            quality = page.get_by_role("region", name="Centro de calidad documental")
+            expect(quality).to_be_visible()
+            quality.get_by_role("button", name="Consultar últimas 20 verificaciones").click()
+            expect(quality.locator("details")).to_have_count(1)
+            with page.expect_response(lambda response: "/preflight?" in response.url and "&code=irl" in response.url) as rechecked:
+                quality.get_by_role("button", name="Volver a comprobar Información de riesgos laborales (IRL)", exact=True).click()
+            assert rechecked.value.status == 200
+            expect(quality.get_by_role("button", name="Consultar últimas 20 verificaciones")).to_be_enabled()
+            quality.get_by_role("button", name="Consultar últimas 20 verificaciones").click()
+            expect(quality.locator("details")).to_have_count(2)
+            report["scenarios"]["quality_history_and_single_document_recheck"] = "PASS"
+            quality.screenshot(path=str(args.output / "javiera-quality-desktop.png"))
+            page.set_viewport_size({"width":390,"height":844})
+            assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+2")
+            quality.screenshot(path=str(args.output / "javiera-quality-mobile.png"))
+            page.set_viewport_size({"width":1440,"height":940})
             # Existing contractor must retrieve the same independent identity.
             page.get_by_role("region",name="Proyecto Javiera").get_by_role("button",name="Proyecto JAVIERA").click()
             page.get_by_role("button", name="Contratista existente").click()
@@ -102,6 +144,8 @@ def main():
             expect(page.locator(".jv-hint").filter(has_text="RENE SINTETICO " + suffix)).to_be_visible()
             expect(page.get_by_label("Cargo o especialidad")).to_have_value("TECHUMBRE",timeout=15000)
             expect(page.get_by_text("Ficha anterior recuperada.",exact=False)).to_be_visible()
+            expect(page.get_by_label("Fecha de Información de riesgos laborales (IRL)",exact=True)).to_have_value("2026-11-17")
+            report["scenarios"]["document_event_date_persists"] = "PASS"
             report["scenarios"]["original_new_existing_entry_reuses_documentary_identity"]="PASS"
 
             page.screenshot(path=str(args.output / "javiera-documental-desktop.png"), full_page=True)
