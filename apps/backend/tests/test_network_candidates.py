@@ -134,6 +134,8 @@ def test_worksite_scoped_chat_and_resident_reply_queue(network, monkeypatch):
     queued = n["send"](n["a"], path, {"message": "Hola, ¿te acomoda conversar por aquí?"}, method="POST")
     assert queued.status_code == 202, queued.text
     assert queued.json()["state"] == "pending"
+    assert queued.json()["author_role"] == "resident"
+    assert queued.json()["author_name"]
     assert n["send"](n["a"], path, {"message": "Hola, ¿te acomoda conversar por aquí?"}, method="POST").status_code == 409
     with n["Session"]() as db:
         row = db.get(FacebookChatMessage, queued.json()["id"])
@@ -154,3 +156,40 @@ def test_candidate_contact_opt_out_is_respected(network):
     assert candidate["phone_opt_out"]
     assert "Prefirió no facilitar" in candidate["contact_action"]
     assert "ofrecer compartir" not in candidate["contact_action"]
+
+
+def test_resident_internal_chat_always_available_and_history_complete(network):
+    from datetime import datetime, timedelta, timezone
+    from app.facebook_crm_models import FacebookChatMessage
+    from app.network_models import NetworkCandidateChatNote
+    n = network
+    requirement = n["send"](n["a"], "/requirements", request_body(n)).json()
+    lead_id = _lead(n)
+    with n["Session"].begin() as db:
+        lead = db.get(FacebookLead, lead_id)
+        lead.last_inbound_at = datetime.now(timezone.utc) - timedelta(days=30)
+        for i in range(125):
+            db.add(FacebookChatMessage(
+                org_id=lead.org_id, lead_id=lead.id, page_id=lead.page_id,
+                direction="inbound", state="received", body=f"Historial {i}",
+                created_at=lead.last_inbound_at + timedelta(seconds=i),
+            ))
+    path = "/requirements/" + requirement["id"] + "/candidates/" + lead_id + "/chat"
+    read = n["send"](n["a"], path, method="GET").json()
+    assert read["can_write"] and not read["can_reply"]
+    assert len(read["messages"]) == 125
+    assert read["messages"][0]["body"] == "Historial 0"
+    assert n["send"](n["a"], path, {"message": "No permitido"}).status_code == 409
+    saved = n["send"](n["a"], path, {"message": "Coordinar visita", "channel": "internal"})
+    assert saved.status_code == 202, saved.text
+    assert saved.json()["state"] == "internal"
+    assert saved.json()["author_role"] == "resident"
+    assert saved.json()["author_name"]
+    assert n["send"](n["b"], path, {"message": "Ajeno", "channel": "internal"}).status_code == 403
+    assert n["send"](n["a"], path, {"message": "Coordinar visita", "channel": "internal"}).status_code == 409
+    history = n["send"](n["a"], path, method="GET").json()["messages"]
+    assert len(history) == 126 and history[-1]["channel"] == "internal"
+    with n["Session"]() as db:
+        assert db.query(FacebookChatMessage).filter_by(lead_id=lead_id).count() == 125
+        note = db.query(NetworkCandidateChatNote).filter_by(lead_id=lead_id).one()
+        assert note.author_id and note.requirement_id == requirement["id"]
