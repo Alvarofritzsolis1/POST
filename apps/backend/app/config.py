@@ -44,6 +44,8 @@ class Settings(BaseSettings):
     # Enable only after documenting a valid local processing basis and notice.
     # Never grants permission to send messages to external providers.
     facebook_local_processing_authorized: bool = False
+    # Explicit rollout: no automated conversational text without validated local Qwen.
+    facebook_qwen_master_enabled: bool = False
     facebook_ai_enabled: bool = False
     # Messenger auto-responses use FACEBOOK_AI_ENABLED, Meta permissions and consent.
     facebook_ai_ad_enabled: bool = False
