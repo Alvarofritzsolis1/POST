@@ -169,3 +169,33 @@ def test_advert_role_clarification_is_not_an_unanswered_question():
 def test_master_general_payment_depends_question_has_guidance():
     from app.galancito_triage import payment_guidance
     assert "monto y la forma de pago" in payment_guidance("¿De qué depende el pago?")
+
+
+@pytest.mark.parametrize("reply", [
+    "Ser contratista significa que puedes ofrecer tus servicios y cobras por tu",
+    "Paga primero una comisión.",
+    "Soy Galancito, asistente virtual de GALANT. Hola.",
+    "¿Cuál obra viste? ¿En qué comuna puedes trabajar?",
+])
+def test_master_never_rewrites_or_delivers_incomplete_model_text(reply):
+    part = contextual.Fragment("question", utcnow(), "¿Qué significa ser contratista?")
+    draft = contextual.Turn(d=[], i="question", q="none", r=reply)
+    assert contextual.validated_reply(draft, {}, [], part.text, (part,), master=True) is None
+
+
+def test_master_contact_ack_cannot_contradict_saved_contact():
+    goal = ("Confirmar recepción", ["contact"], ["none"], "whatsapp")
+    bad = contextual.Turn(d=[], i="contact", q="none",
+        r="Gracias por dejar tu WhatsApp. No necesito el número, pero dime qué aviso viste.")
+    good = contextual.Turn(d=[], i="contact", q="none",
+        r="Gracias por dejar tu WhatsApp. Podemos orientarte sobre el aviso.")
+    assert contextual.master_response_issue(bad, {}, goal) == "response_goal"
+    assert contextual.master_response_issue(good, {}, goal) is None
+
+
+def test_master_location_does_not_accept_unrelated_questions():
+    goal = ("Identificar obra", ["clarification"], ["other"], "location")
+    bad = contextual.Turn(d=[], i="clarification", q="other", r="¿En qué comuna puedes trabajar?")
+    good = contextual.Turn(d=[], i="clarification", q="other", r="¿Cuál obra viste en el aviso?")
+    assert contextual.master_response_issue(bad, {}, goal) == "response_goal"
+    assert contextual.master_response_issue(good, {}, goal) is None

@@ -17,7 +17,7 @@ from .galancito_evidence import (EXTRA_TRADES, ORIGIN_PREFIX, OWN_WORK, QUALIFIE
 from .galancito_flow import messenger_model_authorized, grounded_reply, retired_permission_prompt
 from .galancito_intake import (
     UNKNOWN_NAMES, acceptable_intake_draft, intake_question_fields, needs_deeper_response,
-    pending_professional_questions, role_mentions, small_talk_reply,
+    pending_professional_questions, role_mentions, small_talk_reply, natural_messenger_reply,
 )
 from .galancito_links import advertised_trade, audit_event, canonical_trade, record_declared_trades, trade_mentions
 from .galancito_knowledge import conversation_example, evidence_context
@@ -99,7 +99,7 @@ UNCONFIRMED_ACTION = re.compile(
 )
 PENDING_CONFIRMATION = re.compile(
     r"\b(?:pendiente|por confirmar|sin confirmar|falta confirmar|hasta que|depende de|si (?:te|lo|se|consigues)|"
-    r"cuando (?:se |lo |te )?confirm\w*)\b"
+    r"cuando (?:se |lo |te )?confirm\w*|todavia no (?:esta|estan) confirmad[oa]s?|aun no (?:esta|estan) confirmad[oa]s?)\b"
 )
 SPECULATIVE_CLAIM = re.compile(r"\b(?:seguro que|me imagino que|sin duda eres|sin duda ya)\b")
 GENERIC_QUESTION = re.compile(
@@ -293,14 +293,46 @@ def safe_payment_reply(reply):
     return not re.search(r"\b(?:la obra|la pega|el trabajo|el pago) (?:es|sera|se realiza) (?:a trato|por (?:dia|avance|jornada|hora|metro))\b", value)
 
 
+def master_response_issue(decision, facts, response_goal):
+    """Validate the objective, not a Python-rendered response."""
+    if not response_goal:
+        return None
+    kind = response_goal[3] if len(response_goal) > 3 else None
+    value = plain(decision.r)
+    if kind == "advert":
+        notice = facts.get("declared_context", {}).get("notice_trade")
+        if not notice or "aviso" not in value or plain(notice) not in value:
+            return "response_goal"
+    elif kind == "location":
+        if "aviso" not in value or decision.q != "other" or "?" not in decision.r:
+            return "response_goal"
+        if intake_question_fields(decision.r):
+            return "response_goal"
+    elif kind in {"contact", "whatsapp"}:
+        if re.search(r"\b(?:no necesito (?:el |tu )?numero|no (?:lo |te )?guard\w*|no tengo tu numero)\b", value):
+            return "response_goal"
+        if kind == "whatsapp" and ("whatsapp" not in value or "aviso" not in value):
+            return "response_goal"
+        if kind == "contact" and not re.search(r"\b(?:numero|telefono|celular)\b", value):
+            return "response_goal"
+    elif kind == "chat":
+        if "?" in decision.r or not re.search(r"\b(?:chat|por aqui|por aca|mensajes?)\b", value):
+            return "response_goal"
+    return None
+
+
 def master_repair_instruction(failure):
     """Explain the actual rejected constraint to Qwen, not a substitute reply."""
+    if failure in {"draft_incomplete_sentence", "draft_requires_text_rewrite"}:
+        return "Escribe una frase completa, breve, con puntuación final. No agregues presentaciones ni menús."
     if failure == "draft_tentative_claim":
         return "Reconoce expresamente que la posibilidad está pendiente de confirmar. No preguntes por otro campo."
     if failure in {"draft_unanswered_question", "draft_echo", "draft_unlabeled_question"}:
         return "Contesta la duda actual en segunda persona. No la repitas. Si falta identificar el aviso, haz una pregunta concreta sobre la obra con q=other; si explicas algo sin preguntar, q=none."
     if failure == "draft_grounding":
         return "No agregues números, enlaces, requisitos ni datos que no estén en la referencia. Explica únicamente lo que puedes confirmar."
+    if failure == "draft_response_goal":
+        return "Responde al objetivo actual, reconoce los datos confirmados y no agregues preguntas ni afirmaciones ajenas."
     if failure == "draft_payment_grounding":
         return "Explica que el monto y la forma de pago dependen del acuerdo con quien contrata; no confirmes una modalidad específica."
     if failure in {"draft_question_field_mismatch", "draft_intake_validation"}:
@@ -406,7 +438,7 @@ def request_turn(context, fragments, *, revision="", policy="", accepted=(), fac
                     "disponibilidad ni una comuna confirmada. No menciones cantidades ni lugares. No preguntes por otro dato.")
             intent_options, question_options = ["other", "intake"], ["none"]
         elif response_goal:
-            goal, intent_options, question_options = response_goal
+            goal, intent_options, question_options = response_goal[:3]
         if goal:
             # r is free text, not a predetermined string. Qwen chooses the final wording.
             instructions = ("Eres GALANT, atiendes a maestros en Chile. Habla en segunda persona, breve y natural. "
@@ -414,7 +446,9 @@ def request_turn(context, fragments, *, revision="", policy="", accepted=(), fac
                             "(none cuando no hay pregunta). No repitas al usuario, no inventes datos ni prometas "
                             "acciones. No pidas ni repitas teléfonos, correos o documentos. "
                             "d contiene solo hechos propios explícitos con citas literales, nunca datos del aviso. "
-                            "Conserva los campos ya confirmados. Si no hay datos nuevos escribe d={}.")
+                            "Conserva los campos ya confirmados. Si no hay datos nuevos escribe d={}. "
+                            "r debe ser una frase completa de máximo 160 caracteres, con punto, ? o ! al final. "
+                            "Si q=none, no escribas ninguna pregunta. Si q tiene otro valor, formula exactamente una pregunta.")
             if revision:
                 # Specific goals already specify the allowed intent and question.
                 # Do not contradict that contract with a generic intake repair.
@@ -593,12 +627,22 @@ def validated_reply(decision, facts, declarations, context, fragments, *, prior=
     }
     known["crew"] |= bool(facts.get("declared_context", {}).get("crew_size"))
     reply = decision.r.strip()
-    if decision.i == "clarification" and decision.q == "other" and reply.count("?") > 1:
+    if not master and decision.i == "clarification" and decision.q == "other" and reply.count("?") > 1:
         reply = reply.split("?", 1)[0].strip() + "?"
     normalized_reply = plain(reply)
+    if master and (not reply or not reply.endswith((".", "?", "!", "…"))):
+        return reject("incomplete_sentence")
+    if master and natural_messenger_reply(reply) != reply:
+        return reject("requires_text_rewrite")
     if UNCONFIRMED_ACTION.search(normalized_reply) or SPECULATIVE_CLAIM.search(normalized_reply):
         return reject("unsupported_claim")
     question_text = latest_question(fragments)
+    # An advert reference is not a concrete question. The current role may
+    # be clarified without inventing a profession or a job condition.
+    advert_only = (master and any(advertised_trade(part.text) for part in fragments)
+                   and not any("?" in part.text or "¿" in part.text for part in fragments))
+    if advert_only:
+        question_text = ""
     if (not declarations and not question_text and has_tentative_claim(fragments)
             and not PENDING_CONFIRMATION.search(normalized_reply)):
         return reject("tentative_claim")
@@ -652,7 +696,10 @@ def validated_reply(decision, facts, declarations, context, fragments, *, prior=
     if (reply.count("?") > 1 or (question != "none" and "?" not in reply)
             or re.search(r"[\u3400-\u9fff]", reply) or not acceptable_intake_draft(reply, facts)):
         return reject("intake_validation")
-    return grounded_reply(reply, context) or reject("grounding")
+    grounded = grounded_reply(reply, context)
+    if master and grounded != reply:
+        return reject("grounding" if grounded is None else "requires_text_rewrite")
+    return grounded or reject("grounding")
 
 
 def verified_followup(decision, facts, fragments):

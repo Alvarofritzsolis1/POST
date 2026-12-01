@@ -224,7 +224,8 @@ def run(dataset, source_root, *, real_local=False, contextual=False, loopback=Fa
                                     "verified_guidance": stats.get("verified_guidance"),
                                     "fragments": stats.get("fragment_count"), "semantic_updates": stats.get("semantic_updates"),
                                     "elapsed_ms": run_record.elapsed_ms, "conversation_ms": stats.get("conversation_ms"),
-                                    "input_tokens": stats.get("input_tokens"), "output_tokens": stats.get("output_tokens")})
+                                    "input_tokens": stats.get("input_tokens"), "output_tokens": stats.get("output_tokens"),
+                                    "draft_rejections": stats.get("draft_rejections", [])})
                                 calls_now = int(stats.get("local_model_calls") or 0)
                                 local_calls += calls_now
                                 case_model_calls += calls_now

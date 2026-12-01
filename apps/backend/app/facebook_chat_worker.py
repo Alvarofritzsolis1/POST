@@ -472,13 +472,14 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                                 + ("Agradece explícitamente que dejó su WhatsApp. Si falta identificar la publicación, menciona el aviso."
                                    if "whatsapp" in plain(phone_ack) else
                                    "Reconoce explícitamente que se guardó el número de contacto."),
-                                ["contact", "question"], ["none"])
+                                ["contact", "question"], ["none"],
+                                "whatsapp" if "whatsapp" in plain(phone_ack) else "contact")
                         elif location:
                             if "?" in location:
                                 master_response_goal = (
                                     "Falta identificar la obra. Formula una sola pregunta para saber cuál obra viste en el aviso. "
                                     "Usa la expresión 'cuál obra viste' y menciona el aviso. No preguntes dónde vive o trabaja.",
-                                    ["clarification"], ["other"])
+                                    ["clarification"], ["other"], "location")
                             else:
                                 master_response_goal = (
                                     "Responde la ubicación usando únicamente la referencia operativa confirmada. "
@@ -489,18 +490,19 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                             master_response_goal = (
                                 "Reconoce que consultó el aviso de " + notice + ". Ese oficio pertenece al aviso, no a la persona. "
                                 "Pregunta si ofrece servicios de " + notice + " como contratista o busca empleo, sin darlo por hecho.",
-                                ["clarification"], ["role"])
+                                ["clarification"], ["role"], "advert")
                         elif help_answer and "?" not in help_answer:
                             master_response_goal = (
                                 "Explica la duda o dificultad con la orientación disponible. "
                                 "Si no usa correo, puede seguir conversando en este chat. No preguntes por la ficha.",
-                                ["question", "clarification", "other"], ["none"])
+                                ["question", "clarification", "other"], ["none"],
+                                "chat" if "chat" in plain(help_answer) else "explanation")
                         elif re.search(r"\b(?:whatsapp|guasap|watsap|correo|email|chat)\b", plain(safe_topic)) and (
                                 "?" in safe_topic or "¿" in safe_topic):
                             master_response_goal = (
                                 "La persona pregunta por un canal de contacto. No tenemos un número o correo externo confirmado "
                                 "en esta consulta. Explica que puede continuar por este chat, sin inventar ni pedir otro contacto.",
-                                ["question", "clarification", "other"], ["none"])
+                                ["question", "clarification", "other"], ["none"], "chat")
                         verified = master_verified_answer or master_payment_reference or location or follow_up or apply or phone_ack
                         if verified:
                             context = "Referencia operativa (no inventes datos): " + messenger_prompt_text(verified)[:300] + "\n" + context
@@ -570,7 +572,8 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                 body, source, intent = guidance, "local", "question"
                 trace.update(provider="local", verified_guidance="payment_terms")
             elif drafted and not (help_answer and "?" not in help_answer and "?" in drafted):
-                body = natural_messenger_reply(safe_ai_reply(drafted))
+                # Master delivers exactly the validated Qwen text; no Python rewrite.
+                body = drafted if master else natural_messenger_reply(safe_ai_reply(drafted))
                 selected_draft = body
                 selected_provider = "local_model" if source == "ai" else "external_model"
             elif help_answer:
@@ -999,11 +1002,16 @@ def _contextual_reply(session_factory, cfg, *, lead_id, job_id, inbound_at, clai
         confirmed = contextual.reconcile_declarations(declarations)
         rejected = []
         answer = contextual.validated_reply(candidate, facts, confirmed, grounding, fragments, prior=prior, rejections=rejected, master=master_mode)
+        if answer and master_mode and (issue := contextual.master_response_issue(candidate, facts, response_goal)):
+            answer = None
+            rejected.append(issue)
         if answer and payment_reference and not contextual.safe_payment_reply(answer):
             answer = None
             rejected.append("payment_grounding")
         if rejected:
             failure = "draft_" + rejected[0]
+            # Store reason codes only, not draft text, in production telemetry.
+            timings["draft_rejections"] = [*timings.get("draft_rejections", []), {"phase": phase, "reasons": rejected}]
         if candidate.i == "human":
             if any(wants_human(part.text) for part in fragments):
                 return (candidate, confirmed, answer), "ai", timings, None
