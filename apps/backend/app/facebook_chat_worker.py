@@ -48,6 +48,7 @@ from .galancito_escalation import flag_for_human
 from .ai_defect_learning import approved_coaching
 
 DRAFT_LEASE = timedelta(seconds=150)
+MASTER_BUSY_RETRIES = ("Qwen ocupado; reintento 1/2", "Qwen ocupado; reintento 2/2")
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -264,6 +265,13 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                 and_(FacebookChatMessage.state == "drafting", FacebookChatMessage.ai_generated.is_(True),
                      FacebookChatMessage.updated_at < now - DRAFT_LEASE),
             )
+        master = bool(getattr(cfg, "facebook_qwen_master_enabled", False))
+        if master:
+            # A retry has its own quiet period, independent of the original job age.
+            pickable = and_(pickable, or_(FacebookChatMessage.state != "ai_pending",
+                FacebookChatMessage.error.is_(None),
+                FacebookChatMessage.error.notin_(MASTER_BUSY_RETRIES),
+                FacebookChatMessage.updated_at <= now - timedelta(seconds=5)))
         job = db.scalar(select(FacebookChatMessage).where(
             FacebookChatMessage.org_id == cfg.facebook_org_id,
             FacebookChatMessage.page_id == cfg.facebook_page_id,
@@ -288,7 +296,6 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
             job.state, job.error = "failed", ("Fuera de la ventana humana de 7 días" if human_agent else "Fuera de la ventana estándar de 24 horas")
             job.updated_at = utcnow()
             return True
-        master = bool(getattr(cfg, "facebook_qwen_master_enabled", False))
         if master and job.state == "pending" and job.operator_id is None:
             acknowledgement = (lead.ai_paused or lead.needs_support or lead.ai_consent_state == "declined") and job.body.startswith((
                 "Ya avisé al equipo para que te atienda una persona.",
@@ -356,6 +363,7 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
         decision = None
         requested_handoff = False
         requires_verified_details = False
+        master_verified_answer = None
         trace = {"trace_version": 2, "outbound_message_id": job_id, "lead_id": lead_id, "context_turns": 0, "known_fields": 0,
                  "knowledge_count": 0, "model_requested": False, "context_truncated": False}
         if state == "ai_pending":
@@ -440,7 +448,14 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                 if structured_fragments:
                     context, count = contextual.memory_text(facts, turns, structured_fragments, prior_question, evidence, guide)
                     if master:
-                        verified = (exact_answer(evidence) if requires_verified_details else None) or location or follow_up or apply or phone_ack or payment_guidance(focus.body if focus else "")
+                        if requires_verified_details:
+                            # Restrict claims about a particular job to confirmed facts or
+                            # an explicit statement that they are not confirmed.
+                            answer = exact_answer(evidence) or payment_guidance(messenger_prompt_text(focus.body))
+                            if not answer or len(answer) > 220 or private_data(answer) or "?" in answer:
+                                answer = "Todavía no tengo confirmados los detalles de esa obra."
+                            master_verified_answer = answer
+                        verified = master_verified_answer or location or follow_up or apply or phone_ack or payment_guidance(focus.body if focus else "")
                         if verified:
                             context = "Referencia operativa (no inventes datos): " + messenger_prompt_text(verified)[:300] + "\n" + context
                         if requires_verified_details and not exact_answer(evidence):
@@ -491,6 +506,7 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                 context=context, grounding=grounding, fragments=structured_fragments, facts=facts,
                 prior=prior_question, allow_external=not (master or contact_turn or requires_verified_details),
                 verified_explanation=bool(help_answer and "?" not in help_answer),
+                verified_answer=master_verified_answer,
             )
             decision, declarations, drafted = generated
             trace["model_draft_validated"] = bool(drafted and source in {"ai", "external"})
@@ -648,8 +664,7 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
         if requires_verified_details and not requested_handoff and master:
             # The legacy guard replaces drafts. In master mode it may only accept
             # the Qwen text when it matches verified guidance, never supply it.
-            verified_details = exact_answer(evidence) or (payment_guidance(focus.body) if focus and contextual_payment_question(focus.body) else None)
-            if not (verified_details and selected_provider == "local_model" and plain(body) == plain(verified_details)):
+            if not (master_verified_answer and selected_provider == "local_model" and plain(body) == plain(master_verified_answer)):
                 failed_ai = True
                 trace["fallback_reason"] = "master_unverified_worksite_details"
         elif requires_verified_details and not requested_handoff:
@@ -751,13 +766,27 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                 # be its validated draft, not Python guidance or a substitute provider.
                 master_valid = bool(not failed_ai and structured_fragments and selected_provider == "local_model"
                     and selected_draft == body and source == "ai"
-                    and timings.get("local_model_calls", 0) > 0
-                    and timings.get("output_tokens", 0) > 0)
+                    and timings.get("draft_model") == cfg.galancito_local_model
+                    and timings.get("draft_local_model_calls", 0) > 0
+                    and timings.get("draft_output_tokens", 0) > 0
+                    and not timings.get("external_model_calls", 0))
                 trace["master_validated"] = master_valid
                 if not master_valid:
                     failed_ai = True
-                    trace["fallback_reason"] = "master_no_validated_local_draft"
+                    trace["fallback_reason"] = trace.get("fallback_reason") or "master_no_validated_local_draft"
             trace["profile_fields_after"] = sorted(key for key, value in profile_facts(current).items() if value is not None and value != "" and value != [] and key != "turn_changed")
+            if (master and failed_ai and state == "ai_pending" and timings.get("busy")
+                    and current_job.error != MASTER_BUSY_RETRIES[-1]
+                    and utcnow() - aware(current_job.created_at) < timedelta(minutes=3)):
+                # No Graph message was attempted. Persist bounded retries without
+                # pausing the contact or retrying an ambiguous delivery.
+                marker = MASTER_BUSY_RETRIES[1] if current_job.error == MASTER_BUSY_RETRIES[0] else MASTER_BUSY_RETRIES[0]
+                current_job.state, current_job.error, current_job.updated_at = "ai_pending", marker, utcnow()
+                record_run(db, org_id=org_id, channel="messenger", source="retry",
+                           intent=intent, started=started, db_ms=db_ms,
+                           timings={**timings, **trace, "model_error": True, "queued_retry": True,
+                                    "graph_calls": graph_calls + int(typing_started)})
+                return True
             if failed_ai:
                 flag_for_human(db, current, "Galancito no obtuvo una respuesta confirmada; revisión pendiente")
                 current_job.state, current_job.error = "cancelled", "Derivada a atención humana"
@@ -833,7 +862,7 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
 
 def _contextual_reply(session_factory, cfg, *, lead_id, job_id, inbound_at, claimed_at, org_id,
                       ai_source, simulated, context, grounding, fragments, facts, prior, allow_external,
-                      verified_explanation=False):
+                      verified_explanation=False, verified_answer=None):
     """Use the same inference and validation for real and simulated Messenger."""
     decision, declarations, timings = None, [], {}
     failure = "invalid_reply"
@@ -876,7 +905,8 @@ def _contextual_reply(session_factory, cfg, *, lead_id, job_id, inbound_at, clai
                     policy = messenger_prompt_text(approved_coaching(db, org_id, "messenger"))
                     candidate = infer(db, lambda: contextual.request_turn(
                         context, fragments, revision=revision, policy=policy,
-                        accepted=contextual.reconcile_declarations(declarations), facts=facts))
+                        accepted=contextual.reconcile_declarations(declarations), facts=facts,
+                        **({"verified_answer": verified_answer} if verified_answer else {})))
             except (RuntimeError, ValueError) as exc:
                 failure = type(exc).__name__
                 candidate, selected = None, []
@@ -893,6 +923,16 @@ def _contextual_reply(session_factory, cfg, *, lead_id, job_id, inbound_at, clai
             continue
         if candidate is None:
             continue
+        if getattr(cfg, "facebook_qwen_master_enabled", False):
+            # Evidence of attribution alone must never certify a later draft.
+            if (step.get("response_model") != cfg.galancito_local_model
+                    or not step.get("local_model_calls") or not step.get("output_tokens")
+                    or step.get("external_model_calls")):
+                failure = "unverified_draft_model"
+                continue
+            timings.update(draft_model=step["response_model"],
+                           draft_local_model_calls=step["local_model_calls"],
+                           draft_output_tokens=step["output_tokens"])
         if repairing_intake and candidate.i not in {"intake", "contact"}:
             continue
         proposed = contextual.supported_declarations(candidate.d, fragments, prior=prior)

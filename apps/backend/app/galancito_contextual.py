@@ -273,7 +273,7 @@ def _pending_reply_topics(facts, accepted):
             if field not in declared and (pending is None or profile_keys[field] in pending)}
 
 
-def request_turn(context, fragments, *, revision="", policy="", accepted=(), facts=None):
+def request_turn(context, fragments, *, revision="", policy="", accepted=(), facts=None, verified_answer=None):
     prefix = "Mensajes nuevos (única fuente para datos nuevos):\n"
     batch = json.dumps([item.text for item in fragments], ensure_ascii=False)
     known = ("Datos propios ya confirmados para este turno: "
@@ -353,6 +353,13 @@ def request_turn(context, fragments, *, revision="", policy="", accepted=(), fac
                          "ni pasar a una pregunta de ficha. Conserva únicamente los otros datos seguros.")
     if policy:
         instructions += "\nOrientación aprobada: " + policy[:500]
+    if verified_answer:
+        # Worksite/payment facts are not free-form facts. Qwen still processes
+        # the turn and produces JSON; the factual response must match the
+        # authorized reference, not invent another amount or condition.
+        instructions += "\nConsulta de condiciones de obra: usa únicamente el texto de referencia verificada en r. i=question y q=none. No agregues condiciones."
+        response_format = {**response_format, "properties": {**response_format["properties"],
+            "r": {"const": verified_answer}, "i": {"const": "question"}, "q": {"const": "none"}}}
     raw = generate_local_text(instructions, prompt, 1200, response_format=response_format, seed=42)
     try:
         parsed = json.loads(raw)

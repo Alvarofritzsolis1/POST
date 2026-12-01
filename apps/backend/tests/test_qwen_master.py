@@ -35,7 +35,7 @@ def ready_job(n):
         return job.id
 
 
-@pytest.mark.parametrize("mode", ["valid", "failed", "missing_telemetry"])
+@pytest.mark.parametrize("mode", ["valid", "failed", "missing_telemetry", "wrong_model", "attribution_only"])
 def test_master_webhook_and_delivery_gate(network, monkeypatch, mode):
     n = network
     configure(n, monkeypatch)
@@ -47,7 +47,10 @@ def test_master_webhook_and_delivery_gate(network, monkeypatch, mode):
             return (None, [], None), "fallback", {}, "synthetic_failure"
         reply = "Hola, gracias por escribirnos."
         decision = contextual.Turn(d=[], i="greeting", q="none", r=reply)
-        timings = {"local_model_calls": 1, "output_tokens": 12} if mode == "valid" else {}
+        timings = {"local_model_calls": 1, "output_tokens": 12,
+                   "draft_model": "qwen3.5:2b-q4_K_M" if mode == "valid" else "other",
+                   "draft_local_model_calls": 1, "draft_output_tokens": 12} if mode in {"valid", "wrong_model"} else (
+                   {"local_model_calls": 1, "output_tokens": 12} if mode == "attribution_only" else {})
         return (decision, [], reply), "ai", timings, None
     monkeypatch.setattr(worker, "_contextual_reply", synthetic_model)
     assert incoming(n, "Hola", "master-hello").status_code == 200
@@ -91,3 +94,31 @@ def test_master_blocks_legacy_pending_template(network, monkeypatch):
     assert worker.process_chat_next(n["Session"])
     with n["Session"]() as db:
         assert db.get(FacebookChatMessage, ident).state == "cancelled"
+
+
+def test_master_busy_retries_are_bounded_without_sending_or_pausing(network, monkeypatch):
+    n = network
+    configure(n, monkeypatch)
+    assert incoming(n, "Hola", "master-busy").status_code == 200
+    ident = ready_job(n)
+    calls = []
+    def busy(*args, **kwargs):
+        calls.append(1)
+        return (None, [], None), "fallback", {"busy": True}, "RuntimeError"
+    monkeypatch.setattr(worker, "_contextual_reply", busy)
+    monkeypatch.setattr(worker, "graph_send", lambda *a: pytest.fail("No draft may be sent"))
+    for marker in worker.MASTER_BUSY_RETRIES:
+        assert worker.process_chat_next(n["Session"])
+        with n["Session"]() as db:
+            job = db.get(FacebookChatMessage, ident)
+            assert job.state == "ai_pending" and job.error == marker
+            assert not db.get(FacebookLead, job.lead_id).ai_paused
+        assert not worker.process_chat_next(n["Session"])
+        with n["Session"].begin() as db:
+            db.get(FacebookChatMessage, ident).updated_at = utcnow() - timedelta(seconds=6)
+    assert worker.process_chat_next(n["Session"])
+    assert len(calls) == 3
+    with n["Session"]() as db:
+        job = db.get(FacebookChatMessage, ident)
+        assert job.state == "cancelled"
+        assert db.get(FacebookLead, job.lead_id).needs_support

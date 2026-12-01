@@ -14,7 +14,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from sqlalchemy import select, text as sql_text
+from sqlalchemy import select, func, text as sql_text
 
 from .config import settings
 from . import galancito_contextual as contextual
@@ -221,7 +221,8 @@ def sync_page_inbox(*, page_id: str, page_token: str, org_id: str,
                         last_inbound != timestamp or
                         page_replies.get(cid, datetime.min.replace(tzinfo=timezone.utc)) >= timestamp or
                         (lead.ai_paused and decision is not False and not wants_human(body))
-                        or (private_data(body) and not phone_ack)):
+                        or (private_data(body) and not phone_ack and not (
+                            getattr(cfg, "facebook_qwen_master_enabled", False) and not private_data(professional_message(body))))):
                     continue
                 # Do not answer if the operator already replied or a send is
                 # pending/uncertain. Never replay a thread just because it was synced.
@@ -254,6 +255,14 @@ def sync_page_inbox(*, page_id: str, page_token: str, org_id: str,
                     if not (contextual.authorized(cfg, lead) and
                             messenger_model_authorized(cfg, lead, "ollama")):
                         flag_for_human(db, lead, "Qwen local no autorizado o no configurado; revisión humana pendiente")
+                        continue
+                    recent = db.scalar(select(func.count(FacebookChatMessage.id)).where(
+                        FacebookChatMessage.lead_id == lead.id,
+                        FacebookChatMessage.direction == "outbound",
+                        FacebookChatMessage.created_at >= utcnow() - timedelta(hours=24),
+                        FacebookChatMessage.state != "cancelled")) or 0
+                    if recent >= 30:
+                        flag_for_human(db, lead, "Límite de respuestas automáticas alcanzado; revisión humana pendiente")
                         continue
                     db.add(FacebookChatMessage(org_id=org_id, lead_id=lead.id, page_id=page_id,
                         direction="outbound", state="ai_pending", body="", ai_generated=True))

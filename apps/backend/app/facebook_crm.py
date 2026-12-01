@@ -497,6 +497,7 @@ def ingest_facebook_payload(db, payload, cfg, *, notices=None):
                 continue
             if coalesced is not None:
                 coalesced.state, coalesced.body, coalesced.ai_generated = "ai_pending", "", True
+                coalesced.error = None  # New inbound turn has a fresh retry budget.
                 coalesced.updated_at = received_at
             else:
                 db.add(FacebookChatMessage(org_id=lead.org_id, lead_id=lead.id, page_id=lead.page_id,
