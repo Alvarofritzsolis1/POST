@@ -204,6 +204,8 @@ def messenger_contact_ai_source(db, lead, cfg=None) -> str:
     """
     from .galancito_flow import consented_for
     cfg = cfg or settings()
+    if getattr(cfg, "facebook_qwen_master_enabled", False):
+        return "ollama" if local_first_messenger(cfg) else "disabled"
     source = messenger_ai_source(db, lead.org_id, cfg)
     if source in {"team", "openai"} and not consented_for(lead, source):
         if cfg.facebook_ai_provider == "ollama" and cfg.galancito_local_ai_enabled:
