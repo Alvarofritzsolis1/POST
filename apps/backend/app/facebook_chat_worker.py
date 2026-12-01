@@ -364,6 +364,8 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
         requested_handoff = False
         requires_verified_details = False
         master_verified_answer = None
+        master_payment_reference = None
+        master_unverified_worksite = False
         trace = {"trace_version": 2, "outbound_message_id": job_id, "lead_id": lead_id, "context_turns": 0, "known_fields": 0,
                  "knowledge_count": 0, "model_requested": False, "context_truncated": False}
         if state == "ai_pending":
@@ -448,14 +450,19 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                 if structured_fragments:
                     context, count = contextual.memory_text(facts, turns, structured_fragments, prior_question, evidence, guide)
                     if master:
+                        safe_topic = messenger_prompt_text(focus.body) if focus else ""
+                        payment = payment_guidance(safe_topic)
                         if requires_verified_details:
-                            # Restrict claims about a particular job to confirmed facts or
-                            # an explicit statement that they are not confirmed.
-                            answer = exact_answer(evidence) or payment_guidance(messenger_prompt_text(focus.body))
-                            if not answer or len(answer) > 220 or private_data(answer) or "?" in answer:
-                                answer = "Todavía no tengo confirmados los detalles de esa obra."
-                            master_verified_answer = answer
-                        verified = master_verified_answer or location or follow_up or apply or phone_ack or payment_guidance(focus.body if focus else "")
+                            answer = exact_answer(evidence)
+                            if answer and len(answer) <= 220 and not private_data(answer) and "?" not in answer:
+                                master_verified_answer = answer
+                            elif contextual_payment_question(safe_topic):
+                                master_payment_reference = payment
+                            else:
+                                master_unverified_worksite = True
+                        elif payment and not help_answer:
+                            master_payment_reference = payment
+                        verified = master_verified_answer or master_payment_reference or location or follow_up or apply or phone_ack
                         if verified:
                             context = "Referencia operativa (no inventes datos): " + messenger_prompt_text(verified)[:300] + "\n" + context
                         if requires_verified_details and not exact_answer(evidence):
@@ -507,6 +514,7 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                 prior=prior_question, allow_external=not (master or contact_turn or requires_verified_details),
                 verified_explanation=bool(help_answer and "?" not in help_answer),
                 verified_answer=master_verified_answer,
+                payment_reference=master_payment_reference,
             )
             decision, declarations, drafted = generated
             trace["model_draft_validated"] = bool(drafted and source in {"ai", "external"})
@@ -664,7 +672,9 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
         if requires_verified_details and not requested_handoff and master:
             # The legacy guard replaces drafts. In master mode it may only accept
             # the Qwen text when it matches verified guidance, never supply it.
-            if not (master_verified_answer and selected_provider == "local_model" and plain(body) == plain(master_verified_answer)):
+            if master_unverified_worksite or not (selected_provider == "local_model" and (
+                    (master_verified_answer and plain(body) == plain(master_verified_answer)) or
+                    (master_payment_reference and contextual.safe_payment_reply(body)))):
                 failed_ai = True
                 trace["fallback_reason"] = "master_unverified_worksite_details"
         elif requires_verified_details and not requested_handoff:
@@ -862,7 +872,7 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
 
 def _contextual_reply(session_factory, cfg, *, lead_id, job_id, inbound_at, claimed_at, org_id,
                       ai_source, simulated, context, grounding, fragments, facts, prior, allow_external,
-                      verified_explanation=False, verified_answer=None):
+                      verified_explanation=False, verified_answer=None, payment_reference=None):
     """Use the same inference and validation for real and simulated Messenger."""
     decision, declarations, timings = None, [], {}
     failure = "invalid_reply"
@@ -882,7 +892,8 @@ def _contextual_reply(session_factory, cfg, *, lead_id, job_id, inbound_at, clai
     phases = ("attribution", "draft", "repair") if hints else ("draft", "repair")
     for phase in phases:
         # A third request must fit within the draft lease even at the maximum Ollama timeout.
-        if phase == "repair" and (verified_explanation or (tentative_only and not declarations)
+        master_mode = bool(getattr(cfg, "facebook_qwen_master_enabled", False))
+        if phase == "repair" and ((not master_mode and (verified_explanation or (tentative_only and not declarations)))
                                   or utcnow() - aware(claimed_at) >= DRAFT_LEASE - timedelta(seconds=75)):
             break
         revision = ("El primer borrador no fue utilizable. Retoma la última consulta. Si no puedes resolverla, "
@@ -894,6 +905,8 @@ def _contextual_reply(session_factory, cfg, *, lead_id, job_id, inbound_at, clai
             revision = ("La persona presentó sus datos y no hizo una consulta. "
                         "Pregunta por un solo dato profesional pendiente o reconoce lo que dijo "
                         "si no queda un tema aplicable. Conserva la intención de registro.")
+        if phase == "repair" and master_mode:
+            revision = contextual.master_repair_instruction(failure) + " " + revision
         with session_factory.begin() as db:
             if not is_current(db):
                 return (None, [], None), "fallback", timings, "superseded"
@@ -906,7 +919,9 @@ def _contextual_reply(session_factory, cfg, *, lead_id, job_id, inbound_at, clai
                     candidate = infer(db, lambda: contextual.request_turn(
                         context, fragments, revision=revision, policy=policy,
                         accepted=contextual.reconcile_declarations(declarations), facts=facts,
-                        **({"verified_answer": verified_answer} if verified_answer else {})))
+                        **({"verified_answer": verified_answer} if verified_answer else {}),
+                        **({"payment_reference": payment_reference} if payment_reference else {}),
+                        **({"master": True} if master_mode else {})))
             except (RuntimeError, ValueError) as exc:
                 failure = type(exc).__name__
                 candidate, selected = None, []
@@ -942,6 +957,9 @@ def _contextual_reply(session_factory, cfg, *, lead_id, job_id, inbound_at, clai
         confirmed = contextual.reconcile_declarations(declarations)
         rejected = []
         answer = contextual.validated_reply(candidate, facts, confirmed, grounding, fragments, prior=prior, rejections=rejected)
+        if answer and payment_reference and not contextual.safe_payment_reply(answer):
+            answer = None
+            rejected.append("payment_grounding")
         if rejected:
             failure = "draft_" + rejected[0]
         if candidate.i == "human":

@@ -273,7 +273,37 @@ def _pending_reply_topics(facts, accepted):
             if field not in declared and (pending is None or profile_keys[field] in pending)}
 
 
-def request_turn(context, fragments, *, revision="", policy="", accepted=(), facts=None, verified_answer=None):
+def safe_payment_reply(reply):
+    """Require non-promissory general payment guidance; never confirm actual terms."""
+    value = plain(reply)
+    if "?" in reply or re.search(r"\d", reply):
+        return False
+    if not re.search(r"\b(?:monto|precio|valor|tarifa)\b", value):
+        return False
+    if not re.search(r"\b(?:forma|modalidad|tipo) de pago\b", value):
+        return False
+    if not re.search(r"\b(?:depende|acuerd\w*|confirm\w*|consult\w*|revis\w*|defin\w*)\b", value):
+        return False
+    return not re.search(r"\b(?:pagamos|te pagan|se paga|pagan) (?:por|a)\b", value)
+
+
+def master_repair_instruction(failure):
+    """Explain the actual rejected constraint to Qwen, not a substitute reply."""
+    if failure == "draft_tentative_claim":
+        return "Reconoce expresamente que la posibilidad está pendiente de confirmar. No preguntes por otro campo."
+    if failure in {"draft_unanswered_question", "draft_echo", "draft_unlabeled_question"}:
+        return "Contesta la duda actual en segunda persona. No la repitas ni preguntes por la ficha. Si puedes explicarla, i=question y q=none."
+    if failure == "draft_grounding":
+        return "No agregues números, enlaces, requisitos ni datos que no estén en la referencia. Explica únicamente lo que puedes confirmar."
+    if failure == "draft_payment_grounding":
+        return "Explica que el monto y la forma de pago dependen del acuerdo con quien contrata; no confirmes una modalidad específica."
+    if failure in {"draft_question_field_mismatch", "draft_intake_validation"}:
+        return "Si decides preguntar, usa una pregunta concreta sobre el campo que elegiste y respeta los datos conocidos. Si no corresponde, responde sin pregunta."
+    return "Corrige la respuesta sin inventar ni volver a pedir datos confirmados."
+
+
+def request_turn(context, fragments, *, revision="", policy="", accepted=(), facts=None, verified_answer=None,
+                 payment_reference=None, master=False):
     prefix = "Mensajes nuevos (única fuente para datos nuevos):\n"
     batch = json.dumps([item.text for item in fragments], ensure_ascii=False)
     known = ("Datos propios ya confirmados para este turno: "
@@ -353,6 +383,23 @@ def request_turn(context, fragments, *, revision="", policy="", accepted=(), fac
                          "ni pasar a una pregunta de ficha. Conserva únicamente los otros datos seguros.")
     if policy:
         instructions += "\nOrientación aprobada: " + policy[:500]
+    if master and has_tentative_claim(fragments) and not question:
+        instructions = ("Reconoce que lo dicho es una posibilidad pendiente de confirmar; no lo conviertas en un hecho. "
+                        "No hagas preguntas ni prometas gestiones. " + instructions)
+        response_format = {**response_format, "properties": {**response_format["properties"],
+            "q": {"const": "none"}}}
+    if master and question and (payment_reference or any(asks_for_explanation(part.text) for part in fragments)):
+        instructions = ("Responde directamente la consulta en una o dos frases; no preguntes por la ficha. "
+                        "i=question, q=none. " + instructions)
+        response_format = {**response_format, "properties": {**response_format["properties"],
+            "i": {"const": "question"}, "q": {"const": "none"}}}
+    if payment_reference:
+        # The model chooses the wording; no constant response or Python replacement.
+        instructions = ("Explica el monto y la forma de pago como condiciones que se acuerdan con quien contrata. "
+                        "No afirmes que una modalidad particular está confirmada. "
+                        "Usa la referencia operativa, no copies la pregunta. " + instructions)
+        response_format = {**response_format, "properties": {**response_format["properties"],
+            "i": {"const": "question"}, "q": {"const": "none"}}}
     if verified_answer:
         # Worksite/payment facts are not free-form facts. Qwen still processes
         # the turn and produces JSON; the factual response must match the

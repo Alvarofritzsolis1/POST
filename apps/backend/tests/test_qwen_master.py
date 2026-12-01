@@ -122,3 +122,18 @@ def test_master_busy_retries_are_bounded_without_sending_or_pausing(network, mon
         job = db.get(FacebookChatMessage, ident)
         assert job.state == "cancelled"
         assert db.get(FacebookLead, job.lead_id).needs_support
+
+
+@pytest.mark.parametrize("answer, expected", [
+    ("El monto y la forma de pago se acuerdan con quien contrata.", True),
+    ("Consulta el monto y la modalidad de pago con el equipo encargado.", True),
+    ("Pagamos por avance, confirma el monto y la forma de pago.", False),
+    ("El monto es 500 y la forma de pago se acuerda.", False),
+    ("¿Qué oficio haces?", False),
+])
+def test_master_payment_reply_must_be_grounded(answer, expected):
+    assert contextual.safe_payment_reply(answer) is expected
+
+
+def test_master_repair_names_rejected_tentative_constraint():
+    assert "pendiente de confirmar" in contextual.master_repair_instruction("draft_tentative_claim")
