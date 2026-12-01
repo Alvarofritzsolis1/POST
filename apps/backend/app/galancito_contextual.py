@@ -19,7 +19,7 @@ from .galancito_intake import (
     UNKNOWN_NAMES, acceptable_intake_draft, intake_question_fields, needs_deeper_response,
     pending_professional_questions, role_mentions, small_talk_reply,
 )
-from .galancito_links import audit_event, canonical_trade, record_declared_trades, trade_mentions
+from .galancito_links import advertised_trade, audit_event, canonical_trade, record_declared_trades, trade_mentions
 from .galancito_knowledge import conversation_example, evidence_context
 from .galancito_local import generate_local_text, MAX_CONTEXT_CHARS
 from .galancito_memory import aware, note_profile_sources, messenger_prompt_text
@@ -284,7 +284,13 @@ def safe_payment_reply(reply):
         return False
     if not re.search(r"\b(?:depende|acuerd\w*|confirm\w*|consult\w*|revis\w*|defin\w*)\b", value):
         return False
-    return not re.search(r"\b(?:pagamos|te pagan|se paga|pagan) (?:por|a)\b", value)
+    # Reject asserted terms; an indirect question asking the team to confirm
+    # whether a modality applies is not itself a confirmation.
+    for match in re.finditer(r"\b(?:pagamos|te pagan|se paga|pagan) (?:por|a)\b", value):
+        if not re.search(r"\b(?:confirm\w*|consult\w*|pregunt\w*|averigu\w*|revis\w*)\b.{0,70}\bsi\s*$",
+                         value[:match.start()]):
+            return False
+    return not re.search(r"\b(?:la obra|la pega|el trabajo|el pago) (?:es|sera|se realiza) (?:a trato|por (?:dia|avance|jornada|hora|metro))\b", value)
 
 
 def master_repair_instruction(failure):
@@ -303,7 +309,7 @@ def master_repair_instruction(failure):
 
 
 def request_turn(context, fragments, *, revision="", policy="", accepted=(), facts=None, verified_answer=None,
-                 payment_reference=None, master=False):
+                 payment_reference=None, master=False, response_goal=None):
     prefix = "Mensajes nuevos (única fuente para datos nuevos):\n"
     batch = json.dumps([item.text for item in fragments], ensure_ascii=False)
     known = ("Datos propios ya confirmados para este turno: "
@@ -383,23 +389,36 @@ def request_turn(context, fragments, *, revision="", policy="", accepted=(), fac
                          "ni pasar a una pregunta de ficha. Conserva únicamente los otros datos seguros.")
     if policy:
         instructions += "\nOrientación aprobada: " + policy[:500]
-    if master and has_tentative_claim(fragments) and not question:
-        instructions = ("Reconoce que lo dicho es una posibilidad pendiente de confirmar; no lo conviertas en un hecho. "
-                        "No hagas preguntas ni prometas gestiones. " + instructions)
-        response_format = {**response_format, "properties": {**response_format["properties"],
-            "q": {"const": "none"}}}
-    if master and question and (payment_reference or any(asks_for_explanation(part.text) for part in fragments)):
-        instructions = ("Responde directamente la consulta en una o dos frases; no preguntes por la ficha. "
-                        "i=question, q=none. " + instructions)
-        response_format = {**response_format, "properties": {**response_format["properties"],
-            "i": {"const": "question"}, "q": {"const": "none"}}}
-    if payment_reference:
-        # The model chooses the wording; no constant response or Python replacement.
-        instructions = ("Explica el monto y la forma de pago como condiciones que se acuerdan con quien contrata. "
-                        "No afirmes que una modalidad particular está confirmada. "
-                        "Usa la referencia operativa, no copies la pregunta. " + instructions)
-        response_format = {**response_format, "properties": {**response_format["properties"],
-            "i": {"const": "question"}, "q": {"const": "none"}}}
+    if master:
+        # Use one coherent objective, instead of prepending contradictory intake
+        # and explanation instructions. Keep the evidence schema and validators.
+        goal = None
+        intent_options = None
+        question_options = None
+        if payment_reference:
+            goal = ("Explica en una frase que el monto y la forma de pago se acuerdan con quien contrata. "
+                    "Incluye los conceptos 'monto' y 'forma de pago'. No confirmes una modalidad específica, "
+                    "un valor ni una vacante. Responde la consulta, no pidas datos.")
+            intent_options, question_options = ["question"], ["none"]
+        elif has_tentative_claim(fragments) and not question:
+            goal = ("Reconoce con tus palabras que la posibilidad sigue pendiente de confirmar. "
+                    "Usa una expresión explícita de confirmación pendiente. No afirmes que ya tiene equipo, "
+                    "disponibilidad ni una comuna confirmada. No preguntes por otro dato.")
+            intent_options, question_options = ["other", "intake"], ["none"]
+        elif response_goal:
+            goal, intent_options, question_options = response_goal
+        if goal:
+            # r is free text, not a predetermined string. Qwen chooses the final wording.
+            instructions = ("Eres GALANT, atiendes a maestros en Chile. Habla en segunda persona, breve y natural. "
+                            + goal + " En JSON, r es tu respuesta, i la intención y q el tema de la pregunta "
+                            "(none cuando no hay pregunta). No repitas al usuario, no inventes datos ni prometas "
+                            "acciones. No pidas ni repitas teléfonos, correos o documentos. "
+                            "d contiene solo hechos propios explícitos con citas literales, nunca datos del aviso. "
+                            "Conserva los campos ya confirmados. Si no hay datos nuevos escribe d={}.")
+            if revision:
+                instructions += " Corrección: " + revision[:450]
+            response_format = {**response_format, "properties": {**response_format["properties"],
+                "i": {"enum": intent_options}, "q": {"enum": question_options}}}
     if verified_answer:
         # Worksite/payment facts are not free-form facts. Qwen still processes
         # the turn and produces JSON; the factual response must match the
@@ -461,6 +480,9 @@ def field_supported(field, value, clause, prior, message_statements):
         return not re.search(r"\b(?:edad|de vida|viviendo|residiendo)\b", clause) and (
             bool(re.search(r"\b(?:experiencia|llevo|llevamos|trabajando|trabajo|trabaje|ejerciendo|oficio)\b", clause))
             or "experience" in intake_question_fields(prior))
+    if field in {"trade", "role", "entity"} and advertised_trade(clause):
+        # A named occupation in an advert is not evidence of the author’s trade or legal role.
+        return False
     if field == "role":
         roles = {role for _, role in role_mentions(clause)}
         if "service_offer" in roles and not re.search(r"\b(?:soy contratista|ofrezco|ofresco|por mi cuenta)\b", clause):

@@ -137,3 +137,18 @@ def test_master_payment_reply_must_be_grounded(answer, expected):
 
 def test_master_repair_names_rejected_tentative_constraint():
     assert "pendiente de confirmar" in contextual.master_repair_instruction("draft_tentative_claim")
+
+
+@pytest.mark.parametrize("message, trade", [
+    ("Buenas, les hablo por la publicación de gasfitería", "gasfitería"),
+    ("Buenas corazón, les hablo por el aviso de contratista de pintura", "pintura"),
+])
+def test_notice_trade_cannot_be_saved_as_personal_trade(message, trade):
+    part = contextual.Fragment("notice", utcnow(), message)
+    declaration = contextual.Declaration(f="trade", v=trade, e=trade)
+    assert contextual.supported_declarations([declaration], (part,)) == []
+
+
+def test_payment_confirmation_question_is_not_a_confirmed_term():
+    assert contextual.safe_payment_reply("Consulta el monto y la forma de pago; confirma si se paga por avance.")
+    assert not contextual.safe_payment_reply("La obra es por jornada; consulta el monto y la forma de pago.")
