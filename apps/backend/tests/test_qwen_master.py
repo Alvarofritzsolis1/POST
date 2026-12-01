@@ -1,0 +1,93 @@
+"""Master contract: mocked model/Meta integration tests, not real model evaluation."""
+from datetime import timedelta
+import pytest
+from sqlalchemy import select
+
+from app.config import settings
+from app.models import utcnow
+from app.facebook_crm_models import FacebookChatMessage, FacebookLead
+from app import facebook_chat_worker as worker
+from app import galancito_contextual as contextual
+from test_facebook_crm import network, enable_messaging, incoming, no_real_meta_sender_actions
+
+
+def configure(n, monkeypatch, *, authorized=True):
+    org_id = enable_messaging(n, monkeypatch)
+    for key, value in {
+        "FACEBOOK_AI_ENABLED": "true",
+        "FACEBOOK_AI_PROVIDER": "ollama",
+        "GALANCITO_LOCAL_AI_ENABLED": "true",
+        "GALANCITO_CONTEXTUAL_MESSENGER_ENABLED": "true",
+        "FACEBOOK_QWEN_MASTER_ENABLED": "true",
+        "FACEBOOK_LOCAL_PROCESSING_AUTHORIZED": str(authorized).lower(),
+    }.items():
+        monkeypatch.setenv(key, value)
+    settings.cache_clear()
+    return org_id
+
+
+def ready_job(n):
+    with n["Session"].begin() as db:
+        job = db.scalar(select(FacebookChatMessage).where(FacebookChatMessage.state == "ai_pending"))
+        assert job is not None
+        assert job.ai_generated
+        job.updated_at = utcnow() - timedelta(seconds=2)
+        return job.id
+
+
+@pytest.mark.parametrize("mode", ["valid", "failed", "missing_telemetry"])
+def test_master_webhook_and_delivery_gate(network, monkeypatch, mode):
+    n = network
+    configure(n, monkeypatch)
+    sent, calls = [], []
+    monkeypatch.setattr(worker, "graph_send", lambda *a: sent.append(a[2]) or "synthetic-master-response")
+    def synthetic_model(*args, **kwargs):
+        calls.append(kwargs["fragments"])
+        if mode == "failed":
+            return (None, [], None), "fallback", {}, "synthetic_failure"
+        reply = "Hola, gracias por escribirnos."
+        decision = contextual.Turn(d=[], i="greeting", q="none", r=reply)
+        timings = {"local_model_calls": 1, "output_tokens": 12} if mode == "valid" else {}
+        return (decision, [], reply), "ai", timings, None
+    monkeypatch.setattr(worker, "_contextual_reply", synthetic_model)
+    assert incoming(n, "Hola", "master-hello").status_code == 200
+    ident = ready_job(n)
+    assert worker.process_chat_next(n["Session"])
+    assert len(calls) == 1
+    with n["Session"]() as db:
+        job = db.get(FacebookChatMessage, ident)
+        if mode == "valid":
+            assert job.state == "sent"
+            assert len(sent) == 1 and "gracias" in sent[0].lower()
+        else:
+            assert job.state == "cancelled"
+            assert not sent
+            assert db.get(FacebookLead, job.lead_id).needs_support
+
+
+def test_master_never_grants_local_authorization(network, monkeypatch):
+    n = network
+    configure(n, monkeypatch, authorized=False)
+    assert incoming(n, "Hola", "master-no-authorization").status_code == 200
+    with n["Session"]() as db:
+        lead = db.scalar(select(FacebookLead))
+        assert not lead.ai_consent
+        assert lead.needs_support and lead.ai_paused
+        assert not db.scalar(select(FacebookChatMessage.id).where(
+            FacebookChatMessage.direction == "outbound"))
+
+
+def test_master_blocks_legacy_pending_template(network, monkeypatch):
+    n = network
+    configure(n, monkeypatch)
+    assert incoming(n, "Hola", "master-legacy").status_code == 200
+    ident = ready_job(n)
+    with n["Session"].begin() as db:
+        job = db.get(FacebookChatMessage, ident)
+        job.state = "pending"
+        job.body = "¿Qué trabajo era el aviso?"
+        job.ai_generated = False
+    monkeypatch.setattr(worker, "graph_send", lambda *a: pytest.fail("Canned message escaped"))
+    assert worker.process_chat_next(n["Session"])
+    with n["Session"]() as db:
+        assert db.get(FacebookChatMessage, ident).state == "cancelled"
