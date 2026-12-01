@@ -418,21 +418,26 @@ def _scoped_chat_lead(db: Session, user: User, requirement_id: str, lead_id: str
     return lead
 
 
-def _can_message(lead: FacebookLead) -> bool:
+def _reply_mode(lead: FacebookLead) -> str:
     last = lead.last_inbound_at
-    if not last:
-        return False
+    config = settings()
+    # Only the sender worker receives the Meta token.
+    if not (last and config.facebook_messaging_enabled
+            and config.facebook_page_id == lead.page_id
+            and config.facebook_org_id == lead.org_id):
+        return "unavailable"
     if last.tzinfo is None:
         last = last.replace(tzinfo=timezone.utc)
-    config = settings()
-    return (
-        config.facebook_messaging_enabled
-        # The token is intentionally absent in the API container. Only the worker
-        # can verify delivery; these flags authorize queueing, not delivery.
-        and config.facebook_page_id == lead.page_id
-        and config.facebook_org_id == lead.org_id
-        and utcnow() - timedelta(hours=24) <= last <= utcnow()
-    )
+    age = utcnow() - last
+    if timedelta(0) <= age < timedelta(hours=24):
+        return "standard"
+    if timedelta(hours=24) <= age < timedelta(days=7):
+        return "human_agent"
+    return "unavailable"
+
+
+def _can_message(lead: FacebookLead) -> bool:
+    return _reply_mode(lead) != "unavailable"
 
 
 def _operator(db: Session, operator_id: str | None, org_id: str) -> dict:
@@ -446,7 +451,7 @@ def _chat_message(row: FacebookChatMessage, author: dict | None = None) -> dict:
     return {
         "id": row.id,
         "direction": row.direction,
-        "state": row.state,
+        "state": "pending" if row.state == "pending_human" else row.state,
         "body": row.body,
         "automated": row.direction == "outbound" and row.operator_id is None,
         "channel": "messenger",
@@ -502,7 +507,8 @@ def _read_chat(db, user, lead, known_revision, requirement_id=None):
     history.sort(key=sort_key)
     revision = sha256(json.dumps(history, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
     can_write = user.role in {"admin", "resident"}
-    can_reply = can_write and _can_message(lead)
+    reply_mode = _reply_mode(lead) if can_write else "unavailable"
+    can_reply = reply_mode != "unavailable"
     return {
         "lead_id": lead.id,
         "name": lead.display_name,
@@ -510,9 +516,11 @@ def _read_chat(db, user, lead, known_revision, requirement_id=None):
         "revision": revision,
         "can_write": can_write,
         "can_reply": can_reply,
+        "reply_mode": reply_mode,
         "reply_notice": (
+            "Respuesta manual por Messenger (hasta 7 días). Solo responde a su consulta, sin promociones." if reply_mode == "human_agent" else
             "Puedes enviar a la cola de Messenger. Revisa la confirmación de Meta." if can_reply else
-            "Messenger no disponible. Puedes guardar un mensaje interno; no se enviará al contacto."
+            "Messenger no disponible: revisa la conexión o el plazo de 7 días. Si venció, usa otro contacto de la ficha o espera un nuevo mensaje. Las notas internas no se envían."
             if can_write else "Tu perfil puede consultar el historial."
         ),
     }
@@ -521,6 +529,7 @@ def _read_chat(db, user, lead, known_revision, requirement_id=None):
 class ResidentReply(BaseModel):
     message: str = Field(min_length=1, max_length=550)
     channel: Literal["messenger", "internal"] = "messenger"
+    human_response: bool = False
 
 
 @router.post("/requirements/{requirement_id}/candidates/{lead_id}/chat", status_code=202)
@@ -565,13 +574,16 @@ def _write_chat(db, user, lead, body, requirement_id=None):
         result = _internal_message(note)
         db.commit()
         return result
-    if not _can_message(lead):
-        raise HTTPException(409, "Messenger no permite responder ahora. Puedes guardar un mensaje interno.")
+    reply_mode = _reply_mode(lead)
+    if reply_mode == "unavailable":
+        raise HTTPException(409, "Messenger no permite responder ahora. Revisa la conexión o el plazo de 7 días.")
+    if reply_mode == "human_agent" and not body.human_response:
+        raise HTTPException(422, "Confirma que es una respuesta humana a la consulta del contacto, sin promociones.")
     for earlier in db.scalars(select(FacebookChatMessage).where(
         FacebookChatMessage.org_id == user.org_id,
         FacebookChatMessage.lead_id == lead.id,
         FacebookChatMessage.direction == "outbound",
-        FacebookChatMessage.state.in_(["pending", "sending", "sent", "uncertain"]),
+        FacebookChatMessage.state.in_(["pending", "pending_human", "sending", "sent", "uncertain"]),
         FacebookChatMessage.operator_id == user.id,
         FacebookChatMessage.created_at >= utcnow() - timedelta(seconds=20),
     )):
@@ -587,7 +599,7 @@ def _write_chat(db, user, lead, body, requirement_id=None):
         pending.state = "cancelled"
     message = FacebookChatMessage(
         org_id=user.org_id, lead_id=lead.id, page_id=lead.page_id,
-        direction="outbound", state="pending", operator_id=user.id,
+        direction="outbound", state="pending_human" if reply_mode == "human_agent" else "pending", operator_id=user.id,
         body=message_text,
     )
     db.add(message)

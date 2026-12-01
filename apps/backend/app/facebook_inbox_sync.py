@@ -230,7 +230,7 @@ def sync_page_inbox(*, page_id: str, page_token: str, org_id: str,
                     FacebookChatMessage.direction == "outbound",
                     FacebookChatMessage.created_at >= timestamp,
                     FacebookChatMessage.state.in_([
-                        "pending", "ai_pending", "drafting", "sending", "sent", "uncertain"]),
+                        "pending", "pending_human", "ai_pending", "drafting", "sending", "sent", "uncertain"]),
                 ).limit(1))
                 if later:
                     continue
