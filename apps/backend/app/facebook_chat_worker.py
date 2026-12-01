@@ -439,9 +439,12 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                     {key(g.trade), *(key(a) for a in (g.aliases or []))})), None)
                 if structured_fragments:
                     context, count = contextual.memory_text(facts, turns, structured_fragments, prior_question, evidence, guide)
-                    if master and (location or follow_up or apply or phone_ack):
-                        verified = location or follow_up or apply or phone_ack
-                        context = "Referencia operativa (no inventes datos): " + messenger_prompt_text(verified)[:300] + "\n" + context
+                    if master:
+                        verified = (exact_answer(evidence) if requires_verified_details else None) or location or follow_up or apply or phone_ack or payment_guidance(focus.body if focus else "")
+                        if verified:
+                            context = "Referencia operativa (no inventes datos): " + messenger_prompt_text(verified)[:300] + "\n" + context
+                        if requires_verified_details and not exact_answer(evidence):
+                            context = "No hay datos verificados para confirmar condiciones de esa obra. No inventes; explica que faltan datos.\n" + context
                     if help_answer:
                         context = "Orientación disponible para esta duda: " + help_answer + "\n" + context
                 else:
@@ -499,7 +502,7 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                          fallback_reason=failure, semantic_fields=sorted({field for field, _, _ in declarations}))
             if requested_handoff:
                 body = "Dejé tu consulta para que te atienda una persona del equipo."
-            elif guidance := payment_guidance(focus.body if focus else ""):
+            elif (not master and (guidance := payment_guidance(focus.body if focus else ""))):
                 body, source, intent = guidance, "local", "question"
                 trace.update(provider="local", verified_guidance="payment_terms")
             elif drafted and not (help_answer and "?" not in help_answer and "?" in drafted):
@@ -518,6 +521,10 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                 body, source = natural_messenger_reply(safe_ai_reply(fast)), "local_recovery"
             else:
                 failed_ai = True
+        elif state == "ai_pending" and master:
+            # Never fall back to unstructured inference or a template in master mode.
+            failed_ai = True
+            trace["fallback_reason"] = "master_no_eligible_fragments"
         elif state == "ai_pending":
             generated = fast
             # Short guided answers use local reasoning. Nuanced questions get a
@@ -638,7 +645,14 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                 source = "local_recovery"
             else:
                 failed_ai = True
-        if requires_verified_details and not requested_handoff:
+        if requires_verified_details and not requested_handoff and master:
+            # The legacy guard replaces drafts. In master mode it may only accept
+            # the Qwen text when it matches verified guidance, never supply it.
+            verified_details = exact_answer(evidence) or (payment_guidance(focus.body) if focus and contextual_payment_question(focus.body) else None)
+            if not (verified_details and selected_provider == "local_model" and plain(body) == plain(verified_details)):
+                failed_ai = True
+                trace["fallback_reason"] = "master_unverified_worksite_details"
+        elif requires_verified_details and not requested_handoff:
             if confirmed_details := exact_answer(evidence):
                 body, source, intent, failed_ai = confirmed_details, "knowledge", "question", False
                 trace["verified_guidance"] = "worksite_details"
@@ -683,7 +697,7 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                 trace["semantic_updates"] = contextual.apply_declarations(db, current, declarations)
                 if trace["semantic_updates"]:
                     trace_unique_requirement(db, current, today=today(), remote_id=structured_fragments[-1].message_id)
-                if failed_ai and decision and not requires_verified_details:
+                if not master and failed_ai and decision and not requires_verified_details:
                     saved_facts = profile_facts(current, changed=facts["turn_changed"])
                     followup = (contextual.verified_followup(decision, saved_facts, structured_fragments)
                                 if declarations else None)
@@ -696,7 +710,7 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                         if followup and acceptable_intake_draft(followup, saved_facts):
                             body, source, failed_ai = followup, "local", False
                             trace["verified_guidance"] = "saved_intake"
-                if (failed_ai and not requested_handoff and not requires_verified_details
+                if (not master and failed_ai and not requested_handoff and not requires_verified_details
                         and focus and contextual.is_declaration_turn(structured_fragments)):
                     # New trades were already persisted independently of Qwen. A
                     # rejected draft should not pause a person merely because
@@ -735,7 +749,7 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
             if master and automated_reply and not (requested_handoff or handoff_ack):
                 # A valid model call alone is insufficient: the actual delivered text must
                 # be its validated draft, not Python guidance or a substitute provider.
-                master_valid = bool(structured_fragments and selected_provider == "local_model"
+                master_valid = bool(not failed_ai and structured_fragments and selected_provider == "local_model"
                     and selected_draft == body and source == "ai"
                     and timings.get("local_model_calls", 0) > 0
                     and timings.get("output_tokens", 0) > 0)
