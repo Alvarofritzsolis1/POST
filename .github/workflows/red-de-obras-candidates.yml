@@ -18,6 +18,10 @@ on:
       - "apps/backend/app/network_history.py"
       - "apps/backend/app/migrations/v20_9_9_network_candidates.py"
       - "apps/backend/tests/test_network_candidates.py"
+      - "apps/backend/tests/test_contractor_directory.py"
+      - "apps/backend/app/facebook_contact_removal.py"
+      - "apps/backend/app/migrations/contractor_directory.py"
+      - "apps/backend/app/facebook_inbox_sync.py"
       - "apps/backend/tests/test_network.py"
       - "apps/backend/tests/test_labor_release.py"
       - ".github/workflows/red-de-obras-candidates.yml"
@@ -65,6 +69,7 @@ jobs:
         run: |
           python -m pytest -q \
             tests/test_network_candidates.py \
+            tests/test_contractor_directory.py \
             tests/test_galancito_contact_email.py \
             tests/test_galancito_conversation_summary.py \
             tests/test_galancito_phone.py \

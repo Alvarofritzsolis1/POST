@@ -9,6 +9,7 @@ import { change, net } from "./networkApi";
 import { errorText } from "./NetworkUI";
 import "./facebook-person-sheet.css";
 import PersonAvatar from "./PersonAvatar";
+import DeleteContractorProfile from "./DeleteContractorProfile";
 
 export type TrackingPerson = {
   id: string; name: string; company: string; category: string; stage: string;
@@ -418,6 +419,7 @@ export default function FacebookPersonSheet({person,onClose,onChanged,onOpenChat
               <button type="button" className="fbps-inline-action" onClick={()=>setEditing(true)}>
                 <ArrowRight size={15}/> Agregar observación</button>
             </section>
+            <DeleteContractorProfile key={lead.id} id={lead.id} name={nameOf(lead)} onRemoved={()=>{onClose();onChanged();}}/>
           </div>
         </div>
       </>}

@@ -28,7 +28,7 @@ const time = (stamp: string) => {
 export default function RequirementCandidateChat({
   requirementId, leadId, name, contactMissing, onBack, onDraftDirty,
 }: {
-  requirementId: string; leadId: string; name: string;
+  requirementId?: string; leadId: string; name: string;
   contactMissing: boolean; onBack: () => void; onDraftDirty: (value: boolean) => void;
 }) {
   const [thread, setThread] = useState<Thread | null>(null);
@@ -48,8 +48,9 @@ export default function RequirementCandidateChat({
   const sendingRef = useRef(false);
   const mounted = useRef(false);
   useEffect(() => { onDraftDirty(Boolean(draft.trim())); }, [draft, onDraftDirty]);
-  const chatPath = "/requirements/" + encodeURIComponent(requirementId) +
-    "/candidates/" + encodeURIComponent(leadId) + "/chat";
+  const chatPath = requirementId
+    ? "/requirements/" + encodeURIComponent(requirementId) + "/candidates/" + encodeURIComponent(leadId) + "/chat"
+    : "/contractors-directory/" + encodeURIComponent(leadId) + "/chat";
 
   const refresh = useCallback(async (quiet = false) => {
     if (quiet && refreshBusy.current) return;

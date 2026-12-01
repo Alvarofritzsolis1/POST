@@ -155,3 +155,24 @@ class FacebookLeadTrace(Base):
     actor_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     source_remote_id: Mapped[str | None] = mapped_column(String(180), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class FacebookRemovedContact(Base):
+    """Minimal suppression marker; stores no profile or conversation."""
+    __tablename__ = "facebook_removed_contacts"
+    org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), primary_key=True)
+    identity_digest: Mapped[str] = mapped_column(String(64), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class FacebookDirectoryNote(Base):
+    """Shared directory team notes, never sent to Meta or AI."""
+    __tablename__ = "facebook_directory_notes"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
+    lead_id: Mapped[str] = mapped_column(ForeignKey("facebook_leads.id"), index=True)
+    author_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    author_name: Mapped[str] = mapped_column(String(255))
+    author_role: Mapped[str] = mapped_column(String(16))
+    body: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

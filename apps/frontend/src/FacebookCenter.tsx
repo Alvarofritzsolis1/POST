@@ -9,6 +9,7 @@ import "./facebook-center.css";
 import GalancitoKnowledgeCenter from "./GalancitoKnowledgeCenter";
 import FacebookOverview from "./FacebookOverview";
 import FacebookPersonSheet from "./FacebookPersonSheet";
+import DeleteContractorProfile from "./DeleteContractorProfile";
 import PersonAvatar from "./PersonAvatar";
 import "./facebook-minimal-layout.css";
 import "./facebook-tracking-refresh.css";
@@ -229,6 +230,19 @@ export default function FacebookCenter({ catalog }: { catalog: Catalog }) {
       if (!force) centerPollingRef.current = false;
     }
   }, []);
+  useEffect(() => {
+    const removed = (event: Event) => {
+      const id = (event as CustomEvent<string>).detail;
+      if (selectedIdRef.current === id) {
+        selectedIdRef.current = "";
+        setSelectedId("");setDetail(null);setShowProfile(false);
+      }
+      setCenter(previous => previous ? {...previous, leads: previous.leads.filter(row=>row.id!==id)} : previous);
+      void refresh(true).catch(e=>setError(errorText(e)));
+    };
+    window.addEventListener("galant-contractor-removed", removed);
+    return ()=>window.removeEventListener("galant-contractor-removed", removed);
+  }, [refresh]);
   // Estado fresco del worker; al finalizar la comprobación desaparece el estado pendiente.
   useEffect(() => {
     if (!["pending", "sending"].includes(center?.connection?.state || "") &&
@@ -1161,6 +1175,7 @@ export default function FacebookCenter({ catalog }: { catalog: Catalog }) {
             <small>La IA no habilita contratistas ni decide adjudicaciones.</small>
           </div>
           </details>
+          <DeleteContractorProfile key={lead.id} id={lead.id} name={lead.name} onRemoved={()=>{setNotice("Ficha e historial eliminados de GALANT.");}}/>
         </>}
       </aside>
     </div></>}

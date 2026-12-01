@@ -44,6 +44,7 @@ from .facebook_refresh_policy import automatic_refresh_allowed
 from .network_service import key, today
 from .galancito_triage import classify_lead, dashboard
 from .security import administrator
+from .facebook_contact_removal import removed_contact
 from .galancito_triage import (analyze, plain, private_data, quick_reply, everyday_question_reply,
                               application_ai_candidate, payment_guidance, worksite_payment_terms_question,
                               contextual_payment_question)
@@ -391,6 +392,8 @@ def ingest_facebook_payload(db, payload, cfg, *, notices=None):
             FacebookChatMessage.page_id == cfg.facebook_page_id,
             FacebookChatMessage.remote_id == mid))
         if already:
+            continue
+        if removed_contact(db, cfg.facebook_org_id, cfg.facebook_page_id, psid, event_at):
             continue
         lead = db.scalar(select(FacebookLead).where(
             FacebookLead.org_id == cfg.facebook_org_id,

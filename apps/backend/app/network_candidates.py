@@ -18,14 +18,15 @@ from sqlalchemy.orm import Session
 from .config import settings
 from .db import get_db
 from .models import User, utcnow
-from .security import authorized_user
+from .security import authorized_user, administrator
+from .facebook_contact_removal import remove_contact
 from .network_service import requirement_for, capacity_view, event, today, lock_org, actor_name
 from .network_models import (
     NetworkCandidateFollowUp, NetworkCandidateChatNote, NetworkMatch, NetworkCapacity,
     NetworkFacebookPost,
 )
 from .facebook_crm_models import (
-    FacebookLead, FacebookLeadTrade, FacebookNeedAssociation, FacebookChatMessage,
+    FacebookLead, FacebookLeadTrade, FacebookNeedAssociation, FacebookChatMessage, FacebookDirectoryNote,
 )
 from .facebook_publication_models import FacebookPostComment
 from .galancito_contact_profile import contact_profile
@@ -475,15 +476,20 @@ def candidate_chat(
     db: Session = Depends(get_db),
 ):
     lead = _scoped_chat_lead(db, user, requirement_id, lead_id)
+    return _read_chat(db, user, lead, known_revision, requirement_id)
+
+
+def _read_chat(db, user, lead, known_revision, requirement_id=None):
     rows = list(db.scalars(select(FacebookChatMessage).where(
         FacebookChatMessage.org_id == user.org_id,
         FacebookChatMessage.lead_id == lead.id,
     )))
-    notes = list(db.scalars(select(NetworkCandidateChatNote).where(
-        NetworkCandidateChatNote.org_id == user.org_id,
-        NetworkCandidateChatNote.requirement_id == requirement_id,
-        NetworkCandidateChatNote.lead_id == lead.id,
-    )))
+    note_model = NetworkCandidateChatNote if requirement_id else FacebookDirectoryNote
+    note_query = select(note_model).where(
+        note_model.org_id == user.org_id, note_model.lead_id == lead.id)
+    if requirement_id:
+        note_query = note_query.where(NetworkCandidateChatNote.requirement_id == requirement_id)
+    notes = list(db.scalars(note_query))
     authors = {operator_id: _operator(db, operator_id, user.org_id)
                for operator_id in {row.operator_id for row in rows if row.operator_id}}
     history = [_chat_message(row, authors.get(row.operator_id)) for row in rows]
@@ -528,24 +534,29 @@ def candidate_reply(
     if user.role not in {"admin", "resident"}:
         raise HTTPException(403, "No tienes permiso para escribir en esta conversación")
     lead = _scoped_chat_lead(db, user, requirement_id, lead_id)
+    return _write_chat(db, user, lead, body, requirement_id)
+
+
+def _write_chat(db, user, lead, body, requirement_id=None):
     # Prevent concurrent manual and AI pending drafts for the same conversation.
     db.refresh(lead, with_for_update=True)
     message_text = body.message.strip()
     if not message_text:
         raise HTTPException(422, "Escribe un mensaje")
     if body.channel == "internal":
-        duplicate = db.scalar(select(NetworkCandidateChatNote.id).where(
-            NetworkCandidateChatNote.org_id == user.org_id,
-            NetworkCandidateChatNote.requirement_id == requirement_id,
-            NetworkCandidateChatNote.lead_id == lead.id,
-            NetworkCandidateChatNote.author_id == user.id,
-            NetworkCandidateChatNote.body == message_text,
-            NetworkCandidateChatNote.created_at >= utcnow() - timedelta(seconds=20),
-        ).limit(1))
+        note_model = NetworkCandidateChatNote if requirement_id else FacebookDirectoryNote
+        query = select(note_model.id).where(
+            note_model.org_id == user.org_id, note_model.lead_id == lead.id,
+            note_model.author_id == user.id, note_model.body == message_text,
+            note_model.created_at >= utcnow() - timedelta(seconds=20))
+        if requirement_id:
+            query = query.where(NetworkCandidateChatNote.requirement_id == requirement_id)
+        duplicate = db.scalar(query.limit(1))
         if duplicate:
             raise HTTPException(409, "Este mensaje interno ya está registrado")
-        note = NetworkCandidateChatNote(
-            org_id=user.org_id, requirement_id=requirement_id, lead_id=lead.id,
+        note = note_model(
+            org_id=user.org_id, lead_id=lead.id,
+            **({"requirement_id": requirement_id} if requirement_id else {}),
             author_id=user.id, author_name=actor_name(db, user.id),
             author_role=user.role, body=message_text,
         )
@@ -582,3 +593,85 @@ def candidate_reply(
     db.add(message)
     db.commit()
     return _chat_message(message, _operator(db, user.id, user.org_id))
+
+
+def _directory_role(user):
+    if user.role not in {"admin", "resident"}:
+        raise HTTPException(403, "No tienes permiso para consultar el directorio")
+
+
+def _directory_lead(db, user, lead_id):
+    _directory_role(user)
+    lead = db.scalar(select(FacebookLead).where(
+        FacebookLead.id == lead_id, FacebookLead.org_id == user.org_id))
+    if lead is None:
+        raise HTTPException(404, "Ficha no encontrada")
+    return lead
+
+
+@router.get("/contractors-directory")
+def contractors_directory(
+    q: str = Query(default="", max_length=160),
+    trade: str = Query(default="", max_length=120),
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=24, ge=1, le=60),
+    user: User = Depends(authorized_user),
+    db: Session = Depends(get_db),
+):
+    """Use current organization records and active trades, not a second CRM."""
+    _directory_role(user)
+    trades_by_id = {}
+    for row in db.scalars(select(FacebookLeadTrade).where(
+            FacebookLeadTrade.org_id == user.org_id, FacebookLeadTrade.active.is_(True))):
+        trades_by_id.setdefault(row.lead_id, []).append(canonical_trade(row.trade))
+    wanted, needle = normalized_trade(trade), plain(q)
+    query_trades = {normalized_trade(value) for value in trade_terms(q)}
+    rows, total = [], 0
+    for lead in db.scalars(select(FacebookLead).where(
+        FacebookLead.org_id == user.org_id
+    ).order_by(FacebookLead.updated_at.desc(), FacebookLead.id).execution_options(yield_per=100)):
+        trades = list(dict.fromkeys(trades_by_id.get(lead.id, []) or
+                                   ([canonical_trade(lead.specialty)] if lead.specialty else [])))
+        keys = {normalized_trade(value) for value in trades}
+        if trade == "__unclassified" and trades:
+            continue
+        if trade and trade != "__unclassified" and wanted not in keys:
+            continue
+        name = lead.display_name or "Contacto sin nombre"
+        searchable = plain(" ".join([name, lead.company or "", lead.work_area or "",
+                                    *(lead.work_communes or []), *trades]))
+        if needle and not (needle in searchable or keys.intersection(query_trades)):
+            continue
+        if offset <= total < offset + limit:
+            profile = contact_profile(lead)
+            rows.append({
+                "id": lead.id, "name": name, "company": lead.company or "",
+                "trades": trades, "work_area": lead.work_area or "",
+                "work_communes": lead.work_communes or [],
+                "workers": lead.workers, "experience": lead.experience or "",
+                "availability": lead.availability or "", "interest": lead.interest_type,
+                "updated_at": lead.updated_at.isoformat(),
+                "phone": "" if lead.phone_opt_out else lead.contact_phone or "",
+                "email": "" if lead.email_opt_out else lead.contact_email or "",
+                "summary": profile["summary"], "missing": profile["missing"],
+            })
+        total += 1
+    return {"rows": rows, "total": total, "can_delete": user.role == "admin"}
+
+
+@router.get("/contractors-directory/{lead_id}/chat")
+def directory_chat(lead_id: str, known_revision: str | None = Query(default=None, max_length=64),
+                   user: User = Depends(authorized_user), db: Session = Depends(get_db)):
+    return _read_chat(db, user, _directory_lead(db, user, lead_id), known_revision)
+
+
+@router.post("/contractors-directory/{lead_id}/chat", status_code=202)
+def directory_reply(lead_id: str, body: ResidentReply, user: User = Depends(authorized_user),
+                    db: Session = Depends(get_db)):
+    return _write_chat(db, user, _directory_lead(db, user, lead_id), body)
+
+
+@router.delete("/contractors-directory/{lead_id}")
+def delete_directory_contact(lead_id: str, user: User = Depends(administrator),
+                             db: Session = Depends(get_db)):
+    return remove_contact(db, user, lead_id)
