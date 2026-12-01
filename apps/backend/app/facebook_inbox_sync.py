@@ -250,6 +250,15 @@ def sync_page_inbox(*, page_id: str, page_token: str, org_id: str,
                         ai_generated=False))
                     queued += 1
                     continue
+                if getattr(cfg, "facebook_qwen_master_enabled", False):
+                    if not (contextual.authorized(cfg, lead) and
+                            messenger_model_authorized(cfg, lead, "ollama")):
+                        flag_for_human(db, lead, "Qwen local no autorizado o no configurado; revisión humana pendiente")
+                        continue
+                    db.add(FacebookChatMessage(org_id=org_id, lead_id=lead.id, page_id=page_id,
+                        direction="outbound", state="ai_pending", body="", ai_generated=True))
+                    queued += 1
+                    continue
                 location = worksite_reply(db, lead, body, prior)
                 application = application_reply(db, lead, body, prior) if not location else None
                 digital_help = digital_help_reply(body, prior)
