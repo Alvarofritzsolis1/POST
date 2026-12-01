@@ -479,6 +479,30 @@ def ingest_facebook_payload(db, payload, cfg, *, notices=None):
                     and aware(previous.updated_at) >= received_at - timedelta(seconds=3)):
                 coalesced = previous
             previous.state = "cancelled"
+        # Master mode: queue every authorized conversational turn before any canned reply.
+        if (cfg.facebook_ai_enabled and getattr(cfg, "facebook_qwen_master_enabled", False)
+                and not signal and not lead.ai_paused and not lead.needs_support):
+            if not (contextual.authorized(cfg, lead) and
+                    messenger_model_authorized(cfg, lead, "ollama")):
+                flag_for_human(db, lead, "Qwen local no autorizado o no configurado; revisión humana pendiente")
+                continue
+            recent = db.scalar(select(func.count(FacebookChatMessage.id)).where(
+                FacebookChatMessage.lead_id == lead.id,
+                FacebookChatMessage.direction == "outbound",
+                FacebookChatMessage.created_at >= utcnow() - timedelta(hours=24),
+                FacebookChatMessage.state != "cancelled",
+            )) or 0
+            if recent >= 30:
+                flag_for_human(db, lead, "Límite de respuestas automáticas alcanzado; revisión humana pendiente")
+                continue
+            if coalesced is not None:
+                coalesced.state, coalesced.body, coalesced.ai_generated = "ai_pending", "", True
+                coalesced.updated_at = received_at
+            else:
+                db.add(FacebookChatMessage(org_id=lead.org_id, lead_id=lead.id, page_id=lead.page_id,
+                    direction="outbound", state="ai_pending", body="", ai_generated=True,
+                    updated_at=received_at))
+            continue
         # The first human-handoff turn still needs a brief acknowledgement,
         # even though flag_for_human has already paused automation.
         if cfg.facebook_ai_enabled and (not lead.ai_paused or bool(signal)):
