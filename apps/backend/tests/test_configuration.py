@@ -3,7 +3,7 @@
 Documents are registered and reviewed manually: these tests never upload files.
 Each case starts from an isolated database and uses the real cookie/CSRF guards.
 """
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 import re
 from zoneinfo import ZoneInfo
 
@@ -463,20 +463,32 @@ def test_period_inputs_are_bounded_and_empty_denominator_is_not_fictitious_compl
     assert client.get(ROOT + "/summary", params={"periods": months}).status_code == 422
 
 
-def test_transcribed_gate_movements_detect_reviewable_differences_only_with_evidence(config_env):
+@pytest.mark.parametrize("day", [1, 2, 3, 7])
+def test_transcribed_gate_movements_detect_reviewable_differences_only_with_evidence(config_env, monkeypatch, day):
+    from app import configuration_service as service
     from app.v81_models import CalendarEntry, CalendarWeek
 
+    # Reproduce the beginning of the month independently of the CI run date.
+    reference = service.today().replace(day=day)
+    monkeypatch.setattr(service, "today", lambda: reference)
     client, sessions = config_env["client"], config_env["sessions"]
     headers = sign_in(client)
     site = assert_ok(client.get("/api/v1/ops/sites"))[0]["id"]
     ct = company(client, headers, site)
     bootstrap(client)
-    period = current_month()
+    period = reference.strftime("%Y-%m")
+    movement_date = reference.replace(day=min(day, 3)).isoformat()
     unknown = {"association_id": ct["id"], "period": period,
                "worker_name": "Persona no registrada", "worker_rut": "11111111-1",
-               "movement_date": period + "-03", "notes": "Movimiento transcrito de control externo"}
+               "movement_date": movement_date, "notes": "Movimiento transcrito de control externo"}
+    future = reference + timedelta(days=1)
+    rejected = client.post(ROOT + "/gate-movements", headers=headers, json={
+        **unknown, "period": future.strftime("%Y-%m"), "movement_date": future.isoformat(),
+    })
+    assert rejected.status_code == 422, rejected.text
+    assert "No se pueden registrar accesos futuros" in rejected.text
     created = assert_ok(client.post(ROOT + "/gate-movements", headers=headers, json=unknown), 201)
-    data = summary(client)
+    data = summary(client, period)
     alerts = [row for row in data["alerts"] if row["key"].startswith("gate:")]
     assert len(alerts) == 1
     assert "sin registro de trabajador" in alerts[0]["reason"]
@@ -490,7 +502,7 @@ def test_transcribed_gate_movements_detect_reviewable_differences_only_with_evid
     }), 201)
     known = {**unknown, "worker_name": worker["name"], "worker_rut": worker["rut"]}
     assert_ok(client.post(ROOT + "/gate-movements", headers=headers, json=known), 201)
-    before = summary(client)
+    before = summary(client, period)
     assert not any("Posible diferencia entre portería y asistencia" in row["reason"] for row in before["alerts"]), \
         "A missing/uncompleted attendance week is insufficient evidence for a mismatch"
     with sessions.begin() as db:
@@ -501,17 +513,17 @@ def test_transcribed_gate_movements_detect_reviewable_differences_only_with_evid
         db.add(week)
         db.flush()
         week_id = week.id
-    discrepancy = summary(client)
+    discrepancy = summary(client, period)
     possible = [row for row in discrepancy["alerts"] if "Posible diferencia entre portería y asistencia" in row["reason"]]
     assert len(possible) == 1
     assert possible[0]["priority"] == "normal"
     assert discrepancy["summary"] == before["summary"], "A movement discrepancy must not automatically reject a document"
     with sessions.begin() as db:
         db.add(CalendarEntry(org_id=config_env["org_id"], week_id=week_id,
-                             worker_assignment_id=worker["id"], signed_dates=[period + "-03"],
+                             worker_assignment_id=worker["id"], signed_dates=[movement_date],
                              updated_by=config_env["users"]["admin"]))
     assert not any("Posible diferencia entre portería y asistencia" in row["reason"]
-                   for row in summary(client)["alerts"])
+                   for row in summary(client, period)["alerts"])
 
 
 def test_worker_level_rules_count_people_and_validate_review_subject(config_env):
