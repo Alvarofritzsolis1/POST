@@ -63,7 +63,7 @@ def metrics(values):
             "p95_ms": round(ordered[math.ceil(.95 * len(ordered)) - 1], 3)}
 
 
-def run(dataset, source_root, *, real_local=False, contextual=False, loopback=False, limit=None, offset=0, fresh_local=False):
+def run(dataset, source_root, *, real_local=False, contextual=False, loopback=False, limit=None, offset=0, fresh_local=False, master=False):
     sys.path.insert(0, str(source_root / "apps/backend"))
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
@@ -140,6 +140,7 @@ def run(dataset, source_root, *, real_local=False, contextual=False, loopback=Fa
             "GALANCITO_LOCAL_MODEL": QWEN_2B,
             "GALANCITO_CONTEXTUAL_MESSENGER_ENABLED": str(contextual).lower(),
             "FACEBOOK_LOCAL_PROCESSING_AUTHORIZED": str(fresh_local).lower(),
+            "FACEBOOK_QWEN_MASTER_ENABLED": str(master).lower(),
         }
         with (patch.dict(os.environ, env),
               patch("app.facebook_chat_worker.graph_send", graph_send),
@@ -214,6 +215,8 @@ def run(dataset, source_root, *, real_local=False, contextual=False, loopback=Fa
                                     "model": stats.get("response_model"), "fallback_reason": stats.get("fallback_reason"),
                                     "model_requested": stats.get("model_requested"),
                                     "model_draft_selected": stats.get("model_draft_selected"),
+                                    "master_validated": stats.get("master_validated"),
+                                    "local_model_calls": stats.get("local_model_calls"),
                                     "reply_origin": stats.get("reply_origin"),
                                     "delivery_error": stats.get("delivery_error"),
                                     "question_field": stats.get("question_field"),
@@ -286,6 +289,20 @@ def run(dataset, source_root, *, real_local=False, contextual=False, loopback=Fa
                             and item["delivery_error"] is False for item in observed) and bool(answer)}
                            if real_local and turn.get("requires_model_reply") else {}),
                     }
+                    if master:
+                        # No silent fallback on an ordinary turn. Only explicit human/consent
+                        # cases defined by the independent fixture may bypass model generation.
+                        human_exception = (case.get("requires_model") is False and
+                                           turn.get("profile", {}).get("needs_support") is True)
+                        confirmed_runs = [item for item in observed if item["delivery_error"] is False]
+                        if replies and not human_exception:
+                            checks["master_delivery"] = (len(confirmed_runs) == len(replies) and all(
+                                item["model"] == QWEN_2B and item["reply_origin"] == "local_model"
+                                and item["model_draft_selected"] is True and item["master_validated"] is True
+                                and (item["local_model_calls"] or 0) > 0 and (item["output_tokens"] or 0) > 0
+                                for item in confirmed_runs))
+                        elif turn.get("flush", True) and not human_exception and turn.get("replies", 1) != 0:
+                            checks["master_delivery"] = False
                     turns.append({"turn": number, "message": redact(turn["message"]), "checks": checks,
                                   "profile_errors": redact(errors), "expected_profile": redact(expected),
                                   "extracted_profile": redact(actual), "runs": observed,
@@ -328,7 +345,7 @@ def run(dataset, source_root, *, real_local=False, contextual=False, loopback=Fa
         report.update(contextual_enabled=contextual, mode="real_local", local_model_calls=local_calls, input_tokens=input_tokens,
                       output_tokens=output_tokens, observed_models=sorted(observed_models),
                       real_model_verified=bool(output_tokens and observed_models == {QWEN_2B}),
-                      fresh_local_contacts=fresh_local,
+                      fresh_local_contacts=fresh_local, master_enabled=master,
                       reply_origins={origin: sum(item.get("reply_origin") == origin for result in results
                                                for turn in result["turns"] for item in turn["runs"])
                                      for origin in ("local_model", "external_model", "verified_guidance",
@@ -346,15 +363,18 @@ def main():
     parser.add_argument("--contextual", action="store_true", help="Enable the candidate Messenger runtime.")
     parser.add_argument("--ollama-loopback", action="store_true", help="Use Ollama on 127.0.0.1 for isolated evaluation.")
     parser.add_argument("--fresh-local", action="store_true", help="Exercise a new contact with the explicit local-processing policy and no fabricated consent.")
+    parser.add_argument("--master", action="store_true", help="Require actual Qwen-selected automatic replies; reject silent handoffs on normal turns.")
     parser.add_argument("--limit", type=int)
     parser.add_argument("--offset", type=int, default=0)
     args = parser.parse_args()
     if args.real_local and args.cases == DATA / "galancito_regresion_40.jsonl":
         parser.error("Real-local mode requires a dedicated dataset with explicit independent expectations.")
+    if args.master and not (args.real_local and args.contextual):
+        parser.error("Master mode requires --real-local and --contextual.")
     if args.fresh_local and not (args.real_local and args.contextual):
         parser.error("Fresh local contacts require --real-local and --contextual.")
     report = run(args.cases, args.source_root, real_local=args.real_local, contextual=args.contextual,
-                 loopback=args.ollama_loopback, limit=args.limit, offset=args.offset, fresh_local=args.fresh_local)
+                 loopback=args.ollama_loopback, limit=args.limit, offset=args.offset, fresh_local=args.fresh_local, master=args.master)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({k: v for k, v in report.items() if k != "results"}, ensure_ascii=False))
