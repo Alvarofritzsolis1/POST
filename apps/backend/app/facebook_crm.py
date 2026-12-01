@@ -180,7 +180,7 @@ def _lead_view(db: Session, lead: FacebookLead) -> dict:
 
 
 def _message_view(m: FacebookChatMessage) -> dict:
-    return {"id": m.id, "direction": m.direction, "state": m.state,
+    return {"id": m.id, "direction": m.direction, "state": "pending" if m.state == "pending_human" else m.state,
             "source_message_id": m.remote_id if m.direction == "inbound" else None,
             "body": m.body, "ai_generated": m.ai_generated,
             "automated": m.direction == "outbound" and m.operator_id is None,
@@ -845,7 +845,7 @@ def center(user: User = Depends(administrator), db: Session = Depends(get_db)):
             item["reaction_count"] = snap.reaction_count if snap else None
             item["share_count"] = snap.share_count if snap else None
             publications.append(item)
-            if row.state in ("pending", "sending", "failed", "uncertain"):
+            if row.state in ("pending", "pending_human", "sending", "failed", "uncertain"):
                 ads.append(item)
     # Último resultado REAL de Messenger. Un modelo activo NO significa que
     # Meta aceptó su respuesta: el operador debe verlo sin abrir cada chat.

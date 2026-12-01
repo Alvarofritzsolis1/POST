@@ -10,7 +10,8 @@ type Message = {
   channel?: "messenger" | "internal"; author_name?: string; author_role?: string;
 };
 type Thread = { lead_id: string; name: string; messages: Message[];
-  can_reply: boolean; can_write: boolean; reply_notice: string; revision: string };
+  can_reply: boolean; can_write: boolean; reply_notice: string; revision: string;
+  reply_mode?: "standard" | "human_agent" | "unavailable" };
 type ThreadResponse = Omit<Thread, "messages"> & {messages: Message[] | null};
 const stateLabel = (state: string) => ({
   pending: "En cola", ai_pending: "Preparando", drafting: "Preparando",
@@ -104,10 +105,12 @@ export default function RequirementCandidateChat({
   async function send() {
     const message = draft.trim();
     if (!message || sendingRef.current || !canSubmit) return;
+    const humanResponse = channel === "messenger" && thread?.reply_mode === "human_agent";
+    if (humanResponse && !window.confirm("¿Confirmas que es una respuesta manual a la consulta del contacto, sin publicidad ni promociones?")) return;
     sendingRef.current = true;
     setBusy(true); setNotice(""); setError("");
     try {
-      const saved = await change<Message>(chatPath, {message, channel});
+      const saved = await change<Message>(chatPath, {message, channel, human_response: humanResponse});
       if (!mounted.current) return;
       ++requestSequence.current;
       refreshBusy.current = false;
@@ -166,7 +169,7 @@ export default function RequirementCandidateChat({
         <div ref={endRef}/>
       </div>}
     <form className="nwc-chat-compose" onSubmit={(e:FormEvent)=>{e.preventDefault();void send();}}>
-      {!thread?.can_reply && <div className="nwc-chat-blocked"><Clock3 size={16}/>
+      {(!thread?.can_reply || (channel === "messenger" && thread?.reply_mode === "human_agent")) && <div className="nwc-chat-blocked"><Clock3 size={16}/>
         {thread?.reply_notice || "Cargando autorización para responder…"}</div>}
       {thread?.can_write && <div className="nwc-chat-modes" role="group" aria-label="Destino del mensaje">
         <button type="button" disabled={!thread.can_reply || busy} aria-pressed={channel === "messenger"}
@@ -174,7 +177,7 @@ export default function RequirementCandidateChat({
         <button type="button" disabled={busy} aria-pressed={channel === "internal"}
           onClick={() => chooseChannel("internal")}>Mensaje interno</button>
       </div>}
-      {contactMissing && thread?.can_reply && channel === "messenger" && <button type="button" className="nwc-chat-suggestion"
+      {contactMissing && thread?.can_reply && thread.reply_mode !== "human_agent" && channel === "messenger" && <button type="button" className="nwc-chat-suggestion"
         disabled={busy} onClick={suggest}>Sugerir cómo pedir un medio de contacto <span>Opcional</span></button>}
       <label htmlFor="nwc-chat-text">{channel === "internal" ? "Mensaje interno · visible para el equipo autorizado" : "Mensaje al contacto"}</label>
       <div className="nwc-chat-compose-row">

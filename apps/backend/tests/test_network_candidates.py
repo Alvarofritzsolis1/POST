@@ -239,3 +239,58 @@ def test_resident_manual_delivery_and_expired_claim(network, monkeypatch):
     settings.cache_clear()
     blocked = n["send"](n["a"], path, method="GET").json()
     assert blocked["can_write"] and not blocked["can_reply"]
+
+
+def test_resident_human_agent_five_day_reply(network, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from app.config import settings
+    from app.facebook_crm_models import FacebookChatMessage, FacebookLead
+    import app.facebook_chat_worker as worker
+    from test_facebook_crm import enable_messaging
+    n = network
+    enable_messaging(n, monkeypatch)
+    req = n["send"](n["a"], "/requirements", request_body(n)).json()
+    lead_id = _lead(n, page_id=settings().facebook_page_id, psid="123456789012345",
+                    last_inbound_at=datetime.now(timezone.utc) - timedelta(days=5))
+    path = "/requirements/" + req["id"] + "/candidates/" + lead_id + "/chat"
+    thread = n["send"](n["a"], path, method="GET").json()
+    assert thread["can_reply"] and thread["reply_mode"] == "human_agent"
+    assert n["send"](n["b"], path, {"message": "Respuesta", "human_response": True}).status_code == 403
+    assert n["send"](n["a"], path, {"message": "Respuesta"}).status_code == 422
+    queued = n["send"](n["a"], path, {"message": "Respuesta a tu consulta", "human_response": True})
+    assert queued.status_code == 202, queued.text
+    assert queued.json()["state"] == "pending"
+    assert n["send"](n["a"], path, {"message": "Respuesta a tu consulta", "human_response": True}).status_code == 409
+    payloads = []
+    class Response:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def read(self, size): return b'{"message_id":"synthetic-human-1"}'
+    class Opener:
+        def open(self, request, timeout):
+            import json
+            payloads.append(json.loads(request.data))
+            return Response()
+    monkeypatch.setattr(worker, "_opener", Opener())
+    assert worker.process_chat_next(n["Session"])
+    assert payloads == [{"recipient": {"id": "123456789012345"}, "messaging_type": "MESSAGE_TAG",
+                         "tag": "HUMAN_AGENT", "message": {"text": "Respuesta a tu consulta"}}]
+    history = n["send"](n["a"], path, method="GET").json()["messages"]
+    assert history[-1]["state"] == "sent" and history[-1]["author_name"] == "Residente A"
+    with n["Session"].begin() as db:
+        lead = db.get(FacebookLead, lead_id)
+        db.add(FacebookChatMessage(org_id=lead.org_id, page_id=lead.page_id,
+            lead_id=lead.id, direction="outbound", state="pending", body="Automático"))
+    assert worker.process_chat_next(n["Session"])
+    assert len(payloads) == 1
+    next_reply = n["send"](n["a"], path, {"message": "Otra respuesta", "human_response": True})
+    assert next_reply.status_code == 202, next_reply.text
+    with n["Session"].begin() as db:
+        db.get(FacebookLead, lead_id).last_inbound_at = datetime.now(timezone.utc) - timedelta(days=8)
+    assert worker.process_chat_next(n["Session"])
+    with n["Session"]() as db:
+        assert db.get(FacebookChatMessage, next_reply.json()["id"]).state == "failed"
+    expired = n["send"](n["a"], path, method="GET").json()
+    assert not expired["can_reply"] and expired["can_write"]
+    assert n["send"](n["a"], path, {"message": "Fuera de plazo", "human_response": True}).status_code == 409
+    assert len(payloads) == 1
