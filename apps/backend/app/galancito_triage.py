@@ -330,7 +330,7 @@ def payment_guidance(message: str) -> str | None:
     if worksite_payment_terms_question(message):
         return ("Todavía no tengo confirmada la modalidad de pago de esa obra. "
                 "Conviene revisar con el equipo encargado si es a trato, por jornada o de otra forma.")
-    if _PAYMENT_QUESTION.search(question):
+    if _PAYMENT_QUESTION.search(question) or re.search(r"\bde que depende (?:el )?(?:pago|monto|precio|valor)\b", question):
         return ("El monto y la forma de pago se acuerdan con quien contrata para cada obra. "
                 "Pide que te confirmen si pagan por avance, por jornada o con otra modalidad antes de aceptar.")
     return None

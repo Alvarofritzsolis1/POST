@@ -152,3 +152,20 @@ def test_notice_trade_cannot_be_saved_as_personal_trade(message, trade):
 def test_payment_confirmation_question_is_not_a_confirmed_term():
     assert contextual.safe_payment_reply("Consulta el monto y la forma de pago; confirma si se paga por avance.")
     assert not contextual.safe_payment_reply("La obra es por jornada; consulta el monto y la forma de pago.")
+
+
+def test_advert_role_clarification_is_not_an_unanswered_question():
+    part = contextual.Fragment("advert", utcnow(), "Buenas, les hablo por el aviso de contratista de pintura")
+    facts = {"declared_context": {"notice_trade": "Pintura"}, "interest_type": "unknown"}
+    draft = contextual.Turn(d=[], i="clarification", q="role",
+        r="Gracias por escribir por el aviso de pintura. ¿Ofreces servicios de pintura como contratista?")
+    assert contextual.validated_reply(draft, facts, [], part.text, (part,), master=True)
+    # A direct question still has to be answered, not redirected into intake.
+    question = contextual.Fragment("question", utcnow(), "¿Cuánto pagan por metro?")
+    bad = contextual.Turn(d=[], i="intake", q="role", r="¿Ofreces servicios de pintura como contratista?")
+    assert contextual.validated_reply(bad, facts, [], part.text, (question,), master=True) is None
+
+
+def test_master_general_payment_depends_question_has_guidance():
+    from app.galancito_triage import payment_guidance
+    assert "monto y la forma de pago" in payment_guidance("¿De qué depende el pago?")

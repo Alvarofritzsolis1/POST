@@ -298,7 +298,7 @@ def master_repair_instruction(failure):
     if failure == "draft_tentative_claim":
         return "Reconoce expresamente que la posibilidad está pendiente de confirmar. No preguntes por otro campo."
     if failure in {"draft_unanswered_question", "draft_echo", "draft_unlabeled_question"}:
-        return "Contesta la duda actual en segunda persona. No la repitas ni preguntes por la ficha. Si puedes explicarla, i=question y q=none."
+        return "Contesta la duda actual en segunda persona. No la repitas. Si falta identificar el aviso, haz una pregunta concreta sobre la obra con q=other; si explicas algo sin preguntar, q=none."
     if failure == "draft_grounding":
         return "No agregues números, enlaces, requisitos ni datos que no estén en la referencia. Explica únicamente lo que puedes confirmar."
     if failure == "draft_payment_grounding":
@@ -403,7 +403,7 @@ def request_turn(context, fragments, *, revision="", policy="", accepted=(), fac
         elif has_tentative_claim(fragments) and not question:
             goal = ("Reconoce con tus palabras que la posibilidad sigue pendiente de confirmar. "
                     "Usa una expresión explícita de confirmación pendiente. No afirmes que ya tiene equipo, "
-                    "disponibilidad ni una comuna confirmada. No preguntes por otro dato.")
+                    "disponibilidad ni una comuna confirmada. No menciones cantidades ni lugares. No preguntes por otro dato.")
             intent_options, question_options = ["other", "intake"], ["none"]
         elif response_goal:
             goal, intent_options, question_options = response_goal
@@ -416,7 +416,9 @@ def request_turn(context, fragments, *, revision="", policy="", accepted=(), fac
                             "d contiene solo hechos propios explícitos con citas literales, nunca datos del aviso. "
                             "Conserva los campos ya confirmados. Si no hay datos nuevos escribe d={}.")
             if revision:
-                instructions += " Corrección: " + revision[:450]
+                # Specific goals already specify the allowed intent and question.
+                # Do not contradict that contract with a generic intake repair.
+                instructions += " Corrige el borrador anterior respetando exactamente este objetivo y los campos permitidos."
             response_format = {**response_format, "properties": {**response_format["properties"],
                 "i": {"enum": intent_options}, "q": {"enum": question_options}}}
     if verified_answer:
@@ -571,7 +573,7 @@ def reconcile_declarations(declarations):
     return sorted(result, key=lambda item: item[2].at)
 
 
-def validated_reply(decision, facts, declarations, context, fragments, *, prior="", rejections=None):
+def validated_reply(decision, facts, declarations, context, fragments, *, prior="", rejections=None, master=False):
     def reject(reason):
         if rejections is not None:
             rejections.append(reason)
@@ -620,7 +622,15 @@ def validated_reply(decision, facts, declarations, context, fragments, *, prior=
         return reject("intake_instead_of_explanation")
     if asked and question_text:
         intro = plain(reply.split("¿", 1)[0]) if "¿" in reply else ""
-        if len(intro.split()) < 4 or decision.i in {"intake", "contact"}:
+        # A reference to an advert is not itself a question about job conditions.
+        # Permit the model to acknowledge the correct advert and clarify the
+        # person's role, but never to treat an explicit question as intake.
+        notice = facts.get("declared_context", {}).get("notice_trade")
+        advert_clarification = (master and notice and asked == {"interest_type"}
+            and decision.i == "clarification" and not any("?" in part.text or "¿" in part.text for part in fragments)
+            and any(advertised_trade(part.text) for part in fragments)
+            and "aviso" in intro and plain(notice) in intro)
+        if not advert_clarification and (len(intro.split()) < 4 or decision.i in {"intake", "contact"}):
             return reject("unanswered_question")
     if any(known_fields.get(field) in asked for field in actual
            if decision.i != "clarification"):

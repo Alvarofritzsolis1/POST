@@ -469,27 +469,33 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                             # The model acknowledges receipt, never sees the actual digits.
                             master_response_goal = (
                                 "Agradece el número de contacto recibido sin repetirlo. "
-                                + ("Agradece que dejó su WhatsApp. Si falta identificar la publicación, pregunta por el aviso."
+                                + ("Agradece explícitamente que dejó su WhatsApp. Si falta identificar la publicación, menciona el aviso."
                                    if "whatsapp" in plain(phone_ack) else
-                                   "Reconoce que se guardó el número de contacto. Continúa solo si falta un dato útil."),
-                                ["contact", "clarification", "intake"], ["none", "other", "area", "experience", "availability"])
+                                   "Reconoce explícitamente que se guardó el número de contacto."),
+                                ["contact", "question"], ["none"])
                         elif location:
-                            master_response_goal = (
-                                "Resuelve la ubicación con la referencia operativa. Si falta identificar el proyecto, "
-                                "pregunta cuál obra vio y menciona el aviso. No preguntes dónde vive o trabaja.",
-                                ["question", "clarification"], ["other", "none"])
+                            if "?" in location:
+                                master_response_goal = (
+                                    "Falta identificar la obra. Formula una sola pregunta para saber cuál obra viste en el aviso. "
+                                    "Usa la expresión 'cuál obra viste' y menciona el aviso. No preguntes dónde vive o trabaja.",
+                                    ["clarification"], ["other"])
+                            else:
+                                master_response_goal = (
+                                    "Responde la ubicación usando únicamente la referencia operativa confirmada. "
+                                    "No pidas datos profesionales ni inventes dirección o enlace.",
+                                    ["question"], ["none"])
                         elif apply and advertised_trade(safe_topic):
                             notice = advertised_trade(safe_topic).lower()
                             master_response_goal = (
                                 "Reconoce que consultó el aviso de " + notice + ". Ese oficio pertenece al aviso, no a la persona. "
                                 "Pregunta si ofrece servicios de " + notice + " como contratista o busca empleo, sin darlo por hecho.",
-                                ["clarification", "question", "intake"], ["role", "other", "none"])
+                                ["clarification"], ["role"])
                         elif help_answer and "?" not in help_answer:
                             master_response_goal = (
                                 "Explica la duda o dificultad con la orientación disponible. "
                                 "Si no usa correo, puede seguir conversando en este chat. No preguntes por la ficha.",
                                 ["question", "clarification", "other"], ["none"])
-                        elif re.search(r"\b(?:whatsapp|guasap|watsap|correo|email)\b", plain(safe_topic)) and (
+                        elif re.search(r"\b(?:whatsapp|guasap|watsap|correo|email|chat)\b", plain(safe_topic)) and (
                                 "?" in safe_topic or "¿" in safe_topic):
                             master_response_goal = (
                                 "La persona pregunta por un canal de contacto. No tenemos un número o correo externo confirmado "
@@ -710,7 +716,7 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                     (master_verified_answer and plain(body) == plain(master_verified_answer)) or
                     (master_payment_reference and contextual.safe_payment_reply(body)))):
                 failed_ai = True
-                trace["fallback_reason"] = "master_unverified_worksite_details"
+                trace["fallback_reason"] = trace.get("fallback_reason") or "master_unverified_worksite_details"
         elif requires_verified_details and not requested_handoff:
             if confirmed_details := exact_answer(evidence):
                 body, source, intent, failed_ai = confirmed_details, "knowledge", "question", False
@@ -934,6 +940,7 @@ def _contextual_reply(session_factory, cfg, *, lead_id, job_id, inbound_at, clai
                     "pregunta por un dato concreto del mismo tema. Evita repetir la pregunta anterior."
                     if phase == "repair" else "")
         repairing_intake = (phase == "repair" and decision and declarations
+                            and not (master_mode and response_goal)
                             and decision.i in {"intake", "contact"} and contextual.is_declaration_turn(fragments))
         if repairing_intake:
             revision = ("La persona presentó sus datos y no hizo una consulta. "
@@ -991,7 +998,7 @@ def _contextual_reply(session_factory, cfg, *, lead_id, job_id, inbound_at, clai
             decision = candidate
         confirmed = contextual.reconcile_declarations(declarations)
         rejected = []
-        answer = contextual.validated_reply(candidate, facts, confirmed, grounding, fragments, prior=prior, rejections=rejected)
+        answer = contextual.validated_reply(candidate, facts, confirmed, grounding, fragments, prior=prior, rejections=rejected, master=master_mode)
         if answer and payment_reference and not contextual.safe_payment_reply(answer):
             answer = None
             rejected.append("payment_grounding")
