@@ -213,7 +213,7 @@ def feedback_export(days: int = Query(default=0, ge=0, le=90),
     result["max_power_state"] = [{key: getattr(state, key) for key in ("enabled", "worker_seen_at", "last_tick_at", "on_seconds", "sessions", "experiments", "examined_cases", "lab_gains", "regressions", "active_round_id", "last_round_id", "last_status", "updated_at")}] if state else []
     policy = db.get(AIOrchestration, user.org_id)
     cfg = settings()
-    runtime = {key: getattr(cfg, key) for key in ("facebook_local_processing_authorized", "facebook_ai_enabled", "facebook_ai_ad_enabled", "facebook_ai_provider", "facebook_ai_model", "galancito_ai_enabled", "galancito_ai_provider", "galancito_ai_model", "galancito_local_ai_enabled", "galancito_local_model", "galancito_contextual_messenger_enabled", "galancito_keep_alive", "galancito_num_predict", "galancito_num_ctx", "galancito_num_thread", "galancito_timeout_seconds", "galancito_memory_reserve_mb")}
+    runtime = {key: getattr(cfg, key) for key in ("facebook_local_processing_authorized", "facebook_qwen_master_enabled", "facebook_ai_enabled", "facebook_ai_ad_enabled", "facebook_ai_provider", "facebook_ai_model", "galancito_ai_enabled", "galancito_ai_provider", "galancito_ai_model", "galancito_local_ai_enabled", "galancito_local_model", "galancito_contextual_messenger_enabled", "galancito_keep_alive", "galancito_num_predict", "galancito_num_ctx", "galancito_num_thread", "galancito_timeout_seconds", "galancito_memory_reserve_mb")}
     messenger_runs = [row for row in result["runs"] if row["channel"] == "messenger"]
     outbound_ids = {row["id"] for row in result["messages"] if row["direction"] == "outbound"}
     sent_ids = {row["id"] for row in result["messages"] if row["direction"] == "outbound" and row["state"] == "sent"}
