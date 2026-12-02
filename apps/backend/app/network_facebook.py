@@ -7,13 +7,13 @@ import re
 import signal
 import time
 import threading
-from datetime import date
+from datetime import date, timedelta
 from uuid import uuid4
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from .config import settings
@@ -26,18 +26,43 @@ log = logging.getLogger("galant.facebook")
 stopping = False
 
 
-def enqueue(db: Session, req: NetworkRequirement, *, force=False) -> NetworkFacebookPost | None:
+OPEN_STATES = ("pending", "sending", "uncertain")
+
+
+def requirement_posts(req: NetworkRequirement):
+    return select(NetworkFacebookPost).where(
+        NetworkFacebookPost.org_id == req.org_id,
+        NetworkFacebookPost.requirement_id == req.id,
+    )
+
+
+def has_open_post(db: Session, req: NetworkRequirement) -> bool:
+    return db.scalar(requirement_posts(req).where(
+        NetworkFacebookPost.state.in_(OPEN_STATES),
+    ).order_by(NetworkFacebookPost.id).limit(1).with_for_update()) is not None
+
+
+def confirmed_post_page(db: Session, req: NetworkRequirement) -> str | None:
+    return db.scalar(requirement_posts(req).with_only_columns(NetworkFacebookPost.page_id).where(
+        NetworkFacebookPost.post_id.is_not(None),
+    ).order_by(NetworkFacebookPost.updated_at.desc(), NetworkFacebookPost.id).limit(1))
+
+
+def enqueue(db: Session, req: NetworkRequirement, *, force=False, text_only=False) -> NetworkFacebookPost | None:
     """Anexa trabajo a la misma transacción del requerimiento; sin publicar aún."""
     cfg = settings()
     if not cfg.facebook_autopublish_enabled or not re.fullmatch(r"[0-9]{5,30}", cfg.facebook_page_id or ""):
         return None
-    row = db.scalar(select(NetworkFacebookPost).where(
-        NetworkFacebookPost.org_id == req.org_id,
-        NetworkFacebookPost.requirement_id == req.id,
+    row = db.scalar(requirement_posts(req).where(
         NetworkFacebookPost.page_id == cfg.facebook_page_id,
-    ))
+    ).with_for_update())
     if row is None:
         if req.state != "published" or not req.publish_to_facebook:
+            return None
+        # La configuración puede cambiar de página. Conserva el único aviso ya iniciado.
+        if db.scalar(requirement_posts(req).where(
+            (NetworkFacebookPost.post_id.is_not(None)) | NetworkFacebookPost.state.in_(OPEN_STATES),
+        ).limit(1).with_for_update()):
             return None
         row = NetworkFacebookPost(
             org_id=req.org_id, requirement_id=req.id, page_id=cfg.facebook_page_id,
@@ -45,13 +70,17 @@ def enqueue(db: Session, req: NetworkRequirement, *, force=False) -> NetworkFace
         )
         db.add(row)
         return row
-    if row.state == "uncertain":
-        return row  # nunca duplicar ante resultado indeterminado
+    if row.state == "uncertain" or (force and row.state in ("pending", "sending", "published")):
+        return row
     if row.target_version == req.version and not force:
         return row
-    row.target_version = req.version
-    should_publish = req.state == "published" and req.publish_to_facebook
-    row.action = ("update" if row.post_id else "publish") if should_publish else ("delete" if row.post_id else "cancel")
+    if not force or row.state != "failed":
+        row.target_version = req.version
+        should_publish = req.state == "published" and req.publish_to_facebook
+        if should_publish:
+            row.action = ("update_text" if text_only else "update") if row.post_id else "publish"
+        else:
+            row.action = "delete" if row.post_id else "cancel"
     if row.state != "sending":
         row.state = "pending" if row.action != "cancel" else "cancelled"
     row.last_error = None
@@ -61,14 +90,14 @@ def enqueue(db: Session, req: NetworkRequirement, *, force=False) -> NetworkFace
 
 def status_view(db: Session, req: NetworkRequirement) -> dict:
     cfg = settings()
-    row = db.scalar(select(NetworkFacebookPost).where(
-        NetworkFacebookPost.org_id == req.org_id,
-        NetworkFacebookPost.requirement_id == req.id,
-        NetworkFacebookPost.page_id == cfg.facebook_page_id,
-    )) if cfg.facebook_autopublish_enabled and cfg.facebook_page_id else None
+    posts = requirement_posts(req)
+    if cfg.facebook_page_id:
+        posts = posts.order_by((NetworkFacebookPost.page_id == cfg.facebook_page_id).desc())
+    row = db.scalar(posts.order_by(NetworkFacebookPost.updated_at.desc(), NetworkFacebookPost.id).limit(1))
     return {
         "enabled": cfg.facebook_autopublish_enabled,
         "selected": req.publish_to_facebook,
+        "can_prepare": req.state == "published" and not req.publish_to_facebook and row is None,
         "state": row.state if row else ("disabled" if not cfg.facebook_autopublish_enabled else ("not_selected" if not req.publish_to_facebook else "not_queued")),
         "post_url": "https://www.facebook.com/" + row.post_id if row and row.post_id and re.fullmatch(r"[0-9]+_[0-9]+", row.post_id) else None,
         "error": row.last_error if row else None,
@@ -209,6 +238,14 @@ def process_next(session_factory=SessionLocal) -> bool:
     if not (cfg.facebook_autopublish_enabled and cfg.facebook_page_id and cfg.facebook_page_token):
         return False
     with session_factory.begin() as db:
+        # Un proceso puede terminar después de enviar a Meta y antes de guardar su respuesta.
+        now = utcnow()
+        db.execute(update(NetworkFacebookPost).where(
+            NetworkFacebookPost.page_id == cfg.facebook_page_id,
+            NetworkFacebookPost.state == "sending",
+            NetworkFacebookPost.updated_at < now - timedelta(minutes=5),
+        ).values(state="uncertain", updated_at=now,
+                 last_error="El envío quedó interrumpido. Revisa Facebook antes de volver a publicar."))
         row = db.scalar(select(NetworkFacebookPost).where(
             NetworkFacebookPost.page_id == cfg.facebook_page_id,
             NetworkFacebookPost.state == "pending",
@@ -229,13 +266,20 @@ def process_next(session_factory=SessionLocal) -> bool:
             row.state = "failed"
             row.last_error = "Falta imagen aprobada o sector aproximado; no se publicó nada."
             return True
+        if row.action == "publish":
+            try:
+                verified_poster_path(req.poster_path, req.org_id)
+            except (FileNotFoundError, ValueError):
+                row.state = "failed"
+                row.last_error = "La imagen aprobada ya no está disponible. Revisa el aviso."
+                return True
         if row.action == "update" and req.poster_path:
             row.state = "failed"
             row.last_error = "La foto publicada no se reemplaza automáticamente. Revisar y volver a publicar con autorización."
             return True
         action, post_id, job_id, revision = row.action, row.post_id, row.id, row.target_version
         poster_path, poster_org = req.poster_path, req.org_id
-        if action in ("update", "delete") and not post_id:
+        if action in ("update", "update_text", "delete") and not post_id:
             row.state = "uncertain"
             row.last_error = "Falta el ID remoto; revisión manual requerida."
             return True
@@ -251,10 +295,12 @@ def process_next(session_factory=SessionLocal) -> bool:
         if action == "publish":
             response = graph_photo_post(cfg.facebook_page_id, cfg.facebook_page_token,
                                         message, poster_path, poster_org)
-            outcome_id = response.get("post_id")
-            if not isinstance(outcome_id, str) or not re.fullmatch(r"[0-9]+_[0-9]+", outcome_id):
+            remote_id = response.get("post_id")
+            if isinstance(remote_id, str) and re.fullmatch(r"[0-9]+_[0-9]+", remote_id):
+                outcome_id = remote_id
+            else:
                 error, uncertain = "Meta no confirmó el ID del post con foto; revisar antes de reintentar.", True
-        elif action == "update":
+        elif action in ("update", "update_text"):
             result = graph_request("POST", "/" + post_id, cfg.facebook_page_token, message)
             if result.get("success") is not True:
                 error, uncertain = "Meta no confirmó la edición; revisar la publicación.", True
@@ -265,8 +311,10 @@ def process_next(session_factory=SessionLocal) -> bool:
         else:
             error = "Acción de publicación desconocida."
     except HTTPError as exc:
-        error = meta_http_error(exc)
-    except (URLError, TimeoutError, OSError, ValueError, FileNotFoundError) as exc:
+        uncertain = exc.code == 408 or 500 <= exc.code < 600
+        error = (f"Meta no confirmó el resultado (HTTP {exc.code}). Revisa Facebook antes de reintentar."
+                 if uncertain else meta_http_error(exc))
+    except (URLError, TimeoutError, OSError, ValueError) as exc:
         error, uncertain = "No se confirmó el envío (" + type(exc).__name__ + "); revisar Facebook.", True
 
     with session_factory.begin() as db:

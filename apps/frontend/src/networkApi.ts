@@ -104,6 +104,7 @@ export type Requirement = {
   facebook?: {
     enabled: boolean;
     selected?: boolean;
+    can_prepare?: boolean;
     state: string;
     post_url: string | null;
     error: string | null;

@@ -72,7 +72,7 @@ export function NetworkPublicationForm({ requirement, done }: {
       </div>
     </section>
     <section className={"nq-preview" + (pane === "preview" ? " nq-mobile-active" : "")} aria-label="Vista previa del aviso">
-      <SocialPoster ref={poster} enabled compact siteId={requirement.site_id} specialty={requirement.specialty}
+      <SocialPoster ref={poster} enabled compact siteId={requirement.site_id} requirementId={requirement.id} specialty={requirement.specialty}
         publicLocation={location} publicSummary={summary} savedImage={storedImage}
         start={requirement.start_date_pending ? "" : requirement.start_date} />
     </section>

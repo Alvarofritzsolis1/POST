@@ -325,7 +325,7 @@ export default function RedDeObras({ user }: { user: Profile }) {
       ]);
       setDeleteError("");
       setSelectedReq(requirement);
-      setPanel(view === "publication" && requirement.state === "published" && !requirement.publish_to_facebook
+      setPanel(view === "publication" && requirement.facebook?.can_prepare
         ? "publication" : "detail");
       setFiles([]);
       setHistory({ rows: [], total: 0 });
@@ -1306,8 +1306,7 @@ export default function RedDeObras({ user }: { user: Profile }) {
               canDeleteContact={user.role === "admin"}
               requirement={selectedReq}
               onEdit={() => setPanel("request-form")}
-              onReviewPublication={user.role === "admin" && selectedReq.state === "published" &&
-                !selectedReq.publish_to_facebook ? () => setPanel("publication") : undefined}
+              onReviewPublication={user.role === "admin" && selectedReq.facebook?.can_prepare ? () => setPanel("publication") : undefined}
               onDelete={selectedReq.can_delete ? () => void removeRequirement(selectedReq) : undefined}
               deleting={deletingReq !== null}
               deleteError={deleteError}

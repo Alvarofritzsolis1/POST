@@ -1,12 +1,15 @@
 """Pruebas de seguridad, idempotencia y publicación sin contacto real con Meta."""
 import base64
+from datetime import timedelta
 from io import BytesIO
 
+import pytest
 from PIL import Image
 from urllib.error import HTTPError, URLError
 
 from app.config import settings
 from app.network_facebook import meta_http_error, process_next
+from app.models import utcnow
 from app.network_models import NetworkFacebookPost
 from app.network_service import today
 
@@ -95,12 +98,20 @@ def test_facebook_publishes_once_updates_and_deletes(network, monkeypatch):
     current = n["a"].get("/api/v1/network/requirements/" + req["id"]).json()
     assert current["facebook"]["state"] == "published"
     assert current["facebook"]["post_url"]
-    # No auto-republicación de una foto; requiere revisión y nuevo consentimiento.
-    assert n["send"](n["admin"], "/requirements/" + req["id"] + "/facebook/sync").status_code == 200
-    assert process_next(n["Session"]) is True
+    # Sincronizar un aviso confirmado conserva su ID y no envía otra operación.
+    sync = n["send"](n["admin"], "/requirements/" + req["id"] + "/facebook/sync")
+    assert sync.status_code == 200
+    assert sync.json()["state"] == "published"
+    assert not process_next(n["Session"])
     assert len(calls) == 1
-    check = n["a"].get("/api/v1/network/requirements/" + req["id"]).json()
-    assert check["facebook"]["state"] == "failed"
+
+    monkeypatch.setenv("FACEBOOK_PAGE_ID", "9999999999999999")
+    settings.cache_clear()
+    assert n["send"](n["admin"], "/requirements/" + req["id"] + "/facebook/sync").status_code == 409
+    assert n["send"](n["admin"], "/requirements/" + req["id"] + f'?version={current["version"]}',
+                     method="DELETE").status_code == 409
+    assert not process_next(n["Session"])
+    _enable(monkeypatch)
 
     edit = request_body(n, items=2)
     edit.update({"publish_to_facebook": True,
@@ -108,10 +119,16 @@ def test_facebook_publishes_once_updates_and_deletes(network, monkeypatch):
                  "version": current["version"], "reason": "Cambio de fecha",
                  "title": "Carpinteros para terminaciones, segunda etapa",
                  "start_date_pending": True})
+    replace_photo = dict(edit, poster_data=body["poster_data"])
+    rejected = n["send"](n["admin"], "/requirements/" + req["id"], replace_photo, "PUT")
+    assert rejected.status_code == 409
     updated = n["send"](n["admin"], "/requirements/" + req["id"], edit, "PUT")
     assert updated.status_code == 200, updated.text
     assert process_next(n["Session"]) is True
-    assert len(calls) == 1
+    assert not process_next(n["Session"])
+    assert len(calls) == 2
+    assert calls[-1][:2] == ("POST", "/1489275590928529_99887766")
+    assert "Inicio estimado" not in calls[-1][2]
 
     cancel = request_body(n, items=2)
     cancel.update({"publish_to_facebook": True,
@@ -314,6 +331,10 @@ def test_resident_sends_to_management_and_admin_approves_exact_notice(network, m
     preview_data = {field: body[field] for field in ("site_id", "specialty", "public_location", "public_summary")}
     private_preview = dict(preview_data, public_location="BRISÁS DE JUNQUILLAR")
     assert n["send"](n["a"], "/requirements/public-preview", private_preview).status_code == 422
+    preview_data["requirement_id"] = req["id"]
+    assert n["send"](n["b"], "/requirements/public-preview", preview_data).status_code == 403
+    unsupported = dict(preview_data, public_summary="Instalación de 45 puertas.")
+    assert n["send"](n["admin"], "/requirements/public-preview", unsupported).status_code == 422
     preview = n["send"](n["a"], "/requirements/public-preview", preview_data)
     assert preview.status_code == 200, preview.text
     caption = preview.json()["caption"]
@@ -325,6 +346,9 @@ def test_resident_sends_to_management_and_admin_approves_exact_notice(network, m
                 "public_summary": body["public_summary"], "approved_caption": caption}
     assert n["send"](n["a"], url, approval).status_code == 403
     assert n["send"](n["admin"], url, dict(approval, approved_caption="Texto antiguo")).status_code == 409
+    changed_location = dict(approval, public_location="Talcahuano",
+                            approved_caption=caption.replace(body["public_location"], "Talcahuano"))
+    assert n["send"](n["admin"], url, changed_location).status_code == 422
     accepted = n["send"](n["admin"], url, approval)
     assert accepted.status_code == 200, accepted.text
     assert accepted.json()["facebook"]["state"] == "pending"
@@ -346,3 +370,79 @@ def test_resident_sends_to_management_and_admin_approves_exact_notice(network, m
     assert sent == [caption]
     detail = n["send"](n["a"], "/requirements/" + req["id"], method="GET")
     assert detail.json()["facebook"]["state"] == "published"
+
+
+@pytest.mark.parametrize("outcome", ["http_502", "invalid_id", "worker_interrupted"])
+def test_facebook_uncertain_outcome_preserves_history_and_blocks_retry(network, monkeypatch, outcome):
+    n = network
+    _enable(monkeypatch)
+    created = n["send"](n["admin"], "/requirements", _visual(request_body(n)))
+    assert created.status_code == 201, created.text
+    base = "/requirements/" + created.json()["id"]
+    calls = []
+
+    def graph_photo(*args):
+        calls.append(args)
+        if outcome == "http_502":
+            raise HTTPError("https://graph.facebook.com/ignored", 502, "Proxy error", {}, None)
+        return {"post_id": "respuesta sin identificador"}
+
+    monkeypatch.setattr("app.network_facebook.graph_photo_post", graph_photo)
+    if outcome == "worker_interrupted":
+        with n["Session"].begin() as db:
+            job = db.query(NetworkFacebookPost).one()
+            job.state = "sending"
+            job.updated_at = utcnow() - timedelta(minutes=6)
+        assert not process_next(n["Session"])
+        assert calls == []
+    else:
+        assert process_next(n["Session"])
+        assert len(calls) == 1
+
+    with n["Session"]() as db:
+        job = db.query(NetworkFacebookPost).one()
+        assert job.state == "uncertain"
+        assert job.post_id is None
+    assert n["send"](n["admin"], base + "/facebook/sync").status_code == 409
+    assert not process_next(n["Session"])
+
+
+def test_facebook_keeps_pending_approval_immutable_when_connection_is_disabled(network, monkeypatch):
+    n = network
+    _enable(monkeypatch)
+    body = _visual(request_body(n))
+    created = n["send"](n["admin"], "/requirements", body)
+    assert created.status_code == 201, created.text
+    req = created.json()
+    base = "/requirements/" + req["id"]
+
+    monkeypatch.setenv("FACEBOOK_AUTOPUBLISH_ENABLED", "false")
+    settings.cache_clear()
+    state = n["send"](n["admin"], base, method="GET").json()["facebook"]
+    assert not state["enabled"]
+    assert state["state"] == "pending"
+    changed = dict(body, specialty="Pintura", version=req["version"], reason="Cambiar oficio", poster_data="")
+    assert n["send"](n["admin"], base, changed, "PUT").status_code == 409
+    assert n["send"](n["admin"], base + f'?version={req["version"]}', method="DELETE").status_code == 409
+    _enable(monkeypatch)
+    posts = []
+
+    def publish(page, token, message, path, org_id):
+        posts.append(message)
+        return {"post_id": "1489275590928529_123456"}
+
+    monkeypatch.setattr("app.network_facebook.graph_photo_post", publish)
+    assert process_next(n["Session"])
+    assert not process_next(n["Session"])
+    assert len(posts) == 1 and "carpintería" in posts[0]
+
+
+def test_summary_writer_never_receives_private_site_or_contact_fields(network, monkeypatch):
+    n = network
+    calls = []
+    monkeypatch.setattr("app.network_api.draft_summary", lambda *args, **kwargs: calls.append(kwargs))
+    body = {"site_id": n["sites"][0], "specialty": "Pintura", "description": "Pintura exterior de rejas."}
+    route = "/requirements/summary-suggestion"
+    assert n["send"](n["a"], route, dict(body, specialty="BriSás de Junquillar")).status_code == 422
+    assert n["send"](n["a"], route, dict(body, description="Llamar al teléfono privado de obra")).status_code == 422
+    assert calls == []

@@ -52,8 +52,11 @@ export function NetworkQuickForm({
   const sites = catalog.sites.filter((s) => s.editable);
   const key = useRef(crypto.randomUUID());
   const posterEditor = useRef<SocialPosterHandle>(null);
+  const submitting = useRef(false);
   const roleRef = useRef<HTMLDivElement>(null);
-  const [siteId, setSiteId] = useState(sites[0]?.id ?? "");
+  const [selectedSite, setSelectedSite] = useState<string | null>(null);
+  const site = selectedSite === null ? sites[0] : sites.find((option) => option.id === selectedSite);
+  const siteId = site?.id ?? "";
   const [specialty, setSpecialty] = useState("");
   const [summary, setSummary] = useState("");
   const [publicSummary, setPublicSummary] = useState("");
@@ -70,7 +73,8 @@ export function NetworkQuickForm({
   const [priority, setPriority] = useState("normal");
   const [parts, setParts] = useState<string[]>([]);
   const [title, setTitle] = useState("");
-  const [publicLocation, setPublicLocation] = useState(sites[0]?.public_location ?? "");
+  const [locationEdit, setLocationEdit] = useState<string | null>(null);
+  const publicLocation = locationEdit ?? site?.public_location ?? "";
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [submitted, setSubmitted] = useState(false);
@@ -158,6 +162,7 @@ export function NetworkQuickForm({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (submitting.current) return;
     const intent = (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") || "published";
     setSubmitted(true);
     setError("");
@@ -176,17 +181,25 @@ export function NetworkQuickForm({
     if (!siteOk || (intent === "draft" && !tradeOk)) {
       setError("Selecciona la obra y escribe al menos el oficio para guardar."); return;
     }
+    submitting.current = true;
     setBusy(true);
     try {
       const effectiveStart = start || todayISO();
-      const poster = tradeOk && locationOk
-        ? await posterEditor.current?.exportJpeg() : "";
+      let poster = "";
+      let imageNotice = "";
+      if (tradeOk && locationOk && posterEditor.current) {
+        try {
+          poster = await posterEditor.current.exportJpeg();
+        } catch {
+          imageNotice = " La imagen no se pudo preparar. Gestión puede reemplazarla.";
+        }
+      }
       const response = await change<Requirement>("/requirements", {
         site_id: siteId,
         specialty: specialty.trim(),
         title: (title.trim() || "Contratistas de " + specialty.trim()).slice(0, 180),
         description: summary.trim(),
-        public_summary: copyOk ? publicSummary.trim() : "",
+        public_summary: copyEdited || copyOk ? publicSummary.trim() : "",
         priority,
         workers: 1,
         // Existing scheduling and item matching require dates. The pending flag
@@ -208,11 +221,11 @@ export function NetworkQuickForm({
         state: intent,
         client_key: key.current,
       });
-      done(intent === "draft" ? "Borrador guardado." :
-        "Necesidad enviada a gestión.", response);
+      done((intent === "draft" ? "Borrador guardado." : "Necesidad enviada a gestión.") + imageNotice, response);
     } catch (cause) {
       setError(errorText(cause));
     } finally {
+      submitting.current = false;
       setBusy(false);
     }
   }
@@ -233,8 +246,9 @@ export function NetworkQuickForm({
             ? <div className="nq-fixed-site">{sites[0].name}</div>
             : <select id="nq-site" value={siteId}
                 aria-invalid={!siteOk} onChange={(event) => {
-                  setSiteId(event.target.value);
-                  setPublicLocation(sites.find((s) => s.id === event.target.value)?.public_location ?? "");
+                  setSelectedSite(event.target.value);
+                  setLocationEdit(null);
+                  if (copyEdited) setCopyNeedsReview(true);
                 }}>
               <option value="">Seleccionar obra</option>
               {sites.map((site) => <option key={site.id} value={site.id}>{site.name}</option>)}
@@ -320,7 +334,7 @@ export function NetworkQuickForm({
             <input id="nq-location" value={publicLocation} maxLength={120}
               aria-invalid={submitted && !locationOk}
               placeholder="Ej. San Pedro de la Paz, Biobío"
-              onChange={(e) => setPublicLocation(e.target.value)}/>
+              onChange={(e) => setLocationEdit(e.target.value)}/>
             <small className="nq-soft">Gestión puede completar el sector aproximado antes de difundir.</small>
           </div>
         </div>

@@ -13,6 +13,7 @@ type Props = {
   specialty: string;
   publicLocation: string;
   siteId: string;
+  requirementId?: string;
   savedImage?: string;
   start: string;
   publicSummary?: string;
@@ -48,7 +49,7 @@ function format(date: string) {
   return date.slice(8, 10) + "/" + date.slice(5, 7) + "/" + date.slice(0, 4);
 }
 const SocialPoster = forwardRef<SocialPosterHandle, Props>(function SocialPoster(
-  { specialty, publicLocation, publicSummary = "", siteId, savedImage, start, enabled, compact = false }, ref,
+  { specialty, publicLocation, publicSummary = "", siteId, requirementId, savedImage, start, enabled, compact = false }, ref,
 ) {
   const category = tradeFor(specialty)?.id ?? normalizeTrade(specialty);
   const candidates = useMemo(() => recruitmentPhotos(specialty), [specialty]);
@@ -64,18 +65,21 @@ const SocialPoster = forwardRef<SocialPosterHandle, Props>(function SocialPoster
   const [mobile, setMobile] = useState(false);
   const [editImage, setEditImage] = useState(false);
   const [usingSaved, setUsingSaved] = useState(Boolean(savedImage));
+  const [savedLoad, setSavedLoad] = useState<{src: string; ok: boolean} | null>(null);
   const [captionResult, setCaptionResult] = useState({ key: "", value: "", error: "" });
-  const captionKey = JSON.stringify([siteId, specialty, publicLocation, publicSummary, start]);
+  const captionKey = JSON.stringify([siteId, requirementId, specialty, publicLocation, publicSummary, start]);
   const currentCaption = captionResult.key === captionKey ? captionResult.value : "";
   const captionError = captionResult.key === captionKey ? captionResult.error : "";
   const displayedSavedImage = usingSaved ? savedImage : undefined;
+  const savedReady = savedLoad?.src === displayedSavedImage && savedLoad?.ok === true;
+  const savedFailed = savedLoad?.src === displayedSavedImage && savedLoad?.ok === false;
 
   useEffect(() => {
     if (!enabled || !siteId || specialty.trim().length < 2 || publicLocation.trim().length < 3) return;
     let active = true;
     const timer = window.setTimeout(() => {
       void change<{caption: string}>("/requirements/public-preview", {
-        site_id: siteId, specialty: specialty.trim(), public_location: publicLocation.trim(),
+        site_id: siteId, requirement_id: requirementId, specialty: specialty.trim(), public_location: publicLocation.trim(),
         public_summary: publicSummary.trim(), start: start || null,
       }).then(({caption}) => {
         if (active) setCaptionResult({key: captionKey, value: caption, error: ""});
@@ -84,7 +88,7 @@ const SocialPoster = forwardRef<SocialPosterHandle, Props>(function SocialPoster
       });
     }, 300);
     return () => { active = false; window.clearTimeout(timer); };
-  }, [captionKey, enabled, publicLocation, publicSummary, siteId, specialty, start]);
+  }, [captionKey, enabled, publicLocation, publicSummary, requirementId, siteId, specialty, start]);
   const photo = (uploadedRole === category ? uploaded : "") || (choice >= 0 && candidates.length ? candidates[choice % candidates.length] : "");
   const compositionKey = JSON.stringify([photo, specialty, publicLocation, tone, zoom, vertical]);
 
@@ -162,7 +166,7 @@ const SocialPoster = forwardRef<SocialPosterHandle, Props>(function SocialPoster
     ctx.font = "800 31px Arial, sans-serif";
     ctx.fillText("ESCRÍBENOS POR MENSAJE PRIVADO", 76, 1260);
     const data = canvas.toDataURL("image/jpeg", 0.84);
-    if (data.length > 3_400_000) throw new Error("La imagen excede el límite, reduce su tamaño.");
+    if (data.length > 3_333_359) throw new Error("La imagen excede el límite, reduce su tamaño.");
     return data;
   }, [photo, specialty, publicLocation, tone, zoom, vertical]);
 
@@ -170,12 +174,12 @@ const SocialPoster = forwardRef<SocialPosterHandle, Props>(function SocialPoster
   useImperativeHandle(ref, () => ({
     exportJpeg: compose,
     reviewedContent: () => {
-      if (!currentCaption || (!displayedSavedImage && !generatedImage)) {
+      if (!currentCaption || (displayedSavedImage ? !savedReady : !generatedImage)) {
         throw new Error("Revisa el texto y espera que se prepare la imagen antes de publicar.");
       }
       return {caption: currentCaption, image: displayedSavedImage ? "" : generatedImage};
     },
-  }), [compose, currentCaption, displayedSavedImage, generatedImage]);
+  }), [compose, currentCaption, displayedSavedImage, generatedImage, savedReady]);
   useEffect(() => {
     if (!enabled || displayedSavedImage || !specialty.trim() || !publicLocation.trim()) return;
     let cancelled = false;
@@ -267,7 +271,13 @@ const SocialPoster = forwardRef<SocialPosterHandle, Props>(function SocialPoster
                 <pre>{currentCaption || captionError || "Completa el oficio y la ubicación para preparar el texto."}</pre>
               </details>
             </div>
-            {displayedSavedImage || generatedImage ? <img className="nsp-poster" src={displayedSavedImage || generatedImage} alt={"Anuncio para " + specialty + " en " + publicLocation}/> :
+            {displayedSavedImage || generatedImage ? <>
+              <img key={displayedSavedImage || "generated"} className="nsp-poster"
+                src={displayedSavedImage || generatedImage} alt={"Anuncio para " + specialty + " en " + publicLocation}
+                onLoad={displayedSavedImage ? () => setSavedLoad({src: displayedSavedImage, ok: true}) : undefined}
+                onError={displayedSavedImage ? () => setSavedLoad({src: displayedSavedImage, ok: false}) : undefined} />
+              {savedFailed && <p role="alert" className="nsp-error">La imagen guardada no se pudo cargar. Usa Editar fotografía para reemplazarla.</p>}
+            </> :
               <div className="nsp-empty">{error || (specialty.trim() && publicLocation.trim() ? "Generando imagen…" : "Completa el oficio y la comuna o sector aproximado.")}</div>}
             <div className="nsp-reactions"><span>♡ Me gusta</span><span>▤ Comentar</span><span>↗ Compartir</span></div>
           </div>

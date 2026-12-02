@@ -96,6 +96,11 @@ export function RequirementForm({
     const state =
       (e.nativeEvent as SubmitEvent).submitter?.getAttribute("value") ||
       "published";
+    if (current?.state === "draft" && state === "published" && dataText(data, "description").trim().length < 8) {
+      setError("Describe las labores antes de enviar el requerimiento.");
+      form.querySelector<HTMLTextAreaElement>('textarea[name="description"]')?.focus();
+      return;
+    }
     setBusy(true);
     setError("");
     try {
@@ -143,7 +148,9 @@ export function RequirementForm({
           ? "Borrador guardado."
           : state === "cancelled"
             ? "Requerimiento cancelado."
-            : "Requerimiento publicado en la red.") +
+            : current?.state === "draft" && !publishFacebook
+              ? "Necesidad enviada a gestión."
+              : "Requerimiento publicado en la red.") +
           (failed.length
             ? " No se pudieron adjuntar: " + failed.join("; ")
             : ""),
@@ -438,7 +445,7 @@ export function RequirementForm({
             <strong>Publicar también en Facebook</strong>
           </label>
           <p>{publishFacebook
-            ? "Para las fotos ya publicadas, una nueva imagen requiere revisión y una republicación autorizada. No se publica automáticamente una segunda copia."
+            ? "Tras publicar, el oficio, el sector y la fotografía requieren una nueva publicación autorizada. Puedes corregir el resumen del aviso existente."
             : "Al guardar, se solicitará retirar la publicación externa existente, si la hay."}</p>
           {publishFacebook && <>
             <label>Ubicación aproximada para Facebook
@@ -452,7 +459,7 @@ export function RequirementForm({
                 placeholder="Resumen de las labores que se verá en Facebook"/>
               <small>Este texto aparece en Facebook. No incluyas datos privados de la obra.</small>
             </label>
-            {current?.poster_available && !editPoster && <button type="button" className="nw-btn" onClick={() => setEditPoster(true)}>
+            {current.poster_available && !editPoster && !current.facebook?.post_url && <button type="button" className="nw-btn" onClick={() => setEditPoster(true)}>
               Editar o cambiar imagen
             </button>}
             {current?.poster_available && !editPoster && <img style={{width:240,maxWidth:"100%",borderRadius:12}}
@@ -514,7 +521,8 @@ export function RequirementForm({
           value="published"
           disabled={busy}
         >
-          {busy ? "Guardando…" : "Publicar requerimiento"}
+          {busy ? "Guardando…" : current?.state === "draft" && !publishFacebook
+            ? "Enviar a gestión" : "Guardar requerimiento"}
         </button>
       </div>
     </form>
