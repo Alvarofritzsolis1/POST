@@ -59,6 +59,7 @@ import {
   RequirementForm,
 } from "./NetworkForms";
 import { NetworkAccountMenu } from "./NetworkAccounts";
+import { NetworkPublicationForm } from "./NetworkPublicationForm";
 import { NetworkQuickForm } from "./NetworkQuickForm";
 const FacebookCenter = lazy(() => import("./FacebookCenter"));
 import GalancitoWidget from "./GalancitoWidget";
@@ -314,7 +315,7 @@ export default function RedDeObras({ user }: { user: Profile }) {
       window.removeEventListener("galant-network-changed", update);
     };
   }, [refresh, tab]);
-  async function openReq(id: string) {
+  async function openReq(id: string, view = "detail") {
     try {
       // An adjudication dialog needs the current contractor catalog, including
       // changes made in another browser or through the administrative API.
@@ -324,7 +325,8 @@ export default function RedDeObras({ user }: { user: Profile }) {
       ]);
       setDeleteError("");
       setSelectedReq(requirement);
-      setPanel("detail");
+      setPanel(view === "publication" && requirement.state === "published" && !requirement.publish_to_facebook
+        ? "publication" : "detail");
       setFiles([]);
       setHistory({ rows: [], total: 0 });
     } catch (err) {
@@ -679,7 +681,7 @@ export default function RedDeObras({ user }: { user: Profile }) {
               setPanel("request-form");
             }}>
               <span className="nw-publish-choice-icon"><Plus size={22} /></span>
-              <span><b>Necesito contratista</b><small>Publicar una necesidad</small></span>
+              <span><b>Necesito contratista</b><small>Enviar una necesidad a gestión</small></span>
               <ArrowRight size={18} />
             </button>
             <button type="button" className="nw-publish-choice nw-publish-available" aria-label="Tengo contratista disponible" onClick={() => {
@@ -829,7 +831,7 @@ export default function RedDeObras({ user }: { user: Profile }) {
       </div>
       {tab === "facebook" && user.role === "admin" && (
         <Suspense fallback={<div className="nw-loading" role="status">Abriendo Facebook…</div>}>
-          <FacebookCenter catalog={catalog} />
+          <FacebookCenter catalog={catalog} onReviewPublication={(id) => void openReq(id, "publication")} />
         </Suspense>
       )}
       {error && (
@@ -952,7 +954,7 @@ export default function RedDeObras({ user }: { user: Profile }) {
                 }}
               >
                 <Plus size={16} />
-                Publicar requerimiento
+                Crear requerimiento
               </button>
             )}
           </div>
@@ -1221,6 +1223,8 @@ export default function RedDeObras({ user }: { user: Profile }) {
           title={
             panel === "detail"
               ? "Detalle del requerimiento"
+              : panel === "publication"
+                ? "Gestionar aviso"
               : panel === "request-form"
                 ? selectedReq
                   ? "Editar requerimiento"
@@ -1238,14 +1242,17 @@ export default function RedDeObras({ user }: { user: Profile }) {
                           : "Coordinación entre obras"
           }
           onClose={() => setPanel("")}
-          wide={panel === "request-form"}
-          quick={panel === "request-form" && !selectedReq}
+          wide={panel === "request-form" || panel === "publication"}
+          quick={panel === "publication" || (panel === "request-form" && !selectedReq)}
           workspace={panel === "detail"}
-          protectUnsaved={panel === "request-form" || panel === "capacity-form" || panel === "detail"}
+          protectUnsaved={panel === "publication" || panel === "request-form" || panel === "capacity-form" || panel === "detail"}
         >
+          {panel === "publication" && selectedReq && user.role === "admin" && (
+            <NetworkPublicationForm key={selectedReq.id} requirement={selectedReq} done={saved} />
+          )}
           {panel === "request-form" && (
             selectedReq
-              ? <RequirementForm catalog={catalog} current={selectedReq} done={saved} />
+              ? <RequirementForm catalog={catalog} canPublishFacebook={user.role === "admin"} current={selectedReq} done={saved} />
               : <NetworkQuickForm catalog={catalog} done={saved} />
           )}
           {panel === "capacity-form" && (
@@ -1299,6 +1306,8 @@ export default function RedDeObras({ user }: { user: Profile }) {
               canDeleteContact={user.role === "admin"}
               requirement={selectedReq}
               onEdit={() => setPanel("request-form")}
+              onReviewPublication={user.role === "admin" && selectedReq.state === "published" &&
+                !selectedReq.publish_to_facebook ? () => setPanel("publication") : undefined}
               onDelete={selectedReq.can_delete ? () => void removeRequirement(selectedReq) : undefined}
               deleting={deletingReq !== null}
               deleteError={deleteError}

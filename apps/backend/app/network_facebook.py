@@ -7,6 +7,7 @@ import re
 import signal
 import time
 import threading
+from datetime import date
 from uuid import uuid4
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
@@ -74,21 +75,24 @@ def status_view(db: Session, req: NetworkRequirement) -> dict:
     }
 
 
-def public_message(db: Session, req: NetworkRequirement) -> str:
-    """Public copy: never expose worksite, title, notes or operational items."""
+def public_caption(specialty: str, location: str, summary: str, start: date | None) -> str:
     lines = [
-        "¡Buscamos contratistas de " + req.specialty.strip().lower() + "!",
+        "¡Buscamos contratistas de " + specialty.strip().lower() + "!",
         "",
-        req.public_summary.strip() if req.public_summary else "",
+        summary.strip(),
         "",
-        "📍 Sector: " + req.public_location,
-        "👷 Dotación estimada: " + str(req.workers) + (" persona" if req.workers == 1 else " personas"),
-        "📅 Inicio estimado: " + req.start_date.strftime("%d/%m/%Y") if not req.start_date_pending else "",
+        "📍 Sector: " + location,
+        "📅 Inicio estimado: " + start.strftime("%d/%m/%Y") if start else "",
         "",
         "¿Realizas estos trabajos? Escríbenos por mensaje privado.",
         "Convocatoria sujeta a evaluación y adjudicación.",
     ]
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()[:3900]
+
+
+def public_message(db: Session, req: NetworkRequirement) -> str:
+    return public_caption(req.specialty, req.public_location, req.public_summary,
+                          None if req.start_date_pending else req.start_date)
 
 
 class _NoRedirect(HTTPRedirectHandler):

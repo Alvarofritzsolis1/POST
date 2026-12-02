@@ -1,13 +1,19 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useState } from "react";
 import { Camera, ImagePlus, MapPin, RefreshCw, Pencil } from "lucide-react";
 import "./network-social-poster.css";
+import { change } from "./networkApi";
+import { errorText } from "./NetworkUI";
 import { normalizeTrade, recruitmentPhotos, recruitmentTone, tradeFor } from "./networkRecruitmentCatalog";
 
-export type SocialPosterHandle = { exportJpeg: () => Promise<string> };
+export type SocialPosterHandle = {
+  exportJpeg: () => Promise<string>;
+  reviewedContent: () => { caption: string; image: string };
+};
 type Props = {
   specialty: string;
   publicLocation: string;
-  workers: number;
+  siteId: string;
+  savedImage?: string;
   start: string;
   publicSummary?: string;
   enabled: boolean;
@@ -41,23 +47,8 @@ function format(date: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return "Por confirmar";
   return date.slice(8, 10) + "/" + date.slice(5, 7) + "/" + date.slice(0, 4);
 }
-export function publicCaption(specialty: string, location: string, workers: number, start: string, publicSummary = "") {
-  return [
-    "¡Buscamos contratistas de " + (specialty.trim().toLowerCase() || "especialidad por confirmar") + "!",
-    "",
-    publicSummary.trim(),
-    "",
-    "📍 Sector: " + (location || "Por confirmar"),
-    "👷 Dotación estimada: " + (workers || 1) + ((workers || 1) === 1 ? " persona" : " personas"),
-    ...(start ? ["📅 Inicio estimado: " + format(start)] : []),
-    "",
-    "¿Realizas estos trabajos? Escríbenos por mensaje privado.",
-    "Convocatoria sujeta a evaluación y adjudicación.",
-  ].join("\n").replace(/\n{3,}/g, "\n\n").trim();
-}
-
 const SocialPoster = forwardRef<SocialPosterHandle, Props>(function SocialPoster(
-  { specialty, publicLocation, publicSummary = "", workers, start, enabled, compact = false }, ref,
+  { specialty, publicLocation, publicSummary = "", siteId, savedImage, start, enabled, compact = false }, ref,
 ) {
   const category = tradeFor(specialty)?.id ?? normalizeTrade(specialty);
   const candidates = useMemo(() => recruitmentPhotos(specialty), [specialty]);
@@ -72,6 +63,28 @@ const SocialPoster = forwardRef<SocialPosterHandle, Props>(function SocialPoster
   const [error, setError] = useState("");
   const [mobile, setMobile] = useState(false);
   const [editImage, setEditImage] = useState(false);
+  const [usingSaved, setUsingSaved] = useState(Boolean(savedImage));
+  const [captionResult, setCaptionResult] = useState({ key: "", value: "", error: "" });
+  const captionKey = JSON.stringify([siteId, specialty, publicLocation, publicSummary, start]);
+  const currentCaption = captionResult.key === captionKey ? captionResult.value : "";
+  const captionError = captionResult.key === captionKey ? captionResult.error : "";
+  const displayedSavedImage = usingSaved ? savedImage : undefined;
+
+  useEffect(() => {
+    if (!enabled || !siteId || specialty.trim().length < 2 || publicLocation.trim().length < 3) return;
+    let active = true;
+    const timer = window.setTimeout(() => {
+      void change<{caption: string}>("/requirements/public-preview", {
+        site_id: siteId, specialty: specialty.trim(), public_location: publicLocation.trim(),
+        public_summary: publicSummary.trim(), start: start || null,
+      }).then(({caption}) => {
+        if (active) setCaptionResult({key: captionKey, value: caption, error: ""});
+      }).catch((cause: unknown) => {
+        if (active) setCaptionResult({key: captionKey, value: "", error: errorText(cause)});
+      });
+    }, 300);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [captionKey, enabled, publicLocation, publicSummary, siteId, specialty, start]);
   const photo = (uploadedRole === category ? uploaded : "") || (choice >= 0 && candidates.length ? candidates[choice % candidates.length] : "");
   const compositionKey = JSON.stringify([photo, specialty, publicLocation, tone, zoom, vertical]);
 
@@ -153,9 +166,18 @@ const SocialPoster = forwardRef<SocialPosterHandle, Props>(function SocialPoster
     return data;
   }, [photo, specialty, publicLocation, tone, zoom, vertical]);
 
-  useImperativeHandle(ref, () => ({ exportJpeg: compose }), [compose]);
+  const generatedImage = previewKey === compositionKey ? preview : "";
+  useImperativeHandle(ref, () => ({
+    exportJpeg: compose,
+    reviewedContent: () => {
+      if (!currentCaption || (!displayedSavedImage && !generatedImage)) {
+        throw new Error("Revisa el texto y espera que se prepare la imagen antes de publicar.");
+      }
+      return {caption: currentCaption, image: displayedSavedImage ? "" : generatedImage};
+    },
+  }), [compose, currentCaption, displayedSavedImage, generatedImage]);
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || displayedSavedImage || !specialty.trim() || !publicLocation.trim()) return;
     let cancelled = false;
     const timer = window.setTimeout(() => {
       void compose().then((value) => {
@@ -165,7 +187,7 @@ const SocialPoster = forwardRef<SocialPosterHandle, Props>(function SocialPoster
       });
     }, 250);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [compose, enabled, compositionKey]);
+  }, [compose, displayedSavedImage, enabled, compositionKey, publicLocation, specialty]);
 
   function upload(file?: File) {
     if (!file) return;
@@ -182,13 +204,16 @@ const SocialPoster = forwardRef<SocialPosterHandle, Props>(function SocialPoster
       <div className="nsp-heading">
         <div><strong>{compact ? "Vista previa del anuncio" : "Imagen automática"}</strong>
           <small>{compact ? "Actualizada con los datos del formulario" : "Se prepara a partir del oficio y el sector público"}</small></div>
-        {compact ? <button type="button" className="nsp-edit-button" onClick={() => setEditImage((value) => !value)}
+        {compact ? <button type="button" className="nsp-edit-button" onClick={() => { setEditImage(!editImage); if (!editImage) setUsingSaved(false); }}
           aria-expanded={editImage}><Pencil size={14}/> {editImage ? "Cerrar edición" : "Editar fotografía"}</button>
           : <span>1080 × 1350 · 4:5</span>}
       </div>
       <div className="nsp-layout">
         <div className={"nsp-editor" + (compact && !editImage ? " nsp-editor-collapsed" : "")}>
           <div className="nsp-gallery">
+            {savedImage && <button type="button" onClick={() => { setUsingSaved(true); setEditImage(false); }}>
+              Recuperar imagen guardada
+            </button>}
             {candidates.map((src, index) => (
               <button type="button" key={src} aria-label={"Fotografía " + (index + 1)}
                 aria-pressed={!uploaded && choice === index}
@@ -235,16 +260,15 @@ const SocialPoster = forwardRef<SocialPosterHandle, Props>(function SocialPoster
               <p className="nsp-work-summary">{publicSummary.trim() || "El resumen de las labores aparecerá aquí."}</p>
               <div className="nsp-facts" aria-label="Datos de la convocatoria">
                 <span><MapPin size={13} aria-hidden="true"/> {publicLocation || "Ubicación por confirmar"}</span>
-                <span>{workers || 1} {(workers || 1) === 1 ? "persona estimada" : "personas estimadas"}</span>
                 {start && <span>Inicio: {format(start)}</span>}
               </div>
               <p className="nsp-copy-cta">¿Realizas estos trabajos? Escríbenos por mensaje privado.</p>
               <details className="nsp-caption-more"><summary>Ver el texto exacto para Facebook</summary>
-                <pre>{publicCaption(specialty, publicLocation, workers, start, publicSummary)}</pre>
+                <pre>{currentCaption || captionError || "Completa el oficio y la ubicación para preparar el texto."}</pre>
               </details>
             </div>
-            {preview && previewKey === compositionKey ? <img className="nsp-poster" src={preview} alt={"Anuncio para " + specialty + " en " + publicLocation}/> :
-              <div className="nsp-empty">{error || "Generando imagen…"}</div>}
+            {displayedSavedImage || generatedImage ? <img className="nsp-poster" src={displayedSavedImage || generatedImage} alt={"Anuncio para " + specialty + " en " + publicLocation}/> :
+              <div className="nsp-empty">{error || (specialty.trim() && publicLocation.trim() ? "Generando imagen…" : "Completa el oficio y la comuna o sector aproximado.")}</div>}
             <div className="nsp-reactions"><span>♡ Me gusta</span><span>▤ Comentar</span><span>↗ Compartir</span></div>
           </div>
           {!photo && specialty.trim() && <p className="nsp-disclaimer">Diseño sin fotografía. Puedes subir una foto del oficio en Editar fotografía.</p>}

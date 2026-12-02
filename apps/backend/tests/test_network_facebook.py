@@ -37,23 +37,23 @@ def test_social_art_requires_explicit_area_and_jpg(network, monkeypatch):
     _enable(monkeypatch)
     body = request_body(n)
     body["publish_to_facebook"] = True
-    missing_location = n["send"](n["a"], "/requirements", body)
+    missing_location = n["send"](n["admin"], "/requirements", body)
     assert missing_location.status_code == 422
     assert "sector aproximado" in missing_location.text
 
     body["public_location"] = "San Pedro de la Paz, Biobío"
-    missing_photo = n["send"](n["a"], "/requirements", body)
+    missing_photo = n["send"](n["admin"], "/requirements", body)
     assert missing_photo.status_code == 422
     assert "fotografía" in missing_photo.text
 
     body = _visual(body)
     body["public_location"] = "Brisas de Junquillar"
-    internal_name = n["send"](n["a"], "/requirements", body)
+    internal_name = n["send"](n["admin"], "/requirements", body)
     assert internal_name.status_code == 422
     assert "nombre de la obra" in internal_name.text
 
     body["public_location"] = "San Pedro de la Paz, Biobío"
-    created = n["send"](n["a"], "/requirements", body)
+    created = n["send"](n["admin"], "/requirements", body)
     assert created.status_code == 201, created.text
     public_art = n["a"].get("/api/v1/network/requirements/" + created.json()["id"] + "/poster")
     assert public_art.status_code == 200
@@ -61,14 +61,14 @@ def test_social_art_requires_explicit_area_and_jpg(network, monkeypatch):
     assert n["b"].get("/api/v1/network/requirements/" + created.json()["id"] + "/poster").status_code == 403
     catalog = n["send"](n["a"], "/catalog", method="GET").json()
     site = next(s for s in catalog["sites"] if s["id"] == body["site_id"])
-    assert site["public_location"] == "San Pedro de la Paz, Biobío"
+    assert not site["public_location"]
 
 
 def test_facebook_publishes_once_updates_and_deletes(network, monkeypatch):
     n = network
     _enable(monkeypatch)
     body = _visual(request_body(n, items=2))
-    created = n["send"](n["a"], "/requirements", body)
+    created = n["send"](n["admin"], "/requirements", body)
     assert created.status_code == 201, created.text
     req = created.json()
     assert req["facebook"]["state"] == "pending"
@@ -106,8 +106,9 @@ def test_facebook_publishes_once_updates_and_deletes(network, monkeypatch):
     edit.update({"publish_to_facebook": True,
                  "public_location": "San Pedro de la Paz, Biobío",
                  "version": current["version"], "reason": "Cambio de fecha",
-                 "title": "Carpinteros para terminaciones, segunda etapa"})
-    updated = n["send"](n["a"], "/requirements/" + req["id"], edit, "PUT")
+                 "title": "Carpinteros para terminaciones, segunda etapa",
+                 "start_date_pending": True})
+    updated = n["send"](n["admin"], "/requirements/" + req["id"], edit, "PUT")
     assert updated.status_code == 200, updated.text
     assert process_next(n["Session"]) is True
     assert len(calls) == 1
@@ -116,7 +117,7 @@ def test_facebook_publishes_once_updates_and_deletes(network, monkeypatch):
     cancel.update({"publish_to_facebook": True,
                    "state": "cancelled", "version": updated.json()["version"],
                    "reason": "Partida cancelada"})
-    response = n["send"](n["a"], "/requirements/" + req["id"], cancel, "PUT")
+    response = n["send"](n["admin"], "/requirements/" + req["id"], cancel, "PUT")
     assert response.status_code == 200, response.text
     assert process_next(n["Session"]) is True
     assert calls[-1][:2] == ("DELETE", "/1489275590928529_99887766")
@@ -128,7 +129,7 @@ def test_facebook_ambiguous_response_requires_manual_review(network, monkeypatch
     _enable(monkeypatch)
     body = request_body(n)
     _visual(body)
-    created = n["send"](n["a"], "/requirements", body)
+    created = n["send"](n["admin"], "/requirements", body)
     assert created.status_code == 201
     req_id = created.json()["id"]
 
@@ -160,7 +161,7 @@ def test_facebook_opt_out_never_creates_external_job(network, monkeypatch):
     n = network
     _enable(monkeypatch)
     body = request_body(n)
-    # Omitido por API = no consentimiento; la casilla del formulario nuevo sí envía True.
+    # Omitir la intención de difusión mantiene la solicitud dentro de GALANT.
     created = n["send"](n["a"], "/requirements", body)
     assert created.status_code == 201, created.text
     data = created.json()
@@ -174,7 +175,7 @@ def test_facebook_opt_out_never_creates_external_job(network, monkeypatch):
 def test_facebook_can_be_disabled_on_an_existing_post(network, monkeypatch):
     n = network
     _enable(monkeypatch)
-    created = n["send"](n["a"], "/requirements", _visual(request_body(n)))
+    created = n["send"](n["admin"], "/requirements", _visual(request_body(n)))
     assert created.status_code == 201, created.text
     req_id = created.json()["id"]
     calls = []
@@ -185,7 +186,7 @@ def test_facebook_can_be_disabled_on_an_existing_post(network, monkeypatch):
     edit = request_body(n)
     edit.update({"publish_to_facebook": False, "version": current["version"],
                  "reason": "Desactivar difusión externa"})
-    updated = n["send"](n["a"], "/requirements/" + req_id, edit, "PUT")
+    updated = n["send"](n["admin"], "/requirements/" + req_id, edit, "PUT")
     assert updated.status_code == 200, updated.text
     assert process_next(n["Session"])
     assert calls == ["PHOTO", ("DELETE", "/1489275590928529_445566")]
@@ -198,14 +199,14 @@ def test_galancito_local_writes_only_hook_for_selected_automatic_ad(network, mon
     monkeypatch.setenv("GALANCITO_LOCAL_AI_ENABLED", "true")
     monkeypatch.setenv("FACEBOOK_AI_AD_ENABLED", "true")
     settings.cache_clear()
-    made = n["send"](n["a"], "/requirements", _visual(request_body(n)))
+    made = n["send"](n["admin"], "/requirements", _visual(request_body(n)))
     assert made.status_code == 201, made.text
     calls = []
     monkeypatch.setattr("app.network_facebook.graph_photo_post",
                         lambda page, token, msg, path, org: calls.append(msg) or {"post_id": "1489275590928529_909090"})
     assert process_next(n["Session"]) is True
     assert len(calls) == 1
-    assert "Dotación estimada:" in calls[0]
+    assert "Dotación estimada:" not in calls[0]
     assert "Inicio estimado:" in calls[0]
     assert "Convocatoria sujeta a evaluación" in calls[0]
     assert "San Pedro de la Paz" in calls[0]
@@ -219,7 +220,7 @@ def test_galancito_local_auto_ad_falls_back_without_hallucinations(network, monk
     monkeypatch.setenv("GALANCITO_LOCAL_AI_ENABLED", "true")
     monkeypatch.setenv("FACEBOOK_AI_AD_ENABLED", "true")
     settings.cache_clear()
-    assert n["send"](n["a"], "/requirements", _visual(request_body(n))).status_code == 201
+    assert n["send"](n["admin"], "/requirements", _visual(request_body(n))).status_code == 201
     content = []
     monkeypatch.setattr("app.network_facebook.graph_photo_post",
                         lambda page, token, msg, path, org: content.append(msg) or {"post_id": "1489275590928529_737373"})
@@ -254,7 +255,7 @@ def test_meta_token_expired_has_specific_recovery_hint():
 def test_facebook_center_shows_confirmed_publications_not_false_not_queued(network, monkeypatch):
     n = network
     _enable(monkeypatch)
-    created = n["send"](n["a"], "/requirements", _visual(request_body(n)))
+    created = n["send"](n["admin"], "/requirements", _visual(request_body(n)))
     assert created.status_code == 201, created.text
     req_id = created.json()["id"]
     monkeypatch.setattr("app.network_facebook.graph_photo_post",
@@ -275,7 +276,7 @@ def test_facebook_center_shows_confirmed_publications_not_false_not_queued(netwo
 def test_meta_400_in_worker_sets_actionable_failed_status(network, monkeypatch):
     n = network
     _enable(monkeypatch)
-    created = n["send"](n["a"], "/requirements", _visual(request_body(n)))
+    created = n["send"](n["admin"], "/requirements", _visual(request_body(n)))
     assert created.status_code == 201
 
     def denied(*args, **kwargs):
@@ -290,3 +291,58 @@ def test_meta_400_in_worker_sets_actionable_failed_status(network, monkeypatch):
     assert status["state"] == "failed"
     assert "pages_manage_posts" in status["error"]
     assert "private" not in status["error"]
+
+
+def test_resident_sends_to_management_and_admin_approves_exact_notice(network, monkeypatch):
+    n = network
+    _enable(monkeypatch)
+    body = _visual(request_body(n))
+    body.update(description="Instalación de puertas interiores.", public_summary="Instalación de puertas interiores.",
+                start_date_pending=True)
+    assert n["send"](n["a"], "/requirements", body).status_code == 403
+    body["publish_to_facebook"] = False
+    created = n["send"](n["a"], "/requirements", body)
+    assert created.status_code == 201, created.text
+    req = created.json()
+    assert req["facebook"]["state"] == "not_selected"
+    assert req["poster_available"]
+    assert not process_next(n["Session"])
+
+    center = n["send"](n["admin"], "/facebook/center", method="GET").json()
+    assert any(ad["requirement_id"] == req["id"] and ad["state"] == "review" for ad in center["pending_ads"])
+
+    preview_data = {field: body[field] for field in ("site_id", "specialty", "public_location", "public_summary")}
+    private_preview = dict(preview_data, public_location="BRISÁS DE JUNQUILLAR")
+    assert n["send"](n["a"], "/requirements/public-preview", private_preview).status_code == 422
+    preview = n["send"](n["a"], "/requirements/public-preview", preview_data)
+    assert preview.status_code == 200, preview.text
+    caption = preview.json()["caption"]
+    assert "Instalación de puertas interiores." in caption
+    assert all(value not in caption for value in ("Dotación", "Inicio estimado", req["site"], body["title"]))
+
+    url = "/requirements/" + req["id"] + "/facebook/publish"
+    approval = {"version": req["version"], "public_location": body["public_location"],
+                "public_summary": body["public_summary"], "approved_caption": caption}
+    assert n["send"](n["a"], url, approval).status_code == 403
+    assert n["send"](n["admin"], url, dict(approval, approved_caption="Texto antiguo")).status_code == 409
+    accepted = n["send"](n["admin"], url, approval)
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["facebook"]["state"] == "pending"
+    assert not accepted.json()["facebook"]["post_url"]
+    assert n["send"](n["admin"], url, approval).status_code == 409
+
+    changed = dict(body, version=accepted.json()["version"], reason="Cambiar oficio", specialty="Pintura",
+                   poster_data="", publish_to_facebook=True)
+    assert n["send"](n["admin"], "/requirements/" + req["id"], changed, "PUT").status_code == 409
+    sent = []
+
+    def graph_photo(page, token, message, path, org):
+        sent.append(message)
+        return {"post_id": "1489275590928529_123456"}
+
+    monkeypatch.setattr("app.network_facebook.graph_photo_post", graph_photo)
+    assert process_next(n["Session"])
+    assert not process_next(n["Session"])
+    assert sent == [caption]
+    detail = n["send"](n["a"], "/requirements/" + req["id"], method="GET")
+    assert detail.json()["facebook"]["state"] == "published"

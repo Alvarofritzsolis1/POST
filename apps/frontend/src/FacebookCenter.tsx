@@ -150,7 +150,10 @@ const dateText = (v: string) => {
   catch { return v; }
 };
 
-export default function FacebookCenter({ catalog }: { catalog: Catalog }) {
+export default function FacebookCenter({ catalog, onReviewPublication }: {
+  catalog: Catalog;
+  onReviewPublication: (id: string) => void;
+}) {
   const [center, setCenter] = useState<Center | null>(null);
   const [tab, setTab] = useState<"overview" | "summary" | "tracking" | "inbox" | "pending" | "publications" | "interactions" | "testing" | "guides" | "knowledge" | "performance">("overview");
   const [selectedId, setSelectedId] = useState("");
@@ -242,6 +245,11 @@ export default function FacebookCenter({ catalog }: { catalog: Catalog }) {
     };
     window.addEventListener("galant-contractor-removed", removed);
     return ()=>window.removeEventListener("galant-contractor-removed", removed);
+  }, [refresh]);
+  useEffect(() => {
+    const updated = () => void refresh(true).catch((error) => setError(errorText(error)));
+    window.addEventListener("galant-network-changed", updated);
+    return () => window.removeEventListener("galant-network-changed", updated);
   }, [refresh]);
   // Estado fresco del worker; al finalizar la comprobación desaparece el estado pendiente.
   useEffect(() => {
@@ -1216,12 +1224,15 @@ export default function FacebookCenter({ catalog }: { catalog: Catalog }) {
     {tab === "testing" && <NetworkFacebook catalog={catalog} />}
     {tab === "pending" && <section className="fbc-pending">
       <h3>Publicaciones que necesitan atención</h3>
-      <p>Las necesidades se publican desde Red de Obras. Aquí solo revisas anuncios en cola, errores o envíos inciertos.</p>
+      <p>Revisa avisos preparados, envíos en cola y resultados que requieren atención.</p>
       {!center?.pending_ads.length && <p className="fbc-empty">No hay anuncios pendientes ni errores registrados.</p>}
       {center?.pending_ads.map((ad) => <article key={ad.id} className="fbc-ad">
-        <div><strong>{ad.title}</strong><small>{ad.specialty} · {statuses[ad.state] || ad.state}</small>
+        <div><strong>{ad.title}</strong><small>{ad.specialty} · {ad.state === "review" ? "Por revisar" : statuses[ad.state] || ad.state}</small>
           {ad.error && <p>{ad.error}</p>}</div>
         <div className="fbc-ad-actions">
+          {ad.state === "review" ? (
+            <button className="nw-btn" onClick={() => onReviewPublication(ad.requirement_id)}>Gestionar aviso</button>
+          ) : (
           <button className="nw-btn" disabled={!!saving}
             onClick={() => void mutate("ad-draft", async () => {
               const draft = await change<{draft: string; source: string}>(
@@ -1229,6 +1240,7 @@ export default function FacebookCenter({ catalog }: { catalog: Catalog }) {
               setAdDraft({id: ad.id, title: ad.title, ...draft});
             }, "Borrador de anuncio preparado para revisión.")}>
             <Sparkles size={15} /> Ver texto sugerido</button>
+          )}
           {["failed", "not_queued"].includes(ad.state) && <button className="nw-btn"
             disabled={!!saving || !center?.automatic_enabled}
             onClick={() => void mutate(ad.id, () => change("/requirements/" + ad.requirement_id + "/facebook/sync"),

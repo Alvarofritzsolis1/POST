@@ -50,12 +50,13 @@ const init = (candidate: Candidate | undefined) => ({
 const easyDate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) ? dateText(value) : value || "Por confirmar";
 
 export default function RequirementWorkspace({
-  requirement, children, onCapacity, onEdit, onDelete, deleting, deleteError, canDeleteContact = false,
+  requirement, children, onCapacity, onEdit, onReviewPublication, onDelete, deleting, deleteError, canDeleteContact = false,
 }: {
   requirement: Requirement;
   children: ReactNode;
   onCapacity: (candidate: CapacityMatch) => void;
   onEdit: () => void;
+  onReviewPublication?: () => void;
   onDelete?: () => void;
   deleting?: boolean;
   deleteError?: string;
@@ -194,6 +195,10 @@ export default function RequirementWorkspace({
         <span className={"nwc-priority " + (requirement.priority === "urgent" || requirement.priority === "high" ? "is-urgent" : "")}>
           {requirement.priority === "urgent" ? "Urgente" : requirement.priority === "high" ? "Alta prioridad" : requirement.priority === "low" ? "Baja prioridad" : "Normal"}
         </span>
+        {onReviewPublication && <button className="nwc-ghost" type="button"
+          onClick={() => { if (confirmAbandon()) onReviewPublication(); }}>
+          <Facebook size={16} aria-hidden="true"/> Gestionar aviso
+        </button>}
         {requirement.editable && <button className="nwc-ghost" type="button" onClick={() => { if (confirmAbandon()) onEdit(); }}><FileText size={16}/> Editar solicitud</button>}
 
       </div>

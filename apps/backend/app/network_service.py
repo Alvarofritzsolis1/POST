@@ -414,7 +414,7 @@ def requirement_view(db, user, req, detailed=False):
         "created_at": req.created_at,
         "updated_at": req.updated_at,
         "editable": editable,
-        "can_delete": req.state not in {"deleted", "archived"} and (user.role == "admin" or (user.role == "resident" and own)),
+        "can_delete": req.state not in {"deleted", "archived"} and (user.role == "admin" or (user.role == "resident" and own and not req.publish_to_facebook)),
         "can_award": own
         and (
             user.role == "admin"

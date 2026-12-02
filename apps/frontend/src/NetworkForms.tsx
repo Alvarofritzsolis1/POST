@@ -44,10 +44,12 @@ const blank = (date: string): Part => ({
 const dataText = (d: FormData, key: string) => String(d.get(key) || "");
 export function RequirementForm({
   catalog,
+  canPublishFacebook,
   current,
   done,
 }: {
   catalog: Catalog;
+  canPublishFacebook: boolean;
   current?: Requirement;
   done: (message: string, req?: Requirement) => void;
 }) {
@@ -74,7 +76,6 @@ export function RequirementForm({
   const [startPending, setStartPending] = useState(current?.start_date_pending ?? false);
   const [editPoster, setEditPoster] = useState(!current?.poster_available);
   const [specialtyPreview, setSpecialtyPreview] = useState(current?.specialty ?? "");
-  const [workersPreview, setWorkersPreview] = useState(current?.workers ?? 1);
   const posterEditor = useRef<SocialPosterHandle>(null);
   const clientKey = useRef(crypto.randomUUID());
   const ownSites = catalog.sites.filter((s) => s.editable);
@@ -98,7 +99,7 @@ export function RequirementForm({
     setBusy(true);
     setError("");
     try {
-      const imageRequired = publishFacebook && state === "published" && (editPoster || !current?.poster_available);
+      const imageRequired = canPublishFacebook && publishFacebook && state === "published" && (editPoster || !current?.poster_available);
       const posterData = imageRequired ? await posterEditor.current?.exportJpeg() : "";
       if (imageRequired && !posterData) throw new Error("No se pudo generar la imagen para Facebook.");
       const body = {
@@ -234,7 +235,6 @@ export function RequirementForm({
               min={1}
               max={10000}
               defaultValue={current?.workers || 1}
-              onChange={(e) => setWorkersPreview(Number(e.target.value))}
             />
           </label>
         </div>
@@ -429,7 +429,7 @@ export function RequirementForm({
           multiple
         />
       </label>
-      {current && (
+      {current?.publish_to_facebook && canPublishFacebook && (
         <div className="nw-quick-facebook nw-facebook-edit">
           <label className="nw-quick-facebook-heading">
             <input type="checkbox" checked={publishFacebook}
@@ -461,9 +461,24 @@ export function RequirementForm({
 
         </div>
       )}
-      {current && <SocialPoster ref={posterEditor} enabled={publishFacebook && editPoster}
+      {current && !current.publish_to_facebook && (
+        <fieldset disabled={busy}>
+          <legend>Borrador del aviso para gestión</legend>
+          <label>Comuna o sector aproximado
+            <input value={publicLocation} maxLength={120} onChange={(event) => setPublicLocation(event.target.value)} />
+          </label>
+          <label>Resumen público
+            <textarea value={publicSummary} maxLength={400} onChange={(event) => setPublicSummary(event.target.value)} />
+          </label>
+          {current.poster_available && publicLocation === current.public_location && specialtyPreview === current.specialty && (
+            <img width={180} src={"/api/v1/network/requirements/" + current.id + "/poster"}
+              alt="Imagen guardada en el borrador del aviso" />
+          )}
+        </fieldset>
+      )}
+      {current?.publish_to_facebook && canPublishFacebook && <SocialPoster ref={posterEditor} enabled={publishFacebook && editPoster}
         specialty={specialtyPreview} publicLocation={publicLocation} publicSummary={publicSummary}
-        workers={workersPreview} start={startPending ? "" : start} />}
+        siteId={current.site_id} start={startPending ? "" : start} />}
       {current && (
         <label>
           Motivo del cambio

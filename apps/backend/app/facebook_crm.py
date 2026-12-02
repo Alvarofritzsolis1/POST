@@ -813,6 +813,20 @@ def center(user: User = Depends(administrator), db: Session = Depends(get_db)):
                        "attempts": 0}
             publications.append(pending)
             ads.append(pending)
+    review_needs = db.scalars(select(NetworkRequirement).where(
+        NetworkRequirement.org_id == user.org_id,
+        NetworkRequirement.publish_to_facebook.is_(False),
+        NetworkRequirement.state == "published",
+        ~NetworkRequirement.id.in_(select(NetworkFacebookPost.requirement_id).where(
+            NetworkFacebookPost.org_id == user.org_id,
+        )),
+        (NetworkRequirement.public_summary != "") | (NetworkRequirement.poster_path != ""),
+    ).order_by(NetworkRequirement.created_at.desc()).limit(100))
+    for req in review_needs:
+        ads.append({"id": "review-" + req.id, "requirement_id": req.id,
+                    "title": req.title, "specialty": req.specialty, "state": "review",
+                    "error": None, "post_url": None, "updated_at": req.updated_at.isoformat(),
+                    "attempts": 0})
     # Resolve publication targets in one query, never one SELECT per post.
     # With 200 publications the old pattern produced up to 200 DB roundtrips
     # on every Facebook dashboard refresh.
