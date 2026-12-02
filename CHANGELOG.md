@@ -1,3 +1,7 @@
+## 20.9.50-rc1 — Publicación coordinada
+
+- Red de Obras: nueva necesidad, revisión, devolución y registro manual de avisos
+
 ## 20.9.49-rc1 — Publicación coordinada
 
 - Candidata: IRL legible, selector de cargos y avisos visibles de Javiera (#215); ajustes compactos del dashboard INE (#214). Pendiente integrar la validación adicional del Excel y cotejo documental antes de publicar.
