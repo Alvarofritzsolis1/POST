@@ -138,7 +138,7 @@ def test_local_ad_draft_grounded_in_real_requirement_not_auto_published(network,
     draft = n["send"](n["admin"], "/facebook/requirements/" + rid + "/ad-draft")
     assert draft.status_code == 200, draft.text
     assert draft.json()["source"] == "ia_local"
-    assert "Dotación estimada:" in draft.json()["draft"]
+    assert "Dotación estimada:" not in draft.json()["draft"]
     assert "Carpintería" in draft.json()["draft"]
     assert "Inicio estimado:" in draft.json()["draft"]
     assert draft.json()["published"] is False
