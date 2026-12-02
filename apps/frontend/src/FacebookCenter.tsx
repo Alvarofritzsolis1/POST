@@ -64,7 +64,7 @@ const editableFields = [
 ] as const satisfies readonly (keyof Lead)[];
 type Post = { id: string; requirement_id: string; title: string; specialty: string;
   state: string; error: string | null; post_url: string | null;
-  updated_at?: string; attempts?: number };
+  updated_at?: string; attempts?: number; can_register?: boolean };
 type Center = {
   automatic_enabled: boolean; manual_enabled?: boolean; messaging_enabled: boolean; ai_enabled: boolean;
   auto_reply_enabled: boolean; ai_provider?: string; page_id: string;
@@ -139,7 +139,7 @@ const statuses: Record<string, string> = {
   shortlisted: "Posible candidato", archived: "Archivado", pending: "Pendiente",
   disabled: "Conexión desactivada", not_queued: "Sin sincronizar",
   failed: "Error de publicación", sending: "Enviando", uncertain: "Revisar en Meta",
-  published: "Publicado en Facebook", deleted: "Retirado de Facebook",
+  registered: "Registrado manualmente", published: "Publicado en Facebook", deleted: "Retirado de Facebook",
   cancelled: "Cancelado", verified: "Identidad comprobada",
 };
 const freshGuide = () => ({
@@ -1230,7 +1230,7 @@ export default function FacebookCenter({ catalog, onReviewPublication }: {
         <div><strong>{ad.title}</strong><small>{ad.specialty} · {ad.state === "review" ? "Por revisar" : statuses[ad.state] || ad.state}</small>
           {ad.error && <p>{ad.error}</p>}</div>
         <div className="fbc-ad-actions">
-          {ad.state === "review" ? (
+          {(ad.state === "review" || ad.can_register) ? (
             <button className="nw-btn" onClick={() => onReviewPublication(ad.requirement_id)}>Gestionar aviso</button>
           ) : (
           <button className="nw-btn" disabled={!!saving}

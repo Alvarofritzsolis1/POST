@@ -37,7 +37,7 @@ from .galancito_flow import (
 from .facebook_crm_models import (FacebookLead, FacebookChatMessage, FacebookTradeGuide,
                                   FacebookLeadTrade, FacebookNeedAssociation, FacebookLeadTrace)
 from .models import Organization, User, utcnow
-from .network_facebook import public_message
+from .network_facebook import public_message, registration_eligible
 from .network_models import NetworkFacebookPost, NetworkFacebookManual, NetworkRequirement
 from .facebook_publication_models import FacebookPostSnapshot, FacebookPostJob
 from .facebook_refresh_policy import automatic_refresh_allowed
@@ -820,7 +820,8 @@ def center(user: User = Depends(administrator), db: Session = Depends(get_db)):
         ~NetworkRequirement.id.in_(select(NetworkFacebookPost.requirement_id).where(
             NetworkFacebookPost.org_id == user.org_id,
         )),
-        (NetworkRequirement.public_summary != "") | (NetworkRequirement.poster_path != ""),
+        NetworkRequirement.review_requested.is_(True)
+        | (NetworkRequirement.public_summary != "") | (NetworkRequirement.poster_path != ""),
     ).order_by(NetworkRequirement.created_at.desc()).limit(100))
     for req in review_needs:
         ads.append({"id": "review-" + req.id, "requirement_id": req.id,
@@ -849,6 +850,7 @@ def center(user: User = Depends(administrator), db: Session = Depends(get_db)):
         if req:
             item = {"id": row.id, "requirement_id": req.id, "title": req.title,
                     "specialty": req.specialty, "state": row.state,
+                    "can_register": registration_eligible(req, row, cfg),
                     "error": row.last_error,
                     "post_url": ("https://www.facebook.com/" + row.post_id
                                  if row.post_id and re.fullmatch(r"[0-9]+_[0-9]+", row.post_id) else None),

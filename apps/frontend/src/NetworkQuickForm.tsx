@@ -216,6 +216,7 @@ export function NetworkQuickForm({
             : "Fecha pendiente: coordinar programación antes de adjudicar.",
         })),
         publish_to_facebook: false,
+        review_requested: true,
         public_location: publicLocation.trim(),
         poster_data: poster,
         state: intent,

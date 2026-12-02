@@ -125,7 +125,9 @@ def requirement_for(db, user, record_id, detail=False, write=False):
     if write and row.state == "archived":
         raise HTTPException(409, "Solicitud retirada de la red")
     own = manages(db, user, row.site_id)
-    if row.state == "draft" and not own:
+    if row.state == "draft" and (
+        not own or (row.return_reason and user.role == "resident" and row.created_by != user.id)
+    ):
         raise HTTPException(404, "Requerimiento no encontrado")
     if (detail or write) and not own:
         raise HTTPException(
@@ -401,6 +403,7 @@ def requirement_view(db, user, req, detailed=False):
         "public_location": req.public_location if own else "",
         "poster_available": bool(req.poster_path) if own else False,
         "public_summary": req.public_summary if own else "",
+        "return_reason": req.return_reason if own else "",
         "start_date_pending": req.start_date_pending,
         "workers": req.workers,
         "start_date": req.start_date,

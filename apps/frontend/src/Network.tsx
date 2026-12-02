@@ -325,7 +325,7 @@ export default function RedDeObras({ user }: { user: Profile }) {
       ]);
       setDeleteError("");
       setSelectedReq(requirement);
-      setPanel(view === "publication" && requirement.facebook?.can_prepare
+      setPanel(view === "publication" && (requirement.facebook?.can_prepare || requirement.facebook?.can_register)
         ? "publication" : "detail");
       setFiles([]);
       setHistory({ rows: [], total: 0 });
@@ -532,7 +532,7 @@ export default function RedDeObras({ user }: { user: Profile }) {
           <span><CalendarDays size={15} /> {r.start_date_pending ? "Inicio por confirmar" : dateText(r.start_date)}</span>
         </div>
         <div className="nw-feed-flags">
-          {r.state === "draft" && <Badge value="draft" />}
+          {r.return_reason ? <span>Devuelta para corregir</span> : r.state === "draft" && <Badge value="draft" />}
           {r.coverage > 0 && <span className="nw-feed-progress">{r.coverage}% adjudicado</span>}
           {r.publish_to_facebook && fb?.enabled && (
             <span className={"nw-fb-mini " + (fbError ? "error" : fb.state === "published" ? "success" : "waiting")}>
@@ -1306,7 +1306,7 @@ export default function RedDeObras({ user }: { user: Profile }) {
               canDeleteContact={user.role === "admin"}
               requirement={selectedReq}
               onEdit={() => setPanel("request-form")}
-              onReviewPublication={user.role === "admin" && selectedReq.facebook?.can_prepare ? () => setPanel("publication") : undefined}
+              onReviewPublication={user.role === "admin" && (selectedReq.facebook?.can_prepare || selectedReq.facebook?.can_register) ? () => setPanel("publication") : undefined}
               onDelete={selectedReq.can_delete ? () => void removeRequirement(selectedReq) : undefined}
               deleting={deletingReq !== null}
               deleteError={deleteError}
@@ -1341,7 +1341,8 @@ export default function RedDeObras({ user }: { user: Profile }) {
                     {{
                       disabled: "Desactivada en el servidor. No se publicará automáticamente.",
                       not_selected: "Esta necesidad se mantiene solo en GALANT, sin difusión en Facebook.",
-                      not_queued: "Aún sin aviso externo. Solo se envían automáticamente los nuevos requerimientos.",
+                      not_queued: "Aún sin aviso externo. Revisa la solicitud desde Gestionar aviso.",
+                      registered: "Aviso registrado manualmente. Pendiente de verificación en Meta.",
                       pending: "En cola para publicarse en la página.",
                       sending: "Enviando a Meta. Evita repetir la operación.",
                       published: "Publicado en la página de Facebook.",

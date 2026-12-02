@@ -31,6 +31,9 @@ No permite enviar publicaciones a grupos de terceros mediante la API oficial.
 
 - Por defecto el sistema está desactivado. No hace publicaciones retroactivas.
 - «Enviar a gestión» guarda el requerimiento y su borrador de aviso en GALANT. Un administrador puede revisar el texto y la imagen desde «Gestionar aviso» y encolar la difusión por separado. El servidor debe tener habilitada la conexión de publicación.
+- La bandeja de revisión incluye las solicitudes enviadas a gestión aunque todavía falten el resumen y la imagen.
+- Antes de iniciar la difusión, administración puede devolver la solicitud con un motivo. El residente recibe la notificación y corrige el mismo requerimiento.
+- «Ya publiqué en Facebook» registra un enlace directo con identificadores numéricos de la página configurada. El aviso queda como registro manual pendiente de verificación en Meta. Los envíos en cola o en curso deben resolverse antes de registrar un enlace.
 - Los requerimientos previos a la migración tienen la preferencia desactivada y NO se difunden retroactivamente.
 - Si se desmarca Facebook al editar una necesidad ya difundida, el worker solicita retirar la publicación de la página conectada.
 - El worker publica el oficio, el resumen público revisado, la ubicación aproximada y el inicio estimado si se informó. El texto exacto de la vista previa proviene del mismo compositor.

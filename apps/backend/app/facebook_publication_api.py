@@ -42,7 +42,7 @@ class ReviewInput(BaseModel):
     note: str | None = Field(default=None, max_length=1000)
 
 
-def _post(db: Session, user: User, record_id: str, *, allow_failed=False):
+def _post(db: Session, user: User, record_id: str, *, allow_failed=False, allow_registered=False):
     cfg = settings()
     post = db.scalar(select(NetworkFacebookPost).where(
         NetworkFacebookPost.id == record_id,
@@ -54,7 +54,12 @@ def _post(db: Session, user: User, record_id: str, *, allow_failed=False):
         raise HTTPException(403, "La página está asociada a otra organización")
     if not post.post_id or not re.fullmatch(r"[0-9]+_[0-9]+", post.post_id):
         raise HTTPException(409, "La publicación no tiene un ID de Meta confirmado")
-    if post.state not in ({"published", "failed"} if allow_failed else {"published"}):
+    allowed_states = {"published"}
+    if allow_failed:
+        allowed_states.add("failed")
+    if allow_registered:
+        allowed_states.add("registered")
+    if post.state not in allowed_states:
         raise HTTPException(409, "Esta publicación no está disponible para esa acción")
     return post
 
@@ -249,7 +254,7 @@ def refresh_interactions(user: User = Depends(administrator), db: Session = Depe
 @router.get("/{record_id}")
 def publication_detail(record_id: str, user: User = Depends(administrator),
                        db: Session = Depends(get_db)):
-    post = _post(db, user, record_id, allow_failed=True)
+    post = _post(db, user, record_id, allow_failed=True, allow_registered=True)
     snapshot = db.get(FacebookPostSnapshot, record_id)
     comments = list(db.scalars(select(FacebookPostComment).where(
         FacebookPostComment.org_id == user.org_id,
@@ -270,7 +275,9 @@ def publication_detail(record_id: str, user: User = Depends(administrator),
     return {
         "id": post.id, "state": post.state,
         "message": snapshot.message if snapshot else "",
-        "permalink_url": snapshot.permalink_url if snapshot else "",
+        "permalink_url": snapshot.permalink_url if snapshot else (
+            "https://www.facebook.com/" + post.post_id if post.state == "registered" else ""
+        ),
         "comment_count": snapshot.comment_count if snapshot else None,
         "reaction_count": snapshot.reaction_count if snapshot else None,
         "share_count": snapshot.share_count if snapshot else None,

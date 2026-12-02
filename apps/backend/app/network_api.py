@@ -20,6 +20,7 @@ from .network_models import (
     NetworkCapacity,
     NetworkConversation,
     NetworkCoordination,
+    NetworkFacebookPost,
     NetworkItem,
     NetworkMatch,
     NetworkMembership,
@@ -30,7 +31,10 @@ from .network_models import (
     NetworkRequirement,
 )
 from .network_history import history_view
-from .network_facebook import confirmed_post_page, enqueue, has_open_post, public_caption, requirement_posts, status_view
+from .network_facebook import (
+    confirmed_post_page, enqueue, has_open_post, public_caption, registration_eligible,
+    registration_post_id, requirement_posts, status_view,
+)
 from .network_posters import store_poster, verified_poster_path
 from .network_ad_copy import draft_summary, summary_safe, editorial_diagnostics
 from .network_schemas import (
@@ -95,7 +99,10 @@ def scoped_requirements(db, user, include_archived=False):
     if user.role == "resident":
         query = query.where(
             (NetworkRequirement.state != "draft")
-            | NetworkRequirement.site_id.in_(assigned_sites(db, user))
+            | (
+                NetworkRequirement.site_id.in_(assigned_sites(db, user))
+                & ((NetworkRequirement.return_reason == "") | (NetworkRequirement.created_by == user.id))
+            )
         )
     elif user.role not in {"admin", "supervisor", "analyst"}:
         query = query.where(NetworkRequirement.state != "draft")
@@ -388,7 +395,7 @@ def create_requirement(
         org_id=user.org_id,
         created_by=user.id,
         specialty_key=key(body.specialty),
-        **body.model_dump(exclude={"items", "version", "reason", "poster_data"}),
+        **body.model_dump(exclude={"items", "version", "reason", "poster_data"}, exclude_none=True),
     )
     db.add(row)
     db.flush()
@@ -435,6 +442,12 @@ def update_requirement(
     if user.role != "admin" and (row.publish_to_facebook or body.publish_to_facebook):
         if not row.publish_to_facebook or changes_public:
             raise HTTPException(403, "Solicita a administración los cambios del aviso en Facebook")
+    if changes_public and body.publish_to_facebook and db.scalar(requirement_posts(row).where(
+        NetworkFacebookPost.state == "registered",
+    ).limit(1)):
+        raise HTTPException(409, "La solicitud ya tiene un aviso registrado manualmente")
+    if row.return_reason and body.state == "published" and len(body.description.strip()) < 8:
+        raise HTTPException(422, "Describe las labores antes de reenviar la solicitud")
     if changes_public and has_open_post(db, row):
         raise HTTPException(409, "Resuelve el envío en curso antes de modificar el aviso")
     confirmed_page = confirmed_post_page(db, row) if changes_public else None
@@ -468,13 +481,15 @@ def update_requirement(
             and (row.specialty != body.specialty or row.public_location != body.public_location)):
         row.poster_path = ""
     for field, value in body.model_dump(
-        exclude={"items", "client_key", "version", "reason", "poster_data"}
+        exclude={"items", "client_key", "version", "reason", "poster_data"}, exclude_none=True
     ).items():
         setattr(row, field, value)
     if body.poster_data:
         row.poster_path = store_poster(body.poster_data, user.org_id, row.id)
     if row.publish_to_facebook and row.state == "published" and not row.poster_path:
         raise HTTPException(422, "Guarda una imagen de convocatoria antes de difundir en Facebook")
+    if row.state == "published":
+        row.return_reason = ""
     row.version += 1
     row.specialty_key = key(body.specialty)
     row.updated_at = utcnow()
@@ -518,6 +533,8 @@ def delete_requirement(
     row = record_for(db, NetworkRequirement, user, record_id, lock=True)
     if user.role == "resident" and row.site_id not in assigned_sites(db, user):
         raise HTTPException(403, "Solo puedes eliminar solicitudes de tus obras asignadas")
+    if row.return_reason and user.role == "resident" and row.created_by != user.id:
+        raise HTTPException(404, "Requerimiento no encontrado")
     if row.state in {"deleted", "archived"}:
         return {"id": row.id, "deleted": True, "archived": row.state == "archived"}
     if row.publish_to_facebook:
@@ -584,6 +601,7 @@ def publish_requirement(record_id: str, body: PublishRequirementInput,
     row.public_location = location
     row.public_summary = summary
     row.publish_to_facebook = True
+    row.review_requested = False
     row.version += 1
     row.updated_at = utcnow()
     if enqueue(db, row) is None:
@@ -592,6 +610,80 @@ def publish_requirement(record_id: str, body: PublishRequirementInput,
           {"version": row.version, "publish_to_facebook": True}, "Aviso aprobado para Facebook")
     db.commit()
     return requirement_view(db, user, row, True)
+
+
+class ReturnRequirementInput(BaseModel):
+    version: int = Field(ge=1)
+    reason: str = Field(min_length=3, max_length=2000)
+
+
+@router.post("/requirements/{record_id}/return")
+def return_requirement(record_id: str, body: ReturnRequirementInput,
+                       user: User = Depends(administrator), db: Session = Depends(get_db)):
+    lock_org(db, user)
+    row = requirement_for(db, user, record_id, write=True)
+    check_version(row, body.version)
+    reason = body.reason.strip()
+    if len(reason) < 3:
+        raise HTTPException(422, "Indica el motivo de la devolución")
+    if row.state != "published" or row.publish_to_facebook or db.scalar(requirement_posts(row).limit(1)):
+        raise HTTPException(409, "Solo se devuelven solicitudes activas sin historial de difusión")
+    award = db.scalar(select(NetworkAward.id).join(NetworkItem, NetworkAward.item_id == NetworkItem.id)
+                      .where(NetworkItem.requirement_id == row.id, NetworkAward.state != "revoked").limit(1))
+    if award:
+        raise HTTPException(409, "La solicitud tiene una adjudicación activa")
+    before = requirement_view(db, user, row)
+    row.state = "draft"
+    row.return_reason = reason
+    row.review_requested = True
+    row.version += 1
+    row.updated_at = utcnow()
+    rebuild_matches(db, user)
+    event(db, user, "requirement", row.id, before,
+          {"state": row.state, "version": row.version}, "Solicitud devuelta: " + reason)
+    notify(db, user, [row.created_by], f"requirement-return:{row.id}:{row.version}",
+           "Solicitud devuelta: " + row.title, "requirement", row.id)
+    db.commit()
+    return requirement_view(db, user, row, detailed=True)
+
+
+class RegisterFacebookInput(BaseModel):
+    version: int = Field(ge=1)
+    url: str = Field(min_length=5, max_length=1000)
+
+
+@router.post("/requirements/{record_id}/facebook/register")
+def register_facebook_post(record_id: str, body: RegisterFacebookInput,
+                           user: User = Depends(administrator), db: Session = Depends(get_db)):
+    lock_org(db, user)
+    row = requirement_for(db, user, record_id, write=True)
+    check_version(row, body.version)
+    cfg = settings()
+    jobs = list(db.scalars(requirement_posts(row).with_for_update()))
+    job = jobs[0] if len(jobs) == 1 else None
+    if len(jobs) > 1 or not registration_eligible(row, job, cfg):
+        raise HTTPException(409, "Resuelve el estado del aviso antes de registrarlo manualmente")
+    post_id = registration_post_id(body.url, cfg.facebook_page_id)
+    if not post_id:
+        raise HTTPException(422, "Ingresa el enlace directo a un aviso de la página configurada en Facebook")
+    if db.scalar(select(NetworkFacebookPost.id).where(
+        NetworkFacebookPost.org_id == user.org_id, NetworkFacebookPost.post_id == post_id,
+    ).limit(1)):
+        raise HTTPException(409, "El aviso ya está asociado a una solicitud")
+    before = requirement_view(db, user, row)
+    if job is None:
+        job = NetworkFacebookPost(org_id=user.org_id, requirement_id=row.id, page_id=cfg.facebook_page_id)
+        db.add(job)
+    row.publish_to_facebook = False
+    row.review_requested = False
+    row.version += 1
+    row.updated_at = utcnow()
+    job.action, job.state, job.post_id = "manual", "registered", post_id
+    job.target_version, job.updated_at, job.last_error = row.version, row.updated_at, None
+    event(db, user, "requirement", row.id, before,
+          {"post_id": post_id, "version": row.version}, "Aviso de Facebook registrado manualmente")
+    db.commit()
+    return requirement_view(db, user, row, detailed=True)
 
 
 @router.post("/requirements/{record_id}/facebook/sync")

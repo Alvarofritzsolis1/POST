@@ -164,6 +164,10 @@ export function RequirementForm({
   }
   return (
     <form className="nw-form" onSubmit={(e) => void submit(e)}>
+      {current?.return_reason && <div className="nwc-warning" role="status">
+        <strong>Motivo de la devolución</strong>
+        <p>{current.return_reason}</p>
+      </div>}
       <fieldset disabled={busy}>
         <legend>Información general</legend>
         <label>

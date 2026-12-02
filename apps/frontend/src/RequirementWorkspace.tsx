@@ -203,6 +203,10 @@ export default function RequirementWorkspace({
 
       </div>
     </div>
+    {requirement.return_reason && <div className="nwc-warning" role="status">
+      <strong>Solicitud devuelta para corregir</strong>
+      <p>{requirement.return_reason}</p>
+    </div>}
     {requirement.state === "archived" && <div className="nwc-warning" role="status">Solicitud retirada de la red. Se conserva su seguimiento.</div>}
     {data?.classification_warning && <div className="nwc-warning" role="status"><CircleAlert size={18}/>{data.classification_warning}</div>}
     <div className="nwc-kpis" aria-label="Resumen del seguimiento">
@@ -343,7 +347,9 @@ export default function RequirementWorkspace({
         <div><h3>Publicación e interacciones</h3><p>Un comentario público no equivale a una postulación ni confirma la identidad de Messenger.</p></div>
         {requirement.facebook?.post_url && <a href={requirement.facebook.post_url} target="_blank" rel="noopener noreferrer"><ExternalLink size={16}/> Abrir publicación</a>}
       </div>
-      <div className="nwc-social-state"><Facebook size={20}/> Estado: {requirement.facebook?.state || "Sin publicación vinculada"} · {data?.comments.length || 0} comentarios relevantes identificados</div>
+      <div className="nwc-social-state"><Facebook size={20}/> Estado: {requirement.facebook?.state === "registered"
+        ? "Registrado manualmente · pendiente de verificación en Meta"
+        : requirement.facebook?.state || "Sin publicación vinculada"} · {data?.comments.length || 0} comentarios relevantes identificados</div>
       {data?.comments.length ? <div className="nwc-comments">{data.comments.map(comment => <article className="nwc-comment" key={comment.id}>
         {comment.picture_url ? <img src={comment.picture_url} alt="" loading="lazy" referrerPolicy="no-referrer"/> : <PersonAvatar name={comment.name} size="md"/>}
         <div><div className="nwc-commentline"><strong>{comment.name}</strong><span>{dateText(comment.posted_at.slice(0,10))} · {comment.classification === "interested" ? "Interés detectado" : "Revisión pendiente"}</span></div>

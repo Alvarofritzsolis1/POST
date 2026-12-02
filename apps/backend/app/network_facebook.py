@@ -10,7 +10,7 @@ import threading
 from datetime import date, timedelta
 from uuid import uuid4
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from sqlalchemy import select, update
@@ -42,9 +42,40 @@ def has_open_post(db: Session, req: NetworkRequirement) -> bool:
     ).order_by(NetworkFacebookPost.id).limit(1).with_for_update()) is not None
 
 
+def registration_eligible(req: NetworkRequirement, post: NetworkFacebookPost | None, cfg) -> bool:
+    if req.state != "published" or not re.fullmatch(r"[0-9]{5,30}", cfg.facebook_page_id or ""):
+        return False
+    if cfg.facebook_org_id and cfg.facebook_org_id != req.org_id:
+        return False
+    return post is None or (
+        post.state in ("failed", "uncertain") and post.action == "publish"
+        and not post.post_id and post.page_id == cfg.facebook_page_id
+    )
+
+
+def registration_post_id(url: str, page_id: str) -> str | None:
+    try:
+        parsed = urlsplit(url.strip())
+    except ValueError:
+        return None
+    if parsed.scheme != "https" or parsed.netloc.lower() not in {"www.facebook.com", "facebook.com", "m.facebook.com"}:
+        return None
+    path = parsed.path.rstrip("/")
+    match = re.fullmatch(r"/([0-9]+)(?:_|/posts/)([0-9]{5,30})", path)
+    if match and match[1] == page_id:
+        return f"{page_id}_{match[2]}"
+    if path in {"/permalink.php", "/story.php"}:
+        query = parse_qs(parsed.query)
+        posts = query.get("story_fbid", [])
+        if query.get("id") == [page_id] and len(posts) == 1 and re.fullmatch(r"[0-9]{5,30}", posts[0]):
+            return f"{page_id}_{posts[0]}"
+    return None
+
+
 def confirmed_post_page(db: Session, req: NetworkRequirement) -> str | None:
     return db.scalar(requirement_posts(req).with_only_columns(NetworkFacebookPost.page_id).where(
         NetworkFacebookPost.post_id.is_not(None),
+        NetworkFacebookPost.state != "registered",
     ).order_by(NetworkFacebookPost.updated_at.desc(), NetworkFacebookPost.id).limit(1))
 
 
@@ -70,7 +101,7 @@ def enqueue(db: Session, req: NetworkRequirement, *, force=False, text_only=Fals
         )
         db.add(row)
         return row
-    if row.state == "uncertain" or (force and row.state in ("pending", "sending", "published")):
+    if row.state in ("uncertain", "registered") or (force and row.state in ("pending", "sending", "published")):
         return row
     if row.target_version == req.version and not force:
         return row
@@ -98,6 +129,7 @@ def status_view(db: Session, req: NetworkRequirement) -> dict:
         "enabled": cfg.facebook_autopublish_enabled,
         "selected": req.publish_to_facebook,
         "can_prepare": req.state == "published" and not req.publish_to_facebook and row is None,
+        "can_register": registration_eligible(req, row, cfg),
         "state": row.state if row else ("disabled" if not cfg.facebook_autopublish_enabled else ("not_selected" if not req.publish_to_facebook else "not_queued")),
         "post_url": "https://www.facebook.com/" + row.post_id if row and row.post_id and re.fullmatch(r"[0-9]+_[0-9]+", row.post_id) else None,
         "error": row.last_error if row else None,
@@ -319,7 +351,7 @@ def process_next(session_factory=SessionLocal) -> bool:
 
     with session_factory.begin() as db:
         row = db.get(NetworkFacebookPost, job_id, with_for_update=True)
-        if row is None:
+        if row is None or row.state == "registered":
             return True
         if outcome_id:
             row.post_id = outcome_id

@@ -446,3 +446,131 @@ def test_summary_writer_never_receives_private_site_or_contact_fields(network, m
     assert n["send"](n["a"], route, dict(body, specialty="BriSás de Junquillar")).status_code == 422
     assert n["send"](n["a"], route, dict(body, description="Llamar al teléfono privado de obra")).status_code == 422
     assert calls == []
+
+
+def test_review_without_public_assets_return_and_resubmit_same_requirement(network, monkeypatch):
+    from app.network_models import NetworkMembership, NetworkNotification
+
+    n = network
+    _enable(monkeypatch)
+    body = request_body(n)
+    body["review_requested"] = True
+    made = n["send"](n["a"], "/requirements", body)
+    assert made.status_code == 201, made.text
+    req = made.json()
+    root = "/requirements/" + req["id"]
+
+    def pending_ids():
+        return {ad["requirement_id"] for ad in n["send"](n["admin"], "/facebook/center", method="GET")
+                .json()["pending_ads"]}
+
+    assert req["id"] in pending_ids()
+    payload = {"version": req["version"], "reason": "  Indica las superficies disponibles.  "}
+    assert n["send"](n["a"], root + "/return", payload).status_code == 403
+    assert n["send"](n["admin"], root + "/return", dict(payload, reason="   ")).status_code == 422
+    returned = n["send"](n["admin"], root + "/return", payload)
+    assert returned.status_code == 200, returned.text
+    assert returned.json()["state"] == "draft"
+    assert req["id"] not in pending_ids()
+    assert n["send"](n["admin"], root + "/return", payload).status_code == 409
+
+    with n["Session"].begin() as db:
+        db.add(NetworkMembership(user_id=n["b_user"]["id"], site_id=n["sites"][0],
+                                 assigned_by=n["a_user"]["id"]))
+        notifications = db.query(NetworkNotification).filter_by(resource_id=req["id"]).all()
+        assert any(note.user_id == n["a_user"]["id"] and "devuelta" in note.title for note in notifications)
+    assert n["send"](n["b"], root, method="GET").status_code == 404
+    others = n["send"](n["b"], "/requirements", method="GET").json()["rows"]
+    assert req["id"] not in {other["id"] for other in others}
+    resident_view = n["send"](n["a"], root, method="GET").json()
+    assert resident_view["return_reason"] == "Indica las superficies disponibles."
+    edit = dict(body, version=resident_view["version"], description="Pintura exterior de fachadas.")
+    # The established full editor omits this specification on older clients.
+    edit.pop("review_requested")
+    submitted = n["send"](n["a"], root, edit, "PUT")
+    assert submitted.status_code == 200, submitted.text
+    assert submitted.json()["id"] == req["id"]
+    assert submitted.json()["return_reason"] == ""
+    assert req["id"] in pending_ids()
+    assert not process_next(n["Session"])
+
+
+def test_manual_registration_validates_link_and_stays_out_of_queue(network, monkeypatch):
+    n = network
+    _enable(monkeypatch)
+    made = n["send"](n["a"], "/requirements", request_body(n))
+    req = made.json()
+    root = "/requirements/" + req["id"]
+    local_link = "https://www.facebook.com/1489275590928529/posts/654321"
+    payload = {"version": req["version"], "url": local_link}
+    assert n["send"](n["a"], root + "/facebook/register", payload).status_code == 403
+    invalid = dict(payload, url="https://www.facebook.com.ejemplo.invalid/1489275590928529_654321")
+    assert n["send"](n["admin"], root + "/facebook/register", invalid).status_code == 422
+    monkeypatch.setenv("FACEBOOK_AUTOPUBLISH_ENABLED", "false")
+    settings.cache_clear()
+    saved = n["send"](n["admin"], root + "/facebook/register", payload)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["facebook"]["state"] == "registered"
+    assert saved.json()["facebook"]["post_url"] == "https://www.facebook.com/1489275590928529_654321"
+    assert not saved.json()["publish_to_facebook"]
+    with n["Session"]() as db:
+        job = db.query(NetworkFacebookPost).one()
+        detail_url = "/facebook/publications/" + job.id
+    detail = n["send"](n["admin"], detail_url, method="GET")
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["state"] == "registered"
+    assert detail.json()["permalink_url"] == saved.json()["facebook"]["post_url"]
+    assert n["send"](n["admin"], detail_url + "/edit", {"message": "No editar"}).status_code == 409
+    second = n["send"](n["a"], "/requirements", request_body(n)).json()
+    duplicate = n["send"](n["admin"], "/requirements/" + second["id"] + "/facebook/register",
+                           dict(payload, version=second["version"]))
+    assert duplicate.status_code == 409
+    _enable(monkeypatch)
+    assert n["send"](n["admin"], root + "/facebook/sync").status_code == 409
+    assert not process_next(n["Session"])
+
+
+def test_manual_registration_can_reconcile_uncertain_but_not_pending_send(network, monkeypatch):
+    n = network
+    _enable(monkeypatch)
+    made = n["send"](n["admin"], "/requirements", _visual(request_body(n)))
+    assert made.status_code == 201, made.text
+    req = made.json()
+    root = "/requirements/" + req["id"]
+    payload = {"version": req["version"],
+               "url": "https://m.facebook.com/permalink.php?story_fbid=123456&id=1489275590928529"}
+    assert n["send"](n["admin"], root + "/facebook/register", payload).status_code == 409
+
+    def unconfirmed(*args):
+        raise URLError("Prueba de resultado desconocido")
+
+    monkeypatch.setattr("app.network_facebook.graph_photo_post", unconfirmed)
+    assert process_next(n["Session"])
+    saved = n["send"](n["admin"], root + "/facebook/register", payload)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["facebook"]["state"] == "registered"
+    with n["Session"]() as db:
+        job = db.query(NetworkFacebookPost).one()
+        assert job.post_id == "1489275590928529_123456"
+        assert job.action == "manual"
+        assert job.attempts == 1
+    assert not process_next(n["Session"])
+
+
+def test_review_migration_adds_columns_to_existing_requirements(network):
+    from sqlalchemy import text
+    from app.migrations.network_publication_review import upgrade
+
+    n = network
+    created = n["send"](n["a"], "/requirements", request_body(n)).json()
+    with n["engine"].begin() as connection:
+        connection.execute(text("ALTER TABLE network_requirements DROP COLUMN review_requested"))
+        connection.execute(text("ALTER TABLE network_requirements DROP COLUMN return_reason"))
+        upgrade(connection)
+        upgrade(connection)
+        restored = connection.execute(text(
+            "SELECT title, review_requested, return_reason FROM network_requirements WHERE id = :id"
+        ), {"id": created["id"]}).one()
+        assert restored.title == created["title"]
+        assert not restored.review_requested
+        assert restored.return_reason == ""
