@@ -44,10 +44,12 @@ const blank = (date: string): Part => ({
 const dataText = (d: FormData, key: string) => String(d.get(key) || "");
 export function RequirementForm({
   catalog,
+  canPublishFacebook,
   current,
   done,
 }: {
   catalog: Catalog;
+  canPublishFacebook: boolean;
   current?: Requirement;
   done: (message: string, req?: Requirement) => void;
 }) {
@@ -74,7 +76,6 @@ export function RequirementForm({
   const [startPending, setStartPending] = useState(current?.start_date_pending ?? false);
   const [editPoster, setEditPoster] = useState(!current?.poster_available);
   const [specialtyPreview, setSpecialtyPreview] = useState(current?.specialty ?? "");
-  const [workersPreview, setWorkersPreview] = useState(current?.workers ?? 1);
   const posterEditor = useRef<SocialPosterHandle>(null);
   const clientKey = useRef(crypto.randomUUID());
   const ownSites = catalog.sites.filter((s) => s.editable);
@@ -95,10 +96,15 @@ export function RequirementForm({
     const state =
       (e.nativeEvent as SubmitEvent).submitter?.getAttribute("value") ||
       "published";
+    if (current?.state === "draft" && state === "published" && dataText(data, "description").trim().length < 8) {
+      setError("Describe las labores antes de enviar el requerimiento.");
+      form.querySelector<HTMLTextAreaElement>('textarea[name="description"]')?.focus();
+      return;
+    }
     setBusy(true);
     setError("");
     try {
-      const imageRequired = publishFacebook && state === "published" && (editPoster || !current?.poster_available);
+      const imageRequired = canPublishFacebook && publishFacebook && state === "published" && (editPoster || !current?.poster_available);
       const posterData = imageRequired ? await posterEditor.current?.exportJpeg() : "";
       if (imageRequired && !posterData) throw new Error("No se pudo generar la imagen para Facebook.");
       const body = {
@@ -142,7 +148,9 @@ export function RequirementForm({
           ? "Borrador guardado."
           : state === "cancelled"
             ? "Requerimiento cancelado."
-            : "Requerimiento publicado en la red.") +
+            : current?.state === "draft" && !publishFacebook
+              ? "Necesidad enviada a gestión."
+              : "Requerimiento publicado en la red.") +
           (failed.length
             ? " No se pudieron adjuntar: " + failed.join("; ")
             : ""),
@@ -156,6 +164,10 @@ export function RequirementForm({
   }
   return (
     <form className="nw-form" onSubmit={(e) => void submit(e)}>
+      {current?.return_reason && <div className="nwc-warning" role="status">
+        <strong>Motivo de la devolución</strong>
+        <p>{current.return_reason}</p>
+      </div>}
       <fieldset disabled={busy}>
         <legend>Información general</legend>
         <label>
@@ -234,7 +246,6 @@ export function RequirementForm({
               min={1}
               max={10000}
               defaultValue={current?.workers || 1}
-              onChange={(e) => setWorkersPreview(Number(e.target.value))}
             />
           </label>
         </div>
@@ -429,7 +440,7 @@ export function RequirementForm({
           multiple
         />
       </label>
-      {current && (
+      {current?.publish_to_facebook && canPublishFacebook && (
         <div className="nw-quick-facebook nw-facebook-edit">
           <label className="nw-quick-facebook-heading">
             <input type="checkbox" checked={publishFacebook}
@@ -438,7 +449,7 @@ export function RequirementForm({
             <strong>Publicar también en Facebook</strong>
           </label>
           <p>{publishFacebook
-            ? "Para las fotos ya publicadas, una nueva imagen requiere revisión y una republicación autorizada. No se publica automáticamente una segunda copia."
+            ? "Tras publicar, el oficio, el sector y la fotografía requieren una nueva publicación autorizada. Puedes corregir el resumen del aviso existente."
             : "Al guardar, se solicitará retirar la publicación externa existente, si la hay."}</p>
           {publishFacebook && <>
             <label>Ubicación aproximada para Facebook
@@ -452,7 +463,7 @@ export function RequirementForm({
                 placeholder="Resumen de las labores que se verá en Facebook"/>
               <small>Este texto aparece en Facebook. No incluyas datos privados de la obra.</small>
             </label>
-            {current?.poster_available && !editPoster && <button type="button" className="nw-btn" onClick={() => setEditPoster(true)}>
+            {current.poster_available && !editPoster && !current.facebook?.post_url && <button type="button" className="nw-btn" onClick={() => setEditPoster(true)}>
               Editar o cambiar imagen
             </button>}
             {current?.poster_available && !editPoster && <img style={{width:240,maxWidth:"100%",borderRadius:12}}
@@ -461,9 +472,24 @@ export function RequirementForm({
 
         </div>
       )}
-      {current && <SocialPoster ref={posterEditor} enabled={publishFacebook && editPoster}
+      {current && !current.publish_to_facebook && (
+        <fieldset disabled={busy}>
+          <legend>Borrador del aviso para gestión</legend>
+          <label>Comuna o sector aproximado
+            <input value={publicLocation} maxLength={120} onChange={(event) => setPublicLocation(event.target.value)} />
+          </label>
+          <label>Resumen público
+            <textarea value={publicSummary} maxLength={400} onChange={(event) => setPublicSummary(event.target.value)} />
+          </label>
+          {current.poster_available && publicLocation === current.public_location && specialtyPreview === current.specialty && (
+            <img width={180} src={"/api/v1/network/requirements/" + current.id + "/poster"}
+              alt="Imagen guardada en el borrador del aviso" />
+          )}
+        </fieldset>
+      )}
+      {current?.publish_to_facebook && canPublishFacebook && <SocialPoster ref={posterEditor} enabled={publishFacebook && editPoster}
         specialty={specialtyPreview} publicLocation={publicLocation} publicSummary={publicSummary}
-        workers={workersPreview} start={startPending ? "" : start} />}
+        siteId={current.site_id} start={startPending ? "" : start} />}
       {current && (
         <label>
           Motivo del cambio
@@ -499,7 +525,8 @@ export function RequirementForm({
           value="published"
           disabled={busy}
         >
-          {busy ? "Guardando…" : "Publicar requerimiento"}
+          {busy ? "Guardando…" : current?.state === "draft" && !publishFacebook
+            ? "Enviar a gestión" : "Guardar requerimiento"}
         </button>
       </div>
     </form>

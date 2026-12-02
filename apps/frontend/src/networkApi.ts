@@ -84,6 +84,7 @@ export type Requirement = {
   publish_to_facebook: boolean;
   public_location: string;
   public_summary: string;
+  return_reason?: string;
   start_date_pending: boolean;
   poster_available: boolean;
   workers: number;
@@ -104,6 +105,8 @@ export type Requirement = {
   facebook?: {
     enabled: boolean;
     selected?: boolean;
+    can_prepare?: boolean;
+    can_register?: boolean;
     state: string;
     post_url: string | null;
     error: string | null;

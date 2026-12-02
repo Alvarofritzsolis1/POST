@@ -59,7 +59,7 @@ const jobNames: Record<string, string> = {
   unhide: "Mostrar comentario", edit: "Edición",
 };
 const stateLabels: Record<string, string> = {
-  published: "Publicada", failed: "Error", uncertain: "Verificar en Facebook",
+  registered: "Registrado manualmente", published: "Publicada", failed: "Error", uncertain: "Verificar en Facebook",
   pending: "En cola", sending: "Enviando", not_queued: "Sin sincronizar",
   deleted: "Eliminada", disabled: "Desactivada", cancelled: "Cancelada",
 };
@@ -272,7 +272,8 @@ export default function FacebookPublications({
                     catch { setError("Tu navegador impidió copiar. Selecciona el texto manualmente."); }
                   }}><Copy size={14} /> Reutilizar texto</button>
               </div>
-              <p>{detail.message || "Sin texto remoto confirmado. Sincroniza esta publicación para consultarlo."}</p>
+              <p>{detail.message || (ad.state === "registered" ? "Registro manual pendiente de verificación en Meta."
+                : "Sin texto remoto confirmado. Sincroniza esta publicación para consultarlo.")}</p>
               {editing && <div className="fbpub-composer">
                 <label htmlFor="fbpub-edit-text">Modificar texto de la publicación</label>
                 <textarea id="fbpub-edit-text" rows={5} maxLength={3900}

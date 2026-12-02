@@ -50,7 +50,8 @@ def test_public_message_omits_internal_site_and_pending_date():
     message = public_message(None, req)
     assert message.startswith("¡Buscamos contratistas de carpintería!")
     assert "¿Realizas estos trabajos?" in message
-    assert "3 personas" in message
+    assert "3 personas" not in message
+    assert "Dotación" not in message
     assert "Montaje de muebles y puertas." in message
     assert "San Pedro de la Paz" in message
     assert "Brisas de Junquillar" not in message

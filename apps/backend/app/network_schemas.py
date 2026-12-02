@@ -102,6 +102,7 @@ class RequirementInput(Dated):
     state: Literal["draft", "published", "cancelled"] = "published"
     items: list[ItemInput] = Field(min_length=1)
     publish_to_facebook: bool = False
+    review_requested: bool | None = None
     public_location: str = Field(default="", max_length=120)
     # Ephemeral data URI; validated and stored privately, never logged in history.
     poster_data: str = Field(default="", max_length=3_400_000, repr=False)

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { AlertCircle, CalendarDays, CheckCircle2, ChevronDown, Facebook, FileText, MapPin, Send, Sparkles } from "lucide-react";
+import { AlertCircle, CalendarDays, CheckCircle2, ChevronDown, FileText, MapPin, Send, Sparkles } from "lucide-react";
 import { change, type Catalog, type Requirement } from "./networkApi";
 import { todayISO, errorText } from "./NetworkUI";
 import { NetworkSpecialtyPicker } from "./NetworkSpecialtyPicker";
@@ -52,8 +52,11 @@ export function NetworkQuickForm({
   const sites = catalog.sites.filter((s) => s.editable);
   const key = useRef(crypto.randomUUID());
   const posterEditor = useRef<SocialPosterHandle>(null);
+  const submitting = useRef(false);
   const roleRef = useRef<HTMLDivElement>(null);
-  const [siteId, setSiteId] = useState(sites[0]?.id ?? "");
+  const [selectedSite, setSelectedSite] = useState<string | null>(null);
+  const site = selectedSite === null ? sites[0] : sites.find((option) => option.id === selectedSite);
+  const siteId = site?.id ?? "";
   const [specialty, setSpecialty] = useState("");
   const [summary, setSummary] = useState("");
   const [publicSummary, setPublicSummary] = useState("");
@@ -63,14 +66,15 @@ export function NetworkQuickForm({
   const [copyBusy, setCopyBusy] = useState(false);
   const [copyError, setCopyError] = useState("");
   const [detailQuestion, setDetailQuestion] = useState("");
-  const [copyCycle, setCopyCycle] = useState(0);
+  const [proposal, setProposal] = useState<{source: string; text: string} | null>(null);
+  const [regenerating, setRegenerating] = useState(false);
+  const proposalSource = JSON.stringify([siteId, specialty, summary]);
   const [start, setStart] = useState("");
-  const [workers, setWorkers] = useState(1);
   const [priority, setPriority] = useState("normal");
   const [parts, setParts] = useState<string[]>([]);
   const [title, setTitle] = useState("");
-  const [publishFacebook, setPublishFacebook] = useState(true);
-  const [publicLocation, setPublicLocation] = useState(sites[0]?.public_location ?? "");
+  const [locationEdit, setLocationEdit] = useState<string | null>(null);
+  const publicLocation = locationEdit ?? site?.public_location ?? "";
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [submitted, setSubmitted] = useState(false);
@@ -82,12 +86,10 @@ export function NetworkQuickForm({
   const descriptionOk = summary.trim().length >= 8;
   const copyOk = publicSummary.trim().length >= 8 && publicSummary.trim().length <= 400 && !copyNeedsReview;
   const locationOk = publicLocation.trim().length >= 3 && !/\d/.test(publicLocation);
-  const staffOk = Number.isInteger(workers) && workers >= 1 && workers <= 10000;
   const siteOk = Boolean(siteId);
   const mismatch = contradiction(specialty, summary);
   const reviewOk = !mismatch || confirmedMismatch;
-  const pending = [!siteOk, !tradeOk, !descriptionOk, !staffOk, publishFacebook && !locationOk,
-    publishFacebook && !copyOk, !reviewOk]
+  const pending = [!siteOk, !tradeOk, !descriptionOk, !reviewOk]
     .filter(Boolean).length;
   const canPublish = pending === 0;
 
@@ -108,7 +110,7 @@ export function NetworkQuickForm({
 
   // Debounced, bounded model call. Never overwrite edits made by the resident.
   useEffect(() => {
-    if (!publishFacebook || copyEdited) return;
+    if (copyEdited) return;
     setCopyBusy(false);
     setCopyError("");
     if (!siteId || !tradeOk || !descriptionOk) {
@@ -140,38 +142,66 @@ export function NetworkQuickForm({
       }).finally(() => { if (active) setCopyBusy(false); });
     }, 1000);
     return () => { active = false; window.clearTimeout(timer); };
-  }, [publishFacebook, siteId, specialty, summary, copyEdited, copyCycle, tradeOk, descriptionOk]);
+  }, [siteId, specialty, summary, copyEdited, tradeOk, descriptionOk]);
+
+  async function regenerate() {
+    setRegenerating(true);
+    setCopyError("");
+    setProposal(null);
+    try {
+      const result = await change<{ suggestion: string }>("/requirements/summary-suggestion", {
+        site_id: siteId, specialty: specialty.trim(), description: summary.trim(),
+      });
+      setProposal({source: proposalSource, text: result.suggestion});
+    } catch (cause) {
+      setCopyError(errorText(cause));
+    } finally {
+      setRegenerating(false);
+    }
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (submitting.current) return;
     const intent = (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") || "published";
     setSubmitted(true);
     setError("");
     if (intent !== "draft" && !canPublish) {
-      setError("Revisa los campos marcados en rojo antes de publicar.");
+      setError("Revisa los campos marcados en rojo antes de enviar.");
       setMobilePane("fields");
-      if (!tradeOk) roleRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      requestAnimationFrame(() => {
+        const field = !siteOk ? document.getElementById("nq-site")
+          : !tradeOk ? roleRef.current?.querySelector("input")
+          : !descriptionOk ? document.getElementById("nq-summary")
+          : document.querySelector<HTMLInputElement>(".nq-mismatch input");
+        field?.focus();
+      });
       return;
     }
     if (!siteOk || (intent === "draft" && !tradeOk)) {
       setError("Selecciona la obra y escribe al menos el oficio para guardar."); return;
     }
+    submitting.current = true;
     setBusy(true);
     try {
       const effectiveStart = start || todayISO();
-      const poster = publishFacebook && intent === "published"
-        ? await posterEditor.current?.exportJpeg() : "";
-      if (publishFacebook && intent === "published" && !poster) {
-        throw new Error("La fotografía aún no está lista. Cambia de imagen o súbela nuevamente.");
+      let poster = "";
+      let imageNotice = "";
+      if (tradeOk && locationOk && posterEditor.current) {
+        try {
+          poster = await posterEditor.current.exportJpeg();
+        } catch {
+          imageNotice = " La imagen no se pudo preparar. Gestión puede reemplazarla.";
+        }
       }
       const response = await change<Requirement>("/requirements", {
         site_id: siteId,
         specialty: specialty.trim(),
         title: (title.trim() || "Contratistas de " + specialty.trim()).slice(0, 180),
         description: summary.trim(),
-        public_summary: publishFacebook ? publicSummary.trim() : "",
+        public_summary: copyEdited || copyOk ? publicSummary.trim() : "",
         priority,
-        workers: staffOk ? workers : 1,
+        workers: 1,
         // Existing scheduling and item matching require dates. The pending flag
         // prevents exposing a synthetic date as a confirmed user decision.
         start_date: effectiveStart,
@@ -185,18 +215,18 @@ export function NetworkQuickForm({
             ? "Partida preliminar: precisar programación antes de adjudicar."
             : "Fecha pendiente: coordinar programación antes de adjudicar.",
         })),
-        publish_to_facebook: publishFacebook,
+        publish_to_facebook: false,
+        review_requested: true,
         public_location: publicLocation.trim(),
         poster_data: poster,
         state: intent,
         client_key: key.current,
       });
-      done(intent === "draft" ? "Borrador guardado." :
-        publishFacebook ? "Necesidad guardada. Revisa el estado de Facebook en su ficha." :
-          "Necesidad publicada en Red de Obras.", response);
+      done((intent === "draft" ? "Borrador guardado." : "Necesidad enviada a gestión.") + imageNotice, response);
     } catch (cause) {
       setError(errorText(cause));
     } finally {
+      submitting.current = false;
       setBusy(false);
     }
   }
@@ -217,8 +247,9 @@ export function NetworkQuickForm({
             ? <div className="nq-fixed-site">{sites[0].name}</div>
             : <select id="nq-site" value={siteId}
                 aria-invalid={!siteOk} onChange={(event) => {
-                  setSiteId(event.target.value);
-                  setPublicLocation(sites.find((s) => s.id === event.target.value)?.public_location ?? "");
+                  setSelectedSite(event.target.value);
+                  setLocationEdit(null);
+                  if (copyEdited) setCopyNeedsReview(true);
                 }}>
               <option value="">Seleccionar obra</option>
               {sites.map((site) => <option key={site.id} value={site.id}>{site.name}</option>)}
@@ -248,16 +279,16 @@ export function NetworkQuickForm({
             placeholder="Ej. Instalación y pintura de fachadas exteriores en edificios."/>
           <small className="nq-soft">Indica las labores reales. El anuncio se actualizará automáticamente.</small>
         </div>
-        {publishFacebook && <div className="nq-copy">
+        <div className="nq-copy">
           <div className="nq-copy-title">
             <label htmlFor="nq-public-copy"><Sparkles size={15}/> Resumen para Facebook
               {copyOk && detailQuestion
                 ? <span className="nq-copy-basic" role="status">Información básica</span>
                 : <StateMark ok={copyOk} pending="Por revisar"/>}</label>
-            <button type="button" disabled={!tradeOk || !descriptionOk || copyBusy}
-              onClick={() => { setPublicSummary(""); setCopyEdited(false); setCopyNeedsReview(false); setCopySource(""); setCopyCycle(v => v + 1); }}
+            <button type="button" disabled={!siteOk || !tradeOk || !descriptionOk || copyBusy || regenerating}
+              onClick={() => void regenerate()}
               aria-label="Volver a mejorar el resumen con IA">
-              <Sparkles size={14}/> {copyBusy ? "Mejorando…" : "Regenerar con IA"}
+              <Sparkles size={14}/> {copyBusy || regenerating ? "Mejorando…" : "Regenerar con IA"}
             </button>
           </div>
           <textarea id="nq-public-copy" rows={2} maxLength={400}
@@ -272,6 +303,16 @@ export function NetworkQuickForm({
             <small>{copyNeedsReview ? "El oficio o las labores cambiaron. Revisa el resumen editado." : (copyError || copySource || "Basado en la descripción, sin inventar datos.")}</small>
             <small>{publicSummary.length}/400</small>
           </div>
+          {proposal?.source === proposalSource && <div className="nq-detail-tip" role="status">
+            <p>{proposal.text}</p>
+            <button type="button" className="nw-btn" onClick={() => {
+              setPublicSummary(proposal.text);
+              setCopyEdited(true);
+              setCopyNeedsReview(false);
+              setCopySource("Propuesta revisada");
+              setProposal(null);
+            }}>Usar propuesta</button>
+          </div>}
           {detailQuestion && <div className="nq-detail-tip" role="note">
             <span className="nq-tip-icon" aria-hidden="true">i</span>
             <span><strong>Para que el anuncio sea más específico</strong>
@@ -279,17 +320,8 @@ export function NetworkQuickForm({
               <small>Agrega la respuesta a la descripción original y GALANT actualizará el resumen. No se incluirán datos supuestos.</small>
             </span>
           </div>}
-        </div>}
+        </div>
         <div className="nq-two">
-          <div className="nq-field">
-            <label htmlFor="nq-workers">Personas aprox. <StateMark ok={staffOk}/></label>
-            <div className="nq-count">
-              <button type="button" aria-label="Reducir dotación" onClick={() => setWorkers((n) => Math.max(1, n - 1))}>−</button>
-              <input id="nq-workers" aria-label="Personas aprox." type="number" value={workers} min="1" max="10000"
-                aria-invalid={!staffOk} onChange={(e) => setWorkers(Number(e.target.value))}/>
-              <button type="button" aria-label="Aumentar dotación" onClick={() => setWorkers((n) => Math.min(10000, n + 1))}>+</button>
-            </div>
-          </div>
           <div className="nq-field">
             <label htmlFor="nq-date"><CalendarDays size={14} aria-hidden="true"/> Inicio estimado <span className="nq-optional">Opcional</span></label>
             <input id="nq-date" aria-label="Inicio estimado" type="date" value={start} onChange={(e) => setStart(e.target.value)}/>
@@ -297,20 +329,15 @@ export function NetworkQuickForm({
           </div>
         </div>
         <div className="nq-facebook">
-          <label className="nq-facebook-choice">
-            <input type="checkbox" checked={publishFacebook} onChange={(e) => setPublishFacebook(e.target.checked)}/>
-            <Facebook size={17} aria-hidden="true"/>
-            <span>Publicar también en Facebook</span>
-          </label>
-          {publishFacebook && <div className="nq-field">
+          <div className="nq-field">
             <label htmlFor="nq-location"><MapPin size={14} aria-hidden="true"/> Sector aproximado
               <StateMark ok={locationOk}/></label>
             <input id="nq-location" value={publicLocation} maxLength={120}
               aria-invalid={submitted && !locationOk}
               placeholder="Ej. San Pedro de la Paz, Biobío"
-              onChange={(e) => setPublicLocation(e.target.value)}/>
-            <small className="nq-soft">Solo comuna o sector; el nombre de la obra es privado.</small>
-          </div>}
+              onChange={(e) => setLocationEdit(e.target.value)}/>
+            <small className="nq-soft">Gestión puede completar el sector aproximado antes de difundir.</small>
+          </div>
         </div>
         <details className="nq-extra" open={expandedMore} onToggle={(e) => setExpandedMore(e.currentTarget.open)}>
           <summary><span><FileText size={16}/> Opciones adicionales <small>(opcional)</small></span><ChevronDown size={15}/></summary>
@@ -348,20 +375,19 @@ export function NetworkQuickForm({
       </section>
       <section className={"nq-preview" + (mobilePane === "preview" ? " nq-mobile-active" : "")}
         aria-label="Vista previa de Facebook">
-        <SocialPoster ref={posterEditor} compact enabled={publishFacebook} specialty={specialty}
-          publicLocation={publicLocation} publicSummary={publicSummary} workers={workers} start={start}/>
-        {!publishFacebook && <div className="nq-internal-only"><CheckCircle2 size={18}/> La necesidad solo se compartirá dentro de Red de Obras.</div>}
+        <SocialPoster ref={posterEditor} compact enabled siteId={siteId} specialty={specialty}
+          publicLocation={publicLocation} publicSummary={publicSummary} start={start}/>
       </section>
       <div className="nq-footer">
         <div className={"nq-progress " + (canPublish ? "ready" : "pending")} aria-live="polite">
           {canPublish ? <CheckCircle2 size={19} aria-hidden="true"/> : <AlertCircle size={19} aria-hidden="true"/>}
-          <div><strong>{canPublish ? "Lista para publicar" : pending + (pending === 1 ? " dato pendiente" : " datos pendientes")}</strong>
-            <small>{canPublish ? "Verifica la imagen antes de compartir." : "Completa lo marcado en rojo."}</small></div>
+          <div><strong>{canPublish ? "Lista para enviar" : pending + (pending === 1 ? " dato pendiente" : " datos pendientes")}</strong>
+            <small>{canPublish ? "Gestión revisará el aviso antes de difundirlo." : "Completa lo marcado en rojo."}</small></div>
         </div>
         <div className="nq-actions">
           <button type="submit" value="draft" className="nw-btn" disabled={busy}>Guardar borrador</button>
           <button type="submit" value="published" className="nw-btn nw-primary" disabled={busy || !sites.length}>
-            <Send size={16}/> {busy ? "Guardando…" : "Publicar necesidad"}
+            <Send size={16}/> {busy ? "Guardando…" : "Enviar a gestión"}
           </button>
         </div>
       </div>

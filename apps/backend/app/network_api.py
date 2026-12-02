@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
+from .config import settings
 from .db import get_db
 from .models import User, utcnow
 from .network_models import (
@@ -19,6 +20,7 @@ from .network_models import (
     NetworkCapacity,
     NetworkConversation,
     NetworkCoordination,
+    NetworkFacebookPost,
     NetworkItem,
     NetworkMatch,
     NetworkMembership,
@@ -29,7 +31,10 @@ from .network_models import (
     NetworkRequirement,
 )
 from .network_history import history_view
-from .network_facebook import enqueue, status_view
+from .network_facebook import (
+    confirmed_post_page, enqueue, has_open_post, public_caption, registration_eligible,
+    registration_post_id, requirement_posts, status_view,
+)
 from .network_posters import store_poster, verified_poster_path
 from .network_ad_copy import draft_summary, summary_safe, editorial_diagnostics
 from .network_schemas import (
@@ -94,7 +99,10 @@ def scoped_requirements(db, user, include_archived=False):
     if user.role == "resident":
         query = query.where(
             (NetworkRequirement.state != "draft")
-            | NetworkRequirement.site_id.in_(assigned_sites(db, user))
+            | (
+                NetworkRequirement.site_id.in_(assigned_sites(db, user))
+                & ((NetworkRequirement.return_reason == "") | (NetworkRequirement.created_by == user.id))
+            )
         )
     elif user.role not in {"admin", "supervisor", "analyst"}:
         query = query.where(NetworkRequirement.state != "draft")
@@ -221,12 +229,15 @@ def requirement_summary_suggestion(body: DraftCopyInput, user: User = Depends(au
                                    db: Session = Depends(get_db)):
     """User-initiated/idle drafting, never publishes; actual AI is optional."""
     site = require_site(db, user, body.site_id, write=True)
-    # Internal site name must never be sent to the model or returned in public copy.
-    if len(site.name) >= 6 and site.name.casefold() in body.description.casefold():
-        raise HTTPException(422, "Quita el nombre interno de la obra de las labores públicas")
-    if re.search(r"(?:https?://|www\.|@|\+?\d[\d .-]{7,}\d|\b(?:rut|telefono|correo|direccion|dirección|calle|avenida|pasaje)\b)",
-                 body.description, flags=re.IGNORECASE):
-        raise HTTPException(422, "Quita direcciones y datos de contacto antes de mejorar el anuncio con IA")
+    # Filtra los dos campos antes de llamar al escritor de IA.
+    site_name = key(site.name)
+    for value in (body.specialty, body.description):
+        normalized = key(value)
+        if site_name and site_name in normalized:
+            raise HTTPException(422, "Quita el nombre interno de la obra de las labores públicas")
+        if re.search(r"(?:https?://|www\.|@|\+?\d[\d .-]{7,}\d|\b(?:rut|telefono|correo|direccion|calle|avenida|pasaje)\b)",
+                     normalized):
+            raise HTTPException(422, "Quita direcciones y datos de contacto antes de mejorar el anuncio con IA")
     suggestion, source = draft_summary(db, org_id=user.org_id, description=body.description,
                                        specialty=body.specialty)
     if not summary_safe(suggestion, body.description, site_name=site.name):
@@ -248,26 +259,58 @@ def requirement_poster(record_id: str, user: User = Depends(authorized_user), db
                                  "X-Content-Type-Options": "nosniff"})
 
 
-def check_public_location(body, site):
-    if not body.publish_to_facebook or body.state != "published":
-        return
-    public = body.public_location.strip()
-    if len(public) < 3:
+class PublicPreviewInput(BaseModel):
+    site_id: str
+    requirement_id: str | None = None
+    specialty: str = Field(min_length=2, max_length=100)
+    public_location: str = Field(min_length=3, max_length=120)
+    public_summary: str = Field(default="", max_length=400)
+    start: date | None = None
+
+
+class PublishRequirementInput(BaseModel):
+    version: int = Field(ge=1)
+    public_location: str = Field(min_length=3, max_length=120)
+    public_summary: str = Field(min_length=8, max_length=400)
+    poster_data: str = Field(default="", max_length=3_400_000)
+    approved_caption: str = Field(min_length=1, max_length=3900)
+
+
+def validate_public_fields(site, specialty, location, summary, description):
+    if len(location.strip()) < 3:
         raise HTTPException(422, "Indica comuna o sector aproximado para Facebook")
-    # Internal project names and specific street addresses are never public.
-    if len(site.name.strip()) >= 7 and site.name.casefold() in public.casefold():
-        raise HTTPException(422, "La ubicación pública no debe contener el nombre de la obra")
-    if body.public_summary and not summary_safe(body.public_summary, body.description,
-                                                site_name=site.name):
-        raise HTTPException(422, "El resumen público contiene datos no permitidos o no tiene descripción")
-    if len(site.name.strip()) >= 7 and site.name.casefold() in body.specialty.casefold():
-        raise HTTPException(422, "El oficio público no debe incluir el nombre de la obra")
-    if re.search(r"\d", public):
-        raise HTTPException(422, "El sector público no admite numeración ni dirección exacta")
-    if re.search(r"\b(?:calle|avenida|pasaje|n[uú]mero)\b|#\s*\d", public, flags=re.IGNORECASE):
-        raise HTTPException(422, "Publica solo comuna o sector, sin calle ni dirección exacta")
-    if "\n" in public or "\r" in public:
-        raise HTTPException(422, "La ubicación debe tener una sola línea")
+    for value in (specialty, location, summary):
+        if key(site.name) and key(site.name) in key(value):
+            raise HTTPException(422, "Quita el nombre de la obra del aviso")
+    if re.search(r"[0-9@\n\r]|(?:https?://|www\.)|\b(?:calle|avenida|pasaje|numero)\b",
+                 location + " " + key(location)):
+        raise HTTPException(422, "Publica solo la comuna o el sector aproximado")
+    if re.search(r"(?:https?://|www\.|@|\d[\d .-]{7,}\d|\b(?:calle|avenida|pasaje|rut|telefono)\b)", key(specialty)):
+        raise HTTPException(422, "Quita los datos privados del oficio")
+    if summary and not summary_safe(summary, description, site_name=site.name):
+        raise HTTPException(422, "Revisa los datos privados o no respaldados del resumen público")
+
+
+def check_public_location(body, site):
+    if body.publish_to_facebook and body.state == "published":
+        validate_public_fields(site, body.specialty, body.public_location,
+                               body.public_summary, body.description)
+
+
+@router.post("/requirements/public-preview")
+def preview_requirement(body: PublicPreviewInput, user: User = Depends(authorized_user),
+                        db: Session = Depends(get_db)):
+    site = require_site(db, user, body.site_id, write=True)
+    if body.requirement_id:
+        row = requirement_for(db, user, body.requirement_id, detail=True)
+        if row.site_id != site.id:
+            raise HTTPException(409, "La vista previa debe corresponder a la obra del requerimiento")
+        specialty, description = row.specialty, row.description
+        start = None if row.start_date_pending else row.start_date
+    else:
+        specialty, description, start = body.specialty, body.public_summary, body.start
+    validate_public_fields(site, specialty, body.public_location, body.public_summary, description)
+    return {"caption": public_caption(specialty, body.public_location.strip(), body.public_summary, start)}
 
 
 @router.get("/requirements/{record_id}")
@@ -329,9 +372,9 @@ def create_requirement(
 ):
     lock_org(db, user)
     site = require_site(db, user, body.site_id, write=True)
+    if body.publish_to_facebook and user.role != "admin":
+        raise HTTPException(403, "La difusión en Facebook requiere autorización administrativa")
     check_public_location(body, site)
-    if body.publish_to_facebook and body.state == "published" and body.public_location and not site.public_area:
-        site.public_area = body.public_location
     prior = db.scalar(
         select(NetworkRequirement).where(
             NetworkRequirement.org_id == user.org_id,
@@ -352,7 +395,7 @@ def create_requirement(
         org_id=user.org_id,
         created_by=user.id,
         specialty_key=key(body.specialty),
-        **body.model_dump(exclude={"items", "version", "reason", "poster_data"}),
+        **body.model_dump(exclude={"items", "version", "reason", "poster_data"}, exclude_none=True),
     )
     db.add(row)
     db.flush()
@@ -391,7 +434,32 @@ def update_requirement(
     lock_org(db, user)
     row = requirement_for(db, user, record_id, write=True)
     site = require_site(db, user, body.site_id, write=True)
-    check_public_location(body, site)
+    public_fields = ("publish_to_facebook", "public_location", "public_summary",
+                     "specialty", "start_date", "start_date_pending", "state")
+    changes_public = bool(body.poster_data) or any(
+        getattr(row, field) != getattr(body, field) for field in public_fields
+    )
+    if user.role != "admin" and (row.publish_to_facebook or body.publish_to_facebook):
+        if not row.publish_to_facebook or changes_public:
+            raise HTTPException(403, "Solicita a administración los cambios del aviso en Facebook")
+    if changes_public and body.publish_to_facebook and db.scalar(requirement_posts(row).where(
+        NetworkFacebookPost.state == "registered",
+    ).limit(1)):
+        raise HTTPException(409, "La solicitud ya tiene un aviso registrado manualmente")
+    if row.return_reason and body.state == "published" and len(body.description.strip()) < 8:
+        raise HTTPException(422, "Describe las labores antes de reenviar la solicitud")
+    if changes_public and has_open_post(db, row):
+        raise HTTPException(409, "Resuelve el envío en curso antes de modificar el aviso")
+    confirmed_page = confirmed_post_page(db, row) if changes_public else None
+    if confirmed_page:
+        cfg = settings()
+        if not cfg.facebook_autopublish_enabled or confirmed_page != cfg.facebook_page_id:
+            raise HTTPException(409, "Conecta la página original en Facebook antes de modificar el aviso")
+        if (body.state == "published" and body.publish_to_facebook and
+                (body.poster_data or body.specialty != row.specialty or body.public_location != row.public_location)):
+            raise HTTPException(409, "El oficio, sector y fotografía del aviso publicado requieren una nueva publicación autorizada")
+    if changes_public:
+        check_public_location(body, site)
     check_version(row, body.version)
     if row.state != "draft" and not body.reason:
         raise HTTPException(422, "Indica el motivo de la modificación")
@@ -409,14 +477,19 @@ def update_requirement(
         raise HTTPException(
             409, "Revoca las adjudicaciones antes de cancelar o convertir en borrador"
         )
+    if (not row.publish_to_facebook and not body.publish_to_facebook and not body.poster_data
+            and (row.specialty != body.specialty or row.public_location != body.public_location)):
+        row.poster_path = ""
     for field, value in body.model_dump(
-        exclude={"items", "client_key", "version", "reason", "poster_data"}
+        exclude={"items", "client_key", "version", "reason", "poster_data"}, exclude_none=True
     ).items():
         setattr(row, field, value)
     if body.poster_data:
         row.poster_path = store_poster(body.poster_data, user.org_id, row.id)
     if row.publish_to_facebook and row.state == "published" and not row.poster_path:
         raise HTTPException(422, "Guarda una imagen de convocatoria antes de difundir en Facebook")
+    if row.state == "published":
+        row.return_reason = ""
     row.version += 1
     row.specialty_key = key(body.specialty)
     row.updated_at = utcnow()
@@ -440,7 +513,8 @@ def update_requirement(
         "requirement",
         row.id,
     )
-    enqueue(db, row)
+    if changes_public and user.role == "admin":
+        enqueue(db, row, text_only=bool(confirmed_page))
     db.commit()
     return requirement_view(db, user, row, True)
 
@@ -459,8 +533,20 @@ def delete_requirement(
     row = record_for(db, NetworkRequirement, user, record_id, lock=True)
     if user.role == "resident" and row.site_id not in assigned_sites(db, user):
         raise HTTPException(403, "Solo puedes eliminar solicitudes de tus obras asignadas")
+    if row.return_reason and user.role == "resident" and row.created_by != user.id:
+        raise HTTPException(404, "Requerimiento no encontrado")
     if row.state in {"deleted", "archived"}:
         return {"id": row.id, "deleted": True, "archived": row.state == "archived"}
+    if row.publish_to_facebook:
+        if user.role != "admin":
+            raise HTTPException(403, "Administración debe retirar la solicitud con aviso en Facebook")
+    if has_open_post(db, row):
+        raise HTTPException(409, "Resuelve el envío en curso antes de retirar la solicitud")
+    confirmed_page = confirmed_post_page(db, row)
+    if confirmed_page:
+        cfg = settings()
+        if user.role != "admin" or not cfg.facebook_autopublish_enabled or confirmed_page != cfg.facebook_page_id:
+            raise HTTPException(409, "Administración debe retirar el aviso desde la página original de Facebook")
     check_version(row, version)
     # Withdraw linked publications from discovery without breaking existing workflows.
     award_id = db.scalar(
@@ -487,6 +573,119 @@ def delete_requirement(
     return {"id": row.id, "deleted": True, "archived": row.state == "archived"}
 
 
+@router.post("/requirements/{record_id}/facebook/publish")
+def publish_requirement(record_id: str, body: PublishRequirementInput,
+                        user: User = Depends(administrator), db: Session = Depends(get_db)):
+    lock_org(db, user)
+    row = requirement_for(db, user, record_id, write=True)
+    if row.state != "published" or row.publish_to_facebook:
+        raise HTTPException(409, "El aviso ya se gestionó o la solicitud no está activa")
+    if db.scalar(requirement_posts(row).limit(1)):
+        raise HTTPException(409, "El aviso tiene historial en Facebook. Revisa su estado antes de volver a difundir")
+    check_version(row, body.version)
+    site = require_site(db, user, row.site_id, write=True)
+    location, summary = body.public_location.strip(), body.public_summary.strip()
+    validate_public_fields(site, row.specialty, location, summary, row.description)
+    start = None if row.start_date_pending else row.start_date
+    if body.approved_caption != public_caption(row.specialty, location, summary, start):
+        raise HTTPException(409, "Genera y revisa de nuevo la vista previa")
+    if not body.poster_data and location != row.public_location.strip():
+        raise HTTPException(422, "Genera una imagen nueva para la ubicación del aviso")
+    before = requirement_view(db, user, row)
+    if body.poster_data:
+        row.poster_path = store_poster(body.poster_data, user.org_id, row.id)
+    try:
+        verified_poster_path(row.poster_path, user.org_id)
+    except (FileNotFoundError, ValueError):
+        raise HTTPException(422, "Selecciona una imagen válida para el aviso") from None
+    row.public_location = location
+    row.public_summary = summary
+    row.publish_to_facebook = True
+    row.review_requested = False
+    row.version += 1
+    row.updated_at = utcnow()
+    if enqueue(db, row) is None:
+        raise HTTPException(409, "La difusión en Facebook está desactivada")
+    event(db, user, "requirement", row.id, before,
+          {"version": row.version, "publish_to_facebook": True}, "Aviso aprobado para Facebook")
+    db.commit()
+    return requirement_view(db, user, row, True)
+
+
+class ReturnRequirementInput(BaseModel):
+    version: int = Field(ge=1)
+    reason: str = Field(min_length=3, max_length=2000)
+
+
+@router.post("/requirements/{record_id}/return")
+def return_requirement(record_id: str, body: ReturnRequirementInput,
+                       user: User = Depends(administrator), db: Session = Depends(get_db)):
+    lock_org(db, user)
+    row = requirement_for(db, user, record_id, write=True)
+    check_version(row, body.version)
+    reason = body.reason.strip()
+    if len(reason) < 3:
+        raise HTTPException(422, "Indica el motivo de la devolución")
+    if row.state != "published" or row.publish_to_facebook or db.scalar(requirement_posts(row).limit(1)):
+        raise HTTPException(409, "Solo se devuelven solicitudes activas sin historial de difusión")
+    award = db.scalar(select(NetworkAward.id).join(NetworkItem, NetworkAward.item_id == NetworkItem.id)
+                      .where(NetworkItem.requirement_id == row.id, NetworkAward.state != "revoked").limit(1))
+    if award:
+        raise HTTPException(409, "La solicitud tiene una adjudicación activa")
+    before = requirement_view(db, user, row)
+    row.state = "draft"
+    row.return_reason = reason
+    row.review_requested = True
+    row.version += 1
+    row.updated_at = utcnow()
+    rebuild_matches(db, user)
+    event(db, user, "requirement_returned", row.id, before,
+          {"state": row.state, "version": row.version}, reason)
+    notify(db, user, [row.created_by], f"requirement-return:{row.id}:{row.version}",
+           "Solicitud devuelta: " + row.title, "requirement", row.id)
+    db.commit()
+    return requirement_view(db, user, row, detailed=True)
+
+
+class RegisterFacebookInput(BaseModel):
+    version: int = Field(ge=1)
+    url: str = Field(min_length=5, max_length=1000)
+
+
+@router.post("/requirements/{record_id}/facebook/register")
+def register_facebook_post(record_id: str, body: RegisterFacebookInput,
+                           user: User = Depends(administrator), db: Session = Depends(get_db)):
+    lock_org(db, user)
+    row = requirement_for(db, user, record_id, write=True)
+    check_version(row, body.version)
+    cfg = settings()
+    jobs = list(db.scalars(requirement_posts(row).with_for_update()))
+    job = jobs[0] if len(jobs) == 1 else None
+    if len(jobs) > 1 or not registration_eligible(row, job, cfg):
+        raise HTTPException(409, "Resuelve el estado del aviso antes de registrarlo manualmente")
+    post_id = registration_post_id(body.url, cfg.facebook_page_id)
+    if not post_id:
+        raise HTTPException(422, "Ingresa el enlace directo a un aviso de la página configurada en Facebook")
+    if db.scalar(select(NetworkFacebookPost.id).where(
+        NetworkFacebookPost.org_id == user.org_id, NetworkFacebookPost.post_id == post_id,
+    ).limit(1)):
+        raise HTTPException(409, "El aviso ya está asociado a una solicitud")
+    before = requirement_view(db, user, row)
+    if job is None:
+        job = NetworkFacebookPost(org_id=user.org_id, requirement_id=row.id, page_id=cfg.facebook_page_id)
+        db.add(job)
+    row.publish_to_facebook = False
+    row.review_requested = False
+    row.version += 1
+    row.updated_at = utcnow()
+    job.action, job.state, job.post_id = "manual", "registered", post_id
+    job.target_version, job.updated_at, job.last_error = row.version, row.updated_at, None
+    event(db, user, "requirement", row.id, before,
+          {"post_id": post_id, "version": row.version}, "Aviso de Facebook registrado manualmente")
+    db.commit()
+    return requirement_view(db, user, row, detailed=True)
+
+
 @router.post("/requirements/{record_id}/facebook/sync")
 def sync_facebook_requirement(
     record_id: str,
@@ -505,7 +704,7 @@ def sync_facebook_requirement(
         raise HTTPException(409, "Activa la difusión en Facebook antes de sincronizar")
     task = enqueue(db, row, force=True)
     if task is None:
-        raise HTTPException(409, "Facebook no está habilitado o falta el ID de página")
+        raise HTTPException(409, "Revisa la configuración y la página original antes de sincronizar")
     if task.state == "uncertain":
         raise HTTPException(409, "Meta pudo haber publicado el aviso. Verifícalo manualmente antes de reintentar")
     db.commit()
@@ -1577,6 +1776,8 @@ def history(
         | OpsChange.entity_id.in_(award_ids)
         | OpsChange.entity_id.in_(coord_ids),
     )
+    if user.role == "resident" and user.id != req.created_by:
+        query = query.where(OpsChange.entity_type != "network_requirement_returned")
     rows, total = pagination(
         query.order_by(OpsChange.created_at.desc(), OpsChange.id), db, limit, offset
     )

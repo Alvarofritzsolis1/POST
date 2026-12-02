@@ -12,6 +12,7 @@ from .ops_models import Contractor, Worksite
 from .facebook_crm_models import FacebookLead
 
 TITLES = {
+    "network_requirement_returned": ("Solicitud devuelta", "Solicitud devuelta"),
     "network_requirement": ("Requerimiento creado", "Requerimiento actualizado"),
     "network_capacity": ("Disponibilidad publicada", "Disponibilidad actualizada"),
     "network_capacity_renewal": ("Disponibilidad renovada", "Disponibilidad renovada"),

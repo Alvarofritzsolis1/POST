@@ -249,15 +249,12 @@ def main():
         expect(drawer.get_by_label("Resumen para Facebook", exact=False)).to_have_value("Trabajos de carpintería.")
         drawer.locator(".nq-extra summary").click()
         drawer.get_by_label("Título interno personalizado", exact=True).fill(title)
-        drawer.get_by_label("Personas aprox.", exact=True).fill("3")
+        expect(drawer.get_by_label("Personas aprox.", exact=True)).to_have_count(0)
         drawer.get_by_label("Inicio estimado", exact=True).fill(start)
         drawer.get_by_label("¿Qué trabajos se realizarán?", exact=True).fill(
             "Instalación de puertas, guardapolvos y terminaciones interiores."
         )
-        fb = drawer.get_by_role("checkbox", name="Publicar también en Facebook")
-        assert fb.is_checked(), "Facebook debe estar preseleccionado inicialmente"
-        fb.uncheck()
-        assert not fb.is_checked()
+        expect(drawer.get_by_role("checkbox", name="Publicar también en Facebook")).to_have_count(0)
         # Un clic fuera del panel no debe cerrar ni perder el formulario.
         a.mouse.click(3, 3)
         expect(drawer.get_by_label("Título interno personalizado", exact=True)).to_have_value(title)
@@ -266,10 +263,9 @@ def main():
         drawer.get_by_role("button", name="Cerrar panel").click()
         expect(drawer).to_be_visible()
         expect(drawer.get_by_label("Título interno personalizado", exact=True)).to_have_value(title)
-        drawer.get_by_role("button", name="Publicar necesidad", exact=True).click()
-        # La publicación vuelve al feed, sin abrir otro diálogo.
+        drawer.get_by_role("button", name="Enviar a gestión", exact=True).click()
         expect(drawer).to_have_count(0)
-        expect(a.locator(".nw-success")).to_contain_text("Necesidad publicada en Red de Obras.")
+        expect(a.locator(".nw-success")).to_contain_text("Necesidad enviada a gestión.")
         card = a.locator(".nw-feed-card").filter(has_text=title)
         expect(card).to_be_visible()
         card.get_by_role("button", name="Ver solicitud").click()
@@ -279,6 +275,8 @@ def main():
         drawer.get_by_role("button", name="Cerrar panel").click()
         req = next(r for r in api(a_ctx, "/requirements")["rows"] if r["title"] == title)
         assert req["publish_to_facebook"] is False
+        ads = api(admin_ctx, "/facebook/center")["pending_ads"]
+        assert any(ad["requirement_id"] == req["id"] and ad["state"] == "review" for ad in ads)
         # El alta es deliberadamente rápida: confirmar fechas y cantidades
         # mediante la API antes de una adjudicación real, sin falsos datos.
         item = api(a_ctx, "/requirements/" + req["id"])["items"][0]

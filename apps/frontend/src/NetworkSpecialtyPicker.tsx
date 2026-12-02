@@ -77,7 +77,7 @@ export function NetworkSpecialtyPicker({
           autoComplete="off"
           minLength={2}
           maxLength={100}
-          placeholder="Busca entre 26 especialidades o escribe otra"
+          placeholder="Busca un oficio o escribe una especialidad"
           onFocus={() => { setOpen(true); setActive(-1); }}
           onBlur={() => { setOpen(false); setActive(-1); }}
           onKeyDown={keyDown}

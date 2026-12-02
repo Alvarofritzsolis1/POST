@@ -44,7 +44,7 @@ const validDate = (value?: string | null) => {
   return new Intl.DateTimeFormat("es-CL", { dateStyle: "medium", timeZone: "America/Santiago" }).format(parsed);
 };
 const postLabels: Record<string, string> = {
-  published: "Publicado",
+  registered: "Registrado manualmente", published: "Publicado",
   pending: "En cola",
   sending: "Enviando",
   failed: "Error de publicación",
