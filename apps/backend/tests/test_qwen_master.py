@@ -229,3 +229,16 @@ def test_master_repair_preserves_objective_and_rejection_in_model_instructions(m
     assert captured["schema"]["properties"]["q"]["enum"] == ["none"]
     assert "sin preguntas" in revision
     assert "segunda persona" in contextual.master_repair_instruction("draft_wrong_speaker")
+
+
+def test_master_advert_acknowledgement_links_trade_to_notice():
+    goal = ("Identificar aviso", ["clarification"], ["role"], "advert", "pintura")
+    # Observed in Qwen real run 46895388621 / block 187.
+    draft = contextual.Turn(d=[], i="clarification", q="role",
+        r="Gracias por escribir por el aviso. ¿Ofreces servicios de pintura como contratista?")
+    assert contextual.master_response_issue(draft, {}, goal) == "response_goal"
+    for intro in ("Gracias por el aviso de pintura.", "Consultas por la publicación de pintura."):
+        valid = draft.model_copy(update={"r": intro + " ¿Ofreces servicios de pintura como contratista?"})
+        assert contextual.master_response_issue(valid, {}, goal) is None
+    repair = contextual.master_repair_instruction("draft_response_goal", response_goal=goal)
+    assert "aviso de pintura" in repair and "no basta" in repair

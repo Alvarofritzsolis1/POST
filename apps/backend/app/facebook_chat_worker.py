@@ -488,8 +488,9 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                         elif apply and advertised_trade(safe_topic):
                             notice = advertised_trade(safe_topic).lower()
                             master_response_goal = (
-                                "Reconoce que consultó el aviso de " + notice + ". Ese oficio pertenece al aviso, no a la persona. "
-                                "Pregunta si ofrece servicios de " + notice + " como contratista o busca empleo, sin darlo por hecho.",
+                                "Menciona explícitamente el aviso de " + notice + " como el tema consultado. "
+                                "Distingue ese oficio del oficio propio. Pregunta si ofrece servicios de " + notice +
+                                " como contratista o busca empleo, sin asumir su modalidad.",
                                 ["clarification"], ["role"], "advert", notice)
                         elif help_answer and "?" not in help_answer:
                             master_response_goal = (

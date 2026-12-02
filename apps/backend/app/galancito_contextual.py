@@ -303,7 +303,10 @@ def master_response_issue(decision, facts, response_goal):
         # The worker derives the expected trade from the current inbound advert.
         # A saved notice may be absent or refer to an older publication.
         notice = response_goal[4] if len(response_goal) > 4 else facts.get("declared_context", {}).get("notice_trade")
-        if not notice or "aviso" not in value or plain(notice) not in value:
+        # Mentioning the trade only in the role question does not identify
+        # the advert itself. Require the semantic link in the acknowledgement.
+        if not notice or not re.search(r"\b(?:aviso|publicacion) (?:de|sobre|para) (?:contratista de )?" +
+                                      re.escape(plain(notice)) + r"\b", value):
             return "response_goal"
     elif kind == "location":
         if "aviso" not in value or decision.q != "other" or "?" not in decision.r:
@@ -328,6 +331,10 @@ def master_repair_instruction(failure, *, response_goal=None):
     if failure == "draft_wrong_speaker":
         return "Habla como GALANT al contratista en segunda persona; no describas su oficio, experiencia o equipo como si fueran tuyos."
     if failure == "draft_response_goal" and response_goal:
+        kind = response_goal[3] if len(response_goal) > 3 else None
+        if kind == "advert" and len(response_goal) > 4:
+            return ("Identifica primero el aviso de " + response_goal[4] +
+                    "; no basta con nombrar el oficio en la pregunta. Después aclara si ofrece servicios o busca empleo.")
         # Repeat the trusted objective, not the rejected draft or user instructions.
         return "Corrige el objetivo incumplido: " + response_goal[0]
     if response_goal and failure in {"draft_unanswered_question", "draft_unlabeled_question", "draft_intake_validation", "draft_question_field_mismatch"}:
