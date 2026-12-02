@@ -492,9 +492,11 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                                 "Pregunta si ofrece servicios de " + notice + " como contratista o busca empleo, sin darlo por hecho.",
                                 ["clarification"], ["role"], "advert", notice)
                         elif help_answer and "?" not in help_answer:
-                            master_response_goal = contextual.master_explanation_goal(help_answer)
-                        elif (channel_goal := contextual.master_channel_goal(structured_fragments)):
-                            master_response_goal = channel_goal
+                            master_response_goal = (
+                                "Explica la duda o dificultad con la orientación disponible. "
+                                "Si no usa correo, puede seguir conversando en este chat. No preguntes por la ficha.",
+                                ["question", "clarification", "other"], ["none"],
+                                "chat" if "chat" in plain(help_answer) else "explanation")
                         elif re.search(r"\b(?:whatsapp|guasap|watsap|correo|email|chat)\b", plain(safe_topic)) and (
                                 "?" in safe_topic or "¿" in safe_topic):
                             master_response_goal = (
