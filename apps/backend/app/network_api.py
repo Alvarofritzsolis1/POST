@@ -639,8 +639,8 @@ def return_requirement(record_id: str, body: ReturnRequirementInput,
     row.version += 1
     row.updated_at = utcnow()
     rebuild_matches(db, user)
-    event(db, user, "requirement", row.id, before,
-          {"state": row.state, "version": row.version}, "Solicitud devuelta: " + reason)
+    event(db, user, "requirement_returned", row.id, before,
+          {"state": row.state, "version": row.version}, reason)
     notify(db, user, [row.created_by], f"requirement-return:{row.id}:{row.version}",
            "Solicitud devuelta: " + row.title, "requirement", row.id)
     db.commit()
@@ -1776,6 +1776,8 @@ def history(
         | OpsChange.entity_id.in_(award_ids)
         | OpsChange.entity_id.in_(coord_ids),
     )
+    if user.role == "resident" and user.id != req.created_by:
+        query = query.where(OpsChange.entity_type != "network_requirement_returned")
     rows, total = pagination(
         query.order_by(OpsChange.created_at.desc(), OpsChange.id), db, limit, offset
     )

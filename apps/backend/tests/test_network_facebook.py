@@ -492,6 +492,12 @@ def test_review_without_public_assets_return_and_resubmit_same_requirement(netwo
     assert submitted.json()["id"] == req["id"]
     assert submitted.json()["return_reason"] == ""
     assert req["id"] in pending_ids()
+    history_url = "/history/" + req["id"]
+    owner_history = n["send"](n["a"], history_url, method="GET")
+    peer_history = n["send"](n["b"], history_url, method="GET")
+    assert owner_history.status_code == peer_history.status_code == 200
+    assert any(row["reason"] == "Indica las superficies disponibles." for row in owner_history.json()["rows"])
+    assert all(row["title"] != "Solicitud devuelta" for row in peer_history.json()["rows"])
     assert not process_next(n["Session"])
 
 
