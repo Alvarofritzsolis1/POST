@@ -490,7 +490,7 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                             master_response_goal = (
                                 "Reconoce que consultó el aviso de " + notice + ". Ese oficio pertenece al aviso, no a la persona. "
                                 "Pregunta si ofrece servicios de " + notice + " como contratista o busca empleo, sin darlo por hecho.",
-                                ["clarification"], ["role"], "advert")
+                                ["clarification"], ["role"], "advert", notice)
                         elif help_answer and "?" not in help_answer:
                             master_response_goal = (
                                 "Explica la duda o dificultad con la orientación disponible. "
@@ -950,7 +950,9 @@ def _contextual_reply(session_factory, cfg, *, lead_id, job_id, inbound_at, clai
                         "Pregunta por un solo dato profesional pendiente o reconoce lo que dijo "
                         "si no queda un tema aplicable. Conserva la intención de registro.")
         if phase == "repair" and master_mode:
-            revision = contextual.master_repair_instruction(failure) + " " + revision
+            revision = contextual.master_repair_instruction(failure, response_goal=response_goal)
+            if repairing_intake:
+                revision += " Conserva los datos confirmados y la intención de registro."
         with session_factory.begin() as db:
             if not is_current(db):
                 return (None, [], None), "fallback", timings, "superseded"

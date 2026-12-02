@@ -300,7 +300,9 @@ def master_response_issue(decision, facts, response_goal):
     kind = response_goal[3] if len(response_goal) > 3 else None
     value = plain(decision.r)
     if kind == "advert":
-        notice = facts.get("declared_context", {}).get("notice_trade")
+        # The worker derives the expected trade from the current inbound advert.
+        # A saved notice may be absent or refer to an older publication.
+        notice = response_goal[4] if len(response_goal) > 4 else facts.get("declared_context", {}).get("notice_trade")
         if not notice or "aviso" not in value or plain(notice) not in value:
             return "response_goal"
     elif kind == "location":
@@ -321,8 +323,16 @@ def master_response_issue(decision, facts, response_goal):
     return None
 
 
-def master_repair_instruction(failure):
+def master_repair_instruction(failure, *, response_goal=None):
     """Explain the actual rejected constraint to Qwen, not a substitute reply."""
+    if failure == "draft_wrong_speaker":
+        return "Habla como GALANT al contratista en segunda persona; no describas su oficio, experiencia o equipo como si fueran tuyos."
+    if failure == "draft_response_goal" and response_goal:
+        # Repeat the trusted objective, not the rejected draft or user instructions.
+        return "Corrige el objetivo incumplido: " + response_goal[0]
+    if response_goal and failure in {"draft_unanswered_question", "draft_unlabeled_question", "draft_intake_validation", "draft_question_field_mismatch"}:
+        return ("Resuelve el objetivo actual sin preguntas." if response_goal[2] == ["none"] else
+                "Formula exactamente una pregunta del tema permitido, sin añadir otra pregunta ni volver a la ficha.")
     if failure in {"draft_incomplete_sentence", "draft_requires_text_rewrite"}:
         return "Escribe una frase completa, breve, con puntuación final. No agregues presentaciones ni menús."
     if failure == "draft_tentative_claim":
@@ -452,7 +462,8 @@ def request_turn(context, fragments, *, revision="", policy="", accepted=(), fac
             if revision:
                 # Specific goals already specify the allowed intent and question.
                 # Do not contradict that contract with a generic intake repair.
-                instructions += " Corrige el borrador anterior respetando exactamente este objetivo y los campos permitidos."
+                instructions += (" Corrige el borrador anterior respetando exactamente este objetivo y los campos permitidos. "
+                                 "Motivo de corrección: " + revision)
             response_format = {**response_format, "properties": {**response_format["properties"],
                 "i": {"enum": intent_options}, "q": {"enum": question_options}}}
     if verified_answer:

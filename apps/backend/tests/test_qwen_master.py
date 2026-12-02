@@ -199,3 +199,33 @@ def test_master_location_does_not_accept_unrelated_questions():
     good = contextual.Turn(d=[], i="clarification", q="other", r="¿Cuál obra viste en el aviso?")
     assert contextual.master_response_issue(bad, {}, goal) == "response_goal"
     assert contextual.master_response_issue(good, {}, goal) is None
+
+
+def test_master_advert_uses_current_notice_not_stale_profile():
+    goal = ("Identificar el aviso", ["clarification"], ["role"], "advert", "gasfitería")
+    draft = contextual.Turn(d=[], i="clarification", q="role",
+        r="Gracias por el aviso de gasfitería. ¿Ofreces servicios de gasfitería como contratista?")
+    stale = {"declared_context": {"notice_trade": "Pintura"}}
+    assert contextual.master_response_issue(draft, {}, goal) is None
+    assert contextual.master_response_issue(draft, stale, goal) is None
+    wrong = draft.model_copy(update={"r": "Gracias por el aviso de pintura. ¿Buscas empleo?"})
+    assert contextual.master_response_issue(wrong, stale, goal) == "response_goal"
+
+
+def test_master_repair_preserves_objective_and_rejection_in_model_instructions(monkeypatch):
+    import json
+    captured = {}
+    def model(instructions, prompt, limit, **kwargs):
+        captured.update(instructions=instructions, schema=kwargs["response_format"])
+        return json.dumps({"d": {}, "i": "question", "q": "none", "r": "Puedes seguir por este chat."})
+    monkeypatch.setattr(contextual, "generate_local_text", model)
+    goal = ("Explica el canal disponible.", ["question"], ["none"], "chat")
+    revision = contextual.master_repair_instruction("draft_unlabeled_question", response_goal=goal)
+    part = contextual.Fragment("channel", utcnow(), "¿Cuál es su correo?")
+    result = contextual.request_turn("Contexto verificado", (part,), revision=revision,
+                                     master=True, response_goal=goal)
+    assert result.r == "Puedes seguir por este chat."
+    assert revision in captured["instructions"]
+    assert captured["schema"]["properties"]["q"]["enum"] == ["none"]
+    assert "sin preguntas" in revision
+    assert "segunda persona" in contextual.master_repair_instruction("draft_wrong_speaker")
