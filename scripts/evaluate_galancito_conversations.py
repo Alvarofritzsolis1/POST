@@ -327,7 +327,8 @@ def run(dataset, source_root, *, real_local=False, contextual=False, loopback=Fa
                             {"turn": t["turn"], "checks": [k for k, ok in t["checks"].items() if not ok],
                              "runs": [{"reply_origin": x.get("reply_origin"),
                                        "fallback_reason": x.get("fallback_reason"),
-                                       "model_draft_selected": x.get("model_draft_selected")}
+                                       "model_draft_selected": x.get("model_draft_selected"),
+                                       "draft_rejections": x.get("draft_rejections", [])}
                                       for x in t["runs"]]}
                             for t in turns if not all(t["checks"].values())]}), file=sys.stderr, flush=True)
             settings.cache_clear()

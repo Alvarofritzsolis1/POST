@@ -293,6 +293,29 @@ def safe_payment_reply(reply):
     return not re.search(r"\b(?:la obra|la pega|el trabajo|el pago) (?:es|sera|se realiza) (?:a trato|por (?:dia|avance|jornada|hora|metro))\b", value)
 
 
+def master_explanation_goal(reference):
+    """Scope guidance to the current explanation, not another support topic."""
+    channel = bool(re.search(r"\b(?:chat|correo|email)\b", plain(reference)))
+    goal = "Explica la duda actual usando la orientación disponible. No preguntes por la ficha."
+    if channel:
+        goal += " Explica cómo continuar por el chat sin exigir otro canal."
+    return (goal, ["question", "clarification", "other"], ["none"], "chat" if channel else "explanation")
+
+
+def master_channel_goal(fragments):
+    """An isolated volunteered preference is not a request for a new contact."""
+    if len(fragments) != 1:
+        return None
+    explicit = explicit_channel_declarations(fragments)
+    if len(explicit) != 1:
+        return None
+    _, channel, _ = explicit[0]
+    label = {"email": "correo electrónico", "whatsapp": "WhatsApp", "messenger": "Messenger"}[channel]
+    return ("Reconoce con tus palabras su preferencia por " + label +
+            ". No pidas datos adicionales ni prometas escribirle fuera de este chat.",
+            ["contact", "other"], ["none"], "channel_preference", channel)
+
+
 def master_response_issue(decision, facts, response_goal):
     """Validate the objective, not a Python-rendered response."""
     if not response_goal:
@@ -316,6 +339,12 @@ def master_response_issue(decision, facts, response_goal):
         if kind == "whatsapp" and ("whatsapp" not in value or "aviso" not in value):
             return "response_goal"
         if kind == "contact" and not re.search(r"\b(?:numero|telefono|celular)\b", value):
+            return "response_goal"
+    elif kind == "channel_preference":
+        channel = response_goal[4]
+        labels = {"email": r"\b(?:correo|email|mail)\b", "whatsapp": r"\bwhatsapp\b",
+                  "messenger": r"\b(?:messenger|chat)\b"}
+        if decision.q != "none" or "?" in decision.r or not re.search(labels[channel], value):
             return "response_goal"
     elif kind == "chat":
         if "?" in decision.r or not re.search(r"\b(?:chat|por aqui|por aca|mensajes?)\b", value):
@@ -391,7 +420,7 @@ def request_turn(context, fragments, *, revision="", policy="", accepted=(), fac
                              + json.dumps(pending, ensure_ascii=False)
                              + ". Usa una sola pregunta sobre el mismo tema que q. Si no hace falta, agradece.")
         response_format = {**FORMAT, "required": ["i", "r", "q"], "properties": properties}
-    if facts is not None and is_declaration_turn(fragments) and (accepted or revision):
+    if facts is not None and is_declaration_turn(fragments) and (accepted or (revision and not master)):
         pending = _pending_reply_topics(facts, accepted)
         if revision:
             response_format = {**response_format, "properties": {
@@ -406,7 +435,7 @@ def request_turn(context, fragments, *, revision="", policy="", accepted=(), fac
                          "Si eliges un campo, formula una sola pregunta concreta en r, con ¿ y ?. "
                          "Evita frases de formulario, menús y respuestas en primera persona del contratista.")
     # Avoid generic clarification instructions when repairing intake.
-    if revision and facts is not None and is_declaration_turn(fragments) and pending:
+    if revision and not master and facts is not None and is_declaration_turn(fragments) and pending:
         examples = {"area": "¿En qué comuna puedes trabajar?",
                     "experience": "¿Cuánto tiempo llevas en ese oficio?",
                     "availability": "¿Desde cuándo podrías comenzar?"}
@@ -466,6 +495,15 @@ def request_turn(context, fragments, *, revision="", policy="", accepted=(), fac
                                  "Motivo de corrección: " + revision)
             response_format = {**response_format, "properties": {**response_format["properties"],
                 "i": {"enum": intent_options}, "q": {"enum": question_options}}}
+        else:
+            # Keep the conversational contract explicit even outside specialized goals.
+            # Repairs must not force an unrelated field question.
+            instructions = ("Responde como GALANT, no como la persona que escribió. "
+                            "Si q=none no hagas preguntas; si q tiene otro valor formula exactamente una "
+                            "pregunta del mismo tema. Termina r con puntuación y no inventes hechos. "
+                            + instructions)
+            if revision:
+                instructions = "Motivo de corrección: " + revision + "\n" + instructions
     if verified_answer:
         # Worksite/payment facts are not free-form facts. Qwen still processes
         # the turn and produces JSON; the factual response must match the
