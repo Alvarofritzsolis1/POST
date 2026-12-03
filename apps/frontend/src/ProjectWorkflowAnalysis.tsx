@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { net } from "./networkApi";
+import { change, net, type Catalog } from "./networkApi";
 import { dateText, dateTime, errorText } from "./NetworkUI";
 
 type Metric = { count: number; days: number | null };
+type Breakdown = {group: string; created: number; agreement: number; no_agreement: number};
 type Analysis = {
   start: string;
   end: string;
@@ -11,6 +12,11 @@ type Analysis = {
   agreements: number;
   without_agreement: number;
   overdue: number;
+  closed_on_time: {count: number; total: number};
+  by_site: Breakdown[];
+  by_area: Breakdown[];
+  weekly: Breakdown[];
+  monthly: Breakdown[];
   durations: Record<string, Metric>;
   people: { id: string; name: string; role: string; enabled: boolean; sites: string[];
     last_action: string | null; actions: number; decisions: number; pending: number }[];
@@ -59,6 +65,7 @@ export default function ProjectWorkflowAnalysis({ query, open }: { query: string
             <span><b>{analysis.agreements}</b> cierres con acuerdo</span>
             <span><b>{analysis.without_agreement}</b> cierres sin acuerdo</span>
             <span><b>{analysis.overdue}</b> activos vencidos</span>
+            <span><b>{analysis.closed_on_time.total ? analysis.closed_on_time.count + "/" + analysis.closed_on_time.total : "Sin cierres"}</b> dentro del plazo</span>
           </div>
           <div className="nw-analysis-table">
             <table>
@@ -69,6 +76,10 @@ export default function ProjectWorkflowAnalysis({ query, open }: { query: string
                 <td>{analysis.durations[id]?.count ?? 0}</td></tr>)}</tbody>
             </table>
           </div>
+          <AnalysisBreakdown title="Resultados por obra" rows={analysis.by_site}/>
+          <AnalysisBreakdown title="Resultados por zona" rows={analysis.by_area}/>
+          <AnalysisBreakdown title="Evolución semanal" rows={analysis.weekly} chronological/>
+          <AnalysisBreakdown title="Evolución mensual" rows={analysis.monthly} chronological/>
         </>}
         {section === "people" && <div className="nw-analysis-table">
           <table>
@@ -100,4 +111,58 @@ export default function ProjectWorkflowAnalysis({ query, open }: { query: string
         </div> : <p>Sin solicitudes activas para estos filtros.</p>)}
       </>}
   </section>;
+}
+
+function AnalysisBreakdown({title, rows, chronological = false}: {title: string; rows: Breakdown[]; chronological?: boolean}) {
+  return <details className="nw-analysis-breakdown">
+    <summary>{title}</summary>
+    {rows.length ? <div className="nw-analysis-table">
+      <table><thead><tr><th>{chronological ? "Periodo desde" : "Área"}</th><th>Creados</th>
+        <th>Cierres con acuerdo</th><th>Cierres sin acuerdo</th></tr></thead>
+        <tbody>{rows.map(row => <tr key={row.group}><th scope="row">{chronological ? dateText(row.group) : row.group}</th>
+          <td>{row.created}</td><td>{row.agreement}</td><td>{row.no_agreement}</td></tr>)}</tbody>
+      </table>
+    </div> : <p>Sin registros en el periodo.</p>}
+  </details>;
+}
+
+export function NetworkWorksiteSettings({sites, refresh}: {
+  sites: Catalog["sites"];
+  refresh: () => Promise<void>;
+}) {
+  return <details className="nw-surface nw-analysis-breakdown">
+    <summary>Obras y zonas públicas</summary>
+    <div className="nw-site-zones">
+      {sites.map(site => <WorksiteZone key={site.id + ":" + (site.public_location ?? "")} site={site} refresh={refresh}/>)}
+    </div>
+  </details>;
+}
+
+function WorksiteZone({site, refresh}: {site: Catalog["sites"][number]; refresh: () => Promise<void>}) {
+  const [location, setLocation] = useState(site.public_location ?? "");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  return <form onSubmit={async event => {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await change("/sites/" + encodeURIComponent(site.id) + "/public-location", {
+        public_location: location.trim(), previous_location: site.public_location ?? "",
+      }, "PATCH");
+      await refresh();
+    } catch (reason) {
+      setError(errorText(reason));
+    } finally {
+      setBusy(false);
+    }
+  }}>
+    <label>{site.name}<input value={location} maxLength={120} placeholder="Comuna o sector aproximado"
+      onChange={event => setLocation(event.target.value)}/></label>
+    <button className="nw-btn" type="submit" disabled={busy || location.trim() === (site.public_location ?? "")}>
+      {busy ? "Guardando…" : "Guardar zona"}
+    </button>
+    {error && <p className="nw-error" role="alert">{error}</p>}
+  </form>;
 }

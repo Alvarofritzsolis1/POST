@@ -25,6 +25,7 @@ export type Account = {
   enabled: boolean;
   site_ids: string[];
   can_award: boolean;
+  can_review_network?: boolean;
   notifications?: boolean;
 };
 export type Award = {
@@ -77,6 +78,7 @@ export type Item = {
 export type SearchOutcome = {
   outcome: "agreement" | "no_agreement";
   closed_at: string;
+  reviewed_at?: string;
   reason: string | null;
   confirmed: { id: string | null; name: string; specialty: string }[];
 };
@@ -112,6 +114,7 @@ export type Requirement = {
   editable: boolean;
   can_delete?: boolean;
   can_award: boolean;
+  can_review_candidates?: boolean;
   version: number;
   facebook?: {
     enabled: boolean;

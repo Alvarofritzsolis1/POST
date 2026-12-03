@@ -300,3 +300,44 @@
 }
 .nwc-timeline li { padding: 7px 11px; border-radius: 20px; background: #fff; color: #526976; font-size: 12px; }
 .nwc-timeline li[aria-current="step"] { background: #d7f1e8; color: #165d4d; font-weight: 750; }
+
+.nwc-chat-controls { padding: 8px 0; }
+.nwc-chat-line.resident .nwc-chat-bubble { background: #e8f1ff; color: #204b7f; }
+.nwc-chat-line.supervisor .nwc-chat-bubble { background: #f0e9fb; color: #523487; }
+.nwc-chat-line.admin .nwc-chat-bubble { background: #fff3d8; color: #73501d; }
+.nwc-chat-line.ai .nwc-chat-bubble { background: #e1f3e9; color: #245740; }
+
+.nwc-prospect-board {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(155px, 1fr));
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 10px;
+  margin: 0 0 14px;
+}
+.nwc-prospect-board section { background: #eef4f3; border: 1px solid #d7e4e3; border-radius: 10px; padding: 9px; }
+.nwc-prospect-board h3 { font-size: 12px; display: flex; justify-content: space-between; gap: 5px; color: #234d4d; }
+.nwc-prospect-board button {
+  border: 1px solid #d5e5e1; border-radius: 7px; text-align: left; background: #fff;
+  display: grid; gap: 4px; width: 100%; padding: 8px; color: #184547; margin-top: 7px;
+  overflow-wrap: anywhere;
+}
+.nwc-prospect-board small { font-size: 11px; color: #537177; }
+
+.nwc-outcome { position: relative; overflow: hidden; }
+.nwc-celebration { position: absolute; inset: 0; pointer-events: none; }
+.nwc-celebration i { position: absolute; width: 6px; height: 6px; top: 22px; left: 40px; opacity: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .nwc-outcome--celebrate { animation: nwc-close-glow .7s ease-out; }
+  .nwc-celebration i { background: #17816d; border-radius: 50%; animation: nwc-close-spark .7s ease-out; }
+  .nwc-celebration i:nth-child(1) { --travel: -25px; --height: 20px; }
+  .nwc-celebration i:nth-child(2) { --travel: 20px; --height: -14px; }
+  .nwc-celebration i:nth-child(3) { --travel: 45px; --height: 20px; }
+  .nwc-celebration i:nth-child(4) { --travel: 55px; --height: -9px; }
+  .nwc-celebration i:nth-child(5) { --travel: 18px; --height: 40px; }
+}
+@keyframes nwc-close-glow { from { box-shadow: inset 0 0 0 2px #6aba9c; } to { box-shadow: inset 0 0 0 0 #6aba9c00; } }
+@keyframes nwc-close-spark {
+  from { opacity: .8; transform: translate(0, 0); }
+  to { opacity: 0; transform: translate(var(--travel), var(--height)); }
+}

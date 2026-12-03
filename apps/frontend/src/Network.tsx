@@ -66,7 +66,7 @@ import { NetworkQuickForm } from "./NetworkQuickForm";
 const FacebookCenter = lazy(() => import("./FacebookCenter"));
 import GalancitoWidget from "./GalancitoWidget";
 import RequirementWorkspace from "./RequirementWorkspace";
-import ProjectWorkflowAnalysis from "./ProjectWorkflowAnalysis";
+import ProjectWorkflowAnalysis, { NetworkWorksiteSettings } from "./ProjectWorkflowAnalysis";
 import ContractorDirectory from "./ContractorDirectory";
 import {
   Badge,
@@ -704,7 +704,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
           </button>
         ))}
       </nav>
-      {(tab === "contractors" || tab === "profiles") && <ContractorDirectory key={tab}
+      {(tab === "contractors" || tab === "profiles") && <ContractorDirectory key={tab} userId={user.id}
         specialties={catalog.specialties} initialQuery={tab === "contractors" ? contractorQuery.trim() : ""}
         title={tab === "profiles" ? "Fichas de contratistas" : "Contratistas"} />}
       {tab === "home" && <h2 className="nw-master-question">¿Qué necesitas hoy?</h2>}
@@ -986,6 +986,8 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
             </div>
           </div>
           <ProjectWorkflowAnalysis query={query} open={id => void openReq(id)} />
+          <NetworkWorksiteSettings sites={catalog.sites} refresh={() => refreshCatalog(true)} />
+
           <div className="nw-dashboard-grid">
             <section className="nw-surface">
               <h3>Solicitudes activas por obra</h3>
@@ -1321,7 +1323,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
           workspace={panel === "detail"}
           protectUnsaved={panel === "publication" || panel === "request-form" || panel === "capacity-form" || panel === "detail"}
         >
-          {panel === "publication" && selectedReq && user.role === "admin" && (
+          {panel === "publication" && selectedReq?.can_review_candidates && (
             <NetworkPublicationForm key={selectedReq.id} requirement={selectedReq} done={saved} />
           )}
           {panel === "request-form" && (
@@ -1378,12 +1380,13 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
           {panel === "detail" && selectedReq && (
             <RequirementWorkspace
               canDeleteContact={user.role === "admin"}
-              canReview={["admin", "supervisor"].includes(user.role)}
+              canReview={!!selectedReq.can_review_candidates}
               canDecide={user.role === "admin" || (user.role === "resident" && selectedReq.created_by === user.id)}
-              resident={user.role === "resident"}
+              resident={user.role === "resident" && !selectedReq.can_review_candidates}
+              userId={user.id}
               requirement={selectedReq}
               onEdit={() => setPanel("request-form")}
-              onReviewPublication={user.role === "admin" && (selectedReq.facebook?.can_prepare || selectedReq.facebook?.can_register) ? () => setPanel("publication") : undefined}
+              onReviewPublication={selectedReq.can_review_candidates && (selectedReq.facebook?.can_prepare || selectedReq.facebook?.can_register) ? () => setPanel("publication") : undefined}
               onDelete={selectedReq.can_delete ? () => void removeRequirement(selectedReq) : undefined}
               deleting={deletingReq !== null}
               deleteError={deleteError}

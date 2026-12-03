@@ -122,7 +122,7 @@ def remove_contact(db, user, lead_id):
         OpsChange.org_id == user.org_id,
         OpsChange.entity_type.in_([
             "network_candidate_follow_up", "network_candidate_decision",
-            "network_candidate_interest", "network_candidate_profile_corrected",
+            "network_candidate_interest", "network_candidate_profile_corrected", "network_candidate_chat_control",
         ]),
     )):
         change = record.changes or {}

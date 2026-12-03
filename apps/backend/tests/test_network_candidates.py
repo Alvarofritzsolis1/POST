@@ -3,7 +3,7 @@ from datetime import date
 from app.facebook_crm_models import FacebookLead, FacebookLeadTrade
 from app.network_models import NetworkCandidateFollowUp
 from app.ops_models import Worksite
-from test_network import network, request_body
+from test_network import network, request_body, PASSWORD
 
 
 def _lead(n, **overrides):
@@ -163,6 +163,54 @@ def test_project_analysis_reads_recorded_transitions_and_assigned_deadlines(netw
     assert data["deadlines"][0]["action"] == "Revisar prospectos"
     assert data["deadlines"][0]["responsible"] == "Residente A"
     assert any(row["name"] == "Residente A" and row["pending"] == 1 for row in data["people"])
+
+
+def test_supervisor_can_control_chat_without_granting_messenger_consent(network):
+    n = network
+    req = n["send"](n["a"], "/requirements", request_body(n)).json()
+    lead_id = _lead(n)
+    invitation = n["send"](n["admin"], "/users", {
+        "name": "Supervisor de prueba", "email": "supervisor@network.example.cl",
+        "role": "resident", "site_ids": [req["site_id"]], "can_review_network": True,
+    })
+    assert invitation.status_code == 201, invitation.text
+    assert invitation.json()["user"]["can_review_network"]
+    activation = n["admin"].post("/api/v1/auth/network-password", json={
+        "token": invitation.json()["activation_path"].split("=", 1)[1], "password": PASSWORD,
+    })
+    assert activation.status_code == 200, activation.text
+    supervisor = n["login"]("supervisor@network.example.cl")
+    assert n["send"](supervisor, f"/requirements/{req['id']}", method="GET").json()["can_review_candidates"]
+    external = n["send"](n["b"], "/requirements", {**request_body(n), "site_id": n["sites"][1]}).json()
+    assert n["send"](supervisor, f"/requirements/{external['id']}/candidates", method="GET").status_code == 403
+    root = f"/requirements/{req['id']}/candidates/{lead_id}"
+    evaluated = n["send"](supervisor, root + "/decision", {
+        "action": "evaluate", "version": 0, "evaluation": EVALUATION,
+    }, method="PUT")
+    assert evaluated.status_code == 200, evaluated.text
+    approved = n["send"](supervisor, root + "/decision", {"action": "approve", "version": 1}, method="PUT")
+    assert approved.status_code == 200, approved.text
+    ctl = root + "/chat/control"
+    assert n["send"](n["a"], ctl, {"paused": True}, method="PUT").status_code == 403
+    assert n["send"](supervisor, ctl, {"paused": True}, method="PUT").json() == {"paused": True}
+    assert n["send"](supervisor, root + "/chat", method="GET").json()["automation"] == {"paused": True}
+    assert n["send"](supervisor, ctl, {"paused": False}, method="PUT").json() == {"paused": False}
+    with n["Session"]() as db:
+        assert not db.get(FacebookLead, lead_id).ai_consent
+
+
+def test_only_admin_changes_worksite_public_location(network):
+    n = network
+    path = f"/sites/{n['sites'][0]}/public-location"
+    first = {"public_location": "Concepción", "previous_location": ""}
+    assert n["send"](n["a"], path, first, method="PATCH").status_code == 403
+    saved = n["send"](n["admin"], path, first, method="PATCH")
+    assert saved.status_code == 200, saved.text
+    assert n["send"](n["admin"], path, {**first, "public_location": "Otro sector"}, method="PATCH").status_code == 409
+    private = {"public_location": "Avenida 123", "previous_location": "Concepción"}
+    assert n["send"](n["admin"], path, private, method="PATCH").status_code == 422
+    sites = n["send"](n["a"], "/catalog", method="GET").json()["sites"]
+    assert next(site for site in sites if site["id"] == n["sites"][0])["public_location"] == "Concepción"
 
 
 def test_scoped_candidate_workspace_and_follow_up(network):

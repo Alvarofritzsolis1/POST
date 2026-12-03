@@ -2284,3 +2284,10 @@
 .nw-analysis-table caption { text-align: left; padding: 8px 0; color: #415f64; }
 .nw-analysis-table th, .nw-analysis-table td { text-align: left; border-bottom: 1px solid #dfe9e6; padding: 10px; }
 .nw-analysis-table th small { display: block; color: #587171; margin-top: 3px; }
+
+.nw-analysis-breakdown { margin: 10px 0; }
+.nw-analysis-breakdown summary { cursor: pointer; font-weight: 650; color: #214847; }
+.nw-site-zones { display: grid; gap: 10px; margin-top: 10px; }
+.nw-site-zones form { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
+.nw-site-zones label { display: grid; gap: 5px; min-width: min(240px, 100%); }
+.nw-site-zones input { border: 1px solid #cbdedb; border-radius: 8px; padding: 8px; }

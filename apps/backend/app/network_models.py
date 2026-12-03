@@ -39,6 +39,7 @@ class NetworkMember(Base):
     title: Mapped[str] = mapped_column(String(180), default="")
     session_version: Mapped[int] = mapped_column(Integer, default=0)
     can_award: Mapped[bool] = mapped_column(Boolean, default=False)
+    can_review_network: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
 
 
 class NetworkMembership(Base):

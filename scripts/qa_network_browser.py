@@ -680,6 +680,16 @@ def main():
         admin.screenshot(path=str(args.output / "supervisor-evaluacion.png"), full_page=True)
         review.get_by_role("button", name="Aprobar y entregar a obra").click()
         expect(review.get_by_text("Contacto entregado a obra", exact=True)).to_be_visible()
+        review.get_by_role("button", name="Ver tablero de selección").click()
+        board = review.get_by_label("Tablero de selección")
+        expect(board.get_by_role("region", name="Entregados a obra").get_by_text(
+            "Prospecto sintético de Red de Obras", exact=True
+        )).to_be_visible()
+        review.get_by_role("button", name="Ocultar tablero").click()
+        review.get_by_role("button", name="Abrir chat con Prospecto sintético de Red de Obras").click()
+        review.get_by_role("button", name="Tomar control humano").click()
+        review.get_by_role("button", name="Devolver a Galancito").click()
+        expect(review.get_by_role("button", name="Tomar control humano")).to_be_visible()
         review.get_by_role("button", name="Cerrar panel").click()
 
         a.get_by_role("navigation", name="Seguimiento de las necesidades").get_by_role(
@@ -689,6 +699,14 @@ def main():
         request_detail = a.get_by_role("dialog")
         expect(request_detail.get_by_role("heading", name="Contactos aprobados")).to_be_visible()
         request_detail.locator(".nwc-person").filter(has_text="Prospecto sintético de Red de Obras").click()
+        request_detail.get_by_role("button", name="Abrir chat con Prospecto sintético de Red de Obras").click()
+        textbox = request_detail.get_by_role("textbox", name="Mensaje interno", exact=False)
+        textbox.fill("Borrador sintético que debe sobrevivir al volver")
+        request_detail.get_by_role("button", name="Volver a la ficha").click()
+        request_detail.get_by_role("button", name="Abrir chat con Prospecto sintético de Red de Obras").click()
+        expect(textbox).to_have_value("Borrador sintético que debe sobrevivir al volver")
+        textbox.clear()
+        request_detail.get_by_role("button", name="Volver a la ficha").click()
         request_detail.get_by_role("button", name="Marcar mi interés").click()
         expect(request_detail.get_by_role("button", name="Retirar mi interés")).to_be_visible()
         request_detail.get_by_role("button", name="Seleccionar", exact=True).click()

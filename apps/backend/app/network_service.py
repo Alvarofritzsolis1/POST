@@ -91,6 +91,13 @@ def manages(db, user, site_id):
     )
 
 
+def can_review_network(db, user):
+    if user.role == "admin":
+        return True
+    member = db.get(NetworkMember, user.id) if user.role == "resident" else None
+    return bool(member and member.can_review_network)
+
+
 def require_site(db, user, site_id, write=False):
     row = db.scalar(
         select(Worksite).where(Worksite.id == site_id, Worksite.org_id == user.org_id)
@@ -451,6 +458,7 @@ def requirement_view(db, user, req, detailed=False, progress=None):
         "created_at": req.created_at,
         "updated_at": req.updated_at,
         "editable": editable,
+        "can_review_candidates": bool(detailed and own and can_review_network(db, user)),
         "can_delete": req.state not in {"deleted", "archived"} and (user.role == "admin" or (user.role == "resident" and own and not req.publish_to_facebook)),
         "can_award": own
         and (

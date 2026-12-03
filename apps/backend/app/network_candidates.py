@@ -20,10 +20,10 @@ from .db import get_db
 from .models import User, utcnow
 from .security import authorized_user, administrator
 from .facebook_contact_removal import remove_contact
-from .network_service import requirement_for, capacity_view, event, today, lock_org, actor_name, notify
+from .network_service import requirement_for, capacity_view, event, today, lock_org, actor_name, notify, can_review_network
 from .network_models import (
     NetworkCandidateFollowUp, NetworkCandidateChatNote, NetworkMatch, NetworkCapacity,
-    NetworkFacebookPost,
+    NetworkFacebookPost, NetworkMember, NetworkMembership,
 )
 from .facebook_crm_models import (
     FacebookLead, FacebookLeadTrade, FacebookNeedAssociation, FacebookChatMessage, FacebookDirectoryNote,
@@ -38,7 +38,7 @@ router = APIRouter(prefix="/api/v1/network", tags=["Red de Obras - candidatos"])
 STAGES = {"suggested", "interested", "contacted", "evaluating", "selected", "discarded"}
 REVIEW_STAGES = ("incomplete", "ready", "enabled", "selected", "confirmed", "hold")
 DELIVERED_STAGES = {"enabled", "selected", "confirmed"}
-REVIEWERS = {"admin", "supervisor"}
+
 
 
 def normalized_trade(value: str) -> str:
@@ -114,6 +114,8 @@ def requirement_candidates(
     # The existing authorization boundary limits detailed information to the
     # corresponding site. Never use the admin-only Facebook CRM endpoints.
     requirement = requirement_for(db, user, requirement_id, detail=True)
+    can_review = can_review_network(db, user)
+    resident_view = user.role == "resident" and not can_review
     tracking_query = select(NetworkCandidateFollowUp).where(
         NetworkCandidateFollowUp.org_id == user.org_id,
         NetworkCandidateFollowUp.requirement_id == requirement.id,
@@ -121,7 +123,7 @@ def requirement_candidates(
     leads_query = select(FacebookLead).where(FacebookLead.org_id == user.org_id)
     if requirement.search_outcome:
         tracking_query = tracking_query.where(NetworkCandidateFollowUp.review_stage == "confirmed")
-    if user.role == "resident" or requirement.search_outcome:
+    if resident_view or requirement.search_outcome:
         tracking_query = tracking_query.where(
             NetworkCandidateFollowUp.review_stage.in_(DELIVERED_STAGES)
         )
@@ -183,7 +185,7 @@ def requirement_candidates(
         fit = _fit(lead, trades, requirement)
         linked = lead.id in linked_ids or lead.requirement_id == requirement.id
         tracked = records.get(lead.id)
-        if (user.role == "resident" or requirement.search_outcome) and tracked is None:
+        if (resident_view or requirement.search_outcome) and tracked is None:
             continue
         if not fit and not linked and not tracked:
             continue
@@ -234,7 +236,7 @@ def requirement_candidates(
             },
             "linked": linked,
             "fit": fit,
-            "tracking": _follow_up(tracked, show_review=user.role in REVIEWERS),
+            "tracking": _follow_up(tracked, show_review=can_review),
             "my_interest": bool(tracked and (tracked.review or {}).get("interest", {}).get(user.id)),
         })
     suggestions.sort(key=lambda row: (
@@ -370,7 +372,7 @@ def update_candidate_follow_up(
     record.updated_at = utcnow()
     record.version = version + 1
     db.flush()
-    result = _follow_up(record, show_review=user.role in REVIEWERS)
+    result = _follow_up(record, show_review=can_review_network(db, user))
     event(db, user, "candidate_follow_up", requirement.id,
           {"lead_id": lead.id, "candidate_stage": before["stage"],
            "candidate_follow_up_on": before["follow_up_on"], "tracking": before},
@@ -424,12 +426,14 @@ def candidate_decision(
     user: User = Depends(authorized_user), db: Session = Depends(get_db),
 ):
     worksite_decision = body.action in {"select", "confirm", "withdraw"}
-    roles = {"resident", "admin"} if worksite_decision else REVIEWERS
-    if user.role not in roles:
-        raise HTTPException(403, "Tu perfil no puede tomar esta decisión")
     lock_org(db, user)
+    if worksite_decision:
+        if user.role not in {"resident", "admin"}:
+            raise HTTPException(403, "Tu perfil no puede tomar esta decisión")
+    elif not can_review_network(db, user):
+        raise HTTPException(403, "Tu perfil no puede tomar esta decisión")
     requirement = requirement_for(db, user, requirement_id, detail=True)
-    if user.role == "resident" and requirement.created_by != user.id:
+    if worksite_decision and user.role == "resident" and requirement.created_by != user.id:
         raise HTTPException(403, "Solo puedes decidir sobre tus propios requerimientos")
     if requirement.state != "published" or requirement.search_outcome:
         raise HTTPException(409, "El requerimiento debe estar activo")
@@ -453,7 +457,8 @@ def candidate_decision(
         db.add(record)
     stamp = utcnow()
     details = dict(record.review or {})
-    decision = {"by": user.id, "role": user.role, "at": stamp.isoformat(),
+    role = "supervisor" if user.role == "resident" and not worksite_decision else user.role
+    decision = {"by": user.id, "role": role, "at": stamp.isoformat(),
                 "reason": body.reason, "site_id": requirement.site_id}
     if body.action == "evaluate":
         decision["evidence"] = body.evaluation.model_dump()
@@ -471,7 +476,7 @@ def candidate_decision(
         notify(db, user, [requirement.created_by], f"candidate-approved:{record.id}:{record.version}",
                "Hay un contacto aprobado en " + requirement.title, "requirement", requirement.id)
     db.commit()
-    return _follow_up(record, show_review=user.role in REVIEWERS)
+    return _follow_up(record, show_review=can_review_network(db, user))
 
 
 class CandidateProfileCorrection(BaseModel):
@@ -489,9 +494,9 @@ def correct_candidate_profile(
     from pydantic import ValidationError
     from .facebook_crm import LeadEdit, apply_lead_edit
 
-    if user.role not in REVIEWERS:
-        raise HTTPException(403, "Tu perfil no puede corregir datos de prospectos")
     lock_org(db, user)
+    if not can_review_network(db, user):
+        raise HTTPException(403, "Tu perfil no puede corregir datos de prospectos")
     requirement = requirement_for(db, user, requirement_id, detail=True)
     if requirement.state != "published" or requirement.search_outcome:
         raise HTTPException(409, "El requerimiento debe estar activo")
@@ -612,12 +617,37 @@ def close_candidate_search(
     event(db, user, "candidate_search_closed", requirement.id, None, {
         "outcome": body.outcome, "confirmed_count": len(confirmed),
     })
+    assigned_reviewers = select(NetworkMembership.user_id).join(
+        NetworkMember, NetworkMember.user_id == NetworkMembership.user_id,
+    ).where(NetworkMembership.site_id == requirement.site_id, NetworkMember.can_review_network.is_(True))
     recipients = db.scalars(select(User.id).where(
-        User.org_id == user.org_id, User.role.in_(REVIEWERS), User.enabled.is_(True),
+        User.org_id == user.org_id, User.enabled.is_(True),
+        (User.role == "admin") | ((User.role == "resident") & User.id.in_(assigned_reviewers)),
     ))
     notify(db, user, recipients, f"candidate-search-closed:{requirement.id}",
            "Búsqueda finalizada: " + requirement.title, "requirement", requirement.id)
     db.commit()
+    return requirement.search_outcome
+
+
+@router.put("/requirements/{requirement_id}/search-closure/review")
+def acknowledge_search_closure(
+    requirement_id: str, user: User = Depends(authorized_user), db: Session = Depends(get_db),
+):
+    lock_org(db, user)
+    if not can_review_network(db, user):
+        raise HTTPException(403, "Tu perfil no puede revisar este cierre")
+    requirement = requirement_for(db, user, requirement_id, detail=True)
+    if not requirement.search_outcome:
+        raise HTTPException(409, "La búsqueda todavía está abierta")
+    if not requirement.search_outcome.get("reviewed_at"):
+        stamp = utcnow()
+        requirement.search_outcome = {
+            **requirement.search_outcome, "reviewed_at": stamp.isoformat(), "reviewed_by": user.id,
+        }
+        event(db, user, "candidate_search_acknowledged", requirement.id, None,
+              {"reviewed_at": stamp.isoformat(), "site_id": requirement.site_id})
+        db.commit()
     return requirement.search_outcome
 
 
@@ -630,10 +660,9 @@ def _scoped_chat_lead(db: Session, user: User, requirement_id: str, lead_id: str
     if not lead:
         raise HTTPException(404, "Contacto no encontrado")
     tracked = _tracking_record(db, user, requirement.id, lead.id)
-    if requirement.search_outcome and (tracked is None or tracked.review_stage != "confirmed"):
-        if user.role == "resident":
+    if user.role == "resident" and not can_review_network(db, user):
+        if requirement.search_outcome and (tracked is None or tracked.review_stage != "confirmed"):
             raise HTTPException(403, "El contacto no está disponible en este requerimiento")
-    if user.role == "resident":
         if tracked is None or tracked.review_stage not in DELIVERED_STAGES:
             raise HTTPException(403, "El contacto está pendiente de aprobación")
         return lead
@@ -746,9 +775,10 @@ def _read_chat(db, user, lead, known_revision, requirement_id=None):
         return stamp, message["id"]
     history.sort(key=sort_key)
     revision = sha256(json.dumps(history, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
-    can_write = user.role in {"admin", "resident"} or (requirement_id is not None and user.role == "supervisor")
+    can_write = user.role in {"admin", "resident"}
     if requirement_id and requirement_for(db, user, requirement_id, detail=True).search_outcome:
         can_write = False
+    manage_automation = bool(requirement_id and can_write and can_review_network(db, user))
     reply_mode = _reply_mode(lead) if can_write else "unavailable"
     can_reply = reply_mode != "unavailable"
     return {
@@ -757,6 +787,7 @@ def _read_chat(db, user, lead, known_revision, requirement_id=None):
         "messages": None if known_revision == revision else history,
         "revision": revision,
         "can_write": can_write,
+        "automation": {"paused": lead.ai_paused or lead.needs_support} if manage_automation else None,
         "can_reply": can_reply,
         "reply_mode": reply_mode,
         "reply_notice": (
@@ -782,13 +813,41 @@ def candidate_reply(
     user: User = Depends(authorized_user),
     db: Session = Depends(get_db),
 ):
-    if user.role not in {"admin", "resident", "supervisor"}:
+    if user.role not in {"admin", "resident"}:
         raise HTTPException(403, "No tienes permiso para escribir en esta conversación")
     lock_org(db, user)
     if requirement_for(db, user, requirement_id, detail=True).search_outcome:
         raise HTTPException(409, "La búsqueda ya está cerrada")
     lead = _scoped_chat_lead(db, user, requirement_id, lead_id)
     return _write_chat(db, user, lead, body, requirement_id)
+
+
+class ChatOperatorControl(BaseModel):
+    paused: bool
+
+
+@router.put("/requirements/{requirement_id}/candidates/{lead_id}/chat/control")
+def set_chat_operator_control(
+    requirement_id: str, lead_id: str, body: ChatOperatorControl,
+    user: User = Depends(authorized_user), db: Session = Depends(get_db),
+):
+    from .facebook_crm import LeadEdit, apply_lead_edit
+
+    lock_org(db, user)
+    if not can_review_network(db, user):
+        raise HTTPException(403, "Tu perfil no puede cambiar el control del chat")
+    requirement = requirement_for(db, user, requirement_id, detail=True)
+    if requirement.state != "published" or requirement.search_outcome:
+        raise HTTPException(409, "El requerimiento debe estar activo")
+    lead = _scoped_chat_lead(db, user, requirement.id, lead_id)
+    db.refresh(lead, with_for_update=True)
+    if lead.ai_paused != body.paused or (not body.paused and lead.needs_support):
+        edit = LeadEdit(ai_paused=True) if body.paused else LeadEdit(ai_paused=False, needs_support=False)
+        apply_lead_edit(db, user, lead, edit)
+        event(db, user, "candidate_chat_control", requirement.id, None,
+              {"lead_id": lead.id, "paused": body.paused, "site_id": requirement.site_id})
+        db.commit()
+    return {"paused": body.paused}
 
 
 def _write_chat(db, user, lead, body, requirement_id=None):

@@ -65,7 +65,7 @@ const init = (candidate: Candidate | undefined) => ({
 const easyDate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) ? dateText(value) : value || "Por confirmar";
 
 export default function RequirementWorkspace({
-  requirement, children, onCapacity, onEdit, onReviewPublication, onDelete, deleting, deleteError, canDeleteContact = false, canReview, canDecide, resident,
+  requirement, children, onCapacity, onEdit, onReviewPublication, onDelete, deleting, deleteError, canDeleteContact = false, canReview, canDecide, resident, userId,
 }: {
   requirement: Requirement;
   children: ReactNode;
@@ -79,6 +79,7 @@ export default function RequirementWorkspace({
   canReview: boolean;
   canDecide: boolean;
   resident: boolean;
+  userId: string;
 }) {
   const [tab, setTab] = useState<"candidates" | "facebook" | "admin">("candidates");
   const [data, setData] = useState<CandidatesResponse | null>(null);
@@ -89,6 +90,7 @@ export default function RequirementWorkspace({
     window.dispatchEvent(new CustomEvent("galant-network-chat-draft", { detail: chatDraftDirty }));
     return () => { window.dispatchEvent(new CustomEvent("galant-network-chat-draft", { detail: false })); };
   }, [chatDraftDirty]);
+  const [showBoard, setShowBoard] = useState(false);
   const [reviewFilter, setReviewFilter] = useState<ReviewStage | null>(null);
   const [query, setQuery] = useState("");
   const [stageFilter, setStageFilter] = useState("all");
@@ -97,6 +99,7 @@ export default function RequirementWorkspace({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [closing, setClosing] = useState(false);
+  const [justClosed, setJustClosed] = useState(false);
   const [form, setForm] = useState<{stage:Stage; note:string; follow_up_on:string}>({stage:"suggested", note:"", follow_up_on:""});
 
   const load = useCallback(async (quiet = false) => {
@@ -157,12 +160,13 @@ export default function RequirementWorkspace({
   }), [candidates, query, stageFilter, reviewFilter]);
 
   function choose(id: string) {
-    if (id === selectedId) return;
+    if (id === selectedId) return true;
     if ((formChanged || chatDraftDirty) && !window.confirm("Hay cambios sin guardar en la ficha o en un mensaje. ¿Descartarlos?")) return;
     setSelectedId(id);
     setChatLeadId("");
     setChatDraftDirty(false);
     setNotice("");
+    return true;
   }
 
   function confirmAbandon() {
@@ -220,7 +224,11 @@ export default function RequirementWorkspace({
           counts[stage] = Math.max(0, counts[stage] - 1);
           counts[tracking.review_stage] += 1;
         }
-        return { ...prev, review_counts: counts, candidates: prev.candidates.map(candidate =>
+        const confirmed = prev.confirmed_candidates.filter(candidate => candidate.id !== selected.id);
+        if (tracking.review_stage === "confirmed") {
+          confirmed.push({ id: selected.id, name: selected.name, specialty: selected.trades.join(", ") });
+        }
+        return { ...prev, review_counts: counts, confirmed_candidates: confirmed, candidates: prev.candidates.map(candidate =>
           candidate.id === selected.id ? { ...candidate, tracking } : candidate) };
       });
       setReviewFilter(current => current && tracking.review_stage);
@@ -287,6 +295,7 @@ export default function RequirementWorkspace({
       );
       setData(prev => prev ? { ...prev, search_outcome: outcome } : prev);
       setClosing(false);
+      setJustClosed(true);
       setNotice("Búsqueda finalizada");
       setChatLeadId("");
       void load(true);
@@ -298,8 +307,23 @@ export default function RequirementWorkspace({
     }
   }
 
+  async function acknowledgeClosure() {
+    setSaving(true);
+    setError("");
+    try {
+      const updated = await change<SearchOutcome>(
+        "/requirements/" + encodeURIComponent(requirement.id) + "/search-closure/review", undefined, "PUT",
+      );
+      setData(prev => prev ? { ...prev, search_outcome: updated } : prev);
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setSaving(false);
+    }
+  }
+
   const openChat = selected && chatLeadId === selected.id;
-  const chat = openChat && <RequirementCandidateChat key={selected.id} requirementId={requirement.id}
+  const chat = openChat && <RequirementCandidateChat key={selected.id} userId={userId} requirementId={requirement.id}
     leadId={selected.id} name={selected.name}
     contactMissing={!selected.phone && !selected.email && !selected.phone_opt_out && !selected.email_opt_out}
     onBack={() => { if (confirmAbandon()) { setChatLeadId(""); setChatDraftDirty(false); } }}
@@ -339,12 +363,18 @@ export default function RequirementWorkspace({
       ] as const).map(([stage, label]) => <li key={stage}
         aria-current={activeStep === stage ? "step" : undefined}>{label}</li>)}
     </ol>}
-    {outcome ? <section className="nwc-outcome" aria-label="Resultado del requerimiento">
+    {outcome ? <section className={"nwc-outcome" + (justClosed ? " nwc-outcome--celebrate" : "")}
+      aria-label="Resultado del requerimiento" role="status">
+      {justClosed && outcome.outcome === "agreement" && <span className="nwc-celebration" aria-hidden="true">
+        <i/><i/><i/><i/><i/>
+      </span>}
       <CheckCircle2 size={22}/>
       <div><h3>{outcome.outcome === "agreement" ? "Finalizado con acuerdo" : "Finalizado sin acuerdo"}</h3>
         {outcome.confirmed.length > 0 && <ul>{outcome.confirmed.map((candidate, index) =>
           <li key={candidate.id ?? index}>{candidate.name}{candidate.specialty && " · " + candidate.specialty}</li>)}</ul>}
         {outcome.reason && <p>{outcome.reason}</p>}
+        {outcome.reviewed_at ? <p>Revisado por gestión</p> : canReview &&
+          <button type="button" className="nwc-ghost" disabled={saving} onClick={() => void acknowledgeClosure()}>Marcar cierre revisado</button>}
       </div>
     </section> : canDecide && data && requirement.state === "published" &&
       <button type="button" className="nwc-ghost nwc-finish" onClick={() => { if (confirmAbandon()) setClosing(true); }}>Finalizar búsqueda</button>}
@@ -365,12 +395,31 @@ export default function RequirementWorkspace({
     </nav>
     {error && <div className="nwc-error" role="alert"><CircleAlert size={18}/>{error} <button type="button" onClick={() => void load()}>Reintentar</button></div>}
 
-    {tab === "candidates" && canReview && <div className="nwc-review-steps" role="group" aria-label="Etapas de los prospectos">
+    {tab === "candidates" && canReview && !outcome && <>
+      <button type="button" className="nwc-ghost nwc-finish" aria-pressed={showBoard}
+        onClick={() => setShowBoard(visible => !visible)}>{showBoard ? "Ocultar tablero" : "Ver tablero de selección"}</button>
+      {showBoard && <div className="nwc-prospect-board" aria-label="Tablero de selección">
+        {REVIEW_STAGES.map(([stage, label]) => {
+          const group = candidates.filter(candidate => candidate.tracking.review_stage === stage);
+          return <section key={stage} aria-label={label}>
+            <h3>{label} <span>{data?.review_counts[stage] ?? "—"}</span></h3>
+            {group.map(candidate => <button key={candidate.id} type="button" onClick={() => {
+              if (choose(candidate.id)) {
+                setReviewFilter(stage);
+                setShowBoard(false);
+              }
+            }}><strong>{candidate.name}</strong><small>{candidate.trades[0] || "Oficio por confirmar"}</small></button>)}
+            {!group.length && <small>Sin prospectos</small>}
+          </section>;
+        })}
+      </div>}
+      <div className="nwc-review-steps" role="group" aria-label="Etapas de los prospectos">
       {REVIEW_STAGES.map(([stage, label]) => <button key={stage} type="button"
         aria-pressed={reviewFilter === stage} onClick={() => setReviewFilter(prev => prev === stage ? null : stage)}>
         <strong>{data?.review_counts[stage] ?? "—"}</strong>{label}
       </button>)}
-    </div>}
+      </div>
+    </>}
     {tab === "candidates" && <div className={"nwc-content" + (canReview && openChat ? " nwc-content--chat" : "")}>
       <section className="nwc-list" aria-label="Posibles candidatos">
         <div className="nwc-listhead">

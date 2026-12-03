@@ -25,6 +25,7 @@ class AccountInput(Input):
     enabled: bool = True
     site_ids: list[str] = Field(default_factory=list, max_length=100)
     can_award: bool = False
+    can_review_network: bool = False
 
     @field_validator("email")
     @classmethod
@@ -47,6 +48,7 @@ class AccountEdit(Input):
     enabled: bool
     site_ids: list[str] = Field(default_factory=list, max_length=100)
     can_award: bool = False
+    can_review_network: bool | None = None
 
     @model_validator(mode="after")
     def assigned(self):

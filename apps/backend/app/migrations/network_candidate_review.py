@@ -17,3 +17,8 @@ def upgrade(connection):
     requirement_columns = {column["name"] for column in schema.get_columns("network_requirements")}
     if "search_outcome" not in requirement_columns:
         connection.execute(text("ALTER TABLE network_requirements ADD COLUMN search_outcome JSON"))
+    member_columns = {column["name"] for column in schema.get_columns("network_members")}
+    if "can_review_network" not in member_columns:
+        connection.execute(text(
+            "ALTER TABLE network_members ADD COLUMN can_review_network BOOLEAN NOT NULL DEFAULT FALSE"
+        ))

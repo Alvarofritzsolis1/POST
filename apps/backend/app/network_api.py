@@ -59,6 +59,7 @@ from .network_service import (
     award_view,
     capacity_for,
     capacity_view,
+    can_review_network,
     check_version,
     clearance,
     committed_workers,
@@ -293,6 +294,32 @@ def validate_public_fields(site, specialty, location, summary, description):
         raise HTTPException(422, "Quita los datos privados del oficio")
     if summary and not summary_safe(summary, description, site_name=site.name):
         raise HTTPException(422, "Revisa los datos privados o no respaldados del resumen público")
+
+
+class PublicWorksiteArea(BaseModel):
+    public_location: str = Field(max_length=120)
+    previous_location: str = Field(max_length=120)
+
+
+@router.patch("/sites/{site_id}/public-location")
+def update_public_worksite_area(
+    site_id: str, body: PublicWorksiteArea,
+    user: User = Depends(administrator), db: Session = Depends(get_db),
+):
+    lock_org(db, user)
+    site = require_site(db, user, site_id, write=True)
+    location = body.public_location.strip()
+    if site.public_area == location:
+        return {"public_location": location}
+    if site.public_area != body.previous_location:
+        raise HTTPException(409, "La zona de la obra cambió. Actualiza antes de guardar.")
+    if location:
+        validate_public_fields(site, "", location, "", "")
+    event(db, user, "worksite_public_area", site.id,
+          {"public_location": site.public_area}, {"public_location": location})
+    site.public_area = location
+    db.commit()
+    return {"public_location": location}
 
 
 def check_public_location(body, site):
@@ -585,9 +612,11 @@ def delete_requirement(
 
 @router.post("/requirements/{record_id}/facebook/publish")
 def publish_requirement(record_id: str, body: PublishRequirementInput,
-                        user: User = Depends(administrator), db: Session = Depends(get_db)):
+                        user: User = Depends(authorized_user), db: Session = Depends(get_db)):
     lock_org(db, user)
-    row = requirement_for(db, user, record_id, write=True)
+    if not can_review_network(db, user):
+        raise HTTPException(403, "No tienes permiso de gestión de avisos")
+    row = requirement_for(db, user, record_id, detail=True)
     if row.state != "published" or row.publish_to_facebook or row.search_outcome:
         raise HTTPException(409, "El aviso ya se gestionó o la solicitud no está activa")
     if db.scalar(requirement_posts(row).limit(1)):
@@ -629,9 +658,11 @@ class ReturnRequirementInput(BaseModel):
 
 @router.post("/requirements/{record_id}/return")
 def return_requirement(record_id: str, body: ReturnRequirementInput,
-                       user: User = Depends(administrator), db: Session = Depends(get_db)):
+                       user: User = Depends(authorized_user), db: Session = Depends(get_db)):
     lock_org(db, user)
-    row = requirement_for(db, user, record_id, write=True)
+    if not can_review_network(db, user):
+        raise HTTPException(403, "No tienes permiso de gestión de avisos")
+    row = requirement_for(db, user, record_id, detail=True)
     check_version(row, body.version)
     reason = body.reason.strip()
     if len(reason) < 3:
@@ -664,9 +695,11 @@ class RegisterFacebookInput(BaseModel):
 
 @router.post("/requirements/{record_id}/facebook/register")
 def register_facebook_post(record_id: str, body: RegisterFacebookInput,
-                           user: User = Depends(administrator), db: Session = Depends(get_db)):
+                           user: User = Depends(authorized_user), db: Session = Depends(get_db)):
     lock_org(db, user)
-    row = requirement_for(db, user, record_id, write=True)
+    if not can_review_network(db, user):
+        raise HTTPException(403, "No tienes permiso de gestión de avisos")
+    row = requirement_for(db, user, record_id, detail=True)
     check_version(row, body.version)
     cfg = settings()
     jobs = list(db.scalars(requirement_posts(row).with_for_update()))
@@ -699,14 +732,16 @@ def register_facebook_post(record_id: str, body: RegisterFacebookInput,
 @router.post("/requirements/{record_id}/facebook/sync")
 def sync_facebook_requirement(
     record_id: str,
-    user: User = Depends(administrator),
+    user: User = Depends(authorized_user),
     db: Session = Depends(get_db),
 ):
-    """Un administrador puede publicar uno existente o reintentar errores confirmados.
+    """Un gestor autorizado puede publicar uno existente o reintentar errores confirmados.
 
     En resultados de red inciertos NO se repite para evitar duplicaciones.
     """
     lock_org(db, user)
+    if not can_review_network(db, user):
+        raise HTTPException(403, "No tienes permiso de gestión de avisos")
     row = requirement_for(db, user, record_id, detail=True)
     if row.state != "published" or row.search_outcome:
         raise HTTPException(409, "Solo se difunden requerimientos activos")
@@ -1786,10 +1821,10 @@ def history(
         | OpsChange.entity_id.in_(award_ids)
         | OpsChange.entity_id.in_(coord_ids),
     )
-    if user.role == "resident":
+    if user.role == "resident" and not can_review_network(db, user):
         query = query.where(OpsChange.entity_type.notin_([
             "network_candidate_decision", "network_candidate_follow_up", "network_candidate_profile_corrected",
-            "network_candidate_interest",
+            "network_candidate_interest", "network_candidate_chat_control",
         ]))
         if user.id != req.created_by:
             query = query.where(OpsChange.entity_type != "network_requirement_returned")

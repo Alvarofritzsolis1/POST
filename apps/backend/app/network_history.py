@@ -24,6 +24,7 @@ TITLES = {
     "network_candidate_follow_up": ("Seguimiento de postulante", "Seguimiento de postulante"),
     "network_candidate_decision": ("Decisión sobre prospecto", "Decisión sobre prospecto"),
     "network_candidate_search_closed": ("Búsqueda finalizada", "Búsqueda finalizada"),
+    "network_candidate_search_acknowledged": ("Cierre revisado por gestión", "Cierre revisado por gestión"),
     "network_candidate_interest": ("Interés personal registrado", "Interés personal actualizado"),
     "network_candidate_profile_corrected": ("Dato del prospecto corregido", "Dato del prospecto corregido"),
 }

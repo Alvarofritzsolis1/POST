@@ -484,6 +484,7 @@ function AccountForm({
           site_ids: ["admin","doc_reviewer"].includes(role) ? [] : sites,
           enabled: d.get("enabled") === "on",
           can_award: d.get("can_award") === "on",
+          can_review_network: d.get("can_review_network") === "on",
           ...(!target ? { email: d.get("email") } : {}),
         });
       }}
@@ -575,6 +576,11 @@ function AccountForm({
               <input type="checkbox" name="can_award"
                 defaultChecked={target?.can_award ?? false} />
               Autorización específica para confirmar adjudicaciones en sus obras
+            </label>}
+            {role === "resident" && <label className="nw-check">
+              <input type="checkbox" name="can_review_network"
+                defaultChecked={target?.can_review_network ?? false} />
+              Supervisar prospectos de Red de Obras en sus obras asignadas
             </label>}
           </>
         ) : (

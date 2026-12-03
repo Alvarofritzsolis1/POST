@@ -23,9 +23,9 @@ def search_analysis(db, user, query):
     start = datetime.combine(period_start, datetime.min.time(), zone)
     requirements = list(db.scalars(query))
     requests = {row.id: row for row in requirements}
-    worksites = dict(db.execute(select(Worksite.id, Worksite.name).where(
-        Worksite.org_id == user.org_id,
-    )).all())
+    worksites = {site.id: site for site in db.scalars(
+        select(Worksite).where(Worksite.org_id == user.org_id),
+    )}
     people = list(db.scalars(select(User).where(
         User.org_id == user.org_id,
         User.role.in_(["admin", "resident", "supervisor", "analyst"]),
@@ -56,7 +56,7 @@ def search_analysis(db, user, query):
     memberships = defaultdict(list)
     for member, site in db.execute(select(NetworkMembership.user_id, NetworkMembership.site_id)
                                   .where(NetworkMembership.site_id.in_(worksites))):
-        memberships[member].append(worksites[site])
+        memberships[member].append(worksites[site].name)
 
     pending = [row for row in requirements if row.state == "published" and not row.search_outcome]
     progress = workflow_progress(db, user, [row.id for row in pending])
@@ -70,7 +70,7 @@ def search_analysis(db, user, query):
         if assigned_resident:
             pending_by_user[row.created_by] += 1
         deadline_rows.append({
-            "id": row.id, "title": row.title, "site": worksites[row.site_id],
+            "id": row.id, "title": row.title, "site": worksites[row.site_id].name,
             "action": stages.get(stage, "Completar revisión de prospectos"),
             "responsible": names[row.created_by] if assigned_resident else None,
             "deadline": row.deadline, "days_remaining": (row.deadline - current).days,
@@ -82,17 +82,50 @@ def search_analysis(db, user, query):
         values = [days for (_, stage), days in first.items() if stage == key]
         durations[key] = {"count": len(values), "days": round(sum(values) / len(values), 1) if values else None}
 
-    closed = [
-        row.search_outcome for row in requirements
-        if row.search_outcome and datetime.fromisoformat(row.search_outcome["closed_at"]) >= start
-    ]
+    created = 0
+    closed = []
+    by_site = defaultdict(Counter)
+    by_area = defaultdict(Counter)
+    weekly = defaultdict(Counter)
+    monthly = defaultdict(Counter)
+
+    def add_event(site, timestamp, label):
+        day = _aware(timestamp).astimezone(zone).date()
+        by_site[site.name][label] += 1
+        by_area[site.public_area or "Zona sin configurar"][label] += 1
+        weekly[day - timedelta(days=day.weekday())][label] += 1
+        monthly[day.replace(day=1)][label] += 1
+
+    for row in requirements:
+        site = worksites[row.site_id]
+        if _aware(row.created_at) >= start:
+            created += 1
+            add_event(site, row.created_at, "created")
+        if row.search_outcome:
+            timestamp = _aware(datetime.fromisoformat(row.search_outcome["closed_at"]))
+            if timestamp >= start:
+                closed.append((row, row.search_outcome, timestamp))
+                add_event(site, timestamp, row.search_outcome["outcome"])
+
+    on_time = sum(timestamp.astimezone(zone).date() <= row.deadline for row, _, timestamp in closed)
+    def breakdown(groups):
+        return [
+            {"group": group, **{kind: counts[kind] for kind in ("created", "agreement", "no_agreement")}}
+            for group, counts in sorted(groups.items())
+        ]
+
     return {
         "start": period_start,
         "end": current,
-        "created": sum(_aware(row.created_at) >= start for row in requirements),
+        "created": created,
         "active": len(pending),
-        "agreements": sum(outcome["outcome"] == "agreement" for outcome in closed),
-        "without_agreement": sum(outcome["outcome"] == "no_agreement" for outcome in closed),
+        "agreements": sum(outcome["outcome"] == "agreement" for _, outcome, _ in closed),
+        "without_agreement": sum(outcome["outcome"] == "no_agreement" for _, outcome, _ in closed),
+        "closed_on_time": {"count": on_time, "total": len(closed)},
+        "by_site": breakdown(by_site),
+        "by_area": breakdown(by_area),
+        "weekly": breakdown(weekly),
+        "monthly": breakdown(monthly),
         "overdue": sum(row["days_remaining"] < 0 for row in deadline_rows),
         "durations": durations,
         "people": [{

@@ -436,6 +436,7 @@ jobs:
           from app.security import hash_password
           from app.ops_api import ensure_sites
           from app.facebook_crm_models import FacebookLead
+          from app import network_models  # Register the lead's requirement foreign key.
           with SessionLocal.begin() as db:
               org = Organization(name="Synthetic QA Company")
               other_org = Organization(name="Isolated Test Tenant")
