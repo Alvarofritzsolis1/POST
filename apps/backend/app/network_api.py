@@ -10,12 +10,13 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, func, select
+from sqlalchemy import case, delete, func, select
 from sqlalchemy.orm import Session
 
 from .config import settings
 from .db import get_db
 from .models import User, utcnow
+from .facebook_crm_models import FacebookLead
 from .network_models import (
     NetworkAward,
     NetworkCapacity,
@@ -193,6 +194,8 @@ def requirements(
     q: str = "",
     priority: str = "",
     mine: bool = False,
+    hub: bool = False,
+    hub_group: Literal["all", "action", "wait", "done"] = "all",
     limit: int = Query(30, ge=1, le=100),
     offset: int = Query(0, ge=0),
     user: User = Depends(authorized_user),
@@ -202,27 +205,81 @@ def requirements(
     if site_id:
         require_site(db, user, site_id)
         query = query.where(NetworkRequirement.site_id == site_id)
-    if mine and user.role == "resident":
+    if (mine or hub) and user.role == "resident":
         query = query.where(NetworkRequirement.site_id.in_(assigned_sites(db, user)))
+    if hub and user.role == "resident" and not can_review_network(db, user):
+        query = query.where((NetworkRequirement.state != "draft") | (NetworkRequirement.created_by == user.id))
     if specialty:
         query = query.where(NetworkRequirement.specialty_key == key(specialty))
     if q:
-        query = query.where(NetworkRequirement.title.ilike("%" + q[:180] + "%"))
+        pattern = "%" + q[:180].strip() + "%"
+        title = NetworkRequirement.title.ilike(pattern)
+        if hub:
+            site_match = select(Worksite.id).where(
+                Worksite.id == NetworkRequirement.site_id,
+                Worksite.org_id == user.org_id,
+                Worksite.name.ilike(pattern),
+            ).exists()
+            contact_match = select(NetworkCandidateFollowUp.id).join(
+                FacebookLead, FacebookLead.id == NetworkCandidateFollowUp.lead_id,
+            ).where(
+                NetworkCandidateFollowUp.org_id == user.org_id,
+                FacebookLead.org_id == user.org_id,
+                NetworkCandidateFollowUp.requirement_id == NetworkRequirement.id,
+                NetworkCandidateFollowUp.review_stage.in_(["enabled", "selected", "confirmed"]),
+                FacebookLead.display_name.ilike(pattern),
+            ).exists()
+            query = query.where(title | NetworkRequirement.specialty.ilike(pattern) | site_match | contact_match)
+        else:
+            query = query.where(title)
     if priority:
         query = query.where(
             NetworkRequirement.priority.in_(["high", "urgent"])
             if priority == "attention"
             else NetworkRequirement.priority == priority
         )
-    rows, total = pagination(
-        query.order_by(NetworkRequirement.created_at.desc(), NetworkRequirement.id),
-        db,
-        limit,
-        offset,
-    )
+    counts = None
+    order = [NetworkRequirement.created_at.desc(), NetworkRequirement.id]
+    if hub:
+        delivered = select(NetworkCandidateFollowUp.id).where(
+            NetworkCandidateFollowUp.org_id == user.org_id,
+            NetworkCandidateFollowUp.requirement_id == NetworkRequirement.id,
+            NetworkCandidateFollowUp.review_stage.in_(["enabled", "selected", "confirmed"]),
+        ).exists()
+        can_act = (NetworkRequirement.created_by == user.id) if user.role == "resident" else (
+            NetworkRequirement.id.is_not(None) if user.role == "admin" else NetworkRequirement.created_by == user.id
+        )
+        group = case(
+            ((NetworkRequirement.search_outcome.is_not(None)) | NetworkRequirement.state.in_(["archived", "cancelled"]), "done"),
+            (can_act & ((NetworkRequirement.state == "draft") | delivered), "action"),
+            else_="wait",
+        )
+        counts = {"all": 0, "action": 0, "wait": 0, "done": 0}
+        grouped = query.with_only_columns(group.label("hub_group"), func.count(NetworkRequirement.id)).group_by(group)
+        for name, count in db.execute(grouped):
+            counts[name] = count
+            counts["all"] += count
+        if hub_group != "all":
+            query = query.where(group == hub_group)
+        order.insert(0, case((group == "action", 0), (group == "wait", 1), else_=2))
+    rows, total = pagination(query.order_by(*order), db, limit, offset)
     progress = workflow_progress(db, user, [r.id for r in rows])
-    return {"rows": [requirement_view(db, user, r, progress=progress.get(r.id, {})) for r in rows], "total": total}
-
+    views = []
+    for row in rows:
+        view = requirement_view(db, user, row, progress=progress.get(row.id, {}))
+        if hub:
+            view["hub_group"] = (
+                "done" if view["search_stage"] == "closed" else
+                "action" if (user.role == "admin" or row.created_by == user.id)
+                and (row.state == "draft" or view["search_stage"] in {"enabled", "selected", "confirmed"})
+                else "wait"
+            )
+            view["search_result"] = row.search_outcome.get("outcome") if row.search_outcome and manages(db, user, row.site_id) else None
+        views.append(view)
+    result = {"rows": views, "total": total}
+    if counts is not None:
+        result["counts"] = counts
+    return result
 
 class DraftCopyInput(BaseModel):
     site_id: str
