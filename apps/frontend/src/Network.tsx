@@ -194,6 +194,31 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
     [activeCoord, setActiveCoord] = useState<Coordination | null>(null);
   const [files, setFiles] = useState<Attachment[]>([]),
     [history, setHistory] = useState<History>({ rows: [], total: 0 });
+  const [measureUsage, setMeasureUsage] = useState(false);
+  const [measurementError, setMeasurementError] = useState(false);
+  useEffect(() => {
+    if (!measureUsage) return;
+    let lastInteraction = 0;
+    let live = true;
+    const touch = () => { lastInteraction = Date.now(); };
+    const sections = ["home", "requirements", "profiles", "contractors", "capacities", "matches", "messages", "awards", "configuration", "facebook", "publications"];
+    const section = panel === "detail" ? "candidate_review" : sections.includes(tab) ? tab : null;
+    const interval = window.setInterval(() => {
+      if (!section || document.hidden || !document.hasFocus() || Date.now() - lastInteraction > 60000) return;
+      void change("/activity-sample", {section}).then(() => { if (live) setMeasurementError(false); })
+        .catch(() => { if (live) setMeasurementError(true); });
+    }, 60000);
+    window.addEventListener("pointerdown", touch);
+    window.addEventListener("keydown", touch);
+    window.addEventListener("scroll", touch, true);
+    return () => {
+      live = false;
+      window.clearInterval(interval);
+      window.removeEventListener("pointerdown", touch);
+      window.removeEventListener("keydown", touch);
+      window.removeEventListener("scroll", touch, true);
+    };
+  }, [measureUsage, tab, panel]);
   const [debouncedSearch, setDebouncedSearch] = useState(search);
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedSearch(search), 250);
@@ -708,6 +733,12 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
           </button>
         ))}
       </nav>
+      <details className="nw-analysis-breakdown" style={{marginBottom:8}}>
+        <summary>Medición voluntaria de uso</summary>
+        <label><input type="checkbox" checked={measureUsage} onChange={e => setMeasureUsage(e.target.checked)}/> Compartir minutos estimados de actividad durante esta sesión</label>
+        <p className="nw-muted">Solo registra la sección y una muestra por minuto de uso visible reciente. No registra texto, mensajes, teclas ni capturas. Disponible a administración por 90 días; no mide productividad.</p>
+        {measurementError && <p role="status">No se pudo registrar la última muestra.</p>}
+      </details>
       {(tab === "contractors" || tab === "profiles") && <ContractorDirectory key={tab} userId={user.id}
         specialties={catalog.specialties} initialQuery={tab === "contractors" ? contractorQuery.trim() : ""}
         title={tab === "profiles" ? "Fichas de contratistas" : "Contratistas"} />}
