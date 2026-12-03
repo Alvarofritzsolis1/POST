@@ -377,6 +377,25 @@ def search_stage(req, progress):
     return "received"
 
 
+def workflow_task(req, progress):
+    """The next obligation, independent of the viewer and the rendering."""
+    stage = search_stage(req, progress)
+    if stage == "closed":
+        return {"action": "result", "label": "Ver resultado", "owner_role": None, "owner_id": None}
+    if req.return_reason and req.state == "draft":
+        return {"action": "correct", "label": "Corregir solicitud devuelta", "owner_role": "resident", "owner_id": req.created_by}
+    if req.state == "draft":
+        return {"action": "submit", "label": "Completar y enviar solicitud", "owner_role": "resident", "owner_id": req.created_by}
+    tasks = {
+        "enabled": ("review", "Revisar prospectos", "resident"),
+        "selected": ("confirm", "Confirmar acuerdo", "resident"),
+        "confirmed": ("close", "Finalizar requerimiento", "resident"),
+    }
+    action, label, role = tasks.get(stage, ("manage", "Gestionar búsqueda y revisar prospectos", "supervisor"))
+    return {"action": action, "label": label, "owner_role": role,
+            "owner_id": req.created_by if role == "resident" else None}
+
+
 def requirement_view(db, user, req, detailed=False, progress=None):
     from .network_facebook import status_view
     own = manages(db, user, req.site_id)
@@ -449,6 +468,7 @@ def requirement_view(db, user, req, detailed=False, progress=None):
         "state": req.state,
         "search_closed": bool(req.search_outcome),
         "search_stage": search_stage(req, progress if own else {}),
+        "workflow_task": workflow_task(req, progress) if own else None,
         "approved_contacts": sum(progress.get(stage, 0) for stage in ("enabled", "selected", "confirmed")) if own else 0,
         "search_outcome": req.search_outcome if own and detailed else None,
         "allocation_state": state,
