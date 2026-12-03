@@ -18,7 +18,7 @@ def _aware(value):
     return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
 
 
-def search_analysis(db, user, query, *, all_deadlines=False, days=90):
+def search_analysis(db, user, query, *, all_deadlines=False, days=90, include_activity=True):
     current = today()
     period_start = current - timedelta(days=days - 1)
     zone = ZoneInfo("America/Santiago")
@@ -62,6 +62,15 @@ def search_analysis(db, user, query, *, all_deadlines=False, days=90):
             if _aware(action.created_at) >= start:
                 first.setdefault((request.id, key), max(0, elapsed))
 
+    active_minutes = defaultdict(Counter)
+    if include_activity:
+        for sample in db.scalars(select(OpsChange).where(
+            OpsChange.org_id == user.org_id, OpsChange.entity_type == "network_active_minute",
+            OpsChange.created_at >= start,
+        )):
+            section = (sample.changes.get("to") or {}).get("section")
+            if section:
+                active_minutes[sample.user_id][section] += 1
     enabled = {person.id: person.enabled for person in people}
     memberships = defaultdict(list)
     for member, site in db.execute(select(NetworkMembership.user_id, NetworkMembership.site_id)
@@ -154,6 +163,7 @@ def search_analysis(db, user, query, *, all_deadlines=False, days=90):
         "overdue": sum(row["days_remaining"] < 0 for row in deadline_rows),
         "durations": durations,
         "stage_metrics": stage_metrics,
+        "activity_scope": "organization" if include_activity else "unavailable_for_filter",
         "pending_by_role": dict(Counter(row["responsible_role"] for row in deadline_rows)),
         "people": [{
             "id": person.id, "name": names[person.id], "role": person.role,
@@ -163,6 +173,8 @@ def search_analysis(db, user, query, *, all_deadlines=False, days=90):
             "decisions": sum(activity[person.id][key] for key in ("approve", "select", "confirm")),
             "pending": pending_by_user[person.id],
             "recent_actions": recent_actions[person.id][-10:][::-1],
+            "active_minutes": sum(active_minutes[person.id].values()) if active_minutes[person.id] else None,
+            "active_by_section": dict(active_minutes[person.id]),
         } for person in people],
         "deadline_total": len(deadline_rows),
         "deadlines": deadline_rows if all_deadlines else deadline_rows[:100],
@@ -179,10 +191,10 @@ def analysis_csv(data, section):
         ])
 
     if section == "people":
-        write(["Usuario", "Perfil", "Obras asignadas", "Última acción", "Acciones", "Decisiones", "Solicitudes pendientes"])
+        write(["Usuario", "Perfil", "Obras asignadas", "Última acción", "Acciones", "Decisiones", "Solicitudes pendientes", "Minutos activos estimados"])
         for person in data["people"]:
             write([person["name"], person["role"], ", ".join(person["sites"]), person["last_action"],
-                   person["actions"], person["decisions"], person["pending"]])
+                   person["actions"], person["decisions"], person["pending"], person["active_minutes"]])
     elif section == "deadlines":
         write(["Solicitud", "Obra", "Próxima acción", "Cargo responsable", "Responsable asignado", "Plazo", "Días abierta", "Días restantes"])
         for row in data["deadlines"]:
