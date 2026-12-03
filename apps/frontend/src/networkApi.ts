@@ -83,7 +83,12 @@ export type SearchOutcome = {
   confirmed: { id: string | null; name: string; specialty: string }[];
 };
 
+export type RequirementGroup = "all" | "action" | "wait" | "done";
+export type RequirementHubPage = Page<Requirement> & { counts?: Record<RequirementGroup, number> };
+
 export type Requirement = {
+  hub_group?: Exclude<RequirementGroup, "all">;
+  search_result?: "agreement" | "no_agreement" | null;
   id: string;
   site_id: string;
   site: string;
