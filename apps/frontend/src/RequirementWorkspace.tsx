@@ -380,13 +380,13 @@ export default function RequirementWorkspace({
       <button type="button" className="nwc-ghost nwc-finish" onClick={() => { if (confirmAbandon()) setClosing(true); }}>Finalizar búsqueda</button>}
     {closing && <SearchCloseDialog confirmed={confirmed} busy={saving} cancel={() => setClosing(false)} complete={closeSearch}/>}
     {data?.classification_warning && <div className="nwc-warning" role="status"><CircleAlert size={18}/>{data.classification_warning}</div>}
-    <div className="nwc-kpis" aria-label="Resumen del seguimiento">
+    {!outcome && <div className="nwc-kpis" aria-label="Resumen del seguimiento">
       <div><strong>{data?.candidate_total ?? "—"}</strong><span>{resident ? "Contactos aprobados" : "Prospectos"}</span></div>
-      <div><strong>{data?.summary.interested ?? "—"}</strong><span>Interesados confirmados</span></div>
-      <div><strong>{(data?.summary.contacted || 0) + (data?.summary.evaluating || 0)}</strong><span>En seguimiento</span></div>
-      <div><strong>{data?.summary.selected ?? "—"}</strong><span>Preseleccionados</span></div>
+      <div><strong>{data?.review_counts.enabled ?? "—"}</strong><span>Entregados a obra</span></div>
+      <div><strong>{data?.review_counts.selected ?? "—"}</strong><span>Seleccionados</span></div>
+      <div><strong>{data?.review_counts.confirmed ?? "—"}</strong><span>Acuerdos confirmados</span></div>
       <div><strong>{data?.capacities.length ?? "—"}</strong><span>Otras obras</span></div>
-    </div>
+    </div>}
     <nav className="nwc-tabs" aria-label="Secciones del requerimiento">
       <button type="button" className={tab === "candidates" ? "active" : ""} onClick={() => { if (confirmAbandon()) { setTab("candidates"); setChatLeadId(""); setChatDraftDirty(false); } }} aria-current={tab==="candidates"?"page":undefined}><Users size={17}/> Candidatos</button>
       <button type="button" className={tab === "facebook" ? "active" : ""} onClick={() => { if (confirmAbandon()) { setTab("facebook"); setChatLeadId(""); setChatDraftDirty(false); } }} aria-current={tab==="facebook"?"page":undefined}><Facebook size={17}/> Publicación e interacciones <span>{data?.comments.length || 0}</span></button>

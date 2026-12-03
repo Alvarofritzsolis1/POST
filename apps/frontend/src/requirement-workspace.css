@@ -341,3 +341,7 @@
   from { opacity: .8; transform: translate(0, 0); }
   to { opacity: 0; transform: translate(var(--travel), var(--height)); }
 }
+
+@media (min-width: 980px) {
+  .nwc-content > .nwc-list, .nwc-content--chat > aside { position: sticky; top: 12px; }
+}
