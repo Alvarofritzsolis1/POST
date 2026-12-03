@@ -3,6 +3,7 @@ import {Search, MessageCircle, Users, MapPin, BriefcaseBusiness} from "lucide-re
 import {net} from "./networkApi";
 import {Drawer, errorText} from "./NetworkUI";
 import RequirementCandidateChat from "./RequirementCandidateChat";
+import DirectoryProfessionalProfile from "./DirectoryProfessionalProfile";
 import DeleteContractorProfile from "./DeleteContractorProfile";
 import "./requirement-workspace.css";
 import "./contractor-directory.css";
@@ -11,8 +12,10 @@ type Person = {id:string;name:string;company:string;trades:string[];work_area:st
   summary:string;missing:string[]};
 type Directory = {rows:Person[];total:number;can_delete:boolean};
 const PAGE=24;
-export default function ContractorDirectory({specialties}:{specialties:string[]}) {
-  const [q,setQ]=useState("");
+export default function ContractorDirectory({userId, specialties, initialQuery = "", title = "Contratistas"}: {
+  userId: string; specialties: string[]; initialQuery?: string; title?: string;
+}) {
+  const [q,setQ]=useState(initialQuery);
   const [trade,setTrade]=useState("");
   const [page,setPage]=useState(0);
   const [data,setData]=useState<Directory|null>(null);
@@ -47,7 +50,7 @@ export default function ContractorDirectory({specialties}:{specialties:string[]}
   function close(){if(dirty&&!window.confirm("Hay un mensaje sin guardar. ¿Salir?"))return;setSelected(null);setChat(false);setDirty(false);}
   function open(person:Person, mode:boolean){setSelected(person);setChat(mode);setDirty(false);}
   return <section className="nw-directory">
-    <div className="nw-directory-heading"><div><h2>Contratistas</h2><p>Busca por oficio, comuna o nombre y conversa directamente.</p></div>
+    <div className="nw-directory-heading"><div><h2>{title}</h2><p>Busca por oficio, comuna o nombre y conversa directamente.</p></div>
       <span>{data?.total??"—"} fichas</span></div>
     <div className="nw-directory-filters">
       <label><Search size={18}/><input aria-label="Buscar contratistas" placeholder="Buscar pintor, gasfíter, comuna…" value={q} onChange={e=>{setQ(e.target.value);setPage(0);}}/></label>
@@ -71,14 +74,19 @@ export default function ContractorDirectory({specialties}:{specialties:string[]}
     </div>
     <div className="nw-directory-pagination"><button className="nw-btn" disabled={page===0||loading} onClick={()=>setPage(v=>v-1)}>Anterior</button><span>Página {page+1} de {Math.max(1,Math.ceil((data?.total||0)/PAGE))}</span><button className="nw-btn" disabled={loading||(page+1)*PAGE>=(data?.total||0)} onClick={()=>setPage(v=>v+1)}>Siguiente</button></div>
     {selected&&<Drawer title={selected.name} onClose={close} wide>
-      {chat?<RequirementCandidateChat key={selected.id} leadId={selected.id} name={selected.name} contactMissing={!selected.phone&&!selected.email} onDraftDirty={setDirty} onBack={()=>{if(!dirty||window.confirm("Hay un mensaje sin guardar. ¿Volver?")){setChat(false);setDirty(false);}}}/>
-      :<div className="nw-directory-profile">
-        <h3>Ficha inteligente</h3><p>{selected.summary}</p>
-        <dl>{Object.entries({"Oficios":selected.trades.join(", "),"Comunas":selected.work_communes.join(", ")||selected.work_area,"Experiencia":selected.experience,"Dotación":selected.workers,"Disponibilidad declarada":selected.availability,"Teléfono":selected.phone,"Correo":selected.email}).map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v===null||v===""?"Por confirmar":v}</dd></div>)}</dl>
-        {!!selected.missing.length&&<p>Por confirmar: {selected.missing.join(" · ")}</p>}
-        <div className="nw-row nw-wrap"><button className="nw-btn nw-primary" onClick={()=>setChat(true)}><MessageCircle size={16}/> Conversar</button>{selected.phone&&<a className="nw-btn" href={"tel:"+selected.phone}>Llamar</a>}{selected.email&&<a className="nw-btn" href={"mailto:"+selected.email}>Correo</a>}</div>
-        {data?.can_delete&&<DeleteContractorProfile key={selected.id} id={selected.id} name={selected.name} onRemoved={()=>{setSelected(null);void load();}}/>}
-      </div>}
+      <div className={"nw-directory-dossier" + (chat ? " with-chat" : "")}>
+        <div className="nw-directory-dossier-profile">
+          <DirectoryProfessionalProfile key={selected.id} leadId={selected.id} trades={selected.trades} summary={selected.summary}
+            onSaved={name => { setSelected(previous => previous ? { ...previous, name } : previous); void load(); }} />
+          <div className="nw-row nw-wrap nw-directory-dossier-actions">
+            {!chat && <button className="nw-btn nw-primary" onClick={()=>setChat(true)}><MessageCircle size={16}/> Conversar</button>}
+            {data?.can_delete&&<DeleteContractorProfile key={selected.id} id={selected.id} name={selected.name} onRemoved={()=>{setSelected(null);void load();}}/>}
+          </div>
+        </div>
+        {chat&&<RequirementCandidateChat key={selected.id} userId={userId} leadId={selected.id} name={selected.name}
+          contactMissing={!selected.phone&&!selected.email} onDraftDirty={setDirty}
+          onBack={()=>{if(!dirty||window.confirm("Hay un mensaje sin guardar. ¿Volver?")){setChat(false);setDirty(false);}}}/>}
+      </div>
     </Drawer>}
   </section>;
 }

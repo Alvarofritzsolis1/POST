@@ -426,7 +426,7 @@ jobs:
               assert stat.S_IMODE(path.stat().st_mode) == 0o600
           print("Private document storage verified for UID 10001, directory 0700 and file 0600")
           PY
-      - name: Seed two synthetic users in same org
+      - name: Seed synthetic users and a contractor profile
         run: |
           set -Eeuo pipefail
           docker compose -p galant-post-qa --env-file .env.qa -f docker-compose.preview.yml -f docker-compose.qa.yml exec -T -e QA_SMOKE_PASSWORD api python - <<'PY'
@@ -435,6 +435,8 @@ jobs:
           from app.models import Organization, User
           from app.security import hash_password
           from app.ops_api import ensure_sites
+          from app.facebook_crm_models import FacebookLead
+          from app import network_models  # Register the lead's requirement foreign key.
           with SessionLocal.begin() as db:
               org = Organization(name="Synthetic QA Company")
               other_org = Organization(name="Isolated Test Tenant")
@@ -448,6 +450,11 @@ jobs:
                   User(org_id=org_id, email="qa-viewer@example.test", role="resident", password_hash=pw),
                   User(org_id=other_org.id, email="qa-outside@example.test", role="admin", password_hash=pw),
               ])
+              db.add(FacebookLead(
+                  org_id=org_id, page_id="synthetic-qa-page", psid="synthetic-network-candidate",
+                  display_name="Prospecto sintético de Red de Obras", specialty="Carpintería",
+                  workers=3, availability="A convenir", work_area="Concepción",
+              ))
           with SessionLocal() as db:
               ensure_sites(db, org_id)
           PY

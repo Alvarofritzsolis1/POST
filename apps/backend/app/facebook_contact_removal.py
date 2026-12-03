@@ -8,8 +8,9 @@ from .facebook_crm_models import (
     FacebookLead, FacebookChatMessage, FacebookLeadTrade, FacebookNeedAssociation,
     FacebookLeadTrace, FacebookRemovedContact, FacebookDirectoryNote,
 )
-from .network_models import NetworkCandidateFollowUp, NetworkCandidateChatNote, NetworkNotification
+from .network_models import NetworkCandidateFollowUp, NetworkCandidateChatNote, NetworkNotification, NetworkRequirement
 from .ops_models import OpsChange
+from .network_service import lock_org
 from .models import AuditEvent, utcnow
 from .galancito_knowledge_models import AssistantRun
 from .ai_quality_models import AIResponseReview, AIRealPracticeTrial
@@ -39,6 +40,7 @@ def removed_contact(db, org_id, page_id, psid, event_at=None):
 def remove_contact(db, user, lead_id):
     if user.role != "admin":
         raise HTTPException(403, "Solo administración puede eliminar fichas")
+    lock_org(db, user)
     if db.bind.dialect.name == "postgresql":
         db.execute(text("SELECT pg_advisory_xact_lock(2075003)"))
     lead = db.scalar(select(FacebookLead).where(
@@ -94,6 +96,20 @@ def remove_contact(db, user, lead_id):
     else:
         db.execute(delete(AuditEvent).where(
             AuditEvent.org_id == user.org_id, AuditEvent.resource_id == lead_id))
+    requirement_ids = select(NetworkCandidateFollowUp.requirement_id).where(
+        NetworkCandidateFollowUp.org_id == user.org_id, NetworkCandidateFollowUp.lead_id == lead_id,
+    )
+    for requirement in db.scalars(select(NetworkRequirement).where(
+        NetworkRequirement.org_id == user.org_id, NetworkRequirement.id.in_(requirement_ids),
+        NetworkRequirement.search_outcome.is_not(None),
+    )):
+        requirement.search_outcome = {
+            **requirement.search_outcome,
+            "confirmed": [
+                {"id": None, "name": "Contacto eliminado", "specialty": ""}
+                if row["id"] == lead_id else row for row in requirement.search_outcome["confirmed"]
+            ],
+        }
     for model in (FacebookDirectoryNote, NetworkCandidateChatNote, NetworkCandidateFollowUp,
                   FacebookLeadTrace, FacebookNeedAssociation, FacebookLeadTrade, FacebookChatMessage):
         db.execute(delete(model).where(model.org_id == user.org_id, model.lead_id == lead_id))
@@ -104,12 +120,19 @@ def remove_contact(db, user, lead_id):
     ))
     for record in db.scalars(select(OpsChange).where(
         OpsChange.org_id == user.org_id,
-        OpsChange.entity_type == "network_candidate_follow_up",
+        OpsChange.entity_type.in_([
+            "network_candidate_follow_up", "network_candidate_decision",
+            "network_candidate_interest", "network_candidate_profile_corrected", "network_candidate_chat_control",
+        ]),
     )):
         change = record.changes or {}
         if any(isinstance(change.get(side), dict) and change[side].get("lead_id") == lead_id
                for side in ("from", "to")):
             db.delete(record)
+    db.execute(delete(OpsChange).where(
+        OpsChange.org_id == user.org_id, OpsChange.entity_type == "network_directory_profile_edited",
+        OpsChange.entity_id == lead.id,
+    ))
     db.delete(lead)
     db.commit()
     return {"id": lead_id, "deleted": True}

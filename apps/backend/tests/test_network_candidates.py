@@ -3,7 +3,7 @@ from datetime import date
 from app.facebook_crm_models import FacebookLead, FacebookLeadTrade
 from app.network_models import NetworkCandidateFollowUp
 from app.ops_models import Worksite
-from test_network import network, request_body
+from test_network import network, request_body, PASSWORD
 
 
 def _lead(n, **overrides):
@@ -25,12 +25,212 @@ def _lead(n, **overrides):
         return lead.id
 
 
+EVALUATION = {
+    "skill": "Mostró un montaje de tabiquería en la visita",
+    "experience": "Se comprobó su participación en dos proyectos",
+    "quality": "Se revisaron fotografías y una referencia",
+    "coordination": "Confirmó el horario y el tamaño de la cuadrilla",
+}
+
+
+def _approve(n, requirement, lead_id):
+    path = f"/requirements/{requirement['id']}/candidates/{lead_id}/decision"
+    evaluated = n["send"](n["admin"], path, {
+        "action": "evaluate", "version": 0, "evaluation": EVALUATION,
+    }, method="PUT")
+    assert evaluated.status_code == 200, evaluated.text
+    approved = n["send"](n["admin"], path, {"action": "approve", "version": 1}, method="PUT")
+    assert approved.status_code == 200, approved.text
+    return approved.json()["version"]
+
+
+def test_candidate_handoff_controls_direct_access_and_is_per_requirement(network):
+    n = network
+    first = n["send"](n["a"], "/requirements", request_body(n)).json()
+    second = n["send"](n["a"], "/requirements", request_body(n)).json()
+    lead_id = _lead(n)
+    path = f"/requirements/{first['id']}/candidates"
+    candidate = f"{path}/{lead_id}"
+    decision = candidate + "/decision"
+    admin, resident = n["admin"], n["a"]
+    assert n["send"](resident, path, method="GET").json()["candidates"] == []
+    assert n["send"](resident, candidate + "/chat", method="GET").status_code == 403
+    assert n["send"](resident, candidate + "/chat", {"message": "Prueba"}, method="POST").status_code == 403
+    assert n["send"](resident, candidate + "/follow-up", {"stage": "interested", "version": 0}, method="PUT").status_code == 403
+    assert n["send"](admin, decision, {"action": "approve", "version": 0}, method="PUT").status_code == 409
+    assert n["send"](admin, decision, {"action": "evaluate", "version": 0}, method="PUT").status_code == 422
+    assert n["send"](resident, decision, {"action": "evaluate", "version": 0, "evaluation": EVALUATION}, method="PUT").status_code == 403
+
+    assert _approve(n, first, lead_id) == 2
+    received = n["send"](resident, path, method="GET").json()
+    assert [row["id"] for row in received["candidates"]] == [lead_id]
+    assert received["candidates"][0]["tracking"]["review"] is None
+    assert received["review_counts"]["enabled"] == 1
+    interest = n["send"](resident, candidate + "/interest", {"interested": True}, method="PUT")
+    assert interest.status_code == 200, interest.text
+    assert n["send"](resident, path, method="GET").json()["candidates"][0]["my_interest"]
+    assert not n["send"](admin, path, method="GET").json()["candidates"][0]["my_interest"]
+    assert n["send"](resident, candidate + "/chat", method="GET").status_code == 200
+    assert n["send"](resident, f"/requirements/{second['id']}/candidates", method="GET").json()["candidates"] == []
+    assert n["send"](resident, decision, {"action": "confirm", "version": 2}, method="PUT").status_code == 409
+    selected = n["send"](resident, decision, {"action": "select", "version": 2}, method="PUT")
+    assert selected.json()["review_stage"] == "selected", selected.text
+    confirmed = n["send"](resident, decision, {"action": "confirm", "version": 3}, method="PUT")
+    assert confirmed.json()["review_stage"] == "confirmed", confirmed.text
+    assert n["send"](resident, decision, {"action": "confirm", "version": 3}, method="PUT").status_code == 409
+    assert not any("Mostró un montaje" in str(row) for row in
+                   n["send"](resident, f"/history/{first['id']}", method="GET").json()["rows"])
+
+
+def test_closure_preserves_confirmed_result_and_archives_alternatives(network):
+    n = network
+    req = n["send"](n["a"], "/requirements", request_body(n)).json()
+    alternative_id = _lead(n, psid="alternative", display_name="Otra alternativa")
+    lead_id = _lead(n)
+    _approve(n, req, alternative_id)
+    version = _approve(n, req, lead_id)
+    root = f"/requirements/{req['id']}"
+    decision = f"{root}/candidates/{lead_id}/decision"
+    selected = n["send"](n["a"], decision, {"action": "select", "version": version}, method="PUT")
+    confirmed = n["send"](n["a"], decision, {
+        "action": "confirm", "version": selected.json()["version"],
+    }, method="PUT")
+    assert confirmed.status_code == 200, confirmed.text
+
+    closure = root + "/search-closure"
+    result = {"outcome": "agreement", "confirmed_ids": [lead_id], "version": req["version"]}
+    assert n["send"](n["b"], closure, result, method="PUT").status_code == 403
+    assert n["send"](n["a"], closure, {**result, "confirmed_ids": []}, method="PUT").status_code == 409
+    closed = n["send"](n["a"], closure, result, method="PUT")
+    assert closed.status_code == 200, closed.text
+    assert closed.json()["confirmed"] == [{"id": lead_id, "name": "María Prueba", "specialty": "Carpintería"}]
+    assert n["send"](n["a"], closure, result, method="PUT").json() == closed.json()
+    assert n["send"](n["a"], root, method="GET").json()["items"] == req["items"]
+    resident_view = n["send"](n["a"], root + "/candidates", method="GET").json()
+    assert resident_view["search_outcome"] == closed.json()
+    assert [row["id"] for row in resident_view["candidates"]] == [lead_id]
+    management = n["send"](n["admin"], root + "/candidates", method="GET").json()
+    assert any(row["id"] == alternative_id and row["tracking"]["review_stage"] == "archived"
+               for row in management["candidates"])
+    assert n["send"](n["a"], f"{root}/candidates/{alternative_id}/chat", method="GET").status_code == 403
+    chat = n["send"](n["a"], f"{root}/candidates/{lead_id}/chat", method="GET")
+    assert chat.status_code == 200 and not chat.json()["can_write"]
+
+    with n["Session"].begin() as db:
+        alternative = db.query(NetworkCandidateFollowUp).filter_by(lead_id=alternative_id).one()
+        assert alternative.review_stage == "archived"
+        assert db.get(FacebookLead, alternative_id) is not None
+        db.get(FacebookLead, lead_id).display_name = "Nombre actualizado"
+    assert n["send"](n["a"], root, method="GET").json()["search_outcome"] == closed.json()
+
+
+def test_closure_without_agreement_requires_reason(network):
+    n = network
+    req = n["send"](n["a"], "/requirements", request_body(n)).json()
+    path = f"/requirements/{req['id']}/search-closure"
+    result = {"outcome": "no_agreement", "version": req["version"]}
+    assert n["send"](n["a"], path, result, method="PUT").status_code == 422
+    closed = n["send"](n["a"], path, {**result, "reason": "No hubo disponibilidad"}, method="PUT")
+    assert closed.status_code == 200, closed.text
+    assert closed.json()["confirmed"] == []
+
+
+def test_profile_correction_is_scoped_and_recalculates_affinity(network):
+    n = network
+    req = n["send"](n["a"], "/requirements", request_body(n)).json()
+    lead_id = _lead(n, availability="A convenir")
+    candidates = f"/requirements/{req['id']}/candidates"
+    old = n["send"](n["admin"], candidates, method="GET").json()["candidates"][0]
+    path = f"{candidates}/{lead_id}/profile"
+    correction = {"field": "availability", "value": req["start_date"],
+                  "evidence": "Fecha confirmada por el contacto", "revision": old["profile_revision"]}
+    assert n["send"](n["a"], path, correction, method="PATCH").status_code == 403
+    corrected = n["send"](n["admin"], path, correction, method="PATCH")
+    assert corrected.status_code == 200, corrected.text
+    assert n["send"](n["admin"], path, correction, method="PATCH").status_code == 409
+    new = n["send"](n["admin"], candidates, method="GET").json()["candidates"][0]
+    assert new["fit"]["compatibility"] > old["fit"]["compatibility"]
+    assert new["tracking"]["review_stage"] == "incomplete"
+
+
+def test_project_analysis_reads_recorded_transitions_and_assigned_deadlines(network):
+    n = network
+    req = n["send"](n["a"], "/requirements", request_body(n)).json()
+    lead_id = _lead(n)
+    _approve(n, req, lead_id)
+    assert n["send"](n["a"], "/project-analysis", method="GET").status_code == 403
+    response = n["send"](n["admin"], "/project-analysis", method="GET")
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["active"] == 1
+    assert data["durations"]["approve"]["count"] == 1
+    assert data["durations"]["confirm"] == {"count": 0, "days": None}
+    assert data["deadlines"][0]["action"] == "Revisar prospectos"
+    assert data["deadlines"][0]["responsible"] == "Residente A"
+    assert any(row["name"] == "Residente A" and row["pending"] == 1 for row in data["people"])
+    export = n["send"](n["admin"], "/project-analysis?export=deadlines", method="GET")
+    assert export.status_code == 200 and "text/csv" in export.headers["content-type"]
+    assert "Residente A" in export.text and "Revisar prospectos" in export.text
+    assert n["send"](n["a"], "/project-analysis?export=deadlines", method="GET").status_code == 403
+
+
+def test_supervisor_can_control_chat_without_granting_messenger_consent(network):
+    n = network
+    req = n["send"](n["a"], "/requirements", request_body(n)).json()
+    lead_id = _lead(n)
+    invitation = n["send"](n["admin"], "/users", {
+        "name": "Supervisor de prueba", "email": "supervisor@network.example.cl",
+        "role": "resident", "site_ids": [req["site_id"]], "can_review_network": True,
+    })
+    assert invitation.status_code == 201, invitation.text
+    assert invitation.json()["user"]["can_review_network"]
+    activation = n["admin"].post("/api/v1/auth/network-password", json={
+        "token": invitation.json()["activation_path"].split("=", 1)[1], "password": PASSWORD,
+    })
+    assert activation.status_code == 200, activation.text
+    supervisor = n["login"]("supervisor@network.example.cl")
+    assert n["send"](supervisor, f"/requirements/{req['id']}", method="GET").json()["can_review_candidates"]
+    external = n["send"](n["b"], "/requirements", {**request_body(n), "site_id": n["sites"][1]}).json()
+    assert n["send"](supervisor, f"/requirements/{external['id']}/candidates", method="GET").status_code == 403
+    root = f"/requirements/{req['id']}/candidates/{lead_id}"
+    evaluated = n["send"](supervisor, root + "/decision", {
+        "action": "evaluate", "version": 0, "evaluation": EVALUATION,
+    }, method="PUT")
+    assert evaluated.status_code == 200, evaluated.text
+    approved = n["send"](supervisor, root + "/decision", {"action": "approve", "version": 1}, method="PUT")
+    assert approved.status_code == 200, approved.text
+    ctl = root + "/chat/control"
+    assert n["send"](n["a"], ctl, {"paused": True}, method="PUT").status_code == 403
+    assert n["send"](supervisor, ctl, {"paused": True}, method="PUT").json() == {"paused": True}
+    assert n["send"](supervisor, root + "/chat", method="GET").json()["automation"] == {"paused": True}
+    assert n["send"](supervisor, ctl, {"paused": False}, method="PUT").json() == {"paused": False}
+    note = n["send"](supervisor, root + "/chat", {"channel": "internal", "message": "Revisión confirmada"})
+    assert note.status_code == 202, note.text
+    assert note.json()["author_role"] == "supervisor"
+    with n["Session"]() as db:
+        assert not db.get(FacebookLead, lead_id).ai_consent
+
+
+def test_only_admin_changes_worksite_public_location(network):
+    n = network
+    path = f"/sites/{n['sites'][0]}/public-location"
+    first = {"public_location": "Concepción", "previous_location": ""}
+    assert n["send"](n["a"], path, first, method="PATCH").status_code == 403
+    saved = n["send"](n["admin"], path, first, method="PATCH")
+    assert saved.status_code == 200, saved.text
+    assert n["send"](n["admin"], path, {**first, "public_location": "Otro sector"}, method="PATCH").status_code == 409
+    private = {"public_location": "Avenida 123", "previous_location": "Concepción"}
+    assert n["send"](n["admin"], path, private, method="PATCH").status_code == 422
+    sites = n["send"](n["a"], "/catalog", method="GET").json()["sites"]
+    assert next(site for site in sites if site["id"] == n["sites"][0])["public_location"] == "Concepción"
+
+
 def test_scoped_candidate_workspace_and_follow_up(network):
     n = network
     requirement = n["send"](n["a"], "/requirements", request_body(n)).json()
     lead_id = _lead(n, availability=requirement["start_date"])
     path = "/requirements/" + requirement["id"] + "/candidates"
-    read = n["send"](n["a"], path, method="GET")
+    read = n["send"](n["admin"], path, method="GET")
     assert read.status_code == 200, read.text
     row = next(row for row in read.json()["candidates"] if row["id"] == lead_id)
     assert row["fit"]["compatibility"] == 100
@@ -39,13 +239,14 @@ def test_scoped_candidate_workspace_and_follow_up(network):
     assert read.json()["summary"]["interested"] == 0
     assert n["send"](n["b"], path, method="GET").status_code == 403
 
+    version = _approve(n, requirement, lead_id)
     save_path = path + "/" + lead_id + "/follow-up"
     saved = n["send"](n["a"], save_path, {
         "stage": "interested", "note": "Interés confirmado por revisión humana",
-        "follow_up_on": requirement["start_date"], "version": 0,
+        "follow_up_on": requirement["start_date"], "version": version,
     }, method="PUT")
     assert saved.status_code == 200, saved.text
-    assert saved.json()["version"] == 1
+    assert saved.json()["version"] == version + 1
     assert n["send"](n["a"], save_path, {
         "stage": "selected", "note": "", "version": 0,
     }, method="PUT").status_code == 409
@@ -88,11 +289,41 @@ def test_original_network_migration_cannot_create_new_candidate_table():
     assert "network_facebook_posts" not in LEGACY_NETWORK_TABLES
 
 
+def test_review_migration_keeps_legacy_tracking_without_approving_it(network):
+    from sqlalchemy import text
+    from app.migrations.network_candidate_review import upgrade
+
+    n = network
+    req = n["send"](n["a"], "/requirements", request_body(n)).json()
+    lead_id = _lead(n)
+    path = f"/requirements/{req['id']}/candidates"
+    result = n["send"](n["admin"], f"{path}/{lead_id}/follow-up", {
+        "stage": "selected", "note": "Preselección anterior", "version": 0,
+    }, method="PUT")
+    assert result.status_code == 200, result.text
+
+    with n["engine"].begin() as connection:
+        connection.execute(text("ALTER TABLE network_candidate_followups DROP COLUMN review_stage"))
+        connection.execute(text("ALTER TABLE network_candidate_followups DROP COLUMN review"))
+        connection.execute(text("ALTER TABLE network_requirements DROP COLUMN search_outcome"))
+        connection.execute(text("ALTER TABLE network_members DROP COLUMN can_review_network"))
+        connection.execute(text("ALTER TABLE facebook_chat_messages DROP COLUMN operator_role"))
+        connection.execute(text("ALTER TABLE facebook_leads DROP COLUMN directory_details"))
+        upgrade(connection)
+        upgrade(connection)
+
+    candidate = n["send"](n["admin"], path, method="GET").json()["candidates"][0]
+    assert candidate["tracking"]["stage"] == "selected"
+    assert candidate["tracking"]["note"] == "Preselección anterior"
+    assert candidate["tracking"]["review_stage"] == "incomplete"
+    assert n["send"](n["a"], path, method="GET").json()["candidates"] == []
+
+
 def test_contact_readiness_and_unknown_availability_never_score_as_100(network):
     n = network
     requirement = n["send"](n["a"], "/requirements", request_body(n)).json()
     lead_id = _lead(n, availability="mañana", contact_email="contacto@obra.cl")
-    data = n["send"](n["a"], "/requirements/" + requirement["id"] + "/candidates", method="GET").json()
+    data = n["send"](n["admin"], "/requirements/" + requirement["id"] + "/candidates", method="GET").json()
     candidate = next(c for c in data["candidates"] if c["id"] == lead_id)
     assert candidate["fit"]["compatibility"] == 80
     assert candidate["fit"]["data_coverage"] == 80
@@ -118,6 +349,7 @@ def test_worksite_scoped_chat_and_resident_reply_queue(network, monkeypatch):
             direction="inbound", state="received", body="Hola, hago carpintería",
         ))
         org_id, page_id = lead.org_id, lead.page_id
+    _approve(n, requirement, lead_id)
     path = "/requirements/" + requirement["id"] + "/candidates/" + lead_id + "/chat"
     read = n["send"](n["a"], path, method="GET")
     assert read.status_code == 200, read.text
@@ -149,6 +381,7 @@ def test_candidate_contact_opt_out_is_respected(network):
     n = network
     requirement = n["send"](n["a"], "/requirements", request_body(n)).json()
     lead_id = _lead(n, phone_opt_out=True, contact_phone="", contact_email="")
+    _approve(n, requirement, lead_id)
     path = "/requirements/" + requirement["id"] + "/candidates"
     read = n["send"](n["a"], path, method="GET")
     assert read.status_code == 200, read.text
@@ -174,6 +407,7 @@ def test_resident_internal_chat_always_available_and_history_complete(network):
                 direction="inbound", state="received", body=f"Historial {i}",
                 created_at=lead.last_inbound_at + timedelta(seconds=i),
             ))
+    _approve(n, requirement, lead_id)
     path = "/requirements/" + requirement["id"] + "/candidates/" + lead_id + "/chat"
     read = n["send"](n["a"], path, method="GET").json()
     assert read["can_write"] and not read["can_reply"]
@@ -210,6 +444,7 @@ def test_resident_manual_delivery_and_expired_claim(network, monkeypatch):
     req = n["send"](n["a"], "/requirements", request_body(n)).json()
     lead_id = _lead(n, page_id=settings().facebook_page_id, psid="123456789012345",
                     last_inbound_at=datetime.now(timezone.utc))
+    _approve(n, req, lead_id)
     path = "/requirements/" + req["id"] + "/candidates/" + lead_id + "/chat"
     delivered = []
     monkeypatch.setattr(worker, "graph_send", lambda *args: delivered.append(args[2]) or "synthetic-delivery")
@@ -252,6 +487,7 @@ def test_resident_human_agent_five_day_reply(network, monkeypatch):
     req = n["send"](n["a"], "/requirements", request_body(n)).json()
     lead_id = _lead(n, page_id=settings().facebook_page_id, psid="123456789012345",
                     last_inbound_at=datetime.now(timezone.utc) - timedelta(days=5))
+    _approve(n, req, lead_id)
     path = "/requirements/" + req["id"] + "/candidates/" + lead_id + "/chat"
     thread = n["send"](n["a"], path, method="GET").json()
     assert thread["can_reply"] and thread["reply_mode"] == "human_agent"

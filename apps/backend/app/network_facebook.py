@@ -128,7 +128,7 @@ def status_view(db: Session, req: NetworkRequirement) -> dict:
     return {
         "enabled": cfg.facebook_autopublish_enabled,
         "selected": req.publish_to_facebook,
-        "can_prepare": req.state == "published" and not req.publish_to_facebook and row is None,
+        "can_prepare": req.state == "published" and not req.publish_to_facebook and not req.search_outcome and row is None,
         "can_register": registration_eligible(req, row, cfg),
         "state": row.state if row else ("disabled" if not cfg.facebook_autopublish_enabled else ("not_selected" if not req.publish_to_facebook else "not_queued")),
         "post_url": "https://www.facebook.com/" + row.post_id if row and row.post_id and re.fullmatch(r"[0-9]+_[0-9]+", row.post_id) else None,

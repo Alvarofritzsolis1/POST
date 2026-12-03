@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { ArrowLeft, CircleAlert, Clock3, LoaderCircle, MessageCircle, RefreshCw, Send } from "lucide-react";
+import { ApiError } from "./api";
 import { change, net } from "./networkApi";
 import { errorText } from "./NetworkUI";
 
@@ -11,7 +12,7 @@ type Message = {
 };
 type Thread = { lead_id: string; name: string; messages: Message[];
   can_reply: boolean; can_write: boolean; reply_notice: string; revision: string;
-  reply_mode?: "standard" | "human_agent" | "unavailable" };
+  reply_mode?: "standard" | "human_agent" | "unavailable"; automation?: { paused: boolean } | null };
 type ThreadResponse = Omit<Thread, "messages"> & {messages: Message[] | null};
 const stateLabel = (state: string) => ({
   pending: "En cola", ai_pending: "Preparando", drafting: "Preparando",
@@ -26,16 +27,47 @@ const time = (stamp: string) => {
   }) : "";
 };
 
+type Channel = "messenger" | "internal";
+type Drafts = Partial<Record<Channel, string>>;
+const ROLE_TEXT: Record<string, string> = {
+  resident: "Residente", supervisor: "Supervisor", admin: "Administración",
+};
+
+function readDrafts(key: string): Drafts {
+  try {
+    const value = JSON.parse(sessionStorage.getItem(key) ?? "{}") as Drafts | null;
+    return {
+      messenger: typeof value?.messenger === "string" ? value.messenger.slice(0, 550) : "",
+      internal: typeof value?.internal === "string" ? value.internal.slice(0, 550) : "",
+    };
+  } catch {
+    return {};
+  }
+}
+
+function storeDrafts(key: string, drafts: Drafts) {
+  try {
+    if (drafts.messenger || drafts.internal) sessionStorage.setItem(key, JSON.stringify(drafts));
+    else sessionStorage.removeItem(key);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export default function RequirementCandidateChat({
-  requirementId, leadId, name, contactMissing, onBack, onDraftDirty,
+  userId, requirementId, leadId, name, contactMissing, onBack, onDraftDirty,
 }: {
-  requirementId?: string; leadId: string; name: string;
+  userId: string; requirementId?: string; leadId: string; name: string;
   contactMissing: boolean; onBack: () => void; onDraftDirty: (value: boolean) => void;
 }) {
   const [thread, setThread] = useState<Thread | null>(null);
-  const [draft, setDraft] = useState("");
-  const [preferredChannel, setPreferredChannel] = useState<"messenger" | "internal" | null>(null);
+  const draftKey = "galant.network.draft.v1:" + JSON.stringify([userId, requirementId ?? "directory", leadId]);
+  const [drafts, setDrafts] = useState(() => readDrafts(draftKey));
+  const [preferredChannel, setPreferredChannel] = useState<Channel | null>(null);
   const channel = preferredChannel ?? (thread?.can_reply ? "messenger" : "internal");
+  const draft = drafts[channel] ?? "";
+  const inputId = useId();
   const canSubmit = Boolean(thread?.can_write && (channel === "internal" || thread.can_reply));
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -48,7 +80,10 @@ export default function RequirementCandidateChat({
   const refreshBusy = useRef(false);
   const sendingRef = useRef(false);
   const mounted = useRef(false);
-  useEffect(() => { onDraftDirty(Boolean(draft.trim())); }, [draft, onDraftDirty]);
+  useEffect(() => {
+    const stored = storeDrafts(draftKey, drafts);
+    onDraftDirty(!stored && Boolean(drafts.messenger?.trim() || drafts.internal?.trim()));
+  }, [draftKey, drafts, onDraftDirty]);
   const chatPath = requirementId
     ? "/requirements/" + encodeURIComponent(requirementId) + "/candidates/" + encodeURIComponent(leadId) + "/chat"
     : "/contractors-directory/" + encodeURIComponent(leadId) + "/chat";
@@ -68,7 +103,12 @@ export default function RequirementCandidateChat({
       setPreferredChannel(previous => previous ?? (result.can_reply ? "messenger" : "internal"));
       if (!quiet) setError("");
     } catch (err) {
-      if (mounted.current && sequence === requestSequence.current && !quiet) setError(errorText(err));
+      if (mounted.current && sequence === requestSequence.current) {
+        if (err instanceof ApiError && (err.status === 403 || err.status === 404)) {
+          setThread(null);
+          setError(errorText(err));
+        } else if (!quiet) setError(errorText(err));
+      }
     } finally {
       if (sequence === requestSequence.current) {
         refreshBusy.current = false;
@@ -83,7 +123,6 @@ export default function RequirementCandidateChat({
     setThread(null);
     followBottom.current = true;
     setPreferredChannel(null);
-    setDraft("");
     setError("");
     setNotice("");
     void refresh();
@@ -111,13 +150,16 @@ export default function RequirementCandidateChat({
     setBusy(true); setNotice(""); setError("");
     try {
       const saved = await change<Message>(chatPath, {message, channel, human_response: humanResponse});
-      if (!mounted.current) return;
+      if (!mounted.current) {
+        storeDrafts(draftKey, { ...readDrafts(draftKey), [channel]: "" });
+        return;
+      }
       ++requestSequence.current;
       refreshBusy.current = false;
       revisionRef.current = null;
       setThread(previous => previous ? {...previous, messages: [...previous.messages.filter(item => item.id !== saved.id), saved]} : previous);
       followBottom.current = true;
-      setDraft("");
+      setDrafts(prev => ({ ...prev, [channel]: "" }));
       setNotice(channel === "internal" ? "Mensaje interno guardado. No se envió al contacto." : "Mensaje en cola. Revisa su estado para confirmar el envío.");
       await refresh(true);
     } catch (err) { if (mounted.current) setError(errorText(err)); }
@@ -129,12 +171,26 @@ export default function RequirementCandidateChat({
       void send();
     }
   }
-  function chooseChannel(next: "messenger" | "internal") {
-    if (next === channel) return;
-    if (draft.trim() && !window.confirm(next === "messenger"
-      ? "El texto actual pasará a ser una respuesta al contacto. ¿Cambiar a Messenger?"
-      : "El texto actual quedará como mensaje privado del equipo. ¿Cambiar a interno?")) return;
-    setPreferredChannel(next);
+  async function changeControl() {
+    if (!thread?.automation || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const automation = await change<{ paused: boolean }>(chatPath + "/control", { paused: !thread.automation.paused }, "PUT");
+      if (mounted.current) {
+        setThread(prev => prev ? { ...prev, automation } : prev);
+        setNotice(automation.paused ? "Conversación bajo control humano" : "Conversación devuelta a Galancito");
+        void refresh(true);
+      }
+    } catch (err) {
+      if (mounted.current) setError(errorText(err));
+    } finally {
+      if (mounted.current) setBusy(false);
+    }
+  }
+
+  function setDraft(value: string) {
+    setDrafts(prev => ({ ...prev, [channel]: value }));
   }
   function suggest() {
     setDraft("Podemos seguir coordinando por acá. Si te acomoda, también puedes dejar un teléfono o correo para que el equipo pueda contactarte. Es opcional.");
@@ -156,9 +212,10 @@ export default function RequirementCandidateChat({
       <div className="nwc-empty"><LoaderCircle size={22} className="nwc-spin"/> Cargando mensajes…</div> :
       <div className="nwc-chat-timeline" role="log" aria-label="Historial de Messenger y mensajes internos" aria-live="polite" onScroll={event => { const list = event.currentTarget; followBottom.current = list.scrollHeight - list.scrollTop - list.clientHeight < 60; }}>
         {thread?.messages.length ? thread.messages.map(message =>
-          <div key={message.id} className={"nwc-chat-line " + (message.direction === "outbound" ? "out" : "in") + (message.channel === "internal" ? " internal" : message.author_name ? " human" : "")}>
+          <div key={message.id} className={"nwc-chat-line " + (message.direction === "outbound" ? "out" : "in") + (message.channel === "internal" ? " internal" : message.author_name ? " human" : "") +
+            (message.automated ? " ai" : message.author_role && ROLE_TEXT[message.author_role] ? " " + message.author_role : "")}>
             <div className="nwc-chat-bubble">
-              {message.author_name && <strong className="nwc-chat-author">{message.author_name}{message.author_role === "resident" ? " · Residente" : message.author_role === "admin" ? " · Administración" : ""}</strong>}
+              {message.author_name && <strong className="nwc-chat-author">{message.author_name}{message.author_role && ROLE_TEXT[message.author_role] ? " · " + ROLE_TEXT[message.author_role] : ""}</strong>}
               <p>{message.body || "Mensaje sin texto"}</p>
               <small>{time(message.created_at)} · {message.direction === "inbound" ?
                 "Recibido" : message.channel === "internal" ? "Interno · no enviado" : stateLabel(message.state)}{message.automated ? " · Galancito" : ""}</small>
@@ -168,20 +225,25 @@ export default function RequirementCandidateChat({
         ) : <div className="nwc-empty">No hay mensajes sincronizados para este contacto.</div>}
         <div ref={endRef}/>
       </div>}
+    {thread?.automation && <div className="nwc-chat-controls">
+      <button type="button" className="nwc-ghost" disabled={busy} onClick={() => void changeControl()}>
+        {thread.automation.paused ? "Devolver a Galancito" : "Tomar control humano"}
+      </button>
+    </div>}
     <form className="nwc-chat-compose" onSubmit={(e:FormEvent)=>{e.preventDefault();void send();}}>
       {(!thread?.can_reply || (channel === "messenger" && thread?.reply_mode === "human_agent")) && <div className="nwc-chat-blocked"><Clock3 size={16}/>
         {thread?.reply_notice || "Cargando autorización para responder…"}</div>}
       {thread?.can_write && <div className="nwc-chat-modes" role="group" aria-label="Destino del mensaje">
         <button type="button" disabled={!thread.can_reply || busy} aria-pressed={channel === "messenger"}
-          onClick={() => chooseChannel("messenger")}>Messenger</button>
+          onClick={() => setPreferredChannel("messenger")}>Messenger</button>
         <button type="button" disabled={busy} aria-pressed={channel === "internal"}
-          onClick={() => chooseChannel("internal")}>Mensaje interno</button>
+          onClick={() => setPreferredChannel("internal")}>Mensaje interno</button>
       </div>}
       {contactMissing && thread?.can_reply && thread.reply_mode !== "human_agent" && channel === "messenger" && <button type="button" className="nwc-chat-suggestion"
         disabled={busy} onClick={suggest}>Sugerir cómo pedir un medio de contacto <span>Opcional</span></button>}
-      <label htmlFor="nwc-chat-text">{channel === "internal" ? "Mensaje interno · visible para el equipo autorizado" : "Mensaje al contacto"}</label>
+      <label htmlFor={inputId}>{channel === "internal" ? "Mensaje interno · visible para el equipo autorizado" : "Mensaje al contacto"}</label>
       <div className="nwc-chat-compose-row">
-        <textarea id="nwc-chat-text" rows={3} maxLength={550}
+        <textarea id={inputId} rows={3} maxLength={550}
           placeholder={thread?.can_write ? "Escribe tu mensaje…" : "Solo lectura"}
           disabled={!thread?.can_write || busy} value={draft}
           onChange={e=>setDraft(e.target.value)} onKeyDown={keyDown}/>

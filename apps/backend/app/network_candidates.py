@@ -8,22 +8,23 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
 import json
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .config import settings
 from .db import get_db
 from .models import User, utcnow
+from .ops_models import OpsChange, Worksite
 from .security import authorized_user, administrator
 from .facebook_contact_removal import remove_contact
-from .network_service import requirement_for, capacity_view, event, today, lock_org, actor_name
+from .network_service import requirement_for, capacity_view, event, today, lock_org, actor_name, notify, can_review_network, assigned_sites
 from .network_models import (
     NetworkCandidateFollowUp, NetworkCandidateChatNote, NetworkMatch, NetworkCapacity,
-    NetworkFacebookPost,
+    NetworkFacebookPost, NetworkMember, NetworkMembership, NetworkRequirement,
 )
 from .facebook_crm_models import (
     FacebookLead, FacebookLeadTrade, FacebookNeedAssociation, FacebookChatMessage, FacebookDirectoryNote,
@@ -36,6 +37,9 @@ from .galancito_triage import plain
 router = APIRouter(prefix="/api/v1/network", tags=["Red de Obras - candidatos"])
 
 STAGES = {"suggested", "interested", "contacted", "evaluating", "selected", "discarded"}
+REVIEW_STAGES = ("incomplete", "ready", "enabled", "selected", "confirmed", "hold")
+DELIVERED_STAGES = {"enabled", "selected", "confirmed"}
+
 
 
 def normalized_trade(value: str) -> str:
@@ -89,9 +93,11 @@ def _fit(lead, trades: list[str], requirement):
     }
 
 
-def _follow_up(record):
+def _follow_up(record, *, show_review=False):
     return {
         "stage": record.stage if record else "suggested",
+        "review_stage": record.review_stage if record else "incomplete",
+        "review": record.review if record and show_review else None,
         "note": record.note if record else "",
         "follow_up_on": record.follow_up_on.isoformat() if record and record.follow_up_on else None,
         "version": record.version if record else 0,
@@ -109,42 +115,52 @@ def requirement_candidates(
     # The existing authorization boundary limits detailed information to the
     # corresponding site. Never use the admin-only Facebook CRM endpoints.
     requirement = requirement_for(db, user, requirement_id, detail=True)
-    leads = list(db.scalars(
-        select(FacebookLead)
-        .where(FacebookLead.org_id == user.org_id)
-        .order_by(FacebookLead.updated_at.desc(), FacebookLead.id)
-        .limit(1501)
-    ))
-    limited_source = len(leads) > 1500
-    leads = leads[:1500]
-    # Explicit associations and saved follow-ups must remain visible even
-    # when a very active organization has more than 1500 recent contacts.
-    pinned_ids = set(db.scalars(
-        select(FacebookNeedAssociation.lead_id).where(
-            FacebookNeedAssociation.org_id == user.org_id,
-            FacebookNeedAssociation.requirement_id == requirement.id,
-            FacebookNeedAssociation.state == "linked",
-        )
-    ))
-    pinned_ids.update(db.scalars(
-        select(NetworkCandidateFollowUp.lead_id).where(
-            NetworkCandidateFollowUp.org_id == user.org_id,
-            NetworkCandidateFollowUp.requirement_id == requirement.id,
-        )
-    ))
-    pinned_ids.update(db.scalars(
-        select(FacebookLead.id).where(
-            FacebookLead.org_id == user.org_id,
-            FacebookLead.requirement_id == requirement.id,
-        )
-    ))
-    recent_ids = {lead.id for lead in leads}
-    missing_ids = pinned_ids - recent_ids
-    if missing_ids:
-        leads.extend(db.scalars(select(FacebookLead).where(
-            FacebookLead.org_id == user.org_id,
-            FacebookLead.id.in_(missing_ids),
-        )).all())
+    can_review = can_review_network(db, user)
+    resident_view = user.role == "resident" and not can_review
+    tracking_query = select(NetworkCandidateFollowUp).where(
+        NetworkCandidateFollowUp.org_id == user.org_id,
+        NetworkCandidateFollowUp.requirement_id == requirement.id,
+    )
+    leads_query = select(FacebookLead).where(FacebookLead.org_id == user.org_id)
+    if requirement.search_outcome:
+        visible_stages = {"confirmed"} if resident_view else {"confirmed", "archived"}
+        tracking_query = tracking_query.where(NetworkCandidateFollowUp.review_stage.in_(visible_stages))
+    elif resident_view:
+        tracking_query = tracking_query.where(NetworkCandidateFollowUp.review_stage.in_(DELIVERED_STAGES))
+    if resident_view or requirement.search_outcome:
+        leads = list(db.scalars(leads_query.where(
+            FacebookLead.id.in_(tracking_query.with_only_columns(NetworkCandidateFollowUp.lead_id))
+        )))
+        limited_source = False
+    else:
+        leads = list(db.scalars(
+            leads_query.order_by(FacebookLead.updated_at.desc(), FacebookLead.id).limit(1501)
+        ))
+        limited_source = len(leads) > 1500
+        leads = leads[:1500]
+        # Previously tracked or linked candidates stay visible outside the recent window.
+        pinned_ids = set(db.scalars(
+            select(NetworkCandidateFollowUp.lead_id).where(
+                NetworkCandidateFollowUp.org_id == user.org_id,
+                NetworkCandidateFollowUp.requirement_id == requirement.id,
+            )
+        ))
+        pinned_ids.update(db.scalars(
+            select(FacebookNeedAssociation.lead_id).where(
+                FacebookNeedAssociation.org_id == user.org_id,
+                FacebookNeedAssociation.requirement_id == requirement.id,
+                FacebookNeedAssociation.state == "linked",
+            )
+        ))
+        pinned_ids.update(db.scalars(
+            select(FacebookLead.id).where(
+                FacebookLead.org_id == user.org_id,
+                FacebookLead.requirement_id == requirement.id,
+            )
+        ))
+        missing_ids = pinned_ids - {lead.id for lead in leads}
+        if missing_ids:
+            leads.extend(db.scalars(leads_query.where(FacebookLead.id.in_(missing_ids))))
     ids = [lead.id for lead in leads]
     trades_by_id: dict[str, list[str]] = {id: [] for id in ids}
     if ids:
@@ -163,18 +179,15 @@ def requirement_candidates(
             FacebookNeedAssociation.state == "linked",
         )
     ))
-    records = {row.lead_id: row for row in db.scalars(
-        select(NetworkCandidateFollowUp).where(
-            NetworkCandidateFollowUp.org_id == user.org_id,
-            NetworkCandidateFollowUp.requirement_id == requirement.id,
-        )
-    )}
+    records = {row.lead_id: row for row in db.scalars(tracking_query)}
     suggestions = []
     for lead in leads:
         trades = list(dict.fromkeys([*trades_by_id[lead.id], *([lead.specialty] if lead.specialty else [])]))
         fit = _fit(lead, trades, requirement)
         linked = lead.id in linked_ids or lead.requirement_id == requirement.id
         tracked = records.get(lead.id)
+        if (resident_view or requirement.search_outcome) and tracked is None:
+            continue
         if not fit and not linked and not tracked:
             continue
         if fit is None:
@@ -188,6 +201,7 @@ def requirement_candidates(
             "id": lead.id,
             "source": "messenger",
             "name": lead.display_name or "Contacto sin nombre",
+            "name_opt_out": lead.name_opt_out,
             "company": lead.company or "",
             "trades": trades,
             "type": lead.interest_type,
@@ -196,8 +210,8 @@ def requirement_candidates(
             "availability": lead.availability or "",
             "work_area": lead.work_area or "",
             "experience": (lead.experience or "")[:600],
-            "phone": lead.contact_phone or "",
-            "email": lead.contact_email or "",
+            "phone": "" if lead.phone_opt_out else lead.contact_phone or "",
+            "email": "" if lead.email_opt_out else lead.contact_email or "",
             "phone_opt_out": lead.phone_opt_out,
             "email_opt_out": lead.email_opt_out,
             "contact_source": {
@@ -206,15 +220,16 @@ def requirement_candidates(
             },
             "contact_action": (
                 "Teléfono y correo disponibles para coordinación."
-                if lead.contact_phone and lead.contact_email else
+                if lead.contact_phone and not lead.phone_opt_out and lead.contact_email and not lead.email_opt_out else
                 "Teléfono disponible para coordinación."
-                if lead.contact_phone else
+                if lead.contact_phone and not lead.phone_opt_out else
                 "Correo disponible para coordinación."
-                if lead.contact_email else
+                if lead.contact_email and not lead.email_opt_out else
                 "Prefirió no facilitar datos de contacto; continuar por Messenger si está permitido."
                 if lead.phone_opt_out or lead.email_opt_out else
                 "Aún falta teléfono o correo. Conversar primero por Messenger y, si se acuerda coordinar, ofrecer compartir el medio que prefiera."
             ),
+            "profile_revision": lead.updated_at.isoformat(),
             "last_inbound_at": lead.last_inbound_at.isoformat() if lead.last_inbound_at else None,
             "profile": {
                 "summary": profile["summary"],
@@ -223,7 +238,8 @@ def requirement_candidates(
             },
             "linked": linked,
             "fit": fit,
-            "tracking": _follow_up(tracked),
+            "tracking": _follow_up(tracked, show_review=can_review),
+            "my_interest": bool(tracked and (tracked.review or {}).get("interest", {}).get(user.id)),
         })
     suggestions.sort(key=lambda row: (
         row["tracking"]["stage"] == "suggested",
@@ -290,8 +306,18 @@ def requirement_candidates(
     )
     return {
         "requirement_id": requirement.id,
+        "requirement_version": requirement.version,
+        "search_outcome": requirement.search_outcome,
+        "confirmed_candidates": [
+            {"id": row["id"], "name": row["name"], "specialty": ", ".join(row["trades"])}
+            for row in suggestions if row["tracking"]["review_stage"] == "confirmed"
+        ],
         "candidates": suggestions[:limit],
         "candidate_total": len(suggestions),
+        "review_counts": {
+            stage: sum(c["tracking"]["review_stage"] == stage for c in suggestions)
+            for stage in REVIEW_STAGES
+        },
         "source_limited": limited_source,
         "capacities": capacities,
         "comments": comments,
@@ -325,37 +351,12 @@ def update_candidate_follow_up(
     requirement = requirement_for(db, user, requirement_id, detail=True)
     if not requirement or user.role not in {"admin", "resident", "supervisor", "analyst"}:
         raise HTTPException(403, "Sin permisos de seguimiento")
-    lead = db.scalar(select(FacebookLead).where(
-        FacebookLead.id == lead_id, FacebookLead.org_id == user.org_id
-    ))
-    if not lead:
-        raise HTTPException(404, "Contacto no encontrado")
-    # Serialize first-time creation as well as updates. Without this lock two
-    # reviewers saving a previously untracked profile could race to a 500.
+    # Serialize first-time creation, handoff and follow-up on the same candidate.
     lock_org(db, user)
-    record = db.scalar(select(NetworkCandidateFollowUp).where(
-        NetworkCandidateFollowUp.org_id == user.org_id,
-        NetworkCandidateFollowUp.requirement_id == requirement.id,
-        NetworkCandidateFollowUp.lead_id == lead.id,
-    ).with_for_update())
-    if record is None:
-        declared_trades = list(db.scalars(
-            select(FacebookLeadTrade.trade).where(
-                FacebookLeadTrade.org_id == user.org_id,
-                FacebookLeadTrade.lead_id == lead.id,
-                FacebookLeadTrade.active.is_(True),
-            )
-        ))
-        if lead.specialty:
-            declared_trades.append(lead.specialty)
-        related = bool(db.scalar(select(FacebookNeedAssociation.id).where(
-            FacebookNeedAssociation.org_id == user.org_id,
-            FacebookNeedAssociation.lead_id == lead.id,
-            FacebookNeedAssociation.requirement_id == requirement.id,
-            FacebookNeedAssociation.state == "linked",
-        ))) or lead.requirement_id == requirement.id
-        if not related and _fit(lead, declared_trades, requirement) is None:
-            raise HTTPException(403, "El contacto no está relacionado con esta necesidad")
+    if requirement.search_outcome:
+        raise HTTPException(409, "La búsqueda ya está cerrada")
+    lead = _scoped_chat_lead(db, user, requirement.id, lead_id)
+    record = _tracking_record(db, user, requirement.id, lead.id, lock=True)
     version = record.version if record else 0
     if body.version != version:
         raise HTTPException(409, "Esta ficha se actualizó en otra sesión. Recarga antes de guardar.")
@@ -373,15 +374,292 @@ def update_candidate_follow_up(
     record.updated_at = utcnow()
     record.version = version + 1
     db.flush()
-    result = _follow_up(record)
+    result = _follow_up(record, show_review=can_review_network(db, user))
     event(db, user, "candidate_follow_up", requirement.id,
           {"lead_id": lead.id, "candidate_stage": before["stage"],
            "candidate_follow_up_on": before["follow_up_on"], "tracking": before},
           {"lead_id": lead.id, "candidate_stage": result["stage"],
-           "candidate_follow_up_on": result["follow_up_on"], "tracking": result},
+           "candidate_follow_up_on": result["follow_up_on"], "tracking": _follow_up(record)},
           reason="Seguimiento del candidato actualizado")
     db.commit()
     return result
+
+
+Evidence = Annotated[str, StringConstraints(strip_whitespace=True, min_length=8, max_length=2000)]
+
+
+class CandidateEvaluation(BaseModel):
+    skill: Evidence
+    experience: Evidence
+    quality: Evidence
+    coordination: Evidence
+
+
+class CandidateDecision(BaseModel):
+    action: Literal["evaluate", "approve", "hold", "reopen", "select", "confirm", "withdraw"]
+    version: int = Field(ge=0)
+    evaluation: CandidateEvaluation | None = None
+    reason: Evidence | None = None
+
+
+TRANSITIONS = {
+    "evaluate": ({"incomplete", "ready"}, "ready"),
+    "approve": ({"ready"}, "enabled"),
+    "hold": ({"incomplete", "ready", "enabled"}, "hold"),
+    "reopen": ({"hold"}, "incomplete"),
+    "select": ({"enabled"}, "selected"),
+    "confirm": ({"selected"}, "confirmed"),
+    "withdraw": ({"selected"}, "enabled"),
+}
+
+
+def _tracking_record(db, user, requirement_id, lead_id, *, lock=False):
+    query = select(NetworkCandidateFollowUp).where(
+        NetworkCandidateFollowUp.org_id == user.org_id,
+        NetworkCandidateFollowUp.requirement_id == requirement_id,
+        NetworkCandidateFollowUp.lead_id == lead_id,
+    )
+    return db.scalar(query.with_for_update() if lock else query)
+
+
+@router.put("/requirements/{requirement_id}/candidates/{lead_id}/decision")
+def candidate_decision(
+    requirement_id: str, lead_id: str, body: CandidateDecision,
+    user: User = Depends(authorized_user), db: Session = Depends(get_db),
+):
+    worksite_decision = body.action in {"select", "confirm", "withdraw"}
+    lock_org(db, user)
+    if worksite_decision:
+        if user.role not in {"resident", "admin"}:
+            raise HTTPException(403, "Tu perfil no puede tomar esta decisión")
+    elif not can_review_network(db, user):
+        raise HTTPException(403, "Tu perfil no puede tomar esta decisión")
+    requirement = requirement_for(db, user, requirement_id, detail=True)
+    if worksite_decision and user.role == "resident" and requirement.created_by != user.id:
+        raise HTTPException(403, "Solo puedes decidir sobre tus propios requerimientos")
+    if requirement.state != "published" or requirement.search_outcome:
+        raise HTTPException(409, "El requerimiento debe estar activo")
+    lead = _scoped_chat_lead(db, user, requirement.id, lead_id)
+    record = _tracking_record(db, user, requirement.id, lead.id, lock=True)
+    before = _follow_up(record, show_review=True)
+    if body.version != before["version"]:
+        raise HTTPException(409, "La ficha cambió. Actualiza antes de decidir.")
+    origins, target = TRANSITIONS[body.action]
+    if before["review_stage"] not in origins:
+        raise HTTPException(409, "La etapa actual no permite esta decisión")
+    if body.action == "evaluate" and not body.evaluation:
+        raise HTTPException(422, "Registra evidencia para los cuatro criterios")
+    if body.action == "hold" and not body.reason:
+        raise HTTPException(422, "Registra el motivo de espera")
+    if record is None:
+        record = NetworkCandidateFollowUp(
+            org_id=user.org_id, requirement_id=requirement.id,
+            lead_id=lead.id, created_by=user.id,
+        )
+        db.add(record)
+    stamp = utcnow()
+    details = dict(record.review or {})
+    role = "supervisor" if user.role == "resident" and not worksite_decision else user.role
+    decision = {"by": user.id, "role": role, "at": stamp.isoformat(),
+                "reason": body.reason, "site_id": requirement.site_id}
+    if body.action == "evaluate":
+        decision["evidence"] = body.evaluation.model_dump()
+    details[body.action] = decision
+    record.review = details
+    record.review_stage = target
+    record.updated_by = user.id
+    record.updated_at = stamp
+    record.version = body.version + 1
+    db.flush()
+    event(db, user, "candidate_decision", requirement.id,
+          {"lead_id": lead.id, "review_stage": before["review_stage"]},
+          {"lead_id": lead.id, "review_stage": target, "action": body.action, "decision": decision})
+    if body.action == "approve":
+        notify(db, user, [requirement.created_by], f"candidate-approved:{record.id}:{record.version}",
+               "Hay un contacto aprobado en " + requirement.title, "requirement", requirement.id)
+    db.commit()
+    return _follow_up(record, show_review=can_review_network(db, user))
+
+
+class CandidateProfileCorrection(BaseModel):
+    field: Literal[
+        "name", "company", "specialty", "workers", "availability", "work_area", "experience",
+        "entity_type", "team_available", "contact_phone", "contact_email",
+    ]
+    value: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1200)]
+    evidence: Evidence
+    revision: str
+
+
+@router.patch("/requirements/{requirement_id}/candidates/{lead_id}/profile")
+def correct_candidate_profile(
+    requirement_id: str, lead_id: str, body: CandidateProfileCorrection,
+    user: User = Depends(authorized_user), db: Session = Depends(get_db),
+):
+    from pydantic import ValidationError
+    from .facebook_crm import LeadEdit, apply_lead_edit
+
+    lock_org(db, user)
+    if not can_review_network(db, user):
+        raise HTTPException(403, "Tu perfil no puede corregir datos de prospectos")
+    requirement = requirement_for(db, user, requirement_id, detail=True)
+    if requirement.state != "published" or requirement.search_outcome:
+        raise HTTPException(409, "El requerimiento debe estar activo")
+    lead = _scoped_chat_lead(db, user, requirement.id, lead_id)
+    db.refresh(lead, with_for_update=True)
+    if lead.updated_at.isoformat() != body.revision:
+        raise HTTPException(409, "La ficha cambió. Actualiza antes de corregir el dato.")
+    if ((body.field == "contact_phone" and lead.phone_opt_out) or
+        (body.field == "contact_email" and lead.email_opt_out) or
+        (body.field == "name" and lead.name_opt_out)):
+        raise HTTPException(409, "El contacto prefirió no compartir ese dato")
+    try:
+        fields = LeadEdit.model_validate({body.field: body.value})
+    except ValidationError:
+        raise HTTPException(422, "El dato no tiene el formato esperado") from None
+    attribute = "display_name" if body.field == "name" else body.field
+    previous = getattr(lead, attribute)
+    apply_lead_edit(db, user, lead, fields)
+    event(db, user, "candidate_profile_corrected", requirement.id,
+          {"lead_id": lead.id, "field": body.field, "value": previous},
+          {"lead_id": lead.id, "field": body.field, "value": getattr(lead, attribute),
+           "site_id": requirement.site_id, "source": "manual", "role": "admin" if user.role == "admin" else "supervisor"},
+          body.evidence)
+    db.commit()
+    return {"revision": lead.updated_at.isoformat()}
+
+
+class CandidateInterest(BaseModel):
+    interested: bool
+
+
+@router.put("/requirements/{requirement_id}/candidates/{lead_id}/interest")
+def mark_candidate_interest(
+    requirement_id: str, lead_id: str, body: CandidateInterest,
+    user: User = Depends(authorized_user), db: Session = Depends(get_db),
+):
+    if user.role not in {"resident", "admin"}:
+        raise HTTPException(403, "Tu perfil no puede marcar interés")
+    lock_org(db, user)
+    requirement = requirement_for(db, user, requirement_id, detail=True)
+    if requirement.state != "published" or requirement.search_outcome:
+        raise HTTPException(409, "El requerimiento debe estar activo")
+    lead = _scoped_chat_lead(db, user, requirement.id, lead_id)
+    record = _tracking_record(db, user, requirement.id, lead.id, lock=True)
+    if record is None or record.review_stage not in DELIVERED_STAGES:
+        raise HTTPException(409, "Solo puedes marcar interés en contactos aprobados")
+    details = dict(record.review or {})
+    interest = dict(details.get("interest", {}))
+    if bool(interest.get(user.id)) == body.interested:
+        return {"interested": body.interested}
+    if body.interested:
+        interest[user.id] = utcnow().isoformat()
+    else:
+        interest.pop(user.id, None)
+    details["interest"] = interest
+    record.review = details
+    event(db, user, "candidate_interest", requirement.id, None,
+          {"lead_id": lead.id, "interested": body.interested, "site_id": requirement.site_id})
+    db.commit()
+    return {"interested": body.interested}
+
+
+class SearchClosure(BaseModel):
+    outcome: Literal["agreement", "no_agreement"]
+    confirmed_ids: list[str] = Field(default_factory=list)
+    version: int = Field(ge=1)
+    reason: Evidence | None = None
+
+
+@router.put("/requirements/{requirement_id}/search-closure")
+def close_candidate_search(
+    requirement_id: str, body: SearchClosure,
+    user: User = Depends(authorized_user), db: Session = Depends(get_db),
+):
+    if user.role not in {"resident", "admin"}:
+        raise HTTPException(403, "Tu perfil no puede finalizar la búsqueda")
+    lock_org(db, user)
+    requirement = requirement_for(db, user, requirement_id, detail=True)
+    if user.role == "resident" and user.id != requirement.created_by:
+        raise HTTPException(403, "Solo puedes cerrar tus propios requerimientos")
+    if requirement.search_outcome:
+        if (requirement.search_outcome["outcome"] == body.outcome and
+            {row["id"] for row in requirement.search_outcome["confirmed"] if row["id"]} == set(body.confirmed_ids)):
+            return requirement.search_outcome
+        raise HTTPException(409, "La búsqueda ya tiene un resultado guardado")
+    if requirement.state != "published" or requirement.version != body.version:
+        raise HTTPException(409, "Actualiza el requerimiento antes de finalizarlo")
+    records = list(db.scalars(select(NetworkCandidateFollowUp).where(
+        NetworkCandidateFollowUp.org_id == user.org_id,
+        NetworkCandidateFollowUp.requirement_id == requirement.id,
+    ).with_for_update()))
+    ids = {record.lead_id for record in records if record.review_stage == "confirmed"}
+    if ids != set(body.confirmed_ids):
+        raise HTTPException(409, "Los acuerdos cambiaron. Revisa el resultado antes de finalizar.")
+    if bool(ids) != (body.outcome == "agreement"):
+        raise HTTPException(422, "El resultado debe coincidir con los acuerdos confirmados")
+    if not ids and not body.reason:
+        raise HTTPException(422, "Registra el motivo de cierre sin acuerdo")
+    confirmed = [{
+        "id": lead.id, "name": lead.display_name or "Contacto sin nombre", "specialty": lead.specialty or "",
+    } for lead in db.scalars(select(FacebookLead).where(
+        FacebookLead.org_id == user.org_id, FacebookLead.id.in_(ids),
+    ).order_by(FacebookLead.display_name, FacebookLead.id))]
+    if len(confirmed) != len(ids):
+        raise HTTPException(409, "Los contactos confirmados cambiaron. Actualiza la solicitud.")
+    stamp = utcnow()
+    for record in records:
+        if record.review_stage != "confirmed":
+            record.review_stage = "archived"
+            record.version += 1
+            record.updated_at = stamp
+            record.updated_by = user.id
+    requirement.search_outcome = {
+        "outcome": body.outcome, "closed_at": stamp.isoformat(), "by": user.id,
+        "reason": body.reason, "confirmed": confirmed,
+    }
+    requirement.version += 1
+    requirement.updated_at = stamp
+    for match in db.scalars(select(NetworkMatch).where(
+        NetworkMatch.org_id == user.org_id, NetworkMatch.requirement_id == requirement.id,
+        NetworkMatch.active.is_(True),
+    )):
+        match.active = False
+    event(db, user, "candidate_search_closed", requirement.id, None, {
+        "outcome": body.outcome, "confirmed_count": len(confirmed),
+    })
+    assigned_reviewers = select(NetworkMembership.user_id).join(
+        NetworkMember, NetworkMember.user_id == NetworkMembership.user_id,
+    ).where(NetworkMembership.site_id == requirement.site_id, NetworkMember.can_review_network.is_(True))
+    recipients = db.scalars(select(User.id).where(
+        User.org_id == user.org_id, User.enabled.is_(True),
+        (User.role == "admin") | ((User.role == "resident") & User.id.in_(assigned_reviewers)),
+    ))
+    notify(db, user, recipients, f"candidate-search-closed:{requirement.id}",
+           "Búsqueda finalizada: " + requirement.title, "requirement", requirement.id)
+    db.commit()
+    return requirement.search_outcome
+
+
+@router.put("/requirements/{requirement_id}/search-closure/review")
+def acknowledge_search_closure(
+    requirement_id: str, user: User = Depends(authorized_user), db: Session = Depends(get_db),
+):
+    lock_org(db, user)
+    if not can_review_network(db, user):
+        raise HTTPException(403, "Tu perfil no puede revisar este cierre")
+    requirement = requirement_for(db, user, requirement_id, detail=True)
+    if not requirement.search_outcome:
+        raise HTTPException(409, "La búsqueda todavía está abierta")
+    if not requirement.search_outcome.get("reviewed_at"):
+        stamp = utcnow()
+        requirement.search_outcome = {
+            **requirement.search_outcome, "reviewed_at": stamp.isoformat(), "reviewed_by": user.id,
+        }
+        event(db, user, "candidate_search_acknowledged", requirement.id, None,
+              {"reviewed_at": stamp.isoformat(), "site_id": requirement.site_id})
+        db.commit()
+    return requirement.search_outcome
 
 
 def _scoped_chat_lead(db: Session, user: User, requirement_id: str, lead_id: str):
@@ -392,6 +670,13 @@ def _scoped_chat_lead(db: Session, user: User, requirement_id: str, lead_id: str
     ))
     if not lead:
         raise HTTPException(404, "Contacto no encontrado")
+    tracked = _tracking_record(db, user, requirement.id, lead.id)
+    if user.role == "resident" and not can_review_network(db, user):
+        if requirement.search_outcome and (tracked is None or tracked.review_stage != "confirmed"):
+            raise HTTPException(403, "El contacto no está disponible en este requerimiento")
+        if tracked is None or tracked.review_stage not in DELIVERED_STAGES:
+            raise HTTPException(403, "El contacto está pendiente de aprobación")
+        return lead
     linked = lead.requirement_id == requirement.id or bool(db.scalar(
         select(FacebookNeedAssociation.id).where(
             FacebookNeedAssociation.org_id == user.org_id,
@@ -400,11 +685,6 @@ def _scoped_chat_lead(db: Session, user: User, requirement_id: str, lead_id: str
             FacebookNeedAssociation.state == "linked",
         )
     ))
-    tracked = bool(db.scalar(select(NetworkCandidateFollowUp.id).where(
-        NetworkCandidateFollowUp.org_id == user.org_id,
-        NetworkCandidateFollowUp.requirement_id == requirement.id,
-        NetworkCandidateFollowUp.lead_id == lead.id,
-    )))
     if not linked and not tracked:
         trades = list(db.scalars(select(FacebookLeadTrade.trade).where(
             FacebookLeadTrade.org_id == user.org_id,
@@ -448,6 +728,9 @@ def _operator(db: Session, operator_id: str | None, org_id: str) -> dict:
 
 
 def _chat_message(row: FacebookChatMessage, author: dict | None = None) -> dict:
+    author = dict(author or {})
+    if row.operator_role:
+        author["author_role"] = row.operator_role
     return {
         "id": row.id,
         "direction": row.direction,
@@ -455,7 +738,7 @@ def _chat_message(row: FacebookChatMessage, author: dict | None = None) -> dict:
         "body": row.body,
         "automated": row.direction == "outbound" and row.operator_id is None,
         "channel": "messenger",
-        **(author or {}),
+        **author,
         "created_at": row.created_at.isoformat(),
         "updated_at": row.updated_at.isoformat() if row.updated_at else row.created_at.isoformat(),
         "error": row.error if row.state in {"failed", "uncertain"} else None,
@@ -507,6 +790,9 @@ def _read_chat(db, user, lead, known_revision, requirement_id=None):
     history.sort(key=sort_key)
     revision = sha256(json.dumps(history, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
     can_write = user.role in {"admin", "resident"}
+    if requirement_id and requirement_for(db, user, requirement_id, detail=True).search_outcome:
+        can_write = False
+    manage_automation = bool(requirement_id and can_write and can_review_network(db, user))
     reply_mode = _reply_mode(lead) if can_write else "unavailable"
     can_reply = reply_mode != "unavailable"
     return {
@@ -515,6 +801,7 @@ def _read_chat(db, user, lead, known_revision, requirement_id=None):
         "messages": None if known_revision == revision else history,
         "revision": revision,
         "can_write": can_write,
+        "automation": {"paused": lead.ai_paused or lead.needs_support} if manage_automation else None,
         "can_reply": can_reply,
         "reply_mode": reply_mode,
         "reply_notice": (
@@ -542,13 +829,45 @@ def candidate_reply(
 ):
     if user.role not in {"admin", "resident"}:
         raise HTTPException(403, "No tienes permiso para escribir en esta conversación")
+    lock_org(db, user)
+    if requirement_for(db, user, requirement_id, detail=True).search_outcome:
+        raise HTTPException(409, "La búsqueda ya está cerrada")
     lead = _scoped_chat_lead(db, user, requirement_id, lead_id)
     return _write_chat(db, user, lead, body, requirement_id)
+
+
+class ChatOperatorControl(BaseModel):
+    paused: bool
+
+
+@router.put("/requirements/{requirement_id}/candidates/{lead_id}/chat/control")
+def set_chat_operator_control(
+    requirement_id: str, lead_id: str, body: ChatOperatorControl,
+    user: User = Depends(authorized_user), db: Session = Depends(get_db),
+):
+    from .facebook_crm import LeadEdit, apply_lead_edit
+
+    lock_org(db, user)
+    if not can_review_network(db, user):
+        raise HTTPException(403, "Tu perfil no puede cambiar el control del chat")
+    requirement = requirement_for(db, user, requirement_id, detail=True)
+    if requirement.state != "published" or requirement.search_outcome:
+        raise HTTPException(409, "El requerimiento debe estar activo")
+    lead = _scoped_chat_lead(db, user, requirement.id, lead_id)
+    db.refresh(lead, with_for_update=True)
+    if lead.ai_paused != body.paused or (not body.paused and lead.needs_support):
+        edit = LeadEdit(ai_paused=True) if body.paused else LeadEdit(ai_paused=False, needs_support=False)
+        apply_lead_edit(db, user, lead, edit)
+        event(db, user, "candidate_chat_control", requirement.id, None,
+              {"lead_id": lead.id, "paused": body.paused, "site_id": requirement.site_id})
+        db.commit()
+    return {"paused": body.paused}
 
 
 def _write_chat(db, user, lead, body, requirement_id=None):
     # Prevent concurrent manual and AI pending drafts for the same conversation.
     db.refresh(lead, with_for_update=True)
+    operator_role = "supervisor" if requirement_id and user.role == "resident" and can_review_network(db, user) else user.role
     message_text = body.message.strip()
     if not message_text:
         raise HTTPException(422, "Escribe un mensaje")
@@ -567,7 +886,7 @@ def _write_chat(db, user, lead, body, requirement_id=None):
             org_id=user.org_id, lead_id=lead.id,
             **({"requirement_id": requirement_id} if requirement_id else {}),
             author_id=user.id, author_name=actor_name(db, user.id),
-            author_role=user.role, body=message_text,
+            author_role=operator_role, body=message_text,
         )
         db.add(note)
         db.flush()
@@ -599,8 +918,8 @@ def _write_chat(db, user, lead, body, requirement_id=None):
         pending.state = "cancelled"
     message = FacebookChatMessage(
         org_id=user.org_id, lead_id=lead.id, page_id=lead.page_id,
-        direction="outbound", state="pending_human" if reply_mode == "human_agent" else "pending", operator_id=user.id,
-        body=message_text,
+        direction="outbound", state="pending_human" if reply_mode == "human_agent" else "pending",
+        operator_id=user.id, operator_role=operator_role, body=message_text,
     )
     db.add(message)
     db.commit()
@@ -669,6 +988,107 @@ def contractors_directory(
             })
         total += 1
     return {"rows": rows, "total": total, "can_delete": user.role == "admin"}
+
+
+def _directory_record(db, user, lead):
+    admin = user.role == "admin"
+    view_evidence = can_review_network(db, user)
+    records = select(NetworkCandidateFollowUp, NetworkRequirement.title, Worksite.name).join(
+        NetworkRequirement, NetworkRequirement.id == NetworkCandidateFollowUp.requirement_id,
+    ).join(Worksite, Worksite.id == NetworkRequirement.site_id).where(
+        NetworkCandidateFollowUp.org_id == user.org_id, NetworkCandidateFollowUp.lead_id == lead.id,
+    )
+    if not admin:
+        records = records.where(NetworkRequirement.site_id.in_(assigned_sites(db, user)))
+        if not view_evidence:
+            records = records.where(NetworkCandidateFollowUp.review_stage.in_(DELIVERED_STAGES))
+    details = dict(lead.directory_details or {})
+    if not admin:
+        details.pop("notes", None)
+    edits = []
+    if admin:
+        edits = [{
+            "id": row.id, "author": actor_name(db, row.user_id), "at": row.created_at,
+            "reason": (row.changes or {}).get("reason", ""),
+        } for row in db.scalars(select(OpsChange).where(
+            OpsChange.org_id == user.org_id,
+            OpsChange.entity_type == "network_directory_profile_edited",
+            OpsChange.entity_id == lead.id,
+        ).order_by(OpsChange.created_at.desc(), OpsChange.id).limit(30))]
+    return {
+        "name": lead.display_name or "Contacto sin nombre", "company": lead.company,
+        "specialty": lead.specialty, "work_area": lead.work_area,
+        "experience": lead.experience, "availability": lead.availability,
+        "workers": lead.workers, "entity_type": lead.entity_type, "team_available": lead.team_available,
+        "phone": "" if lead.phone_opt_out else lead.contact_phone,
+        "email": "" if lead.email_opt_out else lead.contact_email,
+        "opt_out": {"name": lead.name_opt_out, "phone": lead.phone_opt_out, "email": lead.email_opt_out},
+        "revision": lead.updated_at.isoformat(),
+        "details": details,
+        "edits": edits,
+        "records": [{
+            "id": row.id, "title": title, "site": site, "stage": row.review_stage,
+            "updated_at": row.updated_at,
+            "evaluated": "evaluate" in (row.review or {}),
+            "evaluation": (row.review or {}).get("evaluate") if view_evidence else None,
+        } for row, title, site in db.execute(records.order_by(
+            NetworkCandidateFollowUp.updated_at.desc(),
+        ).limit(50))],
+        "can_edit": admin,
+    }
+
+
+@router.get("/contractors-directory/{lead_id}/profile")
+def directory_profile(
+    lead_id: str, user: User = Depends(authorized_user), db: Session = Depends(get_db),
+):
+    return _directory_record(db, user, _directory_lead(db, user, lead_id))
+
+
+class DirectoryProfileEdit(BaseModel):
+    revision: str
+    evidence: Evidence
+    changes: dict[Literal[
+        "name", "company", "specialty", "workers", "availability", "work_area", "experience",
+        "entity_type", "team_available", "contact_phone", "contact_email",
+    ], str | int | bool] = Field(default_factory=dict)
+    tools: str | None = Field(default=None, max_length=700)
+    work_summary: str | None = Field(default=None, max_length=1200)
+    notes: str | None = Field(default=None, max_length=2000)
+
+
+@router.patch("/contractors-directory/{lead_id}/profile")
+def edit_directory_profile(
+    lead_id: str, body: DirectoryProfileEdit,
+    user: User = Depends(administrator), db: Session = Depends(get_db),
+):
+    from pydantic import ValidationError
+    from .facebook_crm import LeadEdit, apply_lead_edit
+
+    lock_org(db, user)
+    lead = _directory_lead(db, user, lead_id)
+    db.refresh(lead, with_for_update=True)
+    if lead.updated_at.isoformat() != body.revision:
+        raise HTTPException(409, "La ficha cambió. Actualiza antes de editar.")
+    opt_out = {"name": lead.name_opt_out, "contact_phone": lead.phone_opt_out, "contact_email": lead.email_opt_out}
+    if any(opt_out.get(field) for field in body.changes):
+        raise HTTPException(409, "El contacto prefirió no compartir uno de esos datos")
+    try:
+        edits = LeadEdit.model_validate(body.changes)
+    except ValidationError:
+        raise HTTPException(422, "Revisa los valores y formatos de la ficha") from None
+    fields = {field: "display_name" if field == "name" else field for field in body.changes}
+    before = {field: getattr(lead, attr) for field, attr in fields.items()}
+    previous_details = lead.directory_details or {}
+    apply_lead_edit(db, user, lead, edits)
+    declared = body.model_dump(include={"tools", "work_summary", "notes"}, exclude_none=True)
+    lead.directory_details = {**previous_details, **{field: value.strip() for field, value in declared.items()}}
+    event(db, user, "directory_profile_edited", lead.id,
+          {"fields": before, "details": previous_details},
+          {"fields": {field: getattr(lead, attr) for field, attr in fields.items()},
+           "details": lead.directory_details, "source": "manual", "role": "admin"}, body.evidence)
+    db.commit()
+    return _directory_record(db, user, lead)
 
 
 @router.get("/contractors-directory/{lead_id}/chat")

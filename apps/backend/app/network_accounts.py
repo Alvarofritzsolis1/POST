@@ -119,6 +119,7 @@ def account_view(db, target):
         "enabled": target.enabled,
         "site_ids": sorted(assigned_sites(db, target)),
         "can_award": bool(member and member.can_award),
+        "can_review_network": bool(member and member.can_review_network),
     }
 
 
@@ -138,6 +139,10 @@ def assign(db, actor, target, body):
     member.name, member.title, member.can_award = (
         body.name, body.title, body.can_award if body.role == "resident" else False
     )
+    if body.role != "resident":
+        member.can_review_network = False
+    elif body.can_review_network is not None:
+        member.can_review_network = body.can_review_network
     preferences = db.get(UserPreferences, target.id)
     if preferences is None:
         preferences = UserPreferences(user_id=target.id, values={})
@@ -259,7 +264,7 @@ def edit_account(
     before = account_view(db, target)
     assign(db, user, target, body)
     after = account_view(db, target)
-    if any(before[k] != after[k] for k in ("role", "enabled", "site_ids", "can_award")):
+    if any(before[k] != after[k] for k in ("role", "enabled", "site_ids", "can_award", "can_review_network")):
         revoke_sessions(db, target)
     event(db, user, "account", target.id, before, after)
     db.commit()

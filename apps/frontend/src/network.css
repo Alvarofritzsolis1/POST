@@ -2158,3 +2158,136 @@
 .nw-delete-section p { color: var(--nw-muted); font-size: 13px; }
 .nw .nw-delete-section .nw-request-delete { padding: 10px 15px; border: 1px solid currentColor; min-height: 42px; font-weight: 650; }
 .nw .nw-delete-section [role="alert"] { color: #b42318; }
+
+/* Red de Obras adopts the maestro's centered entrance and work panels. */
+.nw-master .nw-tabs {
+  background: var(--nw-paper);
+  padding: 4px 12px 0;
+  border-radius: 12px 12px 0 0;
+  overflow-x: auto;
+}
+.nw-master .nw-tabs > button {
+  flex-shrink: 0;
+  border-radius: 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  box-shadow: none;
+}
+.nw-master .nw-tabs > button.active { border-bottom-color: var(--nw-accent); }
+.nw-master .nw-filters[hidden] { display: none; }
+.nw-master.nw-home h2.nw-master-question {
+  color: var(--nw-ink);
+  font-size: clamp(25px, 3.3vw, 36px);
+  letter-spacing: -.04em;
+  text-align: center;
+  margin: clamp(28px, 5vw, 56px) 0 24px;
+}
+.nw-master.nw-home .nw-publish-hub {
+  max-width: 970px;
+  margin: 0 auto 24px;
+  padding: 0;
+}
+.nw-master.nw-home .nw-publish-choice {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  min-height: 116px;
+  border-radius: 18px;
+  padding: 20px 25px;
+}
+.nw-master.nw-home .nw-publish-choice::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  width: 220px;
+  height: 220px;
+  right: -84px;
+  top: -72px;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 7%);
+  box-shadow: 0 0 0 24px rgb(255 255 255 / 4%), 0 0 0 48px rgb(255 255 255 / 3%);
+}
+.nw-master.nw-home .nw-publish-choice b { font-size: 19px; }
+.nw-master.nw-home .nw-publish-choice-icon { width: 52px; height: 52px; }
+.nw-master-search {
+  max-width: 1100px;
+  margin: 0 auto 22px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 12px;
+  border: 1px solid var(--nw-border);
+  border-radius: 13px;
+  background: var(--nw-paper);
+}
+.nw-master-search > svg { flex-shrink: 0; color: var(--nw-muted); }
+.nw-master .nw-master-search > input:not([type="checkbox"]) {
+  min-width: 0;
+  flex: 1;
+  padding: 7px 3px;
+  border: 0;
+  background: transparent;
+  color: var(--nw-ink);
+}
+.nw-master-panels {
+  max-width: 1100px;
+  margin: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 16px;
+  align-items: start;
+}
+.nw-master-panels > .nw-surface { min-width: 0; border-radius: 16px; }
+.nw-master-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.nw-master-panel-head h2 { margin: 0; font-size: 18px; }
+.nw-master-requests { display: grid; gap: 8px; }
+.nw-master-requests .nw-feed-card { padding: 9px 12px; }
+.nw-master-panels .nw-home-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(135px, 100%), 1fr));
+  gap: 6px;
+  margin: 0 0 14px;
+}
+@media (max-width: 700px) {
+  .nw-master-panels { grid-template-columns: minmax(0, 1fr); }
+  .nw-master.nw-home .nw-publish-choice { min-height: 80px; padding: 14px 16px; }
+  .nw-master.nw-home .nw-publish-choice b { font-size: 16px; }
+  .nw-master.nw-home .nw-publish-choice-icon { width: 42px; height: 42px; }
+}
+
+.nw-master-brand { display: flex; align-items: center; gap: 11px; }
+.nw-master-brand > span {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 11px;
+  background: #173247;
+  color: #f3cb79;
+}
+.nw-master-brand b { font-size: 12px; letter-spacing: .14em; }
+.nw-master-brand h1 { font-size: 16px; margin: 1px 0 0; letter-spacing: normal; }
+
+.nw-resident-board { display: grid; gap: 20px; }
+.nw-resident-board section > h3 { margin: 0 0 10px; color: #214847; font-size: 15px; }
+
+.nw-workflow-analysis { margin-bottom: 16px; }
+.nw-analysis-table { overflow-x: auto; margin-top: 12px; }
+.nw-analysis-table table { width: 100%; border-collapse: collapse; min-width: 520px; }
+.nw-analysis-table caption { text-align: left; padding: 8px 0; color: #415f64; }
+.nw-analysis-table th, .nw-analysis-table td { text-align: left; border-bottom: 1px solid #dfe9e6; padding: 10px; }
+.nw-analysis-table th small { display: block; color: #587171; margin-top: 3px; }
+
+.nw-analysis-breakdown { margin: 10px 0; }
+.nw-analysis-breakdown summary { cursor: pointer; font-weight: 650; color: #214847; }
+.nw-site-zones { display: grid; gap: 10px; margin-top: 10px; }
+.nw-site-zones form { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
+.nw-site-zones label { display: grid; gap: 5px; min-width: min(240px, 100%); }
+.nw-site-zones input { border: 1px solid #cbdedb; border-radius: 8px; padding: 8px; }

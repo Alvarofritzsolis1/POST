@@ -22,6 +22,11 @@ TITLES = {
     "network_coordination": ("Coordinación iniciada", "Coordinación actualizada"),
     "network_participant": ("Coordinador incorporado", "Coordinación actualizada"),
     "network_candidate_follow_up": ("Seguimiento de postulante", "Seguimiento de postulante"),
+    "network_candidate_decision": ("Decisión sobre prospecto", "Decisión sobre prospecto"),
+    "network_candidate_search_closed": ("Búsqueda finalizada", "Búsqueda finalizada"),
+    "network_candidate_search_acknowledged": ("Cierre revisado por gestión", "Cierre revisado por gestión"),
+    "network_candidate_interest": ("Interés personal registrado", "Interés personal actualizado"),
+    "network_candidate_profile_corrected": ("Dato del prospecto corregido", "Dato del prospecto corregido"),
 }
 FIELDS = {
     "site_id": "Obra",
@@ -42,6 +47,10 @@ FIELDS = {
     "contractor_id": "Contratista",
     "lead_id": "Candidato",
     "candidate_stage": "Etapa del candidato",
+    "review_stage": "Etapa de revisión",
+    "outcome": "Resultado de búsqueda",
+    "confirmed_count": "Acuerdos confirmados",
+    "interested": "Interés personal",
     "candidate_follow_up_on": "Próxima gestión",
     "items": "Partidas",
 }
@@ -56,6 +65,11 @@ STATES = {
     "suggested": "Sugerido", "interested": "Interesado confirmado",
     "contacted": "Contactado", "evaluating": "En evaluación",
     "selected": "Preseleccionado",
+    "agreement": "Con acuerdo",
+    "no_agreement": "Sin acuerdo",
+    "incomplete": "Completar ficha",
+    "enabled": "Entregado a obra",
+    "hold": "En espera",
 }
 
 
@@ -90,6 +104,10 @@ def _public_value(db, org_id, field, value):
             return "Fecha no disponible"
     if isinstance(value, bool):
         return "Sí" if value else "No"
+    if field == "review_stage":
+        special = {"ready": "Por aprobar", "selected": "Seleccionado", "archived": "Archivado en la solicitud"}
+        if value in special:
+            return special[value]
     return STATES.get(str(value), str(value)[:180])
 
 

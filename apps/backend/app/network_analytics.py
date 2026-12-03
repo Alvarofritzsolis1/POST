@@ -1,0 +1,185 @@
+"""Metrics for the search workflow, using recorded events and request deadlines."""
+
+from collections import Counter, defaultdict
+import csv
+from io import StringIO
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import select
+
+from .models import User
+from .network_models import NetworkMembership, NetworkRequirement
+from .network_service import actor_name, search_stage, today, workflow_progress
+from .ops_models import OpsChange, Worksite
+
+
+def _aware(value):
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+def search_analysis(db, user, query, *, all_deadlines=False):
+    current = today()
+    period_start = current - timedelta(days=89)
+    zone = ZoneInfo("America/Santiago")
+    start = datetime.combine(period_start, datetime.min.time(), zone)
+    requirements = list(db.scalars(query))
+    requests = {row.id: row for row in requirements}
+    worksites = {site.id: site for site in db.scalars(
+        select(Worksite).where(Worksite.org_id == user.org_id),
+    )}
+    people = list(db.scalars(select(User).where(
+        User.org_id == user.org_id,
+        User.role.in_(["admin", "resident", "supervisor", "analyst"]),
+    ).order_by(User.enabled.desc(), User.email)))
+    activity = defaultdict(Counter)
+    last_action = {}
+    first = {}
+    for action in db.scalars(select(OpsChange).where(
+        OpsChange.org_id == user.org_id,
+        OpsChange.entity_id.in_(query.with_only_columns(NetworkRequirement.id)),
+        OpsChange.entity_type.in_([
+            "network_candidate_decision", "network_candidate_follow_up",
+            "network_candidate_search_closed", "network_requirement",
+            "network_candidate_profile_corrected", "network_candidate_interest",
+        ]),
+        OpsChange.created_at >= start,
+    ).order_by(OpsChange.created_at, OpsChange.id)):
+        data = (action.changes.get("to") or {})
+        key = data.get("action") if action.entity_type == "network_candidate_decision" else action.entity_type
+        activity[action.user_id][key] += 1
+        last_action[action.user_id] = action.created_at
+        request = requests[action.entity_id]
+        if key in {"approve", "select", "confirm", "network_candidate_search_closed"}:
+            elapsed = (_aware(action.created_at) - _aware(request.created_at)).total_seconds() / 86400
+            first.setdefault((request.id, key), max(0, elapsed))
+
+    enabled = {person.id: person.enabled for person in people}
+    memberships = defaultdict(list)
+    for member, site in db.execute(select(NetworkMembership.user_id, NetworkMembership.site_id)
+                                  .where(NetworkMembership.site_id.in_(worksites))):
+        memberships[member].append(worksites[site].name)
+
+    pending = [row for row in requirements if row.state == "published" and not row.search_outcome]
+    progress = workflow_progress(db, user, [row.id for row in pending])
+    stages = {"confirmed": "Finalizar requerimiento", "selected": "Confirmar acuerdo", "enabled": "Revisar prospectos"}
+    deadline_rows = []
+    pending_by_user = Counter()
+    names = {person.id: actor_name(db, person.id) for person in people}
+    for row in sorted(pending, key=lambda requirement: (requirement.deadline, requirement.id)):
+        stage = search_stage(row, progress.get(row.id, {}))
+        assigned_resident = stage in stages and enabled.get(row.created_by)
+        if assigned_resident:
+            pending_by_user[row.created_by] += 1
+        deadline_rows.append({
+            "id": row.id, "title": row.title, "site": worksites[row.site_id].name,
+            "action": stages.get(stage, "Completar revisión de prospectos"),
+            "responsible": names[row.created_by] if assigned_resident else None,
+            "deadline": row.deadline, "days_remaining": (row.deadline - current).days,
+            "days_open": max(0, (current - _aware(row.created_at).astimezone(zone).date()).days),
+        })
+
+    durations = {}
+    for key in ("approve", "select", "confirm", "network_candidate_search_closed"):
+        values = [days for (_, stage), days in first.items() if stage == key]
+        durations[key] = {"count": len(values), "days": round(sum(values) / len(values), 1) if values else None}
+
+    created = 0
+    closed = []
+    by_site = defaultdict(Counter)
+    by_area = defaultdict(Counter)
+    weekly = defaultdict(Counter)
+    monthly = defaultdict(Counter)
+
+    def add_event(site, timestamp, label):
+        day = _aware(timestamp).astimezone(zone).date()
+        by_site[site.name][label] += 1
+        by_area[site.public_area or "Zona sin configurar"][label] += 1
+        weekly[day - timedelta(days=day.weekday())][label] += 1
+        monthly[day.replace(day=1)][label] += 1
+
+    for row in requirements:
+        site = worksites[row.site_id]
+        if _aware(row.created_at) >= start:
+            created += 1
+            add_event(site, row.created_at, "created")
+        if row.search_outcome:
+            timestamp = _aware(datetime.fromisoformat(row.search_outcome["closed_at"]))
+            if timestamp >= start:
+                closed.append((row, row.search_outcome, timestamp))
+                add_event(site, timestamp, row.search_outcome["outcome"])
+
+    on_time = sum(timestamp.astimezone(zone).date() <= row.deadline for row, _, timestamp in closed)
+    def breakdown(groups):
+        return [
+            {"group": group, **{kind: counts[kind] for kind in ("created", "agreement", "no_agreement")}}
+            for group, counts in sorted(groups.items())
+        ]
+
+    return {
+        "start": period_start,
+        "end": current,
+        "created": created,
+        "active": len(pending),
+        "agreements": sum(outcome["outcome"] == "agreement" for _, outcome, _ in closed),
+        "without_agreement": sum(outcome["outcome"] == "no_agreement" for _, outcome, _ in closed),
+        "closed_on_time": {"count": on_time, "total": len(closed)},
+        "by_site": breakdown(by_site),
+        "by_area": breakdown(by_area),
+        "weekly": breakdown(weekly),
+        "monthly": breakdown(monthly),
+        "overdue": sum(row["days_remaining"] < 0 for row in deadline_rows),
+        "durations": durations,
+        "people": [{
+            "id": person.id, "name": names[person.id], "role": person.role,
+            "enabled": person.enabled, "sites": sorted(memberships[person.id]),
+            "last_action": last_action.get(person.id),
+            "actions": sum(activity[person.id].values()),
+            "decisions": sum(activity[person.id][key] for key in ("approve", "select", "confirm")),
+            "pending": pending_by_user[person.id],
+        } for person in people],
+        "deadline_total": len(deadline_rows),
+        "deadlines": deadline_rows if all_deadlines else deadline_rows[:100],
+    }
+
+def analysis_csv(data, section):
+    output = StringIO()
+    writer = csv.writer(output, delimiter=";")
+
+    def write(row):
+        writer.writerow([
+            "'" + value if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@"))
+            else value for value in row
+        ])
+
+    if section == "people":
+        write(["Usuario", "Perfil", "Obras asignadas", "Última acción", "Acciones", "Decisiones", "Solicitudes pendientes"])
+        for person in data["people"]:
+            write([person["name"], person["role"], ", ".join(person["sites"]), person["last_action"],
+                   person["actions"], person["decisions"], person["pending"]])
+    elif section == "deadlines":
+        write(["Solicitud", "Obra", "Próxima acción", "Responsable", "Plazo", "Días abierta", "Días restantes"])
+        for row in data["deadlines"]:
+            write([row["title"], row["site"], row["action"], row["responsible"] or "Sin responsable asignado",
+                   row["deadline"], row["days_open"], row["days_remaining"]])
+    else:
+        write(["Indicador", "Grupo", "Valor", "Unidad", "Denominador"])
+        write(["Inicio del periodo", "", data["start"], "Fecha", ""])
+        write(["Fin del periodo", "", data["end"], "Fecha", ""])
+        for key, label in [
+            ("created", "Creados"), ("active", "Activos"), ("agreements", "Con acuerdo"),
+            ("without_agreement", "Sin acuerdo"), ("overdue", "Activos vencidos"),
+        ]:
+            write([label, "", data[key], "Solicitudes", ""])
+        write(["Cierres en plazo", "", data["closed_on_time"]["count"], "Solicitudes", data["closed_on_time"]["total"]])
+        for key, label in [
+            ("approve", "Hasta primer contacto aprobado"), ("select", "Hasta primera selección"),
+            ("confirm", "Hasta primer acuerdo"), ("network_candidate_search_closed", "Hasta cierre"),
+        ]:
+            metric = data["durations"][key]
+            write([label, "", metric["days"], "Días promedio", metric["count"]])
+        for key, label in [("by_site", "Obra"), ("by_area", "Zona"), ("weekly", "Semana"), ("monthly", "Mes")]:
+            for group in data[key]:
+                for measure, title in [("created", "Creados"), ("agreement", "Con acuerdo"), ("no_agreement", "Sin acuerdo")]:
+                    write([title, f"{label} · {group['group']}", group[measure], "Solicitudes", ""])
+    return "\ufeff" + output.getvalue()

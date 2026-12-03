@@ -98,6 +98,9 @@ def main():
             req = api(admin_ctx, "/requirements/" + report["requirement_id"])
             assert req["items"][0]["awarded"] == 100 and req["items"][0]["pending"] == 0
             assert len(req["items"][0]["awards"]) == 2
+            workflow = api(admin_ctx, "/requirements/" + report["workflow_id"])
+            assert workflow["search_outcome"]["outcome"] == "agreement"
+            assert workflow["search_outcome"]["confirmed"][0]["name"] == "Prospecto sintético de Red de Obras"
             conversation = report["conversation_id"]
             # Admins join explicitly; possession of an ID never grants message access.
             mutation(
@@ -120,9 +123,9 @@ def main():
             expect(admin.locator(".nw-home-summary")).to_be_visible()
             expect(admin.get_by_text("Actualizando información compartida…", exact=True)).not_to_be_visible()
             admin.screenshot(path=str(args.output / "administrador.png"), full_page=True)
-            admin.get_by_role("navigation", name="Red de Obras", exact=True).get_by_role("button", name="Necesidades", exact=True).click()
+            admin.get_by_role("navigation", name="Red de Obras", exact=True).get_by_role("button", name="Requerimientos", exact=True).click()
             admin.get_by_role("button", name=req["title"], exact=True).click()
-            expect(admin.get_by_role("dialog").get_by_role("heading", name="Candidatos relacionados")).to_be_visible()
+            expect(admin.get_by_role("dialog").get_by_role("heading", name="Prospectos del requerimiento")).to_be_visible()
             drawer = admin.get_by_role("dialog")
             assert drawer.locator(".nwc-header-actions .nw-request-delete").count() == 0
             expect(drawer.locator(".nw-delete-section").get_by_role("button", name="Eliminar solicitud", exact=True)).to_be_visible()
@@ -145,7 +148,7 @@ def main():
                 json.dumps(report, indent=2, ensure_ascii=False)
             )
             print(
-                "PASS: usuarios, requerimiento, capacidad, conversación y dos adjudicaciones persisten después del reinicio"
+                "PASS: usuarios, cierre de búsqueda, capacidad, conversación y adjudicaciones persisten después del reinicio"
             )
             browser.close()
             return
@@ -153,6 +156,33 @@ def main():
         expect(
             admin.get_by_role("heading", name="Red de Obras.", exact=True)
         ).to_be_visible()
+        expect(admin.get_by_role("heading", name="¿Qué necesitas hoy?")).to_be_visible()
+        expect(admin.get_by_role("heading", name="Mis gestiones")).to_be_visible()
+        expect(admin.get_by_role("heading", name="Mi red")).to_be_visible()
+        admin.get_by_role("textbox", name="Buscar contratistas", exact=True).fill("Carpintería")
+        admin.get_by_role("button", name="Buscar", exact=True).click()
+        expect(admin.get_by_role("textbox", name="Buscar contratistas", exact=True)).to_have_value("Carpintería")
+        directory_card = admin.locator(".nw-directory-grid article").filter(has_text="Prospecto sintético de Red de Obras")
+        directory_card.get_by_role("button", name="Ver ficha", exact=True).click()
+        directory_profile = admin.get_by_role("dialog", name="Prospecto sintético de Red de Obras")
+        directory_profile.get_by_role("button", name="Editar ficha", exact=True).click()
+        directory_profile.get_by_label("Herramientas", exact=True).fill("Herramientas de instalación")
+        directory_profile.get_by_label("Fuente de los cambios", exact=True).fill("Confirmado en entrevista sintética")
+        directory_profile.get_by_role("button", name="Guardar ficha", exact=True).click()
+        expect(directory_profile.get_by_text("Herramientas de instalación", exact=True)).to_be_visible()
+        directory_profile.get_by_role("button", name="Actividad", exact=True).click()
+        expect(directory_profile.get_by_text("Ficha actualizada", exact=True)).to_be_visible()
+        directory_profile.get_by_role("button", name="Cerrar panel").click()
+        navigation = admin.get_by_role("navigation", name="Red de Obras", exact=True)
+        navigation.get_by_role("button", name="Central de publicaciones", exact=True).click()
+        expect(admin.get_by_role("heading", name="Publicaciones que necesitan atención")).to_be_visible()
+        navigation.get_by_role("button", name="Configuración", exact=True).click()
+        expect(admin.get_by_role("heading", name="Análisis de proyecto")).to_be_visible()
+        admin.get_by_role("button", name="Usuarios y permisos", exact=True).click()
+        accounts = admin.get_by_role("dialog", name="Administrar usuarios")
+        expect(accounts).to_be_visible()
+        accounts.get_by_role("button", name="Cerrar panel").click()
+        navigation.get_by_role("button", name="Inicio", exact=True).click()
         expect(admin.locator(".nw-publish-need")).to_be_visible()
         expect(admin.locator(".nw-publish-available")).to_be_visible()
         expect(admin.locator(".nw-publish-need")).to_have_css("background-color", "rgb(25, 89, 165)")
@@ -303,7 +333,7 @@ def main():
         assert external["site"] == destination["name"]
         assert api(b_ctx, "/overview")["requirements"] >= 1
         b.get_by_role("navigation", name="Red de Obras", exact=True).get_by_role(
-            "button", name="Necesidades", exact=True
+            "button", name="Requerimientos", exact=True
         ).click()
         foreign_card = b.locator(".nw-card").filter(has_text=title)
         expect(foreign_card).to_be_visible()
@@ -326,7 +356,10 @@ def main():
             if c["contractor_id"] == companies[0]["id"]
         )
         a.get_by_role("navigation", name="Red de Obras", exact=True).get_by_role(
-            "button", name="Seguimiento", exact=True
+            "button", name="Requerimientos", exact=True
+        ).click()
+        a.get_by_role("navigation", name="Seguimiento de las necesidades").get_by_role(
+            "button", name="Coincidencias", exact=True
         ).click()
         expect(a.get_by_role("navigation", name="Seguimiento de las necesidades")).to_be_visible()
         match = (
@@ -348,7 +381,10 @@ def main():
         ).to_be_visible()
         conversation = api(a_ctx, "/conversations")["rows"][0]
         b.get_by_role("navigation", name="Red de Obras", exact=True).get_by_role(
-            "button", name="Seguimiento", exact=True
+            "button", name="Requerimientos", exact=True
+        ).click()
+        b.get_by_role("navigation", name="Seguimiento de las necesidades").get_by_role(
+            "button", name="Coincidencias", exact=True
         ).click()
         b.get_by_role("navigation", name="Seguimiento de las necesidades").get_by_role(
             "button", name="Mensajes", exact=True
@@ -372,7 +408,7 @@ def main():
             )
         ).to_be_visible()
         admin.get_by_role("navigation", name="Red de Obras", exact=True).get_by_role(
-            "button", name="Necesidades", exact=True
+            "button", name="Requerimientos", exact=True
         ).click()
         admin.get_by_role("button", name=title, exact=True).click()
         for qty, company in [("60", companies[0]), ("40", companies[1])]:
@@ -425,7 +461,10 @@ def main():
         ), "Desbordamiento horizontal en móvil"
         a.screenshot(path=str(args.output / "movil.png"), full_page=True)
         a.get_by_role("navigation", name="Red de Obras", exact=True).get_by_role(
-            "button", name="Seguimiento", exact=True
+            "button", name="Requerimientos", exact=True
+        ).click()
+        a.get_by_role("navigation", name="Seguimiento de las necesidades").get_by_role(
+            "button", name="Coincidencias", exact=True
         ).click()
         a.get_by_role("navigation", name="Seguimiento de las necesidades").get_by_role(
             "button", name="Calendario", exact=True
@@ -621,10 +660,87 @@ def main():
         fb_page.screenshot(path=str(args.output / "ficha-facebook-movil-qa.png"), full_page=True)
         fb_page.get_by_role("button", name="Cerrar ficha").click()
         fb_ctx.close()
+        # Independent request for the master workflow. Meta stays disabled in QA.
+        workflow_title = "Revisión y cierre " + run
+        workflow = mutation(a_ctx, root + "/requirements", {
+            "site_id": destination["id"], "specialty": "Carpintería", "title": workflow_title,
+            "workers": 3, "start_date": start, "end_date": end, "deadline": start, "state": "published",
+            "items": [{"name": "Instalación", "quantity": 1, "unit": "gl", "start_date": start, "end_date": end}],
+        })
+        workflow_path = "/requirements/" + workflow["id"]
+        workflow_candidate = next(row for row in api(admin_ctx, workflow_path + "/candidates")["candidates"]
+                                  if row["name"] == "Prospecto sintético de Red de Obras")
+        assert api(a_ctx, workflow_path + "/candidates")["candidates"] == []
+        assert a_ctx.request.get(args.url + root + workflow_path + "/candidates/" + workflow_candidate["id"] + "/chat").status == 403
+
+        admin.get_by_role("navigation", name="Red de Obras", exact=True).get_by_role(
+            "button", name="Requerimientos", exact=True
+        ).click()
+        admin.get_by_role("button", name=workflow_title, exact=True).click()
+        review = admin.get_by_role("dialog")
+        review.locator(".nwc-person").filter(has_text="Prospecto sintético de Red de Obras").click()
+        for label, evidence in [
+            ("Dominio del oficio", "Se revisó un ejemplo de instalación"),
+            ("Experiencia comprobada", "Se revisaron dos trabajos declarados"),
+            ("Calidad de trabajos y referencias", "Se verificó una referencia sintética"),
+            ("Capacidad de coordinación", "Confirmó dotación y fechas en la prueba"),
+        ]:
+            review.get_by_label(label, exact=True).fill(evidence)
+        review.get_by_role("button", name="Guardar evaluación").click()
+        expect(review.get_by_role("button", name="Aprobar y entregar a obra")).to_be_enabled()
+        admin.screenshot(path=str(args.output / "supervisor-evaluacion.png"), full_page=True)
+        review.get_by_role("button", name="Aprobar y entregar a obra").click()
+        expect(review.get_by_text("Contacto entregado a obra", exact=True)).to_be_visible()
+        review.get_by_role("button", name="Ver tablero de selección").click()
+        board = review.get_by_label("Tablero de selección")
+        expect(board.get_by_role("region", name="Entregados a obra").get_by_text(
+            "Prospecto sintético de Red de Obras", exact=True
+        )).to_be_visible()
+        review.get_by_role("button", name="Ocultar tablero").click()
+        review.get_by_role("button", name="Abrir chat con Prospecto sintético de Red de Obras").click()
+        review.get_by_role("button", name="Tomar control humano").click()
+        review.get_by_role("button", name="Devolver a Galancito").click()
+        expect(review.get_by_role("button", name="Tomar control humano")).to_be_visible()
+        review.get_by_role("button", name="Cerrar panel").click()
+
+        a.get_by_role("navigation", name="Seguimiento de las necesidades").get_by_role(
+            "button", name="Solicitudes", exact=True
+        ).click()
+        a.get_by_role("button", name=workflow_title, exact=True).click()
+        request_detail = a.get_by_role("dialog")
+        expect(request_detail.get_by_role("heading", name="Contactos aprobados")).to_be_visible()
+        request_detail.locator(".nwc-person").filter(has_text="Prospecto sintético de Red de Obras").click()
+        request_detail.get_by_role("button", name="Abrir chat con Prospecto sintético de Red de Obras").click()
+        textbox = request_detail.get_by_role("textbox", name="Mensaje interno", exact=False)
+        textbox.fill("Borrador sintético que debe sobrevivir al volver")
+        request_detail.get_by_role("button", name="Volver a la ficha").click()
+        request_detail.get_by_role("button", name="Abrir chat con Prospecto sintético de Red de Obras").click()
+        expect(textbox).to_have_value("Borrador sintético que debe sobrevivir al volver")
+        textbox.clear()
+        request_detail.get_by_role("button", name="Volver a la ficha").click()
+        request_detail.get_by_role("button", name="Marcar mi interés").click()
+        expect(request_detail.get_by_role("button", name="Retirar mi interés")).to_be_visible()
+        request_detail.get_by_role("button", name="Seleccionar", exact=True).click()
+        request_detail.get_by_role("button", name="Confirmar acuerdo", exact=True).click()
+        expect(request_detail.get_by_role("button", name="Confirmar acuerdo", exact=True)).to_have_count(0)
+        request_detail.get_by_role("button", name="Finalizar búsqueda", exact=True).click()
+        closure_dialog = a.get_by_role("dialog", name="Finalizar con acuerdo")
+        expect(closure_dialog.get_by_text("Prospecto sintético de Red de Obras", exact=True)).to_be_visible()
+        closure_dialog.get_by_role("button", name="Confirmar cierre").click()
+        expect(request_detail.get_by_role("heading", name="Finalizado con acuerdo")).to_be_visible()
+        a.screenshot(path=str(args.output / "residente-cierre.png"), full_page=True)
+        assert api(a_ctx, workflow_path)["search_closed"]
+        assert not errors, errors
+        assert not failures, failures
+        health = admin_ctx.request.get(args.url + "/api/v1/health")
+        assert health.ok
         report = {
             "result": "PASS",
-            "version": "0.7.0",
+            "version": health.json()["version"],
+            "commit": health.json().get("commit"),
+            "master_workflow": "PASS",
             "requirement_id": req["id"],
+            "workflow_id": workflow["id"],
             "capacity_id": cap["id"],
             "conversation_id": conversation["id"],
             "awarded": 100,
@@ -640,7 +756,7 @@ def main():
             json.dumps(report, indent=2, ensure_ascii=False)
         )
         print(
-            "PASS: invitaciones, accesos, tres partidas, capacidad, coincidencia, dos residentes, mensajes, 60+40, calendario y móvil; sin errores JavaScript ni HTTP 5xx"
+            "PASS: permisos, evaluación, entrega a obra, interés, acuerdo, cierre, Messenger sintético, partidas y móvil; sin errores JavaScript ni HTTP 5xx"
         )
         browser.close()
 
