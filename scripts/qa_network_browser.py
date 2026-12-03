@@ -675,6 +675,23 @@ def main():
         workflow_path = "/requirements/" + workflow["id"]
         workflow_candidate = next(row for row in api(admin_ctx, workflow_path + "/candidates")["candidates"]
                                   if row["name"] == "Prospecto sintético de Red de Obras")
+        # Complete only synthetic fixture fields, with explicit QA evidence.
+        synthetic_values = {"Nombre": ("name", "Prospecto sintético de Red de Obras"),
+                            "Oficio": ("specialty", "Carpintería"),
+                            "Comuna": ("work_area", "Concepción"),
+                            "Experiencia": ("experience", "5 años declarados en la prueba"),
+                            "Disponibilidad": ("availability", start),
+                            "Contacto": ("contact_email", "qa@example.cl")}
+        for label in workflow_candidate["handoff"]["missing"]:
+            field, value = synthetic_values[label]
+            csrf = next(c["value"] for c in admin_ctx.cookies() if c["name"] == "galant_post_csrf")
+            response = admin_ctx.request.patch(args.url + root + workflow_path + "/candidates/" + workflow_candidate["id"] + "/profile",
+                data={"field": field, "value": value, "evidence": "Dato sintético verificado para QA", "revision": workflow_candidate["profile_revision"]},
+                headers={"X-CSRF-Token": csrf})
+            assert response.ok, response.text()
+            workflow_candidate = next(row for row in api(admin_ctx, workflow_path + "/candidates")["candidates"]
+                                      if row["id"] == workflow_candidate["id"])
+        assert not workflow_candidate["handoff"]["missing"]
         assert api(a_ctx, workflow_path + "/candidates")["candidates"] == []
         assert a_ctx.request.get(args.url + root + workflow_path + "/candidates/" + workflow_candidate["id"] + "/chat").status == 403
 
@@ -743,6 +760,16 @@ def main():
         a.get_by_role("group", name="Filtrar por estado").get_by_role("button", name="Finalizados").click()
         expect(a.locator(".nwh-row").filter(has_text=workflow_title).get_by_role("button", name="Ver resultado")).to_be_visible()
         a.screenshot(path=str(args.output / "residente-requerimientos-maestro.png"), full_page=True)
+        admin.get_by_role("navigation", name="Red de Obras", exact=True).get_by_role("button", name="Requerimientos", exact=True).click()
+        admin.get_by_role("button", name=workflow_title, exact=True).click()
+        result = admin.get_by_role("dialog")
+        docs = result.get_by_role("region", name="Documentación de ingreso")
+        docs.get_by_label("Correo del contratista").fill("qa@example.cl")
+        docs.get_by_label("Enlace HTTPS autorizado").fill("https://example.cl/documentos")
+        docs.get_by_role("button", name="Preparar correo", exact=True).click()
+        expect(docs.get_by_text("Correo preparado · no enviado", exact=True)).to_be_visible()
+        assert api(admin_ctx, workflow_path)["search_outcome"]["entry_documents"][workflow_candidate["id"]]["status"] == "draft"
+        result.get_by_role("button", name="Cerrar panel").click()
         assert not errors, errors
         assert not failures, failures
         health = admin_ctx.request.get(args.url + "/api/v1/health")
