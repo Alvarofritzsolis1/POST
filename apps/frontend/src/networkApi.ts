@@ -90,7 +90,7 @@ export type RequirementHubPage = Page<Requirement> & { counts?: Record<Requireme
 
 export type Requirement = {
   hub_group?: Exclude<RequirementGroup, "all">;
-  workflow_task?: { action: "result" | "correct" | "submit" | "review" | "confirm" | "close" | "manage"; label: string; owner_role: "resident" | "supervisor" | null; owner_id: string | null } | null;
+  workflow_task?: { action: "result" | "correct" | "submit" | "review" | "confirm" | "close" | "manage"; label: string; owner_role: "resident" | "supervisor" | null; owner_id: string | null; owner_name?: string } | null;
   search_result?: "agreement" | "no_agreement" | null;
   id: string;
   site_id: string;
