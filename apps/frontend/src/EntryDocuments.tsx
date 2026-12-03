@@ -1,4 +1,4 @@
-import {useState} from "react";
+import {useId, useState} from "react";
 import {change, type SearchOutcome, type Requirement, type EntryDocument} from "./networkApi";
 import {errorText, dateTime} from "./NetworkUI";
 
@@ -16,6 +16,7 @@ export default function EntryDocuments({requirement, outcome, canReview, update}
 function DocumentCard({requirement, candidate, document, canReview, update}: {
   requirement: Requirement; candidate: SearchOutcome["confirmed"][number]; document?: EntryDocument; canReview: boolean; update:(next:SearchOutcome)=>void;
 }) {
+  const formId = useId();
   const [email,setEmail] = useState(document?.email ?? "");
   const [link,setLink] = useState(document?.link ?? "");
   const [notes,setNotes] = useState(document?.notes ?? "");
@@ -37,9 +38,12 @@ function DocumentCard({requirement, candidate, document, canReview, update}: {
     <strong>{candidate.name}</strong><p>{document ? labels[document.status] : "Pendiente de solicitud"}</p>
     {document && <small>{document.actor} · {dateTime(document.at)}</small>}
     {canReview && (!document || document.status==="draft") && <form className="nwc-trackfields" onSubmit={e=>{e.preventDefault();void save("prepare");}}>
-      <label>Correo del contratista<input type="email" required value={email} maxLength={150} onChange={e=>setEmail(e.target.value)}/></label>
-      <label>Enlace HTTPS autorizado<input type="url" required value={link} maxLength={1500} onChange={e=>setLink(e.target.value)}/></label>
-      <label>Indicaciones<textarea value={notes} maxLength={600} onChange={e=>setNotes(e.target.value)}/></label>
+      <div><label htmlFor={formId+"-email"}>Correo del contratista</label>
+        <input id={formId+"-email"} type="email" required value={email} maxLength={150} onChange={e=>setEmail(e.target.value)}/></div>
+      <div><label htmlFor={formId+"-link"}>Enlace HTTPS autorizado</label>
+        <input id={formId+"-link"} type="url" required value={link} maxLength={1500} onChange={e=>setLink(e.target.value)}/></div>
+      <div><label htmlFor={formId+"-notes"}>Indicaciones</label>
+        <textarea id={formId+"-notes"} aria-label="Indicaciones" value={notes} maxLength={600} onChange={e=>setNotes(e.target.value)}/></div>
       <button className="nw-btn" disabled={busy} type="submit">Preparar correo</button>
     </form>}
     {canReview && document && <div className="nwc-trackactions">
