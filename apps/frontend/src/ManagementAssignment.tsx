@@ -20,8 +20,8 @@ export default function ManagementAssignment({id}:{id:string}) {
   useEffect(()=>{let live=true;net<Data>(path).then(value=>{if(live)apply(value);}).catch(e=>{if(live)setError(errorText(e));});return()=>{live=false;};},[path]);
   return <details className="nwc-track"><summary>Responsable y metas de gestión</summary>
     {data && <form className="nwc-trackfields" onSubmit={async e=>{
-      e.preventDefault();if(busy)return;setBusy(true);setError("");setNotice("");
-      try{apply(await change<Data>(path,{owner_id:owner||null,revision:data.assignment?.revision??null,management_hours:management,resident_hours:resident},"PUT"));setNotice("Responsable y metas guardados");window.dispatchEvent(new Event("galant-network-changed"));}
+      e.preventDefault();if(busy)return;const form=e.currentTarget;setBusy(true);setError("");setNotice("");
+      try{apply(await change<Data>(path,{owner_id:owner||null,revision:data.assignment?.revision??null,management_hours:management,resident_hours:resident},"PUT"));setNotice("Responsable y metas guardados");window.dispatchEvent(new CustomEvent("galant-network-form-saved",{detail:form}));window.dispatchEvent(new Event("galant-network-changed"));}
       catch(e){setError(errorText(e));}finally{setBusy(false);}
     }}>
       <label>Responsable de gestión<select value={owner} onChange={e=>setOwner(e.target.value)}>
