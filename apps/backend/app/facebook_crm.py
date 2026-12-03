@@ -1334,6 +1334,12 @@ def read_lead(lead_id: str, user: User = Depends(administrator),
 def update_lead(lead_id: str, body: LeadEdit, user: User = Depends(administrator),
                 db: Session = Depends(get_db)):
     lead = _lead(db, user, lead_id, lock=True)
+    apply_lead_edit(db, user, lead, body)
+    db.commit()
+    return _lead_view(db, lead)
+
+
+def apply_lead_edit(db: Session, user: User, lead: FacebookLead, body: LeadEdit):
     if body.requirement_id and not db.scalar(select(NetworkRequirement.id).where(
         NetworkRequirement.id == body.requirement_id,
         NetworkRequirement.org_id == user.org_id,
@@ -1427,8 +1433,7 @@ def update_lead(lead_id: str, body: LeadEdit, user: User = Depends(administrator
         )):
             pending.state = "cancelled"
     lead.updated_at = utcnow()
-    db.commit()
-    return _lead_view(db, lead)
+
 
 
 @router.post("/leads/{lead_id}/request-phone", status_code=202)

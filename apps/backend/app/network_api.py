@@ -18,6 +18,7 @@ from .models import User, utcnow
 from .network_models import (
     NetworkAward,
     NetworkCapacity,
+    NetworkCandidateFollowUp,
     NetworkConversation,
     NetworkCoordination,
     NetworkFacebookPost,
@@ -31,6 +32,7 @@ from .network_models import (
     NetworkRequirement,
 )
 from .network_history import history_view
+from .network_analytics import search_analysis
 from .network_facebook import (
     confirmed_post_page, enqueue, has_open_post, public_caption, registration_eligible,
     registration_post_id, requirement_posts, status_view,
@@ -75,6 +77,7 @@ from .network_service import (
     require_site,
     requirement_for,
     requirement_view,
+    workflow_progress,
     site_users,
     today,
 )
@@ -215,7 +218,8 @@ def requirements(
         limit,
         offset,
     )
-    return {"rows": [requirement_view(db, user, r) for r in rows], "total": total}
+    progress = workflow_progress(db, user, [r.id for r in rows])
+    return {"rows": [requirement_view(db, user, r, progress=progress.get(r.id, {})) for r in rows], "total": total}
 
 
 class DraftCopyInput(BaseModel):
@@ -439,6 +443,8 @@ def update_requirement(
     changes_public = bool(body.poster_data) or any(
         getattr(row, field) != getattr(body, field) for field in public_fields
     )
+    if changes_public and row.search_outcome:
+        raise HTTPException(409, "La búsqueda finalizada conserva las condiciones del aviso")
     if user.role != "admin" and (row.publish_to_facebook or body.publish_to_facebook):
         if not row.publish_to_facebook or changes_public:
             raise HTTPException(403, "Solicita a administración los cambios del aviso en Facebook")
@@ -561,8 +567,12 @@ def delete_requirement(
         .where(NetworkMatch.requirement_id == row.id)
         .limit(1)
     )
+    candidate_id = db.scalar(select(NetworkCandidateFollowUp.id).where(
+        NetworkCandidateFollowUp.org_id == user.org_id,
+        NetworkCandidateFollowUp.requirement_id == row.id,
+    ).limit(1))
     before = requirement_view(db, user, row)
-    row.state = "archived" if award_id or coordination_id else "deleted"
+    row.state = "archived" if award_id or coordination_id or candidate_id or row.search_outcome else "deleted"
     row.version += 1
     row.updated_at = utcnow()
     event(db, user, "requirement", row.id, before,
@@ -578,7 +588,7 @@ def publish_requirement(record_id: str, body: PublishRequirementInput,
                         user: User = Depends(administrator), db: Session = Depends(get_db)):
     lock_org(db, user)
     row = requirement_for(db, user, record_id, write=True)
-    if row.state != "published" or row.publish_to_facebook:
+    if row.state != "published" or row.publish_to_facebook or row.search_outcome:
         raise HTTPException(409, "El aviso ya se gestionó o la solicitud no está activa")
     if db.scalar(requirement_posts(row).limit(1)):
         raise HTTPException(409, "El aviso tiene historial en Facebook. Revisa su estado antes de volver a difundir")
@@ -626,7 +636,7 @@ def return_requirement(record_id: str, body: ReturnRequirementInput,
     reason = body.reason.strip()
     if len(reason) < 3:
         raise HTTPException(422, "Indica el motivo de la devolución")
-    if row.state != "published" or row.publish_to_facebook or db.scalar(requirement_posts(row).limit(1)):
+    if row.state != "published" or row.publish_to_facebook or row.search_outcome or db.scalar(requirement_posts(row).limit(1)):
         raise HTTPException(409, "Solo se devuelven solicitudes activas sin historial de difusión")
     award = db.scalar(select(NetworkAward.id).join(NetworkItem, NetworkAward.item_id == NetworkItem.id)
                       .where(NetworkItem.requirement_id == row.id, NetworkAward.state != "revoked").limit(1))
@@ -661,7 +671,7 @@ def register_facebook_post(record_id: str, body: RegisterFacebookInput,
     cfg = settings()
     jobs = list(db.scalars(requirement_posts(row).with_for_update()))
     job = jobs[0] if len(jobs) == 1 else None
-    if len(jobs) > 1 or not registration_eligible(row, job, cfg):
+    if row.search_outcome or len(jobs) > 1 or not registration_eligible(row, job, cfg):
         raise HTTPException(409, "Resuelve el estado del aviso antes de registrarlo manualmente")
     post_id = registration_post_id(body.url, cfg.facebook_page_id)
     if not post_id:
@@ -698,8 +708,8 @@ def sync_facebook_requirement(
     """
     lock_org(db, user)
     row = requirement_for(db, user, record_id, detail=True)
-    if row.state != "published":
-        raise HTTPException(409, "Solo se difunden requerimientos publicados")
+    if row.state != "published" or row.search_outcome:
+        raise HTTPException(409, "Solo se difunden requerimientos activos")
     if not row.publish_to_facebook:
         raise HTTPException(409, "Activa la difusión en Facebook antes de sincronizar")
     task = enqueue(db, row, force=True)
@@ -1776,8 +1786,13 @@ def history(
         | OpsChange.entity_id.in_(award_ids)
         | OpsChange.entity_id.in_(coord_ids),
     )
-    if user.role == "resident" and user.id != req.created_by:
-        query = query.where(OpsChange.entity_type != "network_requirement_returned")
+    if user.role == "resident":
+        query = query.where(OpsChange.entity_type.notin_([
+            "network_candidate_decision", "network_candidate_follow_up", "network_candidate_profile_corrected",
+            "network_candidate_interest",
+        ]))
+        if user.id != req.created_by:
+            query = query.where(OpsChange.entity_type != "network_requirement_returned")
     rows, total = pagination(
         query.order_by(OpsChange.created_at.desc(), OpsChange.id), db, limit, offset
     )
@@ -1871,6 +1886,7 @@ def sync(user: User = Depends(authorized_user), db: Session = Depends(get_db)):
     for req in db.scalars(
         scoped_requirements(db, user).where(
             NetworkRequirement.state == "published",
+            NetworkRequirement.search_outcome.is_(None),
             NetworkRequirement.start_date_pending.is_(False),
             NetworkRequirement.start_date >= today(),
             NetworkRequirement.start_date <= today() + timedelta(days=3),
@@ -1892,6 +1908,22 @@ def sync(user: User = Depends(authorized_user), db: Session = Depends(get_db)):
     return {"ok": True}
 
 
+@router.get("/project-analysis")
+def project_analysis(
+    site_id: str | None = None,
+    specialty: str = "",
+    user: User = Depends(administrator),
+    db: Session = Depends(get_db),
+):
+    query = scoped_requirements(db, user)
+    if site_id:
+        require_site(db, user, site_id)
+        query = query.where(NetworkRequirement.site_id == site_id)
+    if specialty:
+        query = query.where(NetworkRequirement.specialty_key == key(specialty))
+    return search_analysis(db, user, query)
+
+
 @router.get("/overview")
 def overview(
     site_id: str | None = None,
@@ -1910,13 +1942,12 @@ def overview(
         query = query.where(NetworkRequirement.specialty_key == key(specialty))
     reqs = list(db.scalars(query))
     views = [requirement_view(db, user, r) for r in reqs]
-    active = [
-        r
-        for r in views
-        if r["state"] == "published"
-        and r["allocation_state"] not in {"completed", "cancelled"}
+    open_work = [
+        r for r in views
+        if r["state"] == "published" and r["allocation_state"] not in {"completed", "cancelled"}
     ]
-    parts = [i for r in active for i in r["items"]]
+    active = [r for r in open_work if not r["search_closed"]]
+    parts = [i for r in open_work for i in r["items"]]
     relevant_awards = [a for i in parts for a in i["awards"]]
     capacities_q = select(NetworkCapacity).where(
         NetworkCapacity.org_id == user.org_id,

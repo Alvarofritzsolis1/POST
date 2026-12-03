@@ -66,6 +66,7 @@ import { NetworkQuickForm } from "./NetworkQuickForm";
 const FacebookCenter = lazy(() => import("./FacebookCenter"));
 import GalancitoWidget from "./GalancitoWidget";
 import RequirementWorkspace from "./RequirementWorkspace";
+import ProjectWorkflowAnalysis from "./ProjectWorkflowAnalysis";
 import ContractorDirectory from "./ContractorDirectory";
 import {
   Badge,
@@ -525,9 +526,23 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
       setDeletingReq(null);
     }
   }
+  const residentGroups = [
+    { name: "Requieren tu acción", rows: [] as Requirement[] },
+    { name: "En gestión", rows: [] as Requirement[] },
+    { name: "Finalizados", rows: [] as Requirement[] },
+  ];
+  for (const row of reqs.rows) {
+    const next = row.created_by === user.id &&
+      (!!row.return_reason || ["enabled", "selected", "confirmed"].includes(row.search_stage ?? ""));
+    residentGroups[row.search_stage === "closed" ? 2 : next ? 0 : 1].rows.push(row);
+  }
   const reqCard = (r: Requirement) => {
     const fb = r.facebook;
     const fbError = fb?.state === "failed" || fb?.state === "uncertain";
+    const nextAction = {
+      enabled: "Revisar prospectos", selected: "Confirmar acuerdo", confirmed: "Finalizar requerimiento",
+      closed: "Ver resultado", received: "Ver solicitud", management: "Ver solicitud",
+    }[r.search_stage ?? "received"];
     return (
       <article className="nw-card nw-feed-card" key={r.id}>
         <div className="nw-feed-card-top">
@@ -542,6 +557,8 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
         </div>
         <div className="nw-feed-flags">
           {r.return_reason ? <span>Devuelta para corregir</span> : r.state === "draft" && <Badge value="draft" />}
+          {!!r.approved_contacts && <span>{r.approved_contacts} {r.approved_contacts === 1 ? "contacto aprobado" : "contactos aprobados"}</span>}
+          {r.search_closed && <span>Búsqueda finalizada</span>}
           {r.coverage > 0 && <span className="nw-feed-progress">{r.coverage}% adjudicado</span>}
           {r.publish_to_facebook && fb?.enabled && (
             <span className={"nw-fb-mini " + (fbError ? "error" : fb.state === "published" ? "success" : "waiting")}>
@@ -552,7 +569,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
         <div className="nw-card-footer">
           {r.coverage > 0 && <span>En proceso de adjudicación</span>}
           <button className="nw-text-button" onClick={() => void openReq(r.id)}>
-            Ver solicitud <ArrowRight size={15} />
+            {nextAction} <ArrowRight size={15} />
           </button>
         </div>
       </article>
@@ -639,7 +656,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
       </div>
     </article>
   );
-  const activeGestiones = reqs.rows.filter((req) => req.state !== "cancelled" &&
+  const activeGestiones = reqs.rows.filter((req) => !req.search_closed && req.state !== "cancelled" &&
     req.allocation_state !== "completed" && (user.role !== "resident" || req.created_by === user.id));
   return (
     <section className={"nw nw-portal nw-master" + (["facebook", "publications"].includes(tab)
@@ -968,6 +985,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
               <a className="nw-btn" href={"/api/v1/network/report?" + query}>Descargar reporte</a>
             </div>
           </div>
+          <ProjectWorkflowAnalysis query={query} open={id => void openReq(id)} />
           <div className="nw-dashboard-grid">
             <section className="nw-surface">
               <h3>Solicitudes activas por obra</h3>
@@ -1005,7 +1023,17 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
             )}
           </div>
           {reqs.rows.length ? (
-            mode === "kanban" ? (
+            user.role === "resident" && mode !== "kanban" ? (
+              <div className="nw-resident-board">
+                {residentGroups.map(({ name, rows }) => <section key={name}>
+                  <h3>{name}</h3>
+                  <div className={"nw-cards " + (mode === "list" ? "nw-list-view" : "")}>
+                    {rows.map(reqCard)}
+                  </div>
+                  {!rows.length && <Empty title="Sin solicitudes en este grupo" />}
+                </section>)}
+              </div>
+            ) : mode === "kanban" ? (
               <div className="nw-kanban">
                 {[
                   "none",
@@ -1350,6 +1378,9 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
           {panel === "detail" && selectedReq && (
             <RequirementWorkspace
               canDeleteContact={user.role === "admin"}
+              canReview={["admin", "supervisor"].includes(user.role)}
+              canDecide={user.role === "admin" || (user.role === "resident" && selectedReq.created_by === user.id)}
+              resident={user.role === "resident"}
               requirement={selectedReq}
               onEdit={() => setPanel("request-form")}
               onReviewPublication={user.role === "admin" && (selectedReq.facebook?.can_prepare || selectedReq.facebook?.can_register) ? () => setPanel("publication") : undefined}

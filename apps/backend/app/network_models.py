@@ -79,6 +79,7 @@ class NetworkRequirement(Record, Base):
     deadline: Mapped[date] = mapped_column(Date)
     state: Mapped[str] = mapped_column(String(16), default="published")
     publish_to_facebook: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    search_outcome: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     review_requested: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
     return_reason: Mapped[str] = mapped_column(Text, default="", server_default="", nullable=False)
     # Public metadata is distinct from the private worksite and internal requirement.
@@ -331,6 +332,8 @@ class NetworkCandidateFollowUp(Record, Base):
         ForeignKey("facebook_leads.id"), nullable=False, index=True
     )
     stage: Mapped[str] = mapped_column(String(20), nullable=False, default="suggested")
+    review_stage: Mapped[str] = mapped_column(String(20), nullable=False, default="incomplete", server_default="incomplete")
+    review: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     note: Mapped[str] = mapped_column(Text, nullable=False, default="")
     follow_up_on: Mapped[date | None] = mapped_column(Date, nullable=True)
     created_by: Mapped[str] = mapped_column(ForeignKey("users.id"), nullable=False)

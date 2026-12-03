@@ -6,15 +6,16 @@ from app.facebook_crm_models import FacebookLead, FacebookChatMessage, FacebookL
 from app.network_models import NetworkCandidateFollowUp, NetworkCandidateChatNote
 from test_network import request_body
 from app.facebook_contact_removal import removed_contact
-from test_network_candidates import _lead
+from test_network_candidates import _approve, _lead
 from test_network import network
 
 def test_directory_shared_and_admin_erasure(network):
     n = network
     lead_id = _lead(n, contact_phone="912345678")
     requirement = n["send"](n["a"], "/requirements", request_body(n)).json()
+    version = _approve(n, requirement, lead_id)
     scoped = "/requirements/"+requirement["id"]+"/candidates/"+lead_id
-    assert n["send"](n["a"], scoped+"/follow-up", {"stage":"interested","note":"Prueba","version":0}, method="PUT").status_code == 200
+    assert n["send"](n["a"], scoped+"/follow-up", {"stage":"interested","note":"Prueba","version":version}, method="PUT").status_code == 200
     assert n["send"](n["a"], scoped+"/chat", {"message":"Nota de obra","channel":"internal"}).status_code == 202
     path = "/contractors-directory"
     for client in (n["a"], n["b"], n["admin"]):

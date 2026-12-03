@@ -15,6 +15,7 @@ from .models import Organization, User, utcnow
 from .network_models import (
     NetworkAward,
     NetworkCapacity,
+    NetworkCandidateFollowUp,
     NetworkConversation,
     NetworkCoordination,
     NetworkItem,
@@ -342,9 +343,38 @@ def award_view(db, user, award, with_clearance=True):
     return result
 
 
-def requirement_view(db, user, req, detailed=False):
+def workflow_progress(db, user, requirement_ids):
+    if not requirement_ids:
+        return {}
+    rows = db.execute(select(
+        NetworkCandidateFollowUp.requirement_id, NetworkCandidateFollowUp.review_stage,
+        func.count(NetworkCandidateFollowUp.id),
+    ).where(
+        NetworkCandidateFollowUp.org_id == user.org_id,
+        NetworkCandidateFollowUp.requirement_id.in_(requirement_ids),
+    ).group_by(NetworkCandidateFollowUp.requirement_id, NetworkCandidateFollowUp.review_stage))
+    progress = {}
+    for requirement_id, stage, count in rows:
+        progress.setdefault(requirement_id, {})[stage] = count
+    return progress
+
+
+def search_stage(req, progress):
+    if req.search_outcome or req.state in {"archived", "cancelled"}:
+        return "closed"
+    for state in ("confirmed", "selected", "enabled"):
+        if progress.get(state):
+            return state
+    if req.state == "published" or req.review_requested or progress:
+        return "management"
+    return "received"
+
+
+def requirement_view(db, user, req, detailed=False, progress=None):
     from .network_facebook import status_view
     own = manages(db, user, req.site_id)
+    if progress is None:
+        progress = workflow_progress(db, user, [req.id]).get(req.id, {}) if own and detailed else {}
     editable = req.state not in {"deleted", "archived"} and own and (user.role != "resident" or req.created_by == user.id)
     items = list(
         db.scalars(
@@ -410,6 +440,10 @@ def requirement_view(db, user, req, detailed=False):
         "end_date": req.end_date,
         "deadline": req.deadline,
         "state": req.state,
+        "search_closed": bool(req.search_outcome),
+        "search_stage": search_stage(req, progress if own else {}),
+        "approved_contacts": sum(progress.get(stage, 0) for stage in ("enabled", "selected", "confirmed")) if own else 0,
+        "search_outcome": req.search_outcome if own and detailed else None,
         "allocation_state": state,
         "description": req.description if own else "",
         "resident": actor_name(db, req.created_by),
@@ -562,6 +596,7 @@ def rebuild_matches(db, user):
             select(NetworkRequirement).where(
                 NetworkRequirement.org_id == user.org_id,
                 NetworkRequirement.state == "published",
+                NetworkRequirement.search_outcome.is_(None),
             )
         )
     )

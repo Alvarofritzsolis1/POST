@@ -74,6 +74,13 @@ export type Item = {
   execution: string;
   awards: Award[];
 };
+export type SearchOutcome = {
+  outcome: "agreement" | "no_agreement";
+  closed_at: string;
+  reason: string | null;
+  confirmed: { id: string | null; name: string; specialty: string }[];
+};
+
 export type Requirement = {
   id: string;
   site_id: string;
@@ -93,6 +100,10 @@ export type Requirement = {
   deadline: string;
   state: string;
   allocation_state: string;
+  search_closed?: boolean;
+  search_stage?: "received" | "management" | "enabled" | "selected" | "confirmed" | "closed";
+  approved_contacts?: number;
+  search_outcome?: SearchOutcome | null;
   description: string;
   resident: string;
   created_by: string;

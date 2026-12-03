@@ -2274,3 +2274,13 @@
 }
 .nw-master-brand b { font-size: 12px; letter-spacing: .14em; }
 .nw-master-brand h1 { font-size: 16px; margin: 1px 0 0; letter-spacing: normal; }
+
+.nw-resident-board { display: grid; gap: 20px; }
+.nw-resident-board section > h3 { margin: 0 0 10px; color: #214847; font-size: 15px; }
+
+.nw-workflow-analysis { margin-bottom: 16px; }
+.nw-analysis-table { overflow-x: auto; margin-top: 12px; }
+.nw-analysis-table table { width: 100%; border-collapse: collapse; min-width: 520px; }
+.nw-analysis-table caption { text-align: left; padding: 8px 0; color: #415f64; }
+.nw-analysis-table th, .nw-analysis-table td { text-align: left; border-bottom: 1px solid #dfe9e6; padding: 10px; }
+.nw-analysis-table th small { display: block; color: #587171; margin-top: 3px; }

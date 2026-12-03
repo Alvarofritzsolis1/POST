@@ -239,3 +239,64 @@
 .nwc-chat-modes button { border:1px solid #d6e1ed; background:white; color:#385e6d; padding:7px 12px; border-radius:8px; font-size:12px; }
 .nwc-chat-modes button[aria-pressed="true"] { border-color:#8da9df; background:#e8efff; color:#284a84; font-weight:700; }
 .nwc-chat-modes button:disabled { opacity:.55; cursor:not-allowed; }
+
+.nwc-review-steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.nwc-review-steps button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid #d5e5e1;
+  background: #fff;
+  color: #385966;
+  border-radius: 9px;
+  padding: 10px;
+  text-align: left;
+  font-size: 12px;
+}
+.nwc-review-steps button[aria-pressed="true"] { background: #eaf7f3; border-color: #278b77; }
+.nwc-review-steps strong { color: #087f73; font-size: 16px; }
+.nwc-review-form { display: grid; gap: 12px; }
+.nwc-decision-actions { justify-content: flex-start; flex-wrap: wrap; }
+@media (min-width: 1190px) {
+  .nwc-content.nwc-content--chat {
+    grid-template-columns: minmax(215px, 1fr) minmax(320px, 1.55fr) minmax(310px, 1.4fr);
+  }
+}
+
+.nwc-outcome {
+  display: flex;
+  gap: 12px;
+  margin-bottom: 16px;
+  padding: 15px;
+  border-radius: 12px;
+  border: 1px solid #a7d8c7;
+  background: #e9f8f2;
+  color: #176154;
+}
+.nwc-outcome ul, .nwc-close-dialog ul { padding-inline-start: 20px; }
+.nwc-finish { margin-bottom: 14px; }
+.nwc-close-dialog {
+  width: min(92vw, 500px);
+  border: 1px solid #cbdedb;
+  border-radius: 14px;
+  padding: 0;
+  color: #143340;
+}
+.nwc-close-dialog::backdrop { background: #152f43a3; }
+.nwc-close-dialog .nwc-track { margin: 0; border: 0; padding: 24px; }
+
+.nwc-timeline {
+  list-style: none;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin: 0 0 15px;
+}
+.nwc-timeline li { padding: 7px 11px; border-radius: 20px; background: #fff; color: #526976; font-size: 12px; }
+.nwc-timeline li[aria-current="step"] { background: #d7f1e8; color: #165d4d; font-weight: 750; }
