@@ -249,11 +249,16 @@ def requirements(
             NetworkCandidateFollowUp.review_stage.in_(["enabled", "selected", "confirmed"]),
         ).exists()
         can_act = (NetworkRequirement.created_by == user.id) if user.role == "resident" else (
-            NetworkRequirement.id.is_not(None) if user.role == "admin" else NetworkRequirement.created_by == user.id
+            NetworkRequirement.id.is_not(None) if user.role == "admin" else NetworkRequirement.id.is_(None)
         )
+        review_scope = NetworkRequirement.id.is_(None)
+        if can_review_network(db, user):
+            review_scope = (NetworkRequirement.site_id.in_(assigned_sites(db, user))
+                            if user.role == "resident" else NetworkRequirement.id.is_not(None))
         group = case(
             ((NetworkRequirement.search_outcome.is_not(None)) | NetworkRequirement.state.in_(["archived", "cancelled"]), "done"),
             (can_act & ((NetworkRequirement.state == "draft") | delivered), "action"),
+            (review_scope & (NetworkRequirement.state == "published") & ~delivered, "action"),
             else_="wait",
         )
         counts = {"all": 0, "action": 0, "wait": 0, "done": 0}
@@ -264,18 +269,20 @@ def requirements(
         if hub_group != "all":
             query = query.where(group == hub_group)
         order.insert(0, case((group == "action", 0), (group == "wait", 1), else_=2))
-    rows, total = pagination(query.order_by(*order), db, limit, offset)
+    if hub:
+        total = counts[hub_group]
+        grouped_rows = list(db.execute(query.add_columns(group.label("hub_group")).order_by(*order).limit(limit).offset(offset)))
+        rows = [row for row, _ in grouped_rows]
+        groups = {row.id: group_name for row, group_name in grouped_rows}
+    else:
+        rows, total = pagination(query.order_by(*order), db, limit, offset)
+        groups = {}
     progress = workflow_progress(db, user, [r.id for r in rows])
     views = []
     for row in rows:
         view = requirement_view(db, user, row, progress=progress.get(row.id, {}))
         if hub:
-            view["hub_group"] = (
-                "done" if view["search_stage"] == "closed" else
-                "action" if (user.role == "admin" or row.created_by == user.id)
-                and (row.state == "draft" or view["search_stage"] in {"enabled", "selected", "confirmed"})
-                else "wait"
-            )
+            view["hub_group"] = groups[row.id]
             view["search_result"] = row.search_outcome.get("outcome") if row.search_outcome and manages(db, user, row.site_id) else None
         views.append(view)
     result = {"rows": views, "total": total}
