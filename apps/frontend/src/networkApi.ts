@@ -75,7 +75,9 @@ export type Item = {
   execution: string;
   awards: Award[];
 };
+export type EntryDocument = { email: string; link: string; notes: string; status: "draft" | "sent" | "received" | "reviewed"; revision: number; actor: string; at: string };
 export type SearchOutcome = {
+  entry_documents?: Record<string, EntryDocument>;
   outcome: "agreement" | "no_agreement";
   closed_at: string;
   reviewed_at?: string;
