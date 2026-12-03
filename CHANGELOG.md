@@ -1,3 +1,7 @@
+## 20.9.51-rc1 — Publicación coordinada
+
+- Red de Obras: portada, supervisión por obra, fichas, cierre y análisis del flujo maestro
+
 ## 20.9.50-rc1 — Publicación coordinada
 
 - Red de Obras: nueva necesidad, revisión, devolución y registro manual de avisos
