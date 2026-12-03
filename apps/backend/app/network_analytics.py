@@ -10,7 +10,7 @@ from sqlalchemy import select
 
 from .models import User
 from .network_models import NetworkMembership, NetworkRequirement
-from .network_service import actor_name, search_stage, today, workflow_progress
+from .network_service import actor_name, workflow_task, today, workflow_progress
 from .ops_models import OpsChange, Worksite
 
 
@@ -68,21 +68,20 @@ def search_analysis(db, user, query, *, all_deadlines=False):
         )
     ]
     progress = workflow_progress(db, user, [row.id for row in pending])
-    stages = {"confirmed": "Finalizar requerimiento", "selected": "Confirmar acuerdo", "enabled": "Revisar prospectos"}
     deadline_rows = []
     pending_by_user = Counter()
     names = {person.id: actor_name(db, person.id) for person in people}
     for row in sorted(pending, key=lambda requirement: (requirement.deadline, requirement.id)):
-        stage = search_stage(row, progress.get(row.id, {}))
-        returned = row.state == "draft" and bool(row.return_reason)
-        assigned_resident = (returned or stage in stages) and enabled.get(row.created_by)
-        if assigned_resident:
-            pending_by_user[row.created_by] += 1
+        task = workflow_task(row, progress.get(row.id, {}))
+        owner = task["owner_id"]
+        assigned = bool(owner and enabled.get(owner))
+        if assigned:
+            pending_by_user[owner] += 1
         deadline_rows.append({
             "id": row.id, "title": row.title, "site": worksites[row.site_id].name,
-            "action": ("Corregir solicitud devuelta" if returned else
-                       stages.get(stage, "Completar revisión de prospectos")),
-            "responsible": names[row.created_by] if assigned_resident else None,
+            "action": task["label"],
+            "responsible": names[owner] if assigned else None,
+            "responsible_role": task["owner_role"],
             "deadline": row.deadline, "days_remaining": (row.deadline - current).days,
             "days_open": max(0, (current - _aware(row.created_at).astimezone(zone).date()).days),
         })
@@ -166,9 +165,9 @@ def analysis_csv(data, section):
             write([person["name"], person["role"], ", ".join(person["sites"]), person["last_action"],
                    person["actions"], person["decisions"], person["pending"]])
     elif section == "deadlines":
-        write(["Solicitud", "Obra", "Próxima acción", "Responsable", "Plazo", "Días abierta", "Días restantes"])
+        write(["Solicitud", "Obra", "Próxima acción", "Cargo responsable", "Responsable asignado", "Plazo", "Días abierta", "Días restantes"])
         for row in data["deadlines"]:
-            write([row["title"], row["site"], row["action"], row["responsible"] or "Sin responsable asignado",
+            write([row["title"], row["site"], row["action"], row["responsible_role"], row["responsible"] or "Sin responsable asignado",
                    row["deadline"], row["days_open"], row["days_remaining"]])
     else:
         write(["Indicador", "Grupo", "Valor", "Unidad", "Denominador"])
