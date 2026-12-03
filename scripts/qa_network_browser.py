@@ -120,7 +120,7 @@ def main():
             expect(admin.locator(".nw-home-summary")).to_be_visible()
             expect(admin.get_by_text("Actualizando información compartida…", exact=True)).not_to_be_visible()
             admin.screenshot(path=str(args.output / "administrador.png"), full_page=True)
-            admin.get_by_role("navigation", name="Red de Obras", exact=True).get_by_role("button", name="Necesidades", exact=True).click()
+            admin.get_by_role("navigation", name="Red de Obras", exact=True).get_by_role("button", name="Requerimientos", exact=True).click()
             admin.get_by_role("button", name=req["title"], exact=True).click()
             expect(admin.get_by_role("dialog").get_by_role("heading", name="Candidatos relacionados")).to_be_visible()
             drawer = admin.get_by_role("dialog")
@@ -153,6 +153,22 @@ def main():
         expect(
             admin.get_by_role("heading", name="Red de Obras.", exact=True)
         ).to_be_visible()
+        expect(admin.get_by_role("heading", name="¿Qué necesitas hoy?")).to_be_visible()
+        expect(admin.get_by_role("heading", name="Mis gestiones")).to_be_visible()
+        expect(admin.get_by_role("heading", name="Mi red")).to_be_visible()
+        admin.get_by_role("textbox", name="Buscar contratistas", exact=True).fill("Carpintería")
+        admin.get_by_role("button", name="Buscar", exact=True).click()
+        expect(admin.get_by_role("textbox", name="Buscar contratistas", exact=True)).to_have_value("Carpintería")
+        navigation = admin.get_by_role("navigation", name="Red de Obras", exact=True)
+        navigation.get_by_role("button", name="Central de publicaciones", exact=True).click()
+        expect(admin.get_by_role("heading", name="Publicaciones que necesitan atención")).to_be_visible()
+        navigation.get_by_role("button", name="Configuración", exact=True).click()
+        expect(admin.get_by_role("heading", name="Análisis de proyecto")).to_be_visible()
+        admin.get_by_role("button", name="Usuarios y permisos", exact=True).click()
+        accounts = admin.get_by_role("dialog", name="Administrar usuarios")
+        expect(accounts).to_be_visible()
+        accounts.get_by_role("button", name="Cerrar panel").click()
+        navigation.get_by_role("button", name="Inicio", exact=True).click()
         expect(admin.locator(".nw-publish-need")).to_be_visible()
         expect(admin.locator(".nw-publish-available")).to_be_visible()
         expect(admin.locator(".nw-publish-need")).to_have_css("background-color", "rgb(25, 89, 165)")
@@ -303,7 +319,7 @@ def main():
         assert external["site"] == destination["name"]
         assert api(b_ctx, "/overview")["requirements"] >= 1
         b.get_by_role("navigation", name="Red de Obras", exact=True).get_by_role(
-            "button", name="Necesidades", exact=True
+            "button", name="Requerimientos", exact=True
         ).click()
         foreign_card = b.locator(".nw-card").filter(has_text=title)
         expect(foreign_card).to_be_visible()
@@ -326,7 +342,10 @@ def main():
             if c["contractor_id"] == companies[0]["id"]
         )
         a.get_by_role("navigation", name="Red de Obras", exact=True).get_by_role(
-            "button", name="Seguimiento", exact=True
+            "button", name="Requerimientos", exact=True
+        ).click()
+        a.get_by_role("navigation", name="Seguimiento de las necesidades").get_by_role(
+            "button", name="Coincidencias", exact=True
         ).click()
         expect(a.get_by_role("navigation", name="Seguimiento de las necesidades")).to_be_visible()
         match = (
@@ -348,7 +367,10 @@ def main():
         ).to_be_visible()
         conversation = api(a_ctx, "/conversations")["rows"][0]
         b.get_by_role("navigation", name="Red de Obras", exact=True).get_by_role(
-            "button", name="Seguimiento", exact=True
+            "button", name="Requerimientos", exact=True
+        ).click()
+        b.get_by_role("navigation", name="Seguimiento de las necesidades").get_by_role(
+            "button", name="Coincidencias", exact=True
         ).click()
         b.get_by_role("navigation", name="Seguimiento de las necesidades").get_by_role(
             "button", name="Mensajes", exact=True
@@ -372,7 +394,7 @@ def main():
             )
         ).to_be_visible()
         admin.get_by_role("navigation", name="Red de Obras", exact=True).get_by_role(
-            "button", name="Necesidades", exact=True
+            "button", name="Requerimientos", exact=True
         ).click()
         admin.get_by_role("button", name=title, exact=True).click()
         for qty, company in [("60", companies[0]), ("40", companies[1])]:
@@ -425,7 +447,10 @@ def main():
         ), "Desbordamiento horizontal en móvil"
         a.screenshot(path=str(args.output / "movil.png"), full_page=True)
         a.get_by_role("navigation", name="Red de Obras", exact=True).get_by_role(
-            "button", name="Seguimiento", exact=True
+            "button", name="Requerimientos", exact=True
+        ).click()
+        a.get_by_role("navigation", name="Seguimiento de las necesidades").get_by_role(
+            "button", name="Coincidencias", exact=True
         ).click()
         a.get_by_role("navigation", name="Seguimiento de las necesidades").get_by_role(
             "button", name="Calendario", exact=True

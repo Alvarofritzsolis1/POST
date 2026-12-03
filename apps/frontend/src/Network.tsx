@@ -24,8 +24,10 @@ import {
   MessageSquare,
   Network,
   Plus,
+  ContactRound,
   Search,
   Send,
+  Settings,
   Sparkles,
   Trash2,
   Users,
@@ -80,13 +82,16 @@ import "./network.css";
 
 const tabs = [
   ["home", "Inicio", LayoutDashboard],
-  ["requirements", "Necesidades", Building2],
+  ["requirements", "Requerimientos", Building2],
   ["capacities", "Disponibles", Users],
   ["contractors", "Contratistas", Users],
-  ["matches", "Seguimiento", Sparkles],
+  ["profiles", "Fichas", ContactRound],
+  ["publications", "Central de publicaciones", FileCheck2],
   ["facebook", "Facebook", Facebook],
+  ["configuration", "Configuración", Settings],
 ] as const;
 const trackingTabs = [
+  ["requirements", "Solicitudes", Building2],
   ["matches", "Coincidencias", Sparkles],
   ["awards", "Adjudicaciones", FileCheck2],
   ["messages", "Mensajes", MessageSquare],
@@ -146,7 +151,8 @@ export function ResidentNetwork({
   );
 }
 
-export default function RedDeObras({ user }: { user: Profile }) {
+export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpenUsers?: () => void }) {
+  const [contractorQuery, setContractorQuery] = useState("");
   const [tab, setTab] = useState("home"),
     [catalog, setCatalog] = useState<Catalog>(emptyCatalog);
   const [overview, setOverview] = useState<Overview | null>(null),
@@ -224,7 +230,7 @@ export default function RedDeObras({ user }: { user: Profile }) {
   const refresh = useCallback(async () => {
     // Facebook has its own loading and polling. Never fetch unrelated Network
     // feeds, contractor lists and matching requests behind the Facebook UI.
-    if (tab === "facebook") return;
+    if (tab === "facebook" || tab === "publications") return;
     const id = ++generation.current;
     const suffix =
       "?" + query + (query ? "&" : "") + "limit=24&offset=" + page * 24;
@@ -295,7 +301,7 @@ export default function RedDeObras({ user }: { user: Profile }) {
     };
   }, []);
   useEffect(() => {
-    if (tab === "facebook") {
+    if (tab === "facebook" || tab === "publications") {
       generation.current++;
       setLoading(false);
       return;
@@ -403,6 +409,9 @@ export default function RedDeObras({ user }: { user: Profile }) {
     setTab(next);
     setPage(0);
     setError("");
+    if (next === "home") {
+      setSite(""); setSpecialty(""); setSearch(""); setPriority(""); setMine(false);
+    }
   }
   function saved(message: string, req?: Requirement) {
     setNotice(message);
@@ -630,10 +639,15 @@ export default function RedDeObras({ user }: { user: Profile }) {
       </div>
     </article>
   );
+  const activeGestiones = reqs.rows.filter((req) => req.state !== "cancelled" &&
+    req.allocation_state !== "completed" && (user.role !== "resident" || req.created_by === user.id));
   return (
-    <section className={"nw nw-portal" + (tab === "facebook" ? " nw-facebook-workspace" : tab === "home" ? " nw-home" : "")}>
+    <section className={"nw nw-portal nw-master" + (["facebook", "publications"].includes(tab)
+      ? " nw-facebook-workspace" : tab === "home" ? " nw-home" : "")}>
       {tab !== "facebook" && <div className="nw-heading">
-        <div><h1>Red de Obras<span>.</span></h1></div>
+        <div className="nw-master-brand"><span aria-hidden="true"><LayoutDashboard size={21}/></span>
+          <div><b>GALANT</b><h1>Red de Obras<span>.</span></h1></div>
+        </div>
         {canPublish && tab !== "home" && (
           <div className="nw-row nw-wrap">
             <button
@@ -660,11 +674,12 @@ export default function RedDeObras({ user }: { user: Profile }) {
         )}
       </div>}
       <nav className="nw-tabs" aria-label="Red de Obras">
-        {tabs.filter(([id]) => (id !== "facebook" || user.role === "admin") && (id !== "contractors" || ["admin", "resident"].includes(user.role))).map(([id, label, Icon]) => (
+        {tabs.filter(([id]) => (!["facebook", "publications", "configuration"].includes(id) || user.role === "admin") &&
+          (!["contractors", "profiles"].includes(id) || ["admin", "resident"].includes(user.role))).map(([id, label, Icon]) => (
           <button
             key={id}
-            aria-current={(tab === id || (id === "matches" && ["awards", "messages", "calendar"].includes(tab))) ? "page" : undefined}
-            className={(tab === id || (id === "matches" && ["awards", "messages", "calendar"].includes(tab)) ? "active " : "") + (id === "facebook" ? "nw-facebook-tab" : "")}
+            aria-current={(tab === id || (id === "requirements" && trackingTabs.some(([trackingId]) => trackingId === tab))) ? "page" : undefined}
+            className={(tab === id || (id === "requirements" && trackingTabs.some(([trackingId]) => trackingId === tab)) ? "active " : "") + (id === "facebook" ? "nw-facebook-tab" : "")}
             onClick={() => go(id)}
           >
             <Icon size={16} />
@@ -672,7 +687,10 @@ export default function RedDeObras({ user }: { user: Profile }) {
           </button>
         ))}
       </nav>
-      {tab === "contractors" && <ContractorDirectory specialties={catalog.specialties} />}
+      {(tab === "contractors" || tab === "profiles") && <ContractorDirectory key={tab}
+        specialties={catalog.specialties} initialQuery={tab === "contractors" ? contractorQuery.trim() : ""}
+        title={tab === "profiles" ? "Fichas de contratistas" : "Contratistas"} />}
+      {tab === "home" && <h2 className="nw-master-question">¿Qué necesitas hoy?</h2>}
       {tab === "home" && canPublish && (
         <section className="nw-publish-hub" aria-label="Publicación rápida">
           <div className="nw-publish-choices">
@@ -695,7 +713,16 @@ export default function RedDeObras({ user }: { user: Profile }) {
           </div>
         </section>
       )}
-      {["matches", "awards", "messages", "calendar"].includes(tab) && (
+      {tab === "home" && ["admin", "resident"].includes(user.role) && (
+        <form className="nw-master-search" onSubmit={(event) => { event.preventDefault(); go("contractors"); }}>
+          <Search size={18} aria-hidden="true" />
+          <input aria-label="Buscar contratistas" value={contractorQuery}
+            placeholder="Buscar pintores, carpinteros, gasfíteres…"
+            onChange={(event) => setContractorQuery(event.target.value)} />
+          <button type="submit" className="nw-btn nw-primary">Buscar</button>
+        </form>
+      )}
+      {trackingTabs.some(([id]) => id === tab) && (
         <nav className="nw-tracking-tabs" aria-label="Seguimiento de las necesidades">
           {trackingTabs.map(([id, label, Icon]) => (
             <button key={id} type="button" onClick={() => go(id)}
@@ -708,7 +735,7 @@ export default function RedDeObras({ user }: { user: Profile }) {
           ))}
         </nav>
       )}
-      <div className="nw-filters" style={{ display: tab === "facebook" ? "none" : undefined }}>
+      <div className="nw-filters" hidden={["home", "contractors", "profiles", "facebook", "publications"].includes(tab)}>
         <label>
           <Building2 size={16} />
           <select
@@ -829,9 +856,9 @@ export default function RedDeObras({ user }: { user: Profile }) {
           </div>
         )}
       </div>
-      {tab === "facebook" && user.role === "admin" && (
+      {["facebook", "publications"].includes(tab) && user.role === "admin" && (
         <Suspense fallback={<div className="nw-loading" role="status">Abriendo Facebook…</div>}>
-          <FacebookCenter catalog={catalog} onReviewPublication={(id) => void openReq(id, "publication")} />
+          <FacebookCenter key={tab} initialTab={tab === "publications" ? "pending" : "overview"} catalog={catalog} onReviewPublication={(id) => void openReq(id, "publication")} />
         </Suspense>
       )}
       {error && (
@@ -858,37 +885,30 @@ export default function RedDeObras({ user }: { user: Profile }) {
       )}
       {tab === "home" && overview && (
         <>
-          <nav className="nw-home-summary" aria-label="Resumen operativo">
+          <div className="nw-master-panels">
+            <section className="nw-surface" aria-labelledby="nw-master-gestiones">
+              <div className="nw-master-panel-head">
+                <h2 id="nw-master-gestiones">Mis gestiones</h2>
+                <button type="button" className="nw-text-button" onClick={() => {
+                  setMine(user.role === "resident"); go("requirements");
+                }}>Ver todas <ArrowRight size={15} /></button>
+              </div>
+              {activeGestiones.length ? (
+                <div className="nw-master-requests">{activeGestiones.slice(0, 3).map(reqCard)}</div>
+              ) : <Empty title="No tienes gestiones pendientes" />}
+            </section>
+            <section className="nw-surface" aria-labelledby="nw-master-red">
+              <div className="nw-master-panel-head"><h2 id="nw-master-red">Mi red</h2></div>
+              <nav className="nw-home-summary" aria-label="Resumen operativo">
             <button type="button" onClick={() => { setPriority(""); go("requirements"); }}><Building2 size={17}/><strong>{number(overview.requirements)}</strong> necesidades activas</button>
             {!!overview.urgent && <button type="button" className="nw-home-urgent" onClick={() => { setPriority("attention"); go("requirements"); }}><strong>{number(overview.urgent)}</strong> alta prioridad o urgentes <ArrowRight size={14}/></button>}
             <button type="button" onClick={() => go("capacities")}><Users size={17}/><strong>{number(overview.capacities)}</strong> disponibles</button>
             <button type="button" onClick={() => go("messages")}><MessageSquare size={17}/><strong>{number(overview.unread_messages)}</strong> mensajes nuevos</button>
           </nav>
-          <div className="nw-section-title">
-            <h2>Necesidades recientes</h2>
-            <button
-              className="nw-text-button"
-              onClick={() => go("requirements")}
-            >
-              Ver todas <ArrowRight size={15} />
-            </button>
+              {["admin", "resident"].includes(user.role) && <button type="button" className="nw-btn"
+                onClick={() => go("profiles")}><ContactRound size={17} /> Consultar fichas <ArrowRight size={15} /></button>}
+            </section>
           </div>
-          {reqs.rows.length ? (
-            <div className="nw-cards nw-feed-cards">{reqs.rows.slice(0, 6).map(reqCard)}</div>
-          ) : (
-            <Empty title={site || specialty || search || mine || priority ? "No hay solicitudes con estos filtros" : "Aún no hay solicitudes publicadas"} />
-          )}
-          <div className="nw-section-title">
-            <h2>Contratistas disponibles</h2>
-            <button className="nw-text-button" onClick={() => go("capacities")}>
-              Ver todos <ArrowRight size={15} />
-            </button>
-          </div>
-          {caps.rows.length ? (
-            <div className="nw-cards nw-feed-cards">{caps.rows.slice(0, 3).map(capCard)}</div>
-          ) : (
-            <Empty title="Sin contratistas disponibles por ahora" />
-          )}
           <details className="nw-feed-insights">
             <summary>Ver indicadores y oportunidades</summary>
           <div className="nw-dashboard-grid">
@@ -938,6 +958,32 @@ export default function RedDeObras({ user }: { user: Profile }) {
           )}
           </details>
         </>
+      )}
+      {tab === "configuration" && user.role === "admin" && overview && (
+        <section aria-labelledby="nw-project-analysis">
+          <div className="nw-section-title">
+            <h2 id="nw-project-analysis">Análisis de proyecto</h2>
+            <div className="nw-row nw-wrap">
+              {onOpenUsers && <button type="button" className="nw-btn" onClick={onOpenUsers}>Usuarios y permisos</button>}
+              <a className="nw-btn" href={"/api/v1/network/report?" + query}>Descargar reporte</a>
+            </div>
+          </div>
+          <div className="nw-dashboard-grid">
+            <section className="nw-surface">
+              <h3>Solicitudes activas por obra</h3>
+              <Bars values={overview.by_site} />
+            </section>
+            <section className="nw-surface">
+              <h3>Solicitudes activas por oficio</h3>
+              <Bars values={overview.by_specialty} />
+            </section>
+          </div>
+          <div className="nw-operational-strip">
+            <span><b>{number(overview.awards)}</b> adjudicaciones vigentes</span>
+            <span><b>{number(overview.active_coordinations)}</b> coordinaciones activas</span>
+            <span><b>{overview.average_award_days ?? "—"}</b> días promedio hasta la primera adjudicación</span>
+          </div>
+        </section>
       )}
       {tab === "requirements" && (
         <>

@@ -11,8 +11,10 @@ type Person = {id:string;name:string;company:string;trades:string[];work_area:st
   summary:string;missing:string[]};
 type Directory = {rows:Person[];total:number;can_delete:boolean};
 const PAGE=24;
-export default function ContractorDirectory({specialties}:{specialties:string[]}) {
-  const [q,setQ]=useState("");
+export default function ContractorDirectory({specialties, initialQuery = "", title = "Contratistas"}: {
+  specialties: string[]; initialQuery?: string; title?: string;
+}) {
+  const [q,setQ]=useState(initialQuery);
   const [trade,setTrade]=useState("");
   const [page,setPage]=useState(0);
   const [data,setData]=useState<Directory|null>(null);
@@ -47,7 +49,7 @@ export default function ContractorDirectory({specialties}:{specialties:string[]}
   function close(){if(dirty&&!window.confirm("Hay un mensaje sin guardar. ¿Salir?"))return;setSelected(null);setChat(false);setDirty(false);}
   function open(person:Person, mode:boolean){setSelected(person);setChat(mode);setDirty(false);}
   return <section className="nw-directory">
-    <div className="nw-directory-heading"><div><h2>Contratistas</h2><p>Busca por oficio, comuna o nombre y conversa directamente.</p></div>
+    <div className="nw-directory-heading"><div><h2>{title}</h2><p>Busca por oficio, comuna o nombre y conversa directamente.</p></div>
       <span>{data?.total??"—"} fichas</span></div>
     <div className="nw-directory-filters">
       <label><Search size={18}/><input aria-label="Buscar contratistas" placeholder="Buscar pintor, gasfíter, comuna…" value={q} onChange={e=>{setQ(e.target.value);setPage(0);}}/></label>

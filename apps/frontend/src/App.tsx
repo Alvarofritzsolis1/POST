@@ -158,6 +158,7 @@ function App() {
     [loading, setLoading] = useState(false),
     [search, setSearch] = useState(""),
     [quickNav, setQuickNav] = useState(""),
+    [networkUsersSignal, setNetworkUsersSignal] = useState(0),
     [filter, setFilter] = useState("all"),
     [classification, setClassification] = useState("all"),
     [editing, setEditing] = useState<Contribution | null>(null),
@@ -639,7 +640,7 @@ function App() {
             <RefreshCcw size={18} />
           </button>
           <div className="v16-account-cluster">
-            <NetworkAccountMenu user={user} logout={() => void logout()} openNetwork={() => go("network")} openSettings={() => go("settings")} />
+            <NetworkAccountMenu user={user} logout={() => void logout()} openNetwork={() => go("network")} openSettings={() => go("settings")} openUsersSignal={networkUsersSignal} />
             {user.role === "admin" && section === "javiera" && <button type="button" className="v16-automation-entry" onClick={() => go("javiera_config")} title="Editar documentos, matrices y reglas de JAVIERA" aria-label="Configuración de automatización"><SettingsIcon size={16} /> <span>Configuración de automatización</span></button>}
           </div>
         </header>
@@ -657,7 +658,7 @@ function App() {
             </div>
 
           </div>}
-          {section === "network" && <Suspense fallback={<PageSkeleton title="Cargando Red de Obras" />}><RedDeObras user={user} /></Suspense>}
+          {section === "network" && <Suspense fallback={<PageSkeleton title="Cargando Red de Obras" />}><RedDeObras user={user} onOpenUsers={() => setNetworkUsersSignal((value) => value + 1)} /></Suspense>}
           {section === "ine" && <ErrorBoundary name="Control INE"><Suspense fallback={<PageSkeleton title="Cargando INE" />}><Ine user={user} version={version} onBack={() => go("home")}/></Suspense></ErrorBoundary>}
           {section === "javiera" && <ErrorBoundary name="Proyecto JAVIERA"><Suspense fallback={<PageSkeleton title="Cargando Proyecto JAVIERA" />}><Javiera onBack={() => go("home")} onConfig={user.role === "admin" ? () => go("javiera_config") : undefined} /></Suspense></ErrorBoundary>}
           {error && (

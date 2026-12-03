@@ -150,12 +150,13 @@ const dateText = (v: string) => {
   catch { return v; }
 };
 
-export default function FacebookCenter({ catalog, onReviewPublication }: {
+export default function FacebookCenter({ catalog, onReviewPublication, initialTab = "overview" }: {
   catalog: Catalog;
+  initialTab?: "overview" | "pending";
   onReviewPublication: (id: string) => void;
 }) {
   const [center, setCenter] = useState<Center | null>(null);
-  const [tab, setTab] = useState<"overview" | "summary" | "tracking" | "inbox" | "pending" | "publications" | "interactions" | "testing" | "guides" | "knowledge" | "performance">("overview");
+  const [tab, setTab] = useState<"overview" | "summary" | "tracking" | "inbox" | "pending" | "publications" | "interactions" | "testing" | "guides" | "knowledge" | "performance">(initialTab);
   const [selectedId, setSelectedId] = useState("");
   const [detail, setDetail] = useState<Detail | null>(null);
   const [requirements, setRequirements] = useState<Requirement[]>([]);
