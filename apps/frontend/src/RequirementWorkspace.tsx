@@ -550,7 +550,7 @@ export default function RequirementWorkspace({
           {!outcome && (canReview || canDecide) && requirement.state === "published" &&
             <CandidateReview key={selected.id + "/" + selected.tracking.version} tracking={selected.tracking}
               canReview={canReview} canDecide={canDecide} missing={selected.handoff?.missing??[]} busy={saving || formChanged} decide={decide}/>}
-          {!outcome && <form className="nwc-track" onSubmit={e => { e.preventDefault(); void save(); }}>
+          {!outcome && <form className="nwc-track nwc-followup-form" onSubmit={e => { e.preventDefault(); void save(); }}>
             <div className="nwc-trackhead"><h4><Clock3 size={17}/> Seguimiento del residente</h4><span>Solo para esta solicitud</span></div>
             <div className="nwc-trackfields">
               <label>Etapa<select value={form.stage} onChange={e => setForm(old => ({...old,stage:e.target.value as Stage}))}>{STAGES.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}</select></label>
