@@ -49,3 +49,30 @@ def test_directory_shared_and_admin_erasure(network):
         assert removed_contact(db, org, page, psid)
         assert removed_contact(db, org, page, psid, utcnow()-timedelta(days=1))
         assert not removed_contact(db, org, page, psid, utcnow()+timedelta(days=1))
+
+
+def test_integral_profile_edit_preserves_privacy_and_checks_revision(network):
+    n = network
+    lead_id = _lead(n, phone_opt_out=True)
+    path = "/contractors-directory/" + lead_id + "/profile"
+    profile = n["send"](n["admin"], path, method="GET").json()
+    assert profile["can_edit"] and profile["opt_out"]["phone"]
+    body = {
+        "revision": profile["revision"],
+        "evidence": "El contratista confirmó los datos en la entrevista",
+        "changes": {"workers": 5, "availability": "Por confirmar"},
+        "tools": "Herramientas de instalación declaradas",
+        "work_summary": "Instala terminaciones en interiores",
+        "notes": "Nota interna de administración",
+    }
+    assert n["send"](n["a"], path, body, method="PATCH").status_code == 403
+    refused = {**body, "changes": {"contact_phone": "912345678"}}
+    assert n["send"](n["admin"], path, refused, method="PATCH").status_code == 409
+    saved = n["send"](n["admin"], path, body, method="PATCH")
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["workers"] == 5
+    assert saved.json()["details"]["notes"] == body["notes"]
+    assert n["send"](n["admin"], path, body, method="PATCH").status_code == 409
+    visible = n["send"](n["a"], path, method="GET").json()
+    assert visible["details"]["tools"] == body["tools"]
+    assert "notes" not in visible["details"]

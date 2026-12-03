@@ -18,12 +18,13 @@ from sqlalchemy.orm import Session
 from .config import settings
 from .db import get_db
 from .models import User, utcnow
+from .ops_models import OpsChange, Worksite
 from .security import authorized_user, administrator
 from .facebook_contact_removal import remove_contact
-from .network_service import requirement_for, capacity_view, event, today, lock_org, actor_name, notify, can_review_network
+from .network_service import requirement_for, capacity_view, event, today, lock_org, actor_name, notify, can_review_network, assigned_sites
 from .network_models import (
     NetworkCandidateFollowUp, NetworkCandidateChatNote, NetworkMatch, NetworkCapacity,
-    NetworkFacebookPost, NetworkMember, NetworkMembership,
+    NetworkFacebookPost, NetworkMember, NetworkMembership, NetworkRequirement,
 )
 from .facebook_crm_models import (
     FacebookLead, FacebookLeadTrade, FacebookNeedAssociation, FacebookChatMessage, FacebookDirectoryNote,
@@ -987,6 +988,107 @@ def contractors_directory(
             })
         total += 1
     return {"rows": rows, "total": total, "can_delete": user.role == "admin"}
+
+
+def _directory_record(db, user, lead):
+    admin = user.role == "admin"
+    view_evidence = can_review_network(db, user)
+    records = select(NetworkCandidateFollowUp, NetworkRequirement.title, Worksite.name).join(
+        NetworkRequirement, NetworkRequirement.id == NetworkCandidateFollowUp.requirement_id,
+    ).join(Worksite, Worksite.id == NetworkRequirement.site_id).where(
+        NetworkCandidateFollowUp.org_id == user.org_id, NetworkCandidateFollowUp.lead_id == lead.id,
+    )
+    if not admin:
+        records = records.where(NetworkRequirement.site_id.in_(assigned_sites(db, user)))
+        if not view_evidence:
+            records = records.where(NetworkCandidateFollowUp.review_stage.in_(DELIVERED_STAGES))
+    details = dict(lead.directory_details or {})
+    if not admin:
+        details.pop("notes", None)
+    edits = []
+    if admin:
+        edits = [{
+            "id": row.id, "author": actor_name(db, row.user_id), "at": row.created_at,
+            "reason": (row.changes or {}).get("reason", ""),
+        } for row in db.scalars(select(OpsChange).where(
+            OpsChange.org_id == user.org_id,
+            OpsChange.entity_type == "network_directory_profile_edited",
+            OpsChange.entity_id == lead.id,
+        ).order_by(OpsChange.created_at.desc(), OpsChange.id).limit(30))]
+    return {
+        "name": lead.display_name or "Contacto sin nombre", "company": lead.company,
+        "specialty": lead.specialty, "work_area": lead.work_area,
+        "experience": lead.experience, "availability": lead.availability,
+        "workers": lead.workers, "entity_type": lead.entity_type, "team_available": lead.team_available,
+        "phone": "" if lead.phone_opt_out else lead.contact_phone,
+        "email": "" if lead.email_opt_out else lead.contact_email,
+        "opt_out": {"name": lead.name_opt_out, "phone": lead.phone_opt_out, "email": lead.email_opt_out},
+        "revision": lead.updated_at.isoformat(),
+        "details": details,
+        "edits": edits,
+        "records": [{
+            "id": row.id, "title": title, "site": site, "stage": row.review_stage,
+            "updated_at": row.updated_at,
+            "evaluated": "evaluate" in (row.review or {}),
+            "evaluation": (row.review or {}).get("evaluate") if view_evidence else None,
+        } for row, title, site in db.execute(records.order_by(
+            NetworkCandidateFollowUp.updated_at.desc(),
+        ).limit(50))],
+        "can_edit": admin,
+    }
+
+
+@router.get("/contractors-directory/{lead_id}/profile")
+def directory_profile(
+    lead_id: str, user: User = Depends(authorized_user), db: Session = Depends(get_db),
+):
+    return _directory_record(db, user, _directory_lead(db, user, lead_id))
+
+
+class DirectoryProfileEdit(BaseModel):
+    revision: str
+    evidence: Evidence
+    changes: dict[Literal[
+        "name", "company", "specialty", "workers", "availability", "work_area", "experience",
+        "entity_type", "team_available", "contact_phone", "contact_email",
+    ], str | int | bool] = Field(default_factory=dict)
+    tools: str | None = Field(default=None, max_length=700)
+    work_summary: str | None = Field(default=None, max_length=1200)
+    notes: str | None = Field(default=None, max_length=2000)
+
+
+@router.patch("/contractors-directory/{lead_id}/profile")
+def edit_directory_profile(
+    lead_id: str, body: DirectoryProfileEdit,
+    user: User = Depends(administrator), db: Session = Depends(get_db),
+):
+    from pydantic import ValidationError
+    from .facebook_crm import LeadEdit, apply_lead_edit
+
+    lock_org(db, user)
+    lead = _directory_lead(db, user, lead_id)
+    db.refresh(lead, with_for_update=True)
+    if lead.updated_at.isoformat() != body.revision:
+        raise HTTPException(409, "La ficha cambió. Actualiza antes de editar.")
+    opt_out = {"name": lead.name_opt_out, "contact_phone": lead.phone_opt_out, "contact_email": lead.email_opt_out}
+    if any(opt_out.get(field) for field in body.changes):
+        raise HTTPException(409, "El contacto prefirió no compartir uno de esos datos")
+    try:
+        edits = LeadEdit.model_validate(body.changes)
+    except ValidationError:
+        raise HTTPException(422, "Revisa los valores y formatos de la ficha") from None
+    fields = {field: "display_name" if field == "name" else field for field in body.changes}
+    before = {field: getattr(lead, attr) for field, attr in fields.items()}
+    previous_details = lead.directory_details or {}
+    apply_lead_edit(db, user, lead, edits)
+    declared = body.model_dump(include={"tools", "work_summary", "notes"}, exclude_none=True)
+    lead.directory_details = {**previous_details, **{field: value.strip() for field, value in declared.items()}}
+    event(db, user, "directory_profile_edited", lead.id,
+          {"fields": before, "details": previous_details},
+          {"fields": {field: getattr(lead, attr) for field, attr in fields.items()},
+           "details": lead.directory_details, "source": "manual", "role": "admin"}, body.evidence)
+    db.commit()
+    return _directory_record(db, user, lead)
 
 
 @router.get("/contractors-directory/{lead_id}/chat")

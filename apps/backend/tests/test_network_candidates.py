@@ -304,6 +304,7 @@ def test_review_migration_keeps_legacy_tracking_without_approving_it(network):
         connection.execute(text("ALTER TABLE network_requirements DROP COLUMN search_outcome"))
         connection.execute(text("ALTER TABLE network_members DROP COLUMN can_review_network"))
         connection.execute(text("ALTER TABLE facebook_chat_messages DROP COLUMN operator_role"))
+        connection.execute(text("ALTER TABLE facebook_leads DROP COLUMN directory_details"))
         upgrade(connection)
         upgrade(connection)
 

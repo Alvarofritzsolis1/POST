@@ -25,3 +25,6 @@ def upgrade(connection):
     chat_columns = {column["name"] for column in schema.get_columns("facebook_chat_messages")}
     if "operator_role" not in chat_columns:
         connection.execute(text("ALTER TABLE facebook_chat_messages ADD COLUMN operator_role VARCHAR(16)"))
+    lead_columns = {column["name"] for column in schema.get_columns("facebook_leads")}
+    if "directory_details" not in lead_columns:
+        connection.execute(text("ALTER TABLE facebook_leads ADD COLUMN directory_details JSON NOT NULL DEFAULT '{}'"))

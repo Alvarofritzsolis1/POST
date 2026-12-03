@@ -129,6 +129,10 @@ def remove_contact(db, user, lead_id):
         if any(isinstance(change.get(side), dict) and change[side].get("lead_id") == lead_id
                for side in ("from", "to")):
             db.delete(record)
+    db.execute(delete(OpsChange).where(
+        OpsChange.org_id == user.org_id, OpsChange.entity_type == "network_directory_profile_edited",
+        OpsChange.entity_id == lead.id,
+    ))
     db.delete(lead)
     db.commit()
     return {"id": lead_id, "deleted": True}
