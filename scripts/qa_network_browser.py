@@ -725,6 +725,7 @@ def main():
         review.get_by_role("button", name="Devolver a Galancito").click()
         expect(review.get_by_role("button", name="Tomar control humano")).to_be_visible()
         review.get_by_role("button", name="Cerrar panel").click()
+        expect(review).not_to_be_visible()
 
         a.get_by_role("navigation", name="Seguimiento de las necesidades").get_by_role(
             "button", name="Solicitudes", exact=True
@@ -770,7 +771,16 @@ def main():
         docs.get_by_role("button", name="Preparar correo", exact=True).click()
         expect(docs.get_by_text("Correo preparado · no enviado", exact=True)).to_be_visible()
         assert api(admin_ctx, workflow_path)["search_outcome"]["entry_documents"][workflow_candidate["id"]]["status"] == "draft"
+        docs.get_by_label("Indicaciones", exact=True).fill("Cambio sintético no guardado")
+        admin.once("dialog", lambda prompt: prompt.dismiss())
         result.get_by_role("button", name="Cerrar panel").click()
+        expect(result).to_be_visible()
+        docs.get_by_role("button", name="Preparar correo", exact=True).click()
+        expect(docs.get_by_text("Correo preparado · no enviado", exact=True)).to_be_visible()
+        expect(docs.get_by_label("Indicaciones", exact=True)).to_have_value("Cambio sintético no guardado")
+        assert api(admin_ctx, workflow_path)["search_outcome"]["entry_documents"][workflow_candidate["id"]]["notes"] == "Cambio sintético no guardado"
+        result.get_by_role("button", name="Cerrar panel").click()
+        expect(result).not_to_be_visible()
         assert not errors, errors
         assert not failures, failures
         health = admin_ctx.request.get(args.url + "/api/v1/health")
