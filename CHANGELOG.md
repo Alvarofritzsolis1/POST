@@ -1,3 +1,7 @@
+## 20.9.52-rc1 — Publicación coordinada
+
+- Red de Obras Maestro 2.0: bandeja de requerimientos, evaluación y entrega de prospectos, seguimiento de acuerdos y documentación, responsables y metas. Correcciones de accesibilidad, guardado y cierre de paneles (PR #229).
+
 ## 20.9.51-rc1 — Publicación coordinada
 
 - Red de Obras: portada, supervisión por obra, fichas, cierre y análisis del flujo maestro
