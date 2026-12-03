@@ -2010,11 +2010,41 @@ def sync(user: User = Depends(authorized_user), db: Session = Depends(get_db)):
     return {"ok": True}
 
 
+class ActivitySample(BaseModel):
+    section: Literal["home", "requirements", "profiles", "contractors", "capacities", "matches", "messages", "awards", "configuration", "facebook", "publications", "candidate_review", "candidate_chat"]
+
+
+@router.post("/activity-sample")
+def record_activity_sample(body: ActivitySample, user: User = Depends(authorized_user), db: Session = Depends(get_db)):
+    if user.role not in {"admin", "resident", "supervisor", "analyst"}:
+        raise HTTPException(403, "Perfil no autorizado")
+    # At most one sample per server minute across tabs. No text, keypresses,
+    # URLs, contact IDs or screenshots are collected.
+    lock_org(db, user)
+    now = utcnow()
+    minute = now.replace(second=0, microsecond=0)
+    prior = db.scalar(select(OpsChange.id).where(
+        OpsChange.org_id == user.org_id, OpsChange.user_id == user.id,
+        OpsChange.entity_type == "network_active_minute",
+        OpsChange.created_at >= minute,
+    ).limit(1))
+    if prior:
+        return {"recorded": False}
+    db.execute(delete(OpsChange).where(
+        OpsChange.org_id == user.org_id, OpsChange.entity_type == "network_active_minute",
+        OpsChange.created_at < now - timedelta(days=90),
+    ))
+    event(db, user, "active_minute", user.id, None, {"section": body.section})
+    db.commit()
+    return {"recorded": True}
+
+
 @router.get("/project-analysis")
 def project_analysis(
     site_id: str | None = None,
     specialty: str = "",
     export: Literal["results", "people", "deadlines"] | None = None,
+    days: int = Query(90, ge=1, le=90),
     user: User = Depends(administrator),
     db: Session = Depends(get_db),
 ):
@@ -2024,7 +2054,8 @@ def project_analysis(
         query = query.where(NetworkRequirement.site_id == site_id)
     if specialty:
         query = query.where(NetworkRequirement.specialty_key == key(specialty))
-    data = search_analysis(db, user, query, all_deadlines=export == "deadlines")
+    data = search_analysis(db, user, query, all_deadlines=export == "deadlines", days=days,
+                           include_activity=not site_id and not specialty)
     if export is None:
         return data
     return Response(analysis_csv(data, export), media_type="text/csv; charset=utf-8", headers={
