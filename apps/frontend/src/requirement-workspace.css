@@ -345,3 +345,13 @@
 @media (min-width: 980px) {
   .nwc-content > .nwc-list, .nwc-content--chat > aside { position: sticky; top: 12px; }
 }
+
+/* Focus modes retain mounted forms and independent chat drafts. */
+.nwc-content.nwc-focus-profile { grid-template-columns:minmax(0,1fr); }
+.nwc-focus-profile > .nwc-list,.nwc-focus-profile > aside { display:none; }
+.nwc-content.nwc-focus-chat { grid-template-columns:minmax(0,1fr); }
+.nwc-focus-chat > .nwc-list,.nwc-focus-chat > section.nwc-profile { display:none; }
+.nwc-focus-chat > aside.nwc-profile { display:block; width:100%; position:static; }
+.nwc-trackfields > div { min-width:0; }
+.nwc-trackfields > div > label { display:grid; gap:5px; margin-bottom:8px; }
+.nwc-scoreline { grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); }
