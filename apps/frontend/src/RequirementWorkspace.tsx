@@ -7,6 +7,7 @@ import {
 } from "lucide-react";
 import PersonAvatar from "./PersonAvatar";
 import EntryDocuments from "./EntryDocuments";
+import ManagementAssignment from "./ManagementAssignment";
 import RequirementCandidateChat from "./RequirementCandidateChat";
 import { change, net, type Capacity, type Requirement, type SearchOutcome } from "./networkApi";
 import { dateText, errorText } from "./NetworkUI";
@@ -386,6 +387,7 @@ export default function RequirementWorkspace({
     </section> : canDecide && data && requirement.state === "published" &&
       <button type="button" className="nwc-ghost nwc-finish" onClick={() => { if (confirmAbandon()) setClosing(true); }}>Finalizar búsqueda</button>}
     {outcome?.outcome === "agreement" && <EntryDocuments requirement={requirement} outcome={outcome} canReview={canReview} update={next=>setData(prev=>prev ? {...prev, search_outcome:next} : prev)}/>}
+    {canDeleteContact && !outcome && requirement.state === "published" && <ManagementAssignment key={requirement.id} id={requirement.id}/>}
     {closing && <SearchCloseDialog confirmed={confirmed} busy={saving} cancel={() => setClosing(false)} complete={closeSearch}/>}
     {data?.classification_warning && <div className="nwc-warning" role="status"><CircleAlert size={18}/>{data.classification_warning}</div>}
     {!outcome && <div className="nwc-kpis" aria-label="Resumen del seguimiento">
