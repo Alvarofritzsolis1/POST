@@ -174,6 +174,36 @@ def test_project_analysis_reads_recorded_transitions_and_assigned_deadlines(netw
     assert n["send"](n["a"], "/project-analysis?export=deadlines", method="GET").status_code == 403
 
 
+
+def test_project_analysis_includes_returned_requests_but_not_unsent_drafts(network):
+    n = network
+    submitted = n["send"](n["a"], "/requirements", request_body(n))
+    assert submitted.status_code == 201, submitted.text
+    req = submitted.json()
+    draft = n["send"](n["a"], "/requirements", request_body(n, draft=True))
+    assert draft.status_code == 201, draft.text
+    returned = n["send"](n["admin"], f"/requirements/{req['id']}/return", {
+        "version": req["version"], "reason": "Completar antecedentes del aviso",
+    })
+    assert returned.status_code == 200, returned.text
+    assert returned.json()["state"] == "draft"
+
+    response = n["send"](n["admin"], "/project-analysis", method="GET")
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["active"] == 1
+    assert data["deadline_total"] == 1
+    row = data["deadlines"][0]
+    assert row["id"] == req["id"]
+    assert row["action"] == "Corregir solicitud devuelta"
+    assert row["responsible"] == "Residente A"
+    assert any(person["name"] == "Residente A" and person["pending"] == 1
+               for person in data["people"])
+    export = n["send"](n["admin"], "/project-analysis?export=deadlines", method="GET")
+    assert export.status_code == 200, export.text
+    assert "Corregir solicitud devuelta" in export.text
+
+
 def test_supervisor_can_control_chat_without_granting_messenger_consent(network):
     n = network
     req = n["send"](n["a"], "/requirements", request_body(n)).json()
