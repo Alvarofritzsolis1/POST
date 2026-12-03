@@ -89,7 +89,7 @@ export default function RequirementsHub({ page, filter, onFilter, search, onSear
               </div></div>
             <div className={"nwh-status" + (f.returned ? " nwh-error" : f.closed ? " nwh-closed" : "")}>
               <strong>{f.label}</strong><small>{f.next}</small>
-              {req.workflow_task?.owner_role && <small>Responsable: {req.workflow_task.owner_role === "resident" ? req.resident : "Gestión / Supervisor"}</small>}
+              {req.workflow_task?.owner_role && <small>Responsable: {req.workflow_task.owner_role === "resident" ? req.resident : req.workflow_task.owner_name || "Gestión / Supervisor · sin asignar"}</small>}
             </div>
             <ol className="nwh-track" aria-label={"Avance: " + f.label}>
               {STAGES.map((label, i) => {
