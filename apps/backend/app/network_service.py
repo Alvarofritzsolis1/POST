@@ -421,11 +421,19 @@ def workflow_task(req, progress):
             "owner_id": req.created_by if role == "resident" else None}
 
 
-def requirement_view(db, user, req, detailed=False, progress=None):
+def requirement_view(db, user, req, detailed=False, progress=None, assignment=None):
     from .network_facebook import status_view
     own = manages(db, user, req.site_id)
     if progress is None:
         progress = workflow_progress(db, user, [req.id]).get(req.id, {}) if own and detailed else {}
+    task = workflow_task(req, progress) if own else None
+    if own and detailed and assignment is None:
+        assignment = management_assignments(db, user, [req.id]).get(req.id)
+    if task and task["owner_role"] == "supervisor" and assignment and assignment.get("owner_id"):
+        candidate = db.get(User, assignment["owner_id"])
+        if candidate and candidate.org_id == user.org_id and candidate.enabled and can_review_network(db, candidate) and manages(db, candidate, req.site_id):
+            task["owner_id"] = candidate.id
+            task["owner_name"] = actor_name(db, candidate.id)
     editable = req.state not in {"deleted", "archived"} and own and (user.role != "resident" or req.created_by == user.id)
     items = list(
         db.scalars(
@@ -493,8 +501,8 @@ def requirement_view(db, user, req, detailed=False, progress=None):
         "state": req.state,
         "search_closed": bool(req.search_outcome),
         "search_stage": search_stage(req, progress if own else {}),
-        "workflow_task": workflow_task(req, progress) if own else None,
-        "management_assignment": management_assignments(db, user, [req.id]).get(req.id) if own and detailed else None,
+        "workflow_task": task,
+        "management_assignment": assignment if own and detailed else None,
         "approved_contacts": sum(progress.get(stage, 0) for stage in ("enabled", "selected", "confirmed")) if own else 0,
         "search_outcome": req.search_outcome if own and detailed else None,
         "allocation_state": state,
