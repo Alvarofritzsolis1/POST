@@ -42,6 +42,7 @@ def search_analysis(db, user, query, *, all_deadlines=False):
             "network_candidate_decision", "network_candidate_follow_up",
             "network_candidate_search_closed", "network_requirement",
             "network_candidate_profile_corrected", "network_candidate_interest",
+            "network_requirement_returned",
         ]),
         OpsChange.created_at >= start,
     ).order_by(OpsChange.created_at, OpsChange.id)):
@@ -60,7 +61,12 @@ def search_analysis(db, user, query, *, all_deadlines=False):
                                   .where(NetworkMembership.site_id.in_(worksites))):
         memberships[member].append(worksites[site].name)
 
-    pending = [row for row in requirements if row.state == "published" and not row.search_outcome]
+    pending = [
+        row for row in requirements
+        if not row.search_outcome and (
+            row.state == "published" or (row.state == "draft" and bool(row.return_reason))
+        )
+    ]
     progress = workflow_progress(db, user, [row.id for row in pending])
     stages = {"confirmed": "Finalizar requerimiento", "selected": "Confirmar acuerdo", "enabled": "Revisar prospectos"}
     deadline_rows = []
@@ -68,12 +74,14 @@ def search_analysis(db, user, query, *, all_deadlines=False):
     names = {person.id: actor_name(db, person.id) for person in people}
     for row in sorted(pending, key=lambda requirement: (requirement.deadline, requirement.id)):
         stage = search_stage(row, progress.get(row.id, {}))
-        assigned_resident = stage in stages and enabled.get(row.created_by)
+        returned = row.state == "draft" and bool(row.return_reason)
+        assigned_resident = (returned or stage in stages) and enabled.get(row.created_by)
         if assigned_resident:
             pending_by_user[row.created_by] += 1
         deadline_rows.append({
             "id": row.id, "title": row.title, "site": worksites[row.site_id].name,
-            "action": stages.get(stage, "Completar revisión de prospectos"),
+            "action": ("Corregir solicitud devuelta" if returned else
+                       stages.get(stage, "Completar revisión de prospectos")),
             "responsible": names[row.created_by] if assigned_resident else None,
             "deadline": row.deadline, "days_remaining": (row.deadline - current).days,
             "days_open": max(0, (current - _aware(row.created_at).astimezone(zone).date()).days),
