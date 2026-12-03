@@ -214,7 +214,7 @@ def test_requirements_hub_counts_filters_and_scope(network):
         **request_body(n), "site_id": n["sites"][1],
     }).json()
     lead_id = _lead(n, display_name="Prospecto único de prueba")
-    url = "/requirements?hub=true"
+    url = "/requirements?hub=true&mine=true"
     before = n["send"](n["a"], url + "&limit=1", method="GET")
     assert before.status_code == 200, before.text
     assert before.json()["counts"] == {"all": 3, "action": 1, "wait": 2, "done": 0}
@@ -236,6 +236,10 @@ def test_requirements_hub_counts_filters_and_scope(network):
     assert by_site["total"] == 3
     assert foreign["id"] not in {row["id"] for row in by_site["rows"]}
     assert n["send"](n["b"], url + "&q=Prospecto", method="GET").json()["total"] == 0
+    other_scope = n["send"](n["b"], "/requirements?hub=true&mine=false", method="GET").json()
+    assert first["id"] in {row["id"] for row in other_scope["rows"]}
+    assert draft["id"] not in {row["id"] for row in other_scope["rows"]}
+    assert n["send"](n["b"], "/requirements?hub=true&q=Prospecto", method="GET").json()["total"] == 0
 
     closed = n["send"](n["a"], f"/requirements/{second['id']}/search-closure", {
         "outcome": "no_agreement", "version": second["version"], "reason": "Sin disponibilidad",
