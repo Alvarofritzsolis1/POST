@@ -775,8 +775,11 @@ def main():
         admin.once("dialog", lambda prompt: prompt.dismiss())
         result.get_by_role("button", name="Cerrar panel").click()
         expect(result).to_be_visible()
-        docs.get_by_role("button", name="Preparar correo", exact=True).click()
+        with admin.expect_response(lambda r: r.request.method == "PUT" and "/entry-documents/" in r.url) as saved_doc:
+            docs.get_by_role("button", name="Preparar correo", exact=True).click()
+        assert saved_doc.value.ok, saved_doc.value.text()
         expect(docs.get_by_text("Correo preparado · no enviado", exact=True)).to_be_visible()
+        expect(docs.get_by_role("button", name="Preparar correo", exact=True)).to_be_enabled()
         expect(docs.get_by_label("Indicaciones", exact=True)).to_have_value("Cambio sintético no guardado")
         assert api(admin_ctx, workflow_path)["search_outcome"]["entry_documents"][workflow_candidate["id"]]["notes"] == "Cambio sintético no guardado"
         result.get_by_role("button", name="Cerrar panel").click()
