@@ -19,6 +19,7 @@ type Analysis = {
   monthly: Breakdown[];
   durations: Record<string, Metric>;
   stage_metrics?: {label:string; count:number; hours:number|null}[];
+  stage_overdue?: number;
   pending_by_role?: Record<string,number>;
   activity_scope?: string;
   people: { id: string; name: string; role: string; enabled: boolean; sites: string[];
@@ -27,7 +28,7 @@ type Analysis = {
     active_minutes?: number|null; active_by_section?: Record<string,number> }[];
   deadline_total: number;
   deadlines: { id: string; title: string; site: string; action: string; responsible: string | null; responsible_role?: string | null;
-    deadline: string; days_remaining: number; days_open: number }[];
+    deadline: string; days_remaining: number; days_open: number; stage_hours?:number|null; target_hours?:number; stage_overdue?:boolean|null }[];
 };
 
 const SECTIONS = [["results", "Resultados"], ["people", "Usuarios"], ["deadlines", "Plazos"]] as const;
@@ -78,6 +79,7 @@ export default function ProjectWorkflowAnalysis({ query, open }: { query: string
             <span><b>{analysis.agreements}</b> cierres con acuerdo</span>
             <span><b>{analysis.without_agreement}</b> cierres sin acuerdo</span>
             <span><b>{analysis.overdue}</b> activos vencidos</span>
+            <span><b>{analysis.stage_overdue??"—"}</b> sobre meta de etapa</span>
             <span><b>{analysis.closed_on_time.total ? analysis.closed_on_time.count + "/" + analysis.closed_on_time.total : "Sin cierres"}</b> dentro del plazo</span>
           </div>
           <div className="nw-analysis-table">
@@ -119,12 +121,12 @@ export default function ProjectWorkflowAnalysis({ query, open }: { query: string
           <table>
             <caption>{analysis.deadlines.length} de {analysis.deadline_total} solicitudes activas, ordenadas por plazo</caption>
             <thead><tr><th>Solicitud</th><th>Acción siguiente</th><th>Responsable</th><th>Plazo</th>
-              <th>Días abierta</th><th>Estado del plazo</th></tr></thead>
+              <th>Días abierta</th><th>Meta de etapa</th><th>Estado del plazo</th></tr></thead>
             <tbody>{analysis.deadlines.filter(row=>deadlineFilter==="all" || (deadlineFilter==="late" ? row.days_remaining<0 : row.days_remaining>=0)).map(row => <tr key={row.id}>
               <th scope="row"><button type="button" className="nw-text-button" onClick={() => open(row.id)}>{row.title}</button>
                 <small>{row.site}</small></th>
               <td>{row.action}</td><td>{row.responsible ?? "Sin responsable asignado"}{row.responsible_role && <small>{ROLES[row.responsible_role] ?? row.responsible_role}</small>}</td>
-              <td>{dateText(row.deadline)}</td><td>{row.days_open}</td>
+              <td>{dateText(row.deadline)}</td><td>{row.days_open}</td><td>{row.stage_hours==null?"Sin hito fiable":row.stage_hours+" / "+row.target_hours+" h"}{row.stage_overdue&&<small style={{color:"#a2342c"}}>Meta vencida</small>}</td>
               <td>{row.days_remaining < 0 ? "Vencida por " + Math.abs(row.days_remaining) + " día(s)"
                 : row.days_remaining === 0 ? "Vence hoy" : row.days_remaining + " día(s) restantes"}</td>
             </tr>)}</tbody>
