@@ -81,6 +81,7 @@ class FacebookChatMessage(Base):
     consent_decision: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     ai_generated: Mapped[bool] = mapped_column(Boolean, default=False)
     operator_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    operator_role: Mapped[str | None] = mapped_column(String(16), nullable=True)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

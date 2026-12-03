@@ -22,3 +22,6 @@ def upgrade(connection):
         connection.execute(text(
             "ALTER TABLE network_members ADD COLUMN can_review_network BOOLEAN NOT NULL DEFAULT FALSE"
         ))
+    chat_columns = {column["name"] for column in schema.get_columns("facebook_chat_messages")}
+    if "operator_role" not in chat_columns:
+        connection.execute(text("ALTER TABLE facebook_chat_messages ADD COLUMN operator_role VARCHAR(16)"))

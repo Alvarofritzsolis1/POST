@@ -16,7 +16,7 @@ const REVIEW_STAGES = [
   ["incomplete", "Completar ficha"], ["ready", "Por aprobar"], ["enabled", "Entregados a obra"],
   ["selected", "Seleccionados"], ["confirmed", "Confirmados"], ["hold", "En espera"],
 ] as const;
-type ReviewStage = typeof REVIEW_STAGES[number][0];
+type ReviewStage = typeof REVIEW_STAGES[number][0] | "archived";
 const EVALUATION_FIELDS = [
   ["skill", "Dominio del oficio"], ["experience", "Experiencia comprobada"],
   ["quality", "Calidad de trabajos y referencias"], ["coordination", "Capacidad de coordinación"],
@@ -25,7 +25,7 @@ type Evaluation = Partial<Record<typeof EVALUATION_FIELDS[number][0], string>>;
 type Decision = "evaluate" | "approve" | "hold" | "reopen" | "select" | "confirm" | "withdraw";
 type Tracking = { stage: Stage; review_stage: ReviewStage; review: {evaluate?: { evidence: Evaluation }} | null; note: string; follow_up_on: string | null; version: number; updated_at: string | null };
 type Candidate = {
-  id: string; source: string; name: string; company: string; trades: string[];
+  id: string; source: string; name: string; name_opt_out: boolean; company: string; trades: string[];
   type: string; entity_type: string; workers: number | null; availability: string;
   work_area: string; experience: string; phone: string; email: string;
   phone_opt_out: boolean; email_opt_out: boolean;
@@ -46,7 +46,7 @@ type CandidatesResponse = {
   source_limited: boolean; capacities: CapacityMatch[]; comments: Comment[];
   classification_warning: string | null;
   summary: Record<Stage, number>;
-  review_counts: Record<ReviewStage, number>;
+  review_counts: Record<typeof REVIEW_STAGES[number][0], number> & {archived?: number};
 };
 const STAGES: { value: Stage; label: string }[] = [
   { value: "suggested", label: "Sugerido" },
@@ -221,8 +221,8 @@ export default function RequirementWorkspace({
         const stage = selected.tracking.review_stage;
         const counts = { ...prev.review_counts };
         if (stage !== tracking.review_stage) {
-          counts[stage] = Math.max(0, counts[stage] - 1);
-          counts[tracking.review_stage] += 1;
+          counts[stage] = Math.max(0, (counts[stage] ?? 0) - 1);
+          counts[tracking.review_stage] = (counts[tracking.review_stage] ?? 0) + 1;
         }
         const confirmed = prev.confirmed_candidates.filter(candidate => candidate.id !== selected.id);
         if (tracking.review_stage === "confirmed") {
@@ -439,7 +439,7 @@ export default function RequirementWorkspace({
               <span className="nwc-person-body"><strong>{candidate.name}</strong>
                 <small>{candidate.trades.slice(0,2).join(" · ") || "Oficio por confirmar"}</small>
                 <span className="nwc-person-status">{candidate.linked && <em>Vinculado</em>}
-                <em className={candidate.tracking.stage === "suggested" ? "muted" : "highlight"}>{REVIEW_STAGES.find(([value]) => value === candidate.tracking.review_stage)?.[1]}</em></span>
+                <em className={candidate.tracking.stage === "suggested" ? "muted" : "highlight"}>{candidate.tracking.review_stage === "archived" ? "Archivado" : REVIEW_STAGES.find(([value]) => value === candidate.tracking.review_stage)?.[1]}</em></span>
               </span>
               <span className="nwc-fit">{candidate.fit.compatibility === null ? "—" : candidate.fit.compatibility + "%"}<small>afinidad</small></span>
             </button>)}
@@ -518,6 +518,14 @@ export default function RequirementWorkspace({
               <ul>{selected.profile.missing.map(item=><li key={item}>{item}</li>)}</ul>
             </details>}
           </section>
+          {canReview && selected.tracking.review?.evaluate?.evidence &&
+            (outcome || !["incomplete", "ready"].includes(selected.tracking.review_stage)) &&
+            <details className="nwc-profile-extras">
+              <summary>Evaluación profesional registrada</summary>
+              <dl>{EVALUATION_FIELDS.map(([key, label]) => <div key={key}>
+                <dt>{label}</dt><dd>{selected.tracking.review?.evaluate?.evidence[key]}</dd>
+              </div>)}</dl>
+            </details>}
           {!outcome && canReview && requirement.state === "published" &&
             <ProfileCorrection key={selected.id + "/" + selected.profile_revision}
               candidate={selected} busy={saving || formChanged} correct={correctProfile}/>}
@@ -653,8 +661,10 @@ function SearchCloseDialog({ confirmed, busy, cancel, complete }: {
 }
 
 const PROFILE_FIELDS = [
-  ["specialty", "Especialidad"], ["workers", "Cantidad de personas"], ["availability", "Disponibilidad"],
+  ["name", "Nombre"], ["company", "Nombre comercial"], ["specialty", "Especialidad"],
+  ["workers", "Cantidad de personas"], ["availability", "Disponibilidad"],
   ["work_area", "Zona de trabajo"], ["experience", "Experiencia"],
+  ["entity_type", "Modalidad del contratista"], ["team_available", "Cuadrilla disponible"],
   ["contact_phone", "Teléfono compartido"], ["contact_email", "Correo compartido"],
 ] as const;
 
@@ -670,7 +680,7 @@ function ProfileCorrection({ candidate, busy, correct }: {
   const [value, setValue] = useState("");
   const [evidence, setEvidence] = useState("");
   const options = PROFILE_FIELDS.filter(([key]) =>
-    (key !== "contact_phone" || !candidate.phone_opt_out) && (key !== "contact_email" || !candidate.email_opt_out));
+    (key !== "name" || !candidate.name_opt_out) && (key !== "contact_phone" || !candidate.phone_opt_out) && (key !== "contact_email" || !candidate.email_opt_out));
   return <details className="nwc-profile-extras">
     <summary>Resolver datos pendientes</summary>
     <form className="nwc-track" onSubmit={event => {
@@ -684,7 +694,18 @@ function ProfileCorrection({ candidate, busy, correct }: {
         }}>
           {options.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
         </select></label>
-        <label>Valor confirmado<input required value={value} maxLength={1200} onChange={event => setValue(event.target.value)}/></label>
+        <label>Valor confirmado
+          {field === "entity_type" || field === "team_available" ?
+            <select required value={value} onChange={event => setValue(event.target.value)}>
+              <option value="">Seleccionar</option>
+              {field === "entity_type" ? <>
+                <option value="individual">Persona individual</option><option value="company">Empresa</option>
+              </> : <>
+                <option value="true">Sí</option><option value="false">No</option>
+              </>}
+            </select> :
+            <input required value={value} maxLength={1200} onChange={event => setValue(event.target.value)}/>}
+        </label>
       </div>
       <label>Evidencia o fuente<textarea required minLength={8} maxLength={2000} rows={2} value={evidence}
         onChange={event => setEvidence(event.target.value)}/></label>

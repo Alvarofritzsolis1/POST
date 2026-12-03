@@ -148,7 +148,7 @@ def main():
                 json.dumps(report, indent=2, ensure_ascii=False)
             )
             print(
-                "PASS: usuarios, requerimiento, capacidad, conversación y dos adjudicaciones persisten después del reinicio"
+                "PASS: usuarios, cierre de búsqueda, capacidad, conversación y adjudicaciones persisten después del reinicio"
             )
             browser.close()
             return
@@ -721,9 +721,13 @@ def main():
         assert api(a_ctx, workflow_path)["search_closed"]
         assert not errors, errors
         assert not failures, failures
+        health = admin_ctx.request.get(args.url + "/api/v1/health")
+        assert health.ok
         report = {
             "result": "PASS",
-            "version": "0.7.0",
+            "version": health.json()["version"],
+            "commit": health.json().get("commit"),
+            "master_workflow": "PASS",
             "requirement_id": req["id"],
             "workflow_id": workflow["id"],
             "capacity_id": cap["id"],
@@ -741,7 +745,7 @@ def main():
             json.dumps(report, indent=2, ensure_ascii=False)
         )
         print(
-            "PASS: invitaciones, accesos, tres partidas, capacidad, coincidencia, dos residentes, mensajes, 60+40, calendario y móvil; sin errores JavaScript ni HTTP 5xx"
+            "PASS: permisos, evaluación, entrega a obra, interés, acuerdo, cierre, Messenger sintético, partidas y móvil; sin errores JavaScript ni HTTP 5xx"
         )
         browser.close()
 

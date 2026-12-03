@@ -106,7 +106,12 @@ def test_closure_preserves_confirmed_result_and_archives_alternatives(network):
     assert closed.json()["confirmed"] == [{"id": lead_id, "name": "María Prueba", "specialty": "Carpintería"}]
     assert n["send"](n["a"], closure, result, method="PUT").json() == closed.json()
     assert n["send"](n["a"], root, method="GET").json()["items"] == req["items"]
-    assert n["send"](n["a"], root + "/candidates", method="GET").json()["search_outcome"] == closed.json()
+    resident_view = n["send"](n["a"], root + "/candidates", method="GET").json()
+    assert resident_view["search_outcome"] == closed.json()
+    assert [row["id"] for row in resident_view["candidates"]] == [lead_id]
+    management = n["send"](n["admin"], root + "/candidates", method="GET").json()
+    assert any(row["id"] == alternative_id and row["tracking"]["review_stage"] == "archived"
+               for row in management["candidates"])
     assert n["send"](n["a"], f"{root}/candidates/{alternative_id}/chat", method="GET").status_code == 403
     chat = n["send"](n["a"], f"{root}/candidates/{lead_id}/chat", method="GET")
     assert chat.status_code == 200 and not chat.json()["can_write"]
@@ -195,6 +200,9 @@ def test_supervisor_can_control_chat_without_granting_messenger_consent(network)
     assert n["send"](supervisor, ctl, {"paused": True}, method="PUT").json() == {"paused": True}
     assert n["send"](supervisor, root + "/chat", method="GET").json()["automation"] == {"paused": True}
     assert n["send"](supervisor, ctl, {"paused": False}, method="PUT").json() == {"paused": False}
+    note = n["send"](supervisor, root + "/chat", {"channel": "internal", "message": "Revisión confirmada"})
+    assert note.status_code == 202, note.text
+    assert note.json()["author_role"] == "supervisor"
     with n["Session"]() as db:
         assert not db.get(FacebookLead, lead_id).ai_consent
 
@@ -275,6 +283,35 @@ def test_original_network_migration_cannot_create_new_candidate_table():
     assert "network_requirements" in LEGACY_NETWORK_TABLES
     assert "network_candidate_followups" not in LEGACY_NETWORK_TABLES
     assert "network_facebook_posts" not in LEGACY_NETWORK_TABLES
+
+
+def test_review_migration_keeps_legacy_tracking_without_approving_it(network):
+    from sqlalchemy import text
+    from app.migrations.network_candidate_review import upgrade
+
+    n = network
+    req = n["send"](n["a"], "/requirements", request_body(n)).json()
+    lead_id = _lead(n)
+    path = f"/requirements/{req['id']}/candidates"
+    result = n["send"](n["admin"], f"{path}/{lead_id}/follow-up", {
+        "stage": "selected", "note": "Preselección anterior", "version": 0,
+    }, method="PUT")
+    assert result.status_code == 200, result.text
+
+    with n["engine"].begin() as connection:
+        connection.execute(text("ALTER TABLE network_candidate_followups DROP COLUMN review_stage"))
+        connection.execute(text("ALTER TABLE network_candidate_followups DROP COLUMN review"))
+        connection.execute(text("ALTER TABLE network_requirements DROP COLUMN search_outcome"))
+        connection.execute(text("ALTER TABLE network_members DROP COLUMN can_review_network"))
+        connection.execute(text("ALTER TABLE facebook_chat_messages DROP COLUMN operator_role"))
+        upgrade(connection)
+        upgrade(connection)
+
+    candidate = n["send"](n["admin"], path, method="GET").json()["candidates"][0]
+    assert candidate["tracking"]["stage"] == "selected"
+    assert candidate["tracking"]["note"] == "Preselección anterior"
+    assert candidate["tracking"]["review_stage"] == "incomplete"
+    assert n["send"](n["a"], path, method="GET").json()["candidates"] == []
 
 
 def test_contact_readiness_and_unknown_availability_never_score_as_100(network):

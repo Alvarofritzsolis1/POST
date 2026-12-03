@@ -122,11 +122,11 @@ def requirement_candidates(
     )
     leads_query = select(FacebookLead).where(FacebookLead.org_id == user.org_id)
     if requirement.search_outcome:
-        tracking_query = tracking_query.where(NetworkCandidateFollowUp.review_stage == "confirmed")
+        visible_stages = {"confirmed"} if resident_view else {"confirmed", "archived"}
+        tracking_query = tracking_query.where(NetworkCandidateFollowUp.review_stage.in_(visible_stages))
+    elif resident_view:
+        tracking_query = tracking_query.where(NetworkCandidateFollowUp.review_stage.in_(DELIVERED_STAGES))
     if resident_view or requirement.search_outcome:
-        tracking_query = tracking_query.where(
-            NetworkCandidateFollowUp.review_stage.in_(DELIVERED_STAGES)
-        )
         leads = list(db.scalars(leads_query.where(
             FacebookLead.id.in_(tracking_query.with_only_columns(NetworkCandidateFollowUp.lead_id))
         )))
@@ -200,6 +200,7 @@ def requirement_candidates(
             "id": lead.id,
             "source": "messenger",
             "name": lead.display_name or "Contacto sin nombre",
+            "name_opt_out": lead.name_opt_out,
             "company": lead.company or "",
             "trades": trades,
             "type": lead.interest_type,
@@ -480,7 +481,10 @@ def candidate_decision(
 
 
 class CandidateProfileCorrection(BaseModel):
-    field: Literal["specialty", "workers", "availability", "work_area", "experience", "contact_phone", "contact_email"]
+    field: Literal[
+        "name", "company", "specialty", "workers", "availability", "work_area", "experience",
+        "entity_type", "team_available", "contact_phone", "contact_email",
+    ]
     value: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1200)]
     evidence: Evidence
     revision: str
@@ -505,15 +509,21 @@ def correct_candidate_profile(
     if lead.updated_at.isoformat() != body.revision:
         raise HTTPException(409, "La ficha cambió. Actualiza antes de corregir el dato.")
     if ((body.field == "contact_phone" and lead.phone_opt_out) or
-        (body.field == "contact_email" and lead.email_opt_out)):
+        (body.field == "contact_email" and lead.email_opt_out) or
+        (body.field == "name" and lead.name_opt_out)):
         raise HTTPException(409, "El contacto prefirió no compartir ese dato")
     try:
         fields = LeadEdit.model_validate({body.field: body.value})
     except ValidationError:
         raise HTTPException(422, "El dato no tiene el formato esperado") from None
+    attribute = "display_name" if body.field == "name" else body.field
+    previous = getattr(lead, attribute)
     apply_lead_edit(db, user, lead, fields)
-    event(db, user, "candidate_profile_corrected", requirement.id, None,
-          {"lead_id": lead.id, "field": body.field, "site_id": requirement.site_id}, body.evidence)
+    event(db, user, "candidate_profile_corrected", requirement.id,
+          {"lead_id": lead.id, "field": body.field, "value": previous},
+          {"lead_id": lead.id, "field": body.field, "value": getattr(lead, attribute),
+           "site_id": requirement.site_id, "source": "manual", "role": "admin" if user.role == "admin" else "supervisor"},
+          body.evidence)
     db.commit()
     return {"revision": lead.updated_at.isoformat()}
 
@@ -717,6 +727,9 @@ def _operator(db: Session, operator_id: str | None, org_id: str) -> dict:
 
 
 def _chat_message(row: FacebookChatMessage, author: dict | None = None) -> dict:
+    author = dict(author or {})
+    if row.operator_role:
+        author["author_role"] = row.operator_role
     return {
         "id": row.id,
         "direction": row.direction,
@@ -724,7 +737,7 @@ def _chat_message(row: FacebookChatMessage, author: dict | None = None) -> dict:
         "body": row.body,
         "automated": row.direction == "outbound" and row.operator_id is None,
         "channel": "messenger",
-        **(author or {}),
+        **author,
         "created_at": row.created_at.isoformat(),
         "updated_at": row.updated_at.isoformat() if row.updated_at else row.created_at.isoformat(),
         "error": row.error if row.state in {"failed", "uncertain"} else None,
@@ -853,6 +866,7 @@ def set_chat_operator_control(
 def _write_chat(db, user, lead, body, requirement_id=None):
     # Prevent concurrent manual and AI pending drafts for the same conversation.
     db.refresh(lead, with_for_update=True)
+    operator_role = "supervisor" if requirement_id and user.role == "resident" and can_review_network(db, user) else user.role
     message_text = body.message.strip()
     if not message_text:
         raise HTTPException(422, "Escribe un mensaje")
@@ -871,7 +885,7 @@ def _write_chat(db, user, lead, body, requirement_id=None):
             org_id=user.org_id, lead_id=lead.id,
             **({"requirement_id": requirement_id} if requirement_id else {}),
             author_id=user.id, author_name=actor_name(db, user.id),
-            author_role=user.role, body=message_text,
+            author_role=operator_role, body=message_text,
         )
         db.add(note)
         db.flush()
@@ -903,8 +917,8 @@ def _write_chat(db, user, lead, body, requirement_id=None):
         pending.state = "cancelled"
     message = FacebookChatMessage(
         org_id=user.org_id, lead_id=lead.id, page_id=lead.page_id,
-        direction="outbound", state="pending_human" if reply_mode == "human_agent" else "pending", operator_id=user.id,
-        body=message_text,
+        direction="outbound", state="pending_human" if reply_mode == "human_agent" else "pending",
+        operator_id=user.id, operator_role=operator_role, body=message_text,
     )
     db.add(message)
     db.commit()
