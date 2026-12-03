@@ -36,6 +36,7 @@ type Candidate = {
   fit: { compatibility: number | null; data_coverage: number; reasons: string[]; missing: string[] };
   tracking: Tracking; my_interest: boolean; profile_revision: string;
   worksite_interest?: {name: string; at: string}[];
+  handoff?: {completed:number;total:number;missing:string[]};
 };
 type CapacityMatch = { id: string; score: number; reasons: string[]; capacity: Capacity };
 type Comment = { id: string; name: string; picture_url: string | null; body: string;
@@ -515,6 +516,7 @@ export default function RequirementWorkspace({
             </div>
           </section>
           {canReview && !!selected.worksite_interest?.length && <div className="nwc-warning" role="status"><strong>Interés de obra</strong><p>{selected.worksite_interest.map(item => item.name).join(", ")}</p></div>}
+          {selected.handoff && <section className="nwc-track"><h4>Ficha esencial · {selected.handoff.completed}/{selected.handoff.total}</h4><div className="nwc-trackfields">{["Nombre","Oficio","Comuna","Experiencia","Disponibilidad","Contacto"].map(label=><span key={label} style={{color:selected.handoff!.missing.includes(label)?"#a2342c":"#087e73"}}>{selected.handoff!.missing.includes(label)?"!":"✓"} {label}</span>)}</div>{!!selected.handoff.missing.length && <button type="button" className="nwc-ghost" onClick={()=>setChatLeadId(selected.id)}>Consultar por chat</button>}</section>}
           <section className="nwc-profile-summary">
             <h4><FileText size={16}/> Resumen para el residente</h4>
             <p>{selected.profile.summary}</p>
@@ -540,7 +542,7 @@ export default function RequirementWorkspace({
               onClick={() => void markInterest()}>{selected.my_interest ? "Retirar mi interés" : "Marcar mi interés"}</button>}
           {!outcome && (canReview || canDecide) && requirement.state === "published" &&
             <CandidateReview key={selected.id + "/" + selected.tracking.version} tracking={selected.tracking}
-              canReview={canReview} canDecide={canDecide} busy={saving || formChanged} decide={decide}/>}
+              canReview={canReview} canDecide={canDecide} missing={selected.handoff?.missing??[]} busy={saving || formChanged} decide={decide}/>}
           {!outcome && <form className="nwc-track" onSubmit={e => { e.preventDefault(); void save(); }}>
             <div className="nwc-trackhead"><h4><Clock3 size={17}/> Seguimiento del residente</h4><span>Solo para esta solicitud</span></div>
             <div className="nwc-trackfields">
@@ -583,11 +585,12 @@ export default function RequirementWorkspace({
   </div>;
 }
 
-function CandidateReview({ tracking, canReview, canDecide, busy, decide }: {
+function CandidateReview({ tracking, canReview, canDecide, busy, missing, decide }: {
   tracking: Tracking;
   canReview: boolean;
   canDecide: boolean;
   busy: boolean;
+  missing: string[];
   decide: (action: Decision, evaluation?: Evaluation, reason?: string) => Promise<void>;
 }) {
   const [evidence, setEvidence] = useState<Evaluation>(tracking.review?.evaluate?.evidence ?? {});
@@ -612,7 +615,8 @@ function CandidateReview({ tracking, canReview, canDecide, busy, decide }: {
       <textarea rows={2} value={reason} maxLength={2000} onChange={event => setReason(event.target.value)}/>
     </label>}
     <div className="nwc-trackactions nwc-decision-actions">
-      {canReview && stage === "ready" && <button type="button" disabled={busy || EVALUATION_FIELDS.some(([key]) => evidence[key] !== tracking.review?.evaluate?.evidence[key])}
+      {canReview && stage === "ready" && missing.length>0 && <p role="status">Completa: {missing.join(" · ")}</p>}
+      {canReview && stage === "ready" && <button type="button" disabled={busy || !!missing.length || EVALUATION_FIELDS.some(([key]) => evidence[key] !== tracking.review?.evaluate?.evidence[key])}
         onClick={() => void decide("approve")}>Aprobar y entregar a obra</button>}
       {canHold && <button type="button" disabled={busy || reason.trim().length < 8} onClick={() => void decide("hold", undefined, reason.trim())}>Dejar en espera</button>}
       {canReview && stage === "hold" && <button type="button" disabled={busy} onClick={() => void decide("reopen")}>Reanudar revisión</button>}
