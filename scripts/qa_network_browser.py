@@ -298,7 +298,11 @@ def main():
         expect(a.locator(".nw-success")).to_contain_text("Necesidad enviada a gestión.")
         card = a.locator(".nw-feed-card").filter(has_text=title)
         expect(card).to_be_visible()
-        card.get_by_role("button", name="Ver solicitud").click()
+        expect(a.get_by_role("heading", name="Mis requerimientos", exact=True)).to_be_visible()
+        expect(a.get_by_role("status").filter(has_text="Requerimiento recibido. Sigue su avance aquí.")).to_be_visible()
+        expect(card.locator(".nwh-track li")).to_have_count(6)
+        expect(card.locator(".nwh-track li[aria-current=step]")).to_contain_text("Gestión")
+        card.get_by_role("button", name="Ver avance", exact=True).click()
         drawer = a.get_by_role("dialog")
         expect(drawer.get_by_role("heading", name=title, exact=True)).to_be_visible()
         assert drawer.locator(".nw-history pre").count() == 0
@@ -335,7 +339,8 @@ def main():
         b.get_by_role("navigation", name="Red de Obras", exact=True).get_by_role(
             "button", name="Requerimientos", exact=True
         ).click()
-        foreign_card = b.locator(".nw-card").filter(has_text=title)
+        b.get_by_label("Alcance de requerimientos", exact=True).select_option("all")
+        foreign_card = b.locator(".nwh-row").filter(has_text=title)
         expect(foreign_card).to_be_visible()
         expect(foreign_card).to_contain_text(destination["name"])
         b.locator(".nw-heading").get_by_role(
@@ -706,7 +711,11 @@ def main():
         a.get_by_role("navigation", name="Seguimiento de las necesidades").get_by_role(
             "button", name="Solicitudes", exact=True
         ).click()
-        a.get_by_role("button", name=workflow_title, exact=True).click()
+        a.get_by_label("Alcance de requerimientos", exact=True).select_option("mine")
+        a.get_by_role("group", name="Filtrar por estado").get_by_role("button", name="Requieren tu acción").click()
+        workflow_row = a.locator(".nwh-row").filter(has_text=workflow_title)
+        expect(workflow_row.get_by_role("button", name="Revisar prospectos")).to_be_visible()
+        workflow_row.get_by_role("button", name="Revisar prospectos").click()
         request_detail = a.get_by_role("dialog")
         expect(request_detail.get_by_role("heading", name="Contactos aprobados")).to_be_visible()
         request_detail.locator(".nwc-person").filter(has_text="Prospecto sintético de Red de Obras").click()
@@ -730,6 +739,10 @@ def main():
         expect(request_detail.get_by_role("heading", name="Finalizado con acuerdo")).to_be_visible()
         a.screenshot(path=str(args.output / "residente-cierre.png"), full_page=True)
         assert api(a_ctx, workflow_path)["search_closed"]
+        request_detail.get_by_role("button", name="Cerrar panel").click()
+        a.get_by_role("group", name="Filtrar por estado").get_by_role("button", name="Finalizados").click()
+        expect(a.locator(".nwh-row").filter(has_text=workflow_title).get_by_role("button", name="Ver resultado")).to_be_visible()
+        a.screenshot(path=str(args.output / "residente-requerimientos-maestro.png"), full_page=True)
         assert not errors, errors
         assert not failures, failures
         health = admin_ctx.request.get(args.url + "/api/v1/health")
