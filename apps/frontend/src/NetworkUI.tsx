@@ -108,9 +108,19 @@ export function Drawer({
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const dirty = useRef(false);
+  // Workspace forms have independent lifetimes. A saved evaluation is replaced
+  // by its new version; a removed form must not block the entire drawer.
+  const dirtyWorkspace = useRef(new Set<HTMLElement>());
+  function markDirty(target: HTMLElement) {
+    if (!workspace) { dirty.current = true; return; }
+    if (!target.closest(".nwc-track")) return;
+    const form = target.closest<HTMLElement>("form") ?? target.closest<HTMLElement>(".nwc-track");
+    if (form) dirtyWorkspace.current.add(form);
+  }
   const chatDraftDirty = useRef(false);
   function safeClose() {
-    if (protectUnsaved && (dirty.current || chatDraftDirty.current) &&
+    const pendingWorkspace = [...dirtyWorkspace.current].some(node => ref.current?.contains(node));
+    if (protectUnsaved && (dirty.current || pendingWorkspace || chatDraftDirty.current) &&
       !window.confirm("Hay cambios sin guardar. ¿Quieres salir y descartarlos?")) return;
     onClose();
   }
@@ -123,10 +133,23 @@ export function Drawer({
     return () => window.removeEventListener("galant-network-chat-draft", updateDraft);
   }, []);
   useEffect(() => {
-    const clearDirty = () => { dirty.current = false; };
+    const clearDirty = () => {
+      if (!workspace) dirty.current = false;
+      else for (const node of dirtyWorkspace.current) {
+        if (node.matches("form.nwc-followup-form") || !ref.current?.contains(node)) dirtyWorkspace.current.delete(node);
+      }
+    };
+    const savedForm = (event: Event) => {
+      const node = (event as CustomEvent<HTMLElement>).detail;
+      if (node && ref.current?.contains(node)) dirtyWorkspace.current.delete(node);
+    };
+    window.addEventListener("galant-network-form-saved", savedForm);
     window.addEventListener("galant-network-follow-up-saved", clearDirty);
-    return () => window.removeEventListener("galant-network-follow-up-saved", clearDirty);
-  }, []);
+    return () => {
+      window.removeEventListener("galant-network-follow-up-saved", clearDirty);
+      window.removeEventListener("galant-network-form-saved", savedForm);
+    };
+  }, [workspace]);
   useEffect(() => {
     previous.current = document.activeElement as HTMLElement | null;
     ref.current?.showModal();
@@ -140,8 +163,8 @@ export function Drawer({
       className={"nw nw-drawer" + (wide ? " nw-drawer--wide" : "") + (quick ? " nw-drawer--quick" : "") + (workspace ? " nw-drawer--workspace" : "")}
       ref={ref}
       aria-label={title}
-      onInputCapture={(event) => { if (!workspace || (event.target as HTMLElement).closest(".nwc-track")) dirty.current = true; }}
-      onChangeCapture={(event) => { if (!workspace || (event.target as HTMLElement).closest(".nwc-track")) dirty.current = true; }}
+      onInputCapture={(event) => markDirty(event.target as HTMLElement)}
+      onChangeCapture={(event) => markDirty(event.target as HTMLElement)}
       onClickCapture={(event) => {
         if ((event.target as HTMLElement).closest(".nw-quick-chip-row button, .nw-quick-priority-btn, .nq-part-chips button")) {
           dirty.current = true;

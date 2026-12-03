@@ -15,6 +15,7 @@ def _lead(n, **overrides):
             "specialty_source": "message", "workers": 4,
             "availability": str(date.today().replace(year=2099)),
             "interest_type": "service_offer", "work_area": "Coronel",
+            "experience": "5 años declarados", "contact_email": "qa@example.cl",
         }
         props.update(overrides)
         lead = FacebookLead(**props)
@@ -69,7 +70,10 @@ def test_candidate_handoff_controls_direct_access_and_is_per_requirement(network
     interest = n["send"](resident, candidate + "/interest", {"interested": True}, method="PUT")
     assert interest.status_code == 200, interest.text
     assert n["send"](resident, path, method="GET").json()["candidates"][0]["my_interest"]
-    assert not n["send"](admin, path, method="GET").json()["candidates"][0]["my_interest"]
+    management_candidate = n["send"](admin, path, method="GET").json()["candidates"][0]
+    assert not management_candidate["my_interest"]
+    assert management_candidate["worksite_interest"][0]["name"] == "Residente A"
+    assert n["send"](resident, path, method="GET").json()["candidates"][0]["worksite_interest"] == []
     assert n["send"](resident, candidate + "/chat", method="GET").status_code == 200
     assert n["send"](resident, f"/requirements/{second['id']}/candidates", method="GET").json()["candidates"] == []
     assert n["send"](resident, decision, {"action": "confirm", "version": 2}, method="PUT").status_code == 409
@@ -80,6 +84,21 @@ def test_candidate_handoff_controls_direct_access_and_is_per_requirement(network
     assert n["send"](resident, decision, {"action": "confirm", "version": 3}, method="PUT").status_code == 409
     assert not any("Mostró un montaje" in str(row) for row in
                    n["send"](resident, f"/history/{first['id']}", method="GET").json()["rows"])
+
+
+def test_candidate_decision_rejects_changed_trade(network):
+    n = network
+    req = n["send"](n["a"], "/requirements", request_body(n)).json()
+    lead_id = _lead(n)
+    version = _approve(n, req, lead_id)
+    with n["Session"].begin() as db:
+        db.get(FacebookLead, lead_id).specialty = "Electricidad"
+        for trade in db.query(FacebookLeadTrade).filter_by(lead_id=lead_id):
+            trade.active = False
+    path = f"/requirements/{req['id']}/candidates/{lead_id}/decision"
+    rejected = n["send"](n["a"], path, {"action": "select", "version": version}, method="PUT")
+    assert rejected.status_code == 409, rejected.text
+    assert "oficio" in rejected.json()["detail"].lower()
 
 
 def test_closure_preserves_confirmed_result_and_archives_alternatives(network):
@@ -202,6 +221,69 @@ def test_project_analysis_includes_returned_requests_but_not_unsent_drafts(netwo
     export = n["send"](n["admin"], "/project-analysis?export=deadlines", method="GET")
     assert export.status_code == 200, export.text
     assert "Corregir solicitud devuelta" in export.text
+
+
+
+def test_requirements_hub_counts_filters_and_scope(network):
+    n = network
+    first = n["send"](n["a"], "/requirements", request_body(n)).json()
+    second = n["send"](n["a"], "/requirements", request_body(n)).json()
+    draft = n["send"](n["a"], "/requirements", request_body(n, draft=True)).json()
+    foreign = n["send"](n["b"], "/requirements", {
+        **request_body(n), "site_id": n["sites"][1],
+    }).json()
+    lead_id = _lead(n, display_name="Prospecto único de prueba")
+    url = "/requirements?hub=true&mine=true"
+    before = n["send"](n["a"], url + "&limit=1", method="GET")
+    assert before.status_code == 200, before.text
+    assert before.json()["counts"] == {"all": 3, "action": 1, "wait": 2, "done": 0}
+    assert before.json()["total"] == 3
+    assert before.json()["rows"][0]["id"] == draft["id"]
+    assert before.json()["rows"][0]["workflow_task"]["action"] == "submit"
+    management = n["send"](n["admin"], "/requirements?hub=true&hub_group=action", method="GET").json()
+    assert first["id"] in {row["id"] for row in management["rows"]}
+    assert next(row for row in management["rows"] if row["id"] == first["id"])["workflow_task"]["owner_role"] == "supervisor"
+    assert n["send"](n["a"], url + "&q=Prospecto", method="GET").json()["total"] == 0
+
+    _approve(n, first, lead_id)
+    after = n["send"](n["a"], url + "&hub_group=action&limit=1", method="GET")
+    assert after.status_code == 200, after.text
+    assert after.json()["counts"] == {"all": 3, "action": 2, "wait": 1, "done": 0}
+    assert after.json()["total"] == 2
+    assert after.json()["rows"][0]["hub_group"] == "action"
+    next_page = n["send"](n["a"], url + "&hub_group=action&limit=1&offset=1", method="GET").json()
+    assert {after.json()["rows"][0]["id"], next_page["rows"][0]["id"]} == {draft["id"], first["id"]}
+    by_contact = n["send"](n["a"], url + "&q=Prospecto", method="GET").json()
+    assert [row["id"] for row in by_contact["rows"]] == [first["id"]]
+    assert by_contact["counts"]["all"] == 3
+    assert by_contact["matched_counts"]["all"] == 1
+    assert by_contact["rows"][0]["workflow_task"]["action"] == "review"
+    assert by_contact["rows"][0]["workflow_task"]["owner_id"] == n["a_user"]["id"]
+    by_site = n["send"](n["a"], url + "&q=Brisas", method="GET").json()
+    assert by_site["total"] == 3
+    assert foreign["id"] not in {row["id"] for row in by_site["rows"]}
+    assert n["send"](n["b"], url + "&q=Prospecto", method="GET").json()["total"] == 0
+    other_scope = n["send"](n["b"], "/requirements?hub=true&mine=false", method="GET").json()
+    assert first["id"] in {row["id"] for row in other_scope["rows"]}
+    assert draft["id"] not in {row["id"] for row in other_scope["rows"]}
+    assert n["send"](n["b"], "/requirements?hub=true&q=Prospecto", method="GET").json()["total"] == 0
+
+    closed = n["send"](n["a"], f"/requirements/{second['id']}/search-closure", {
+        "outcome": "no_agreement", "version": second["version"], "reason": "Sin disponibilidad",
+    }, method="PUT")
+    assert closed.status_code == 200, closed.text
+    result = n["send"](n["a"], url + "&hub_group=done", method="GET").json()
+    assert result["counts"] == {"all": 3, "action": 2, "wait": 0, "done": 1}
+    assert result["rows"][0]["search_result"] == "no_agreement"
+    assert result["rows"][0]["workflow_task"]["action"] == "result"
+    assert result["rows"][0]["id"] == second["id"]
+    path = f"/requirements/{first['id']}/candidates/{lead_id}/decision"
+    selected = n["send"](n["a"], path, {"action":"select","version":2}, method="PUT")
+    assert selected.status_code == 200, selected.text
+    own_row = next(r for r in n["send"](n["a"], url, method="GET").json()["rows"] if r["id"] == first["id"])
+    assert own_row["hub_names"] == ["Prospecto único de prueba"]
+    other_row = next(r for r in n["send"](n["b"], "/requirements?hub=true", method="GET").json()["rows"] if r["id"] == first["id"])
+    assert other_row["hub_names"] == []
 
 
 def test_supervisor_can_control_chat_without_granting_messenger_consent(network):
@@ -560,3 +642,74 @@ def test_resident_human_agent_five_day_reply(network, monkeypatch):
     assert not expired["can_reply"] and expired["can_write"]
     assert n["send"](n["a"], path, {"message": "Fuera de plazo", "human_response": True}).status_code == 409
     assert len(payloads) == 1
+
+
+def test_handoff_rejects_incomplete_profile(network):
+    n = network
+    req = n["send"](n["a"], "/requirements", request_body(n)).json()
+    lead = _lead(n, experience="")
+    path = f"/requirements/{req['id']}/candidates/{lead}/decision"
+    assert n["send"](n["admin"], path, {"action":"evaluate","version":0,"evaluation":EVALUATION}, method="PUT").status_code == 200
+    result = n["send"](n["admin"], path, {"action":"approve","version":1}, method="PUT")
+    assert result.status_code == 409
+    assert "Experiencia" in result.json()["detail"]
+
+
+def test_entry_documents_and_active_samples(network):
+    n = network
+    req = n["send"](n["a"], "/requirements", request_body(n)).json()
+    lead = _lead(n)
+    version = _approve(n, req, lead)
+    base = f"/requirements/{req['id']}"
+    decision = base + f"/candidates/{lead}/decision"
+    assert n["send"](n["a"], decision, {"action":"select","version":version}, method="PUT").status_code == 200
+    assert n["send"](n["a"], decision, {"action":"confirm","version":version+1}, method="PUT").status_code == 200
+    assert n["send"](n["a"], base+"/search-closure", {"outcome":"agreement","confirmed_ids":[lead],"version":req["version"]}, method="PUT").status_code == 200
+    path = base + f"/entry-documents/{lead}"
+    payload = {"action":"prepare","revision":0,"email":"qa@example.cl","link":"https://example.cl/documentos"}
+    assert n["send"](n["a"], path, payload, method="PUT").status_code == 403
+    assert n["send"](n["admin"], path, {**payload,"link":"javascript:alert(1)"}, method="PUT").status_code == 422
+    result = n["send"](n["admin"], path, payload, method="PUT")
+    assert result.status_code == 200, result.text
+    assert result.json()["entry_documents"][lead]["status"] == "draft"
+    assert n["send"](n["admin"], path, {"action":"reviewed","revision":1}, method="PUT").status_code == 409
+    for revision, action in enumerate(("sent","received","reviewed"), 1):
+        result = n["send"](n["admin"], path, {"action":action,"revision":revision}, method="PUT")
+        assert result.status_code == 200, result.text
+    assert n["send"](n["a"], base, method="GET").json()["search_outcome"]["entry_documents"][lead]["status"] == "reviewed"
+    assert n["send"](n["a"], "/activity-sample", {"section":"requirements"}).status_code == 200
+    assert n["send"](n["a"], "/activity-sample", {"section":"invalid"}).status_code == 422
+    data = n["send"](n["admin"], "/project-analysis?days=7", method="GET").json()
+    person = next(p for p in data["people"] if p["id"] == n["a_user"]["id"])
+    assert person["active_minutes"] == 1
+    assert person["active_by_section"] == {"requirements":1}
+
+
+def test_management_assignment_and_stage_goals_are_explicit(network):
+    n = network
+    req = n["send"](n["a"], "/requirements", request_body(n)).json()
+    root = f"/requirements/{req['id']}/management-assignment"
+    initial = n["send"](n["admin"], root, method="GET").json()
+    assert initial["assignment"] is None
+    admin_id = next(row["id"] for row in n["send"](n["admin"], "/users", method="GET").json()
+                    if row["role"] == "admin")
+    assert admin_id in {row["id"] for row in initial["eligible"]}
+    payload = {"owner_id": admin_id, "revision": None, "management_hours": 36, "resident_hours": 12}
+    assert n["send"](n["a"], root, payload, method="PUT").status_code == 403
+    assert n["send"](n["admin"], root, {**payload, "owner_id": n["a_user"]["id"]}, method="PUT").status_code == 422
+    result = n["send"](n["admin"], root, payload, method="PUT")
+    assert result.status_code == 200, result.text
+    assert result.json()["assignment"]["owner_id"] == admin_id
+    assert n["send"](n["admin"], root, payload, method="PUT").status_code == 409
+    report = n["send"](n["admin"], "/project-analysis", method="GET").json()
+    row = next(item for item in report["deadlines"] if item["id"] == req["id"])
+    assert row["responsible"]
+    assert row["target_hours"] == 36
+    assert row["stage_hours"] is not None
+    assert next(p for p in report["people"] if p["id"] == admin_id)["pending"] == 1
+    version = _approve(n, req, _lead(n))
+    assert version == 2
+    report = n["send"](n["admin"], "/project-analysis", method="GET").json()
+    row = next(item for item in report["deadlines"] if item["id"] == req["id"])
+    assert row["responsible"] == "Residente A"
+    assert row["target_hours"] == 12

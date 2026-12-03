@@ -10,12 +10,13 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, func, select
+from sqlalchemy import case, delete, func, select
 from sqlalchemy.orm import Session
 
 from .config import settings
 from .db import get_db
 from .models import User, utcnow
+from .facebook_crm_models import FacebookLead
 from .network_models import (
     NetworkAward,
     NetworkCapacity,
@@ -80,6 +81,8 @@ from .network_service import (
     requirement_for,
     requirement_view,
     workflow_progress,
+    management_assignments,
+    eligible_management,
     site_users,
     today,
 )
@@ -190,9 +193,12 @@ def contractor_clearance(
 def requirements(
     site_id: str | None = None,
     specialty: str = "",
+    zone: str = "",
     q: str = "",
     priority: str = "",
     mine: bool = False,
+    hub: bool = False,
+    hub_group: Literal["all", "action", "wait", "done"] = "all",
     limit: int = Query(30, ge=1, le=100),
     offset: int = Query(0, ge=0),
     user: User = Depends(authorized_user),
@@ -204,25 +210,107 @@ def requirements(
         query = query.where(NetworkRequirement.site_id == site_id)
     if mine and user.role == "resident":
         query = query.where(NetworkRequirement.site_id.in_(assigned_sites(db, user)))
+    if hub and user.role == "resident" and not can_review_network(db, user):
+        query = query.where((NetworkRequirement.state != "draft") | (NetworkRequirement.created_by == user.id))
     if specialty:
         query = query.where(NetworkRequirement.specialty_key == key(specialty))
+    if hub and zone:
+        query = query.where(NetworkRequirement.site_id.in_(select(Worksite.id).where(Worksite.org_id == user.org_id, Worksite.public_area == zone)))
+    count_query = query
     if q:
-        query = query.where(NetworkRequirement.title.ilike("%" + q[:180] + "%"))
+        pattern = "%" + q[:180].strip() + "%"
+        title = NetworkRequirement.title.ilike(pattern)
+        if hub:
+            site_match = select(Worksite.id).where(
+                Worksite.id == NetworkRequirement.site_id,
+                Worksite.org_id == user.org_id,
+                Worksite.name.ilike(pattern),
+            ).exists()
+            contact_match = select(NetworkCandidateFollowUp.id).join(
+                FacebookLead, FacebookLead.id == NetworkCandidateFollowUp.lead_id,
+            ).where(
+                NetworkCandidateFollowUp.org_id == user.org_id,
+                FacebookLead.org_id == user.org_id,
+                NetworkCandidateFollowUp.requirement_id == NetworkRequirement.id,
+                NetworkCandidateFollowUp.review_stage.in_(["enabled", "selected", "confirmed"]),
+                FacebookLead.display_name.ilike(pattern),
+            ).exists()
+            if user.role == "resident":
+                contact_match = contact_match & NetworkRequirement.site_id.in_(assigned_sites(db, user))
+            zone_match = select(Worksite.id).where(Worksite.id == NetworkRequirement.site_id, Worksite.org_id == user.org_id, Worksite.public_area.ilike(pattern)).exists()
+            private_note = NetworkRequirement.description.ilike(pattern)
+            if user.role == "resident":
+                private_note = private_note & NetworkRequirement.site_id.in_(assigned_sites(db, user))
+            query = query.where(title | NetworkRequirement.specialty.ilike(pattern) | site_match | zone_match | private_note | contact_match)
+        else:
+            query = query.where(title)
     if priority:
-        query = query.where(
-            NetworkRequirement.priority.in_(["high", "urgent"])
-            if priority == "attention"
-            else NetworkRequirement.priority == priority
+        priority_filter = NetworkRequirement.priority.in_(["high", "urgent"]) if priority == "attention" else NetworkRequirement.priority == priority
+        query = query.where(priority_filter)
+        count_query = count_query.where(priority_filter)
+    counts = None
+    order = [NetworkRequirement.created_at.desc(), NetworkRequirement.id]
+    if hub:
+        delivered = select(NetworkCandidateFollowUp.id).where(
+            NetworkCandidateFollowUp.org_id == user.org_id,
+            NetworkCandidateFollowUp.requirement_id == NetworkRequirement.id,
+            NetworkCandidateFollowUp.review_stage.in_(["enabled", "selected", "confirmed"]),
+        ).exists()
+        can_act = (NetworkRequirement.created_by == user.id) if user.role == "resident" else (
+            NetworkRequirement.id.is_not(None) if user.role == "admin" else NetworkRequirement.id.is_(None)
         )
-    rows, total = pagination(
-        query.order_by(NetworkRequirement.created_at.desc(), NetworkRequirement.id),
-        db,
-        limit,
-        offset,
-    )
+        review_scope = NetworkRequirement.id.is_(None)
+        if can_review_network(db, user):
+            review_scope = (NetworkRequirement.site_id.in_(assigned_sites(db, user))
+                            if user.role == "resident" else NetworkRequirement.id.is_not(None))
+        group = case(
+            ((NetworkRequirement.search_outcome.is_not(None)) | NetworkRequirement.state.in_(["archived", "cancelled"]), "done"),
+            (can_act & ((NetworkRequirement.state == "draft") | delivered), "action"),
+            (review_scope & (NetworkRequirement.state == "published") & ~delivered, "action"),
+            else_="wait",
+        )
+        def count_groups(source):
+            result = {"all": 0, "action": 0, "wait": 0, "done": 0}
+            grouped = source.with_only_columns(group.label("hub_group"), func.count(NetworkRequirement.id)).group_by("hub_group")
+            for name, count in db.execute(grouped):
+                result[name] = count
+                result["all"] += count
+            return result
+        counts = count_groups(count_query)
+        matched_counts = count_groups(query) if q else counts
+        if hub_group != "all":
+            query = query.where(group == hub_group)
+        order.insert(0, case((group == "action", 0), (group == "wait", 1), else_=2))
+    if hub:
+        total = matched_counts[hub_group]
+        grouped_rows = list(db.execute(query.add_columns(group.label("hub_group")).order_by(*order).limit(limit).offset(offset)))
+        rows = [row for row, _ in grouped_rows]
+        groups = {row.id: group_name for row, group_name in grouped_rows}
+    else:
+        rows, total = pagination(query.order_by(*order), db, limit, offset)
+        groups = {}
     progress = workflow_progress(db, user, [r.id for r in rows])
-    return {"rows": [requirement_view(db, user, r, progress=progress.get(r.id, {})) for r in rows], "total": total}
-
+    assignments = management_assignments(db, user, [row.id for row in rows]) if hub else {}
+    candidate_names = {}
+    if hub and rows:
+        for req_id, stage, name in db.execute(select(NetworkCandidateFollowUp.requirement_id, NetworkCandidateFollowUp.review_stage, FacebookLead.display_name).join(FacebookLead, FacebookLead.id == NetworkCandidateFollowUp.lead_id).where(NetworkCandidateFollowUp.org_id == user.org_id, FacebookLead.org_id == user.org_id, NetworkCandidateFollowUp.requirement_id.in_([r.id for r in rows if manages(db, user, r.site_id)]), NetworkCandidateFollowUp.review_stage.in_(["selected", "confirmed"])).order_by(FacebookLead.display_name, FacebookLead.id)):
+            if name:
+                candidate_names.setdefault(req_id, {}).setdefault(stage, []).append(name)
+    views = []
+    for row in rows:
+        view = requirement_view(db, user, row, progress=progress.get(row.id, {}), assignment=assignments.get(row.id))
+        if hub:
+            view["hub_group"] = groups[row.id]
+            own = manages(db, user, row.site_id)
+            view["search_result"] = row.search_outcome.get("outcome") if row.search_outcome and own else None
+            view["hub_names"] = ([item["name"] for item in row.search_outcome.get("confirmed", []) if item.get("name")] if row.search_outcome and own else candidate_names.get(row.id, {}).get(view["search_stage"], []))
+            view["hub_zone"] = db.get(Worksite, row.site_id).public_area or ""
+        views.append(view)
+    result = {"rows": views, "total": total}
+    if counts is not None:
+        result["counts"] = counts
+        result["matched_counts"] = matched_counts
+    return result
 
 class DraftCopyInput(BaseModel):
     site_id: str
@@ -1944,11 +2032,77 @@ def sync(user: User = Depends(authorized_user), db: Session = Depends(get_db)):
     return {"ok": True}
 
 
+class ActivitySample(BaseModel):
+    section: Literal["home", "requirements", "profiles", "contractors", "capacities", "matches", "messages", "awards", "configuration", "facebook", "publications", "candidate_review", "candidate_chat"]
+
+
+@router.post("/activity-sample")
+def record_activity_sample(body: ActivitySample, user: User = Depends(authorized_user), db: Session = Depends(get_db)):
+    if user.role not in {"admin", "resident", "supervisor", "analyst"}:
+        raise HTTPException(403, "Perfil no autorizado")
+    # At most one sample per server minute across tabs. No text, keypresses,
+    # URLs, contact IDs or screenshots are collected.
+    lock_org(db, user)
+    now = utcnow()
+    minute = now.replace(second=0, microsecond=0)
+    prior = db.scalar(select(OpsChange.id).where(
+        OpsChange.org_id == user.org_id, OpsChange.user_id == user.id,
+        OpsChange.entity_type == "network_active_minute",
+        OpsChange.created_at >= minute,
+    ).limit(1))
+    if prior:
+        return {"recorded": False}
+    db.execute(delete(OpsChange).where(
+        OpsChange.org_id == user.org_id, OpsChange.entity_type == "network_active_minute",
+        OpsChange.created_at < now - timedelta(days=90),
+    ))
+    event(db, user, "active_minute", user.id, None, {"section": body.section})
+    db.commit()
+    return {"recorded": True}
+
+
+class ManagementAssignmentInput(BaseModel):
+    owner_id: str | None = Field(default=None, max_length=36)
+    revision: str | None = Field(default=None, max_length=36)
+    management_hours: int = Field(default=48, ge=1, le=720)
+    resident_hours: int = Field(default=24, ge=1, le=720)
+
+
+@router.get("/requirements/{record_id}/management-assignment")
+def get_management_assignment(record_id: str, user: User = Depends(administrator), db: Session = Depends(get_db)):
+    row = requirement_for(db, user, record_id, detail=True)
+    return {"assignment": management_assignments(db, user, [row.id]).get(row.id),
+            "eligible": [{"id": person.id, "name": actor_name(db, person.id)} for person in eligible_management(db, user, row.site_id)]}
+
+
+@router.put("/requirements/{record_id}/management-assignment")
+def put_management_assignment(record_id: str, body: ManagementAssignmentInput, user: User = Depends(administrator), db: Session = Depends(get_db)):
+    lock_org(db, user)
+    row = requirement_for(db, user, record_id, write=True)
+    if row.search_outcome or row.state != "published":
+        raise HTTPException(409, "La asignación requiere una búsqueda activa")
+    previous = management_assignments(db, user, [row.id]).get(row.id) or {}
+    if previous.get("revision") != body.revision:
+        raise HTTPException(409, "La asignación cambió. Actualiza antes de guardar")
+    eligible = eligible_management(db, user, row.site_id)
+    if body.owner_id and body.owner_id not in {person.id for person in eligible}:
+        raise HTTPException(422, "El responsable debe estar activo y autorizado para esta obra")
+    values = body.model_dump(exclude={"revision"})
+    event(db, user, "management_assignment", row.id, previous, values)
+    db.flush()
+    if body.owner_id and body.owner_id != previous.get("owner_id"):
+        notify(db, user, [body.owner_id], "management:" + row.id + ":" + management_assignments(db, user, [row.id])[row.id]["revision"],
+               "Responsabilidad de gestión asignada: " + row.title, "requirement", row.id, include_actor=True)
+    db.commit()
+    return get_management_assignment(record_id, user, db)
+
+
 @router.get("/project-analysis")
 def project_analysis(
     site_id: str | None = None,
     specialty: str = "",
     export: Literal["results", "people", "deadlines"] | None = None,
+    days: int = Query(90, ge=1, le=90),
     user: User = Depends(administrator),
     db: Session = Depends(get_db),
 ):
@@ -1958,7 +2112,8 @@ def project_analysis(
         query = query.where(NetworkRequirement.site_id == site_id)
     if specialty:
         query = query.where(NetworkRequirement.specialty_key == key(specialty))
-    data = search_analysis(db, user, query, all_deadlines=export == "deadlines")
+    data = search_analysis(db, user, query, all_deadlines=export == "deadlines", days=days,
+                           include_activity=not site_id and not specialty)
     if export is None:
         return data
     return Response(analysis_csv(data, export), media_type="text/csv; charset=utf-8", headers={

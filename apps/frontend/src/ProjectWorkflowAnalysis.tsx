@@ -18,11 +18,17 @@ type Analysis = {
   weekly: Breakdown[];
   monthly: Breakdown[];
   durations: Record<string, Metric>;
+  stage_metrics?: {label:string; count:number; hours:number|null}[];
+  stage_overdue?: number;
+  pending_by_role?: Record<string,number>;
+  activity_scope?: string;
   people: { id: string; name: string; role: string; enabled: boolean; sites: string[];
-    last_action: string | null; actions: number; decisions: number; pending: number }[];
+    last_action: string | null; actions: number; decisions: number; pending: number;
+    recent_actions?: {requirement_id:string; title:string; action:string; at:string}[];
+    active_minutes?: number|null; active_by_section?: Record<string,number> }[];
   deadline_total: number;
-  deadlines: { id: string; title: string; site: string; action: string; responsible: string | null;
-    deadline: string; days_remaining: number; days_open: number }[];
+  deadlines: { id: string; title: string; site: string; action: string; responsible: string | null; responsible_role?: string | null;
+    deadline: string; days_remaining: number; days_open: number; stage_hours?:number|null; target_hours?:number; stage_overdue?:boolean|null }[];
 };
 
 const SECTIONS = [["results", "Resultados"], ["people", "Usuarios"], ["deadlines", "Plazos"]] as const;
@@ -39,23 +45,29 @@ export default function ProjectWorkflowAnalysis({ query, open }: { query: string
   const [analysis, setAnalysis] = useState<Analysis | null>(null);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
+  const [days,setDays] = useState("90");
+  const [personId,setPersonId] = useState("");
+  const [deadlineFilter,setDeadlineFilter] = useState("all");
+  const requestQuery = query + (query ? "&" : "") + "days=" + days;
+  const person = analysis?.people.find(row=>row.id===personId);
 
   useEffect(() => {
     let current = true;
     setAnalysis(null);
     setError("");
-    net<Analysis>("/project-analysis?" + query)
+    net<Analysis>("/project-analysis?" + requestQuery)
       .then(value => { if (current) setAnalysis(value); })
       .catch(reason => { if (current) setError(errorText(reason)); });
     return () => { current = false; };
-  }, [query, retry]);
+  }, [requestQuery, retry]);
 
   return <section className="nw-surface nw-workflow-analysis">
     <nav className="nwc-tabs" aria-label="Secciones del análisis">
       {SECTIONS.map(([id, label]) => <button type="button" key={id} className={section === id ? "active" : ""}
         aria-pressed={section === id} onClick={() => setSection(id)}>{label}</button>)}
       <a className="nw-btn" href={"/api/v1/network/project-analysis?" +
-        (query ? query + "&" : "") + "export=" + section}>Descargar análisis</a>
+        requestQuery + "&export=" + section}>Descargar análisis</a>
+      <label>Periodo <select value={days} onChange={e=>setDays(e.target.value)}><option value="7">7 días</option><option value="30">30 días</option><option value="90">90 días</option></select></label>
     </nav>
     {error ? <p className="nw-error" role="alert">{error} <button type="button" onClick={() => setRetry(value => value + 1)}>Reintentar</button></p>
       : !analysis ? <p role="status">Consultando datos de Red de Obras…</p> : <>
@@ -67,6 +79,7 @@ export default function ProjectWorkflowAnalysis({ query, open }: { query: string
             <span><b>{analysis.agreements}</b> cierres con acuerdo</span>
             <span><b>{analysis.without_agreement}</b> cierres sin acuerdo</span>
             <span><b>{analysis.overdue}</b> activos vencidos</span>
+            <span><b>{analysis.stage_overdue??"—"}</b> sobre meta de etapa</span>
             <span><b>{analysis.closed_on_time.total ? analysis.closed_on_time.count + "/" + analysis.closed_on_time.total : "Sin cierres"}</b> dentro del plazo</span>
           </div>
           <div className="nw-analysis-table">
@@ -78,6 +91,12 @@ export default function ProjectWorkflowAnalysis({ query, open }: { query: string
                 <td>{analysis.durations[id]?.count ?? 0}</td></tr>)}</tbody>
             </table>
           </div>
+          <h3>Tiempo transcurrido entre etapas</h3>
+          <MetricBars rows={(analysis.stage_metrics??[]).map(row=>({label:row.label,value:row.hours,caption:row.count+" casos · horas"}))}/>
+          <h3>Obligaciones pendientes por cargo</h3>
+          <MetricBars rows={Object.entries(analysis.pending_by_role??{}).map(([role,value])=>({label:ROLES[role]??role,value,caption:"solicitudes"}))}/>
+          <h3>Evolución semanal · cierres con acuerdo</h3>
+          <MetricBars rows={analysis.weekly.map(row=>({label:dateText(row.group),value:row.agreement,caption:"de "+row.created+" nuevas en esa semana"}))}/>
           <AnalysisBreakdown title="Resultados por obra" rows={analysis.by_site}/>
           <AnalysisBreakdown title="Resultados por zona" rows={analysis.by_area}/>
           <AnalysisBreakdown title="Evolución semanal" rows={analysis.weekly} chronological/>
@@ -87,25 +106,27 @@ export default function ProjectWorkflowAnalysis({ query, open }: { query: string
           <table>
             <caption>Actividad de gestión registrada por usuario</caption>
             <thead><tr><th>Usuario</th><th>Perfil</th><th>Obras asignadas</th><th>Última acción</th>
-              <th>Acciones</th><th>Decisiones</th><th>Solicitudes pendientes</th></tr></thead>
+              <th>Acciones</th><th>Decisiones</th><th>Solicitudes pendientes</th><th>Uso estimado</th><th>Detalle</th></tr></thead>
             <tbody>{analysis.people.map(person => <tr key={person.id}>
               <th scope="row">{person.name}{!person.enabled && " · Inactivo"}</th>
               <td>{ROLES[person.role] ?? person.role}</td><td>{person.sites.join(", ") || "Sin asignación por obra"}</td>
               <td>{person.last_action ? dateTime(person.last_action) : "Sin actividad en el periodo"}</td>
-              <td>{person.actions}</td><td>{person.decisions}</td><td>{person.pending}</td>
+              <td>{person.actions}</td><td>{person.decisions}</td><td>{person.pending}</td><td>{person.active_minutes == null ? "Sin medición" : person.active_minutes+" min"}</td><td><button className="nw-btn" onClick={()=>setPersonId(person.id)}>Detalle</button></td>
             </tr>)}</tbody>
           </table>
         </div>}
+        {section === "people" && person && <section className="nw-surface"><div className="nw-section-title"><h3>{person.name}</h3><button className="nw-btn" onClick={()=>setPersonId("")}>Cerrar detalle</button></div><p>{ROLES[person.role]??person.role} · {person.pending} solicitudes pendientes</p><h4>Actividad reciente</h4>{person.recent_actions?.length ? person.recent_actions.map((a,i)=><p key={i}><button className="nw-text-button" onClick={()=>open(a.requirement_id)}>{a.title}</button> · {a.action} · {dateTime(a.at)}</p>):<p>Sin registros en el periodo</p>}<h4>Minutos de uso estimado por sección</h4><MetricBars rows={Object.entries(person.active_by_section??{}).map(([label,value])=>({label,value,caption:"minutos muestreados"}))}/><p>Medición voluntaria, no equivale a tiempo trabajado ni productividad. No se atribuye a una obra.</p></section>}
+        {section === "deadlines" && <label>Mostrar <select value={deadlineFilter} onChange={e=>setDeadlineFilter(e.target.value)}><option value="all">Todas las pendientes</option><option value="late">Vencidas</option><option value="current">En plazo</option></select></label>}
         {section === "deadlines" && (analysis.deadlines.length ? <div className="nw-analysis-table">
           <table>
             <caption>{analysis.deadlines.length} de {analysis.deadline_total} solicitudes activas, ordenadas por plazo</caption>
             <thead><tr><th>Solicitud</th><th>Acción siguiente</th><th>Responsable</th><th>Plazo</th>
-              <th>Días abierta</th><th>Estado del plazo</th></tr></thead>
-            <tbody>{analysis.deadlines.map(row => <tr key={row.id}>
+              <th>Días abierta</th><th>Meta de etapa</th><th>Estado del plazo</th></tr></thead>
+            <tbody>{analysis.deadlines.filter(row=>deadlineFilter==="all" || (deadlineFilter==="late" ? row.days_remaining<0 : row.days_remaining>=0)).map(row => <tr key={row.id}>
               <th scope="row"><button type="button" className="nw-text-button" onClick={() => open(row.id)}>{row.title}</button>
                 <small>{row.site}</small></th>
-              <td>{row.action}</td><td>{row.responsible ?? "Sin responsable asignado"}</td>
-              <td>{dateText(row.deadline)}</td><td>{row.days_open}</td>
+              <td>{row.action}</td><td>{row.responsible ?? "Sin responsable asignado"}{row.responsible_role && <small>{ROLES[row.responsible_role] ?? row.responsible_role}</small>}</td>
+              <td>{dateText(row.deadline)}</td><td>{row.days_open}</td><td>{row.stage_hours==null?"Sin hito fiable":row.stage_hours+" / "+row.target_hours+" h"}{row.stage_overdue&&<small style={{color:"#a2342c"}}>Meta vencida</small>}</td>
               <td>{row.days_remaining < 0 ? "Vencida por " + Math.abs(row.days_remaining) + " día(s)"
                 : row.days_remaining === 0 ? "Vence hoy" : row.days_remaining + " día(s) restantes"}</td>
             </tr>)}</tbody>
@@ -113,6 +134,17 @@ export default function ProjectWorkflowAnalysis({ query, open }: { query: string
         </div> : <p>Sin solicitudes activas para estos filtros.</p>)}
       </>}
   </section>;
+}
+
+function MetricBars({rows}: {rows:{label:string;value:number|null;caption:string}[]}) {
+  const max=Math.max(1,...rows.map(row=>row.value??0));
+  return <div className="nw-surface" style={{display:"grid",gap:8}}>
+    {!rows.length && <p>Sin registros</p>}
+    {rows.map(row=><div key={row.label} style={{display:"grid",gap:4}}>
+      <div style={{display:"flex",justifyContent:"space-between",gap:8}}><span>{row.label}</span><strong>{row.value??"Sin medición"}</strong></div>
+      <div style={{height:8,background:"#e5ece9",borderRadius:8,overflow:"hidden"}}><div style={{height:"100%",width:(row.value??0)/max*100+"%",background:"#087e73"}}/></div><small>{row.caption}</small>
+    </div>)}
+  </div>;
 }
 
 function AnalysisBreakdown({title, rows, chronological = false}: {title: string; rows: Breakdown[]; chronological?: boolean}) {

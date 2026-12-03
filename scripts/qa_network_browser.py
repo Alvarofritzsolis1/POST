@@ -298,7 +298,11 @@ def main():
         expect(a.locator(".nw-success")).to_contain_text("Necesidad enviada a gestión.")
         card = a.locator(".nw-feed-card").filter(has_text=title)
         expect(card).to_be_visible()
-        card.get_by_role("button", name="Ver solicitud").click()
+        expect(a.get_by_role("heading", name="Mis requerimientos", exact=True)).to_be_visible()
+        expect(a.get_by_role("status").filter(has_text="Requerimiento recibido. Sigue su avance aquí.")).to_be_visible()
+        expect(card.locator(".nwh-track li")).to_have_count(6)
+        expect(card.locator(".nwh-track li[aria-current=step]")).to_contain_text("Gestión")
+        card.get_by_role("button", name="Ver avance", exact=True).click()
         drawer = a.get_by_role("dialog")
         expect(drawer.get_by_role("heading", name=title, exact=True)).to_be_visible()
         assert drawer.locator(".nw-history pre").count() == 0
@@ -335,7 +339,8 @@ def main():
         b.get_by_role("navigation", name="Red de Obras", exact=True).get_by_role(
             "button", name="Requerimientos", exact=True
         ).click()
-        foreign_card = b.locator(".nw-card").filter(has_text=title)
+        b.get_by_label("Alcance de requerimientos", exact=True).select_option("all")
+        foreign_card = b.locator(".nwh-row").filter(has_text=title)
         expect(foreign_card).to_be_visible()
         expect(foreign_card).to_contain_text(destination["name"])
         b.locator(".nw-heading").get_by_role(
@@ -670,6 +675,23 @@ def main():
         workflow_path = "/requirements/" + workflow["id"]
         workflow_candidate = next(row for row in api(admin_ctx, workflow_path + "/candidates")["candidates"]
                                   if row["name"] == "Prospecto sintético de Red de Obras")
+        # Complete only synthetic fixture fields, with explicit QA evidence.
+        synthetic_values = {"Nombre": ("name", "Prospecto sintético de Red de Obras"),
+                            "Oficio": ("specialty", "Carpintería"),
+                            "Comuna": ("work_area", "Concepción"),
+                            "Experiencia": ("experience", "5 años declarados en la prueba"),
+                            "Disponibilidad": ("availability", start),
+                            "Contacto": ("contact_email", "qa@example.cl")}
+        for label in workflow_candidate["handoff"]["missing"]:
+            field, value = synthetic_values[label]
+            csrf = next(c["value"] for c in admin_ctx.cookies() if c["name"] == "galant_post_csrf")
+            response = admin_ctx.request.patch(args.url + root + workflow_path + "/candidates/" + workflow_candidate["id"] + "/profile",
+                data={"field": field, "value": value, "evidence": "Dato sintético verificado para QA", "revision": workflow_candidate["profile_revision"]},
+                headers={"X-CSRF-Token": csrf})
+            assert response.ok, response.text()
+            workflow_candidate = next(row for row in api(admin_ctx, workflow_path + "/candidates")["candidates"]
+                                      if row["id"] == workflow_candidate["id"])
+        assert not workflow_candidate["handoff"]["missing"]
         assert api(a_ctx, workflow_path + "/candidates")["candidates"] == []
         assert a_ctx.request.get(args.url + root + workflow_path + "/candidates/" + workflow_candidate["id"] + "/chat").status == 403
 
@@ -686,6 +708,7 @@ def main():
             ("Capacidad de coordinación", "Confirmó dotación y fechas en la prueba"),
         ]:
             review.get_by_label(label, exact=True).fill(evidence)
+            review.get_by_label("Nota: " + label, exact=True).select_option("4")
         review.get_by_role("button", name="Guardar evaluación").click()
         expect(review.get_by_role("button", name="Aprobar y entregar a obra")).to_be_enabled()
         admin.screenshot(path=str(args.output / "supervisor-evaluacion.png"), full_page=True)
@@ -702,11 +725,16 @@ def main():
         review.get_by_role("button", name="Devolver a Galancito").click()
         expect(review.get_by_role("button", name="Tomar control humano")).to_be_visible()
         review.get_by_role("button", name="Cerrar panel").click()
+        expect(review).not_to_be_visible()
 
         a.get_by_role("navigation", name="Seguimiento de las necesidades").get_by_role(
             "button", name="Solicitudes", exact=True
         ).click()
-        a.get_by_role("button", name=workflow_title, exact=True).click()
+        a.get_by_label("Alcance de requerimientos", exact=True).select_option("mine")
+        a.get_by_role("group", name="Filtrar por estado").get_by_role("button", name="Requieren tu acción").click()
+        workflow_row = a.locator(".nwh-row").filter(has_text=workflow_title)
+        expect(workflow_row.get_by_role("button", name="Revisar prospectos")).to_be_visible()
+        workflow_row.get_by_role("button", name="Revisar prospectos").click()
         request_detail = a.get_by_role("dialog")
         expect(request_detail.get_by_role("heading", name="Contactos aprobados")).to_be_visible()
         request_detail.locator(".nwc-person").filter(has_text="Prospecto sintético de Red de Obras").click()
@@ -730,6 +758,44 @@ def main():
         expect(request_detail.get_by_role("heading", name="Finalizado con acuerdo")).to_be_visible()
         a.screenshot(path=str(args.output / "residente-cierre.png"), full_page=True)
         assert api(a_ctx, workflow_path)["search_closed"]
+        request_detail.get_by_role("button", name="Cerrar panel").click()
+        a.get_by_role("group", name="Filtrar por estado").get_by_role("button", name="Finalizados").click()
+        expect(a.locator(".nwh-row").filter(has_text=workflow_title).get_by_role("button", name="Ver resultado")).to_be_visible()
+        a.screenshot(path=str(args.output / "residente-requerimientos-maestro.png"), full_page=True)
+        admin.get_by_role("navigation", name="Red de Obras", exact=True).get_by_role("button", name="Requerimientos", exact=True).click()
+        admin.get_by_role("button", name=workflow_title, exact=True).click()
+        result = admin.get_by_role("dialog")
+        docs = result.get_by_role("region", name="Documentación de ingreso")
+        docs.get_by_label("Correo del contratista").fill("qa@example.cl")
+        docs.get_by_label("Enlace HTTPS autorizado").fill("https://example.cl/documentos")
+        docs.get_by_role("button", name="Preparar correo", exact=True).click()
+        expect(docs.get_by_text("Correo preparado · no enviado", exact=True)).to_be_visible()
+        assert api(admin_ctx, workflow_path)["search_outcome"]["entry_documents"][workflow_candidate["id"]]["status"] == "draft"
+        docs.get_by_label("Indicaciones", exact=True).fill("Cambio sintético no guardado")
+        admin.once("dialog", lambda prompt: prompt.dismiss())
+        result.get_by_role("button", name="Cerrar panel").click()
+        expect(result).to_be_visible()
+        with admin.expect_response(lambda r: r.request.method == "PUT" and "/entry-documents/" in r.url) as saved_doc:
+            docs.get_by_role("button", name="Preparar correo", exact=True).click()
+        assert saved_doc.value.ok, saved_doc.value.text()
+        persisted_doc = saved_doc.value.json()["entry_documents"][workflow_candidate["id"]]
+        assert persisted_doc["revision"] == 2, persisted_doc
+        assert persisted_doc["notes"] == "Cambio sintético no guardado", persisted_doc
+        assert persisted_doc["status"] == "draft", persisted_doc
+        expect(docs.get_by_text("Correo preparado · no enviado", exact=True)).to_be_visible()
+        expect(docs.get_by_role("button", name="Preparar correo", exact=True)).to_be_enabled()
+        expect(docs.get_by_label("Indicaciones", exact=True)).to_have_value("Cambio sintético no guardado")
+        assert api(admin_ctx, workflow_path)["search_outcome"]["entry_documents"][workflow_candidate["id"]]["notes"] == "Cambio sintético no guardado"
+        result.get_by_role("button", name="Cerrar panel").click()
+        expect(result).not_to_be_visible()
+        admin.get_by_role("button", name=workflow_title, exact=True).click()
+        reopened = admin.get_by_role("dialog", name="Detalle del requerimiento")
+        reopened_docs = reopened.get_by_role("region", name="Documentación de ingreso")
+        expect(reopened_docs.get_by_role("textbox", name="Indicaciones", exact=True)).to_have_value("Cambio sintético no guardado")
+        expect(reopened_docs.get_by_text("Correo preparado · no enviado", exact=True)).to_be_visible()
+        admin.screenshot(path=str(args.output / "supervisor-documentacion.png"), full_page=True)
+        reopened.get_by_role("button", name="Cerrar panel").click()
+        expect(reopened).not_to_be_visible()
         assert not errors, errors
         assert not failures, failures
         health = admin_ctx.request.get(args.url + "/api/v1/health")

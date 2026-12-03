@@ -9,6 +9,8 @@ from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
 import json
 from typing import Annotated, Literal
+from urllib.parse import urlsplit
+import re
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, StringConstraints
@@ -91,6 +93,21 @@ def _fit(lead, trades: list[str], requirement):
         "reasons": reasons,
         "missing": missing,
     }
+
+
+def _handoff_fields(lead, trades):
+    name = (lead.display_name or "").strip()
+    fields = {
+        "Nombre": bool(name and name not in {"Interesado de Facebook", "Contacto sin nombre"}),
+        "Oficio": bool(trades),
+        "Comuna": bool((lead.work_area or "").strip()),
+        "Experiencia": bool((lead.experience or "").strip() and lead.experience != "No informado por el interesado"),
+        "Disponibilidad": bool((lead.availability or "").strip()),
+        "Contacto": bool((lead.contact_phone and not lead.phone_opt_out) or
+                         (lead.contact_email and not lead.email_opt_out) or lead.phone_opt_out or lead.email_opt_out),
+    }
+    return {"completed": sum(fields.values()), "total": len(fields),
+            "missing": [label for label, present in fields.items() if not present]}
 
 
 def _follow_up(record, *, show_review=False):
@@ -230,6 +247,8 @@ def requirement_candidates(
                 "Aún falta teléfono o correo. Conversar primero por Messenger y, si se acuerda coordinar, ofrecer compartir el medio que prefiera."
             ),
             "profile_revision": lead.updated_at.isoformat(),
+            "handoff": _handoff_fields(lead, trades),
+            "evaluation_score": (tracked.review or {}).get("evaluate", {}).get("score") if tracked else None,
             "last_inbound_at": lead.last_inbound_at.isoformat() if lead.last_inbound_at else None,
             "profile": {
                 "summary": profile["summary"],
@@ -240,6 +259,9 @@ def requirement_candidates(
             "fit": fit,
             "tracking": _follow_up(tracked, show_review=can_review),
             "my_interest": bool(tracked and (tracked.review or {}).get("interest", {}).get(user.id)),
+            "worksite_interest": ([{"name": actor_name(db, actor_id), "at": at}
+                                  for actor_id, at in (tracked.review or {}).get("interest", {}).items()]
+                                 if tracked and can_review else []),
         })
     suggestions.sort(key=lambda row: (
         row["tracking"]["stage"] == "suggested",
@@ -395,10 +417,18 @@ class CandidateEvaluation(BaseModel):
     coordination: Evidence
 
 
+class CandidateRatings(BaseModel):
+    skill: int = Field(ge=0, le=5)
+    experience: int = Field(ge=0, le=5)
+    quality: int = Field(ge=0, le=5)
+    coordination: int = Field(ge=0, le=5)
+
+
 class CandidateDecision(BaseModel):
     action: Literal["evaluate", "approve", "hold", "reopen", "select", "confirm", "withdraw"]
     version: int = Field(ge=0)
     evaluation: CandidateEvaluation | None = None
+    ratings: CandidateRatings | None = None
     reason: Evidence | None = None
 
 
@@ -451,6 +481,19 @@ def candidate_decision(
         raise HTTPException(422, "Registra evidencia para los cuatro criterios")
     if body.action == "hold" and not body.reason:
         raise HTTPException(422, "Registra el motivo de espera")
+    if body.action in {"approve", "select", "confirm"}:
+        trades = list(db.scalars(select(FacebookLeadTrade.trade).where(
+            FacebookLeadTrade.org_id == user.org_id, FacebookLeadTrade.lead_id == lead.id,
+            FacebookLeadTrade.active.is_(True),
+        )))
+        if lead.specialty:
+            trades.append(lead.specialty)
+        if _fit(lead, trades, requirement) is None:
+            raise HTTPException(409, "El oficio vigente no coincide con la solicitud. Revisa la ficha antes de continuar.")
+        if body.action == "approve":
+            missing = _handoff_fields(lead, trades)["missing"]
+            if missing:
+                raise HTTPException(409, "Completa la ficha antes de aprobar: " + ", ".join(missing))
     if record is None:
         record = NetworkCandidateFollowUp(
             org_id=user.org_id, requirement_id=requirement.id,
@@ -464,6 +507,9 @@ def candidate_decision(
                 "reason": body.reason, "site_id": requirement.site_id}
     if body.action == "evaluate":
         decision["evidence"] = body.evaluation.model_dump()
+        if body.ratings is not None:
+            decision["ratings"] = body.ratings.model_dump()
+            decision["score"] = sum(decision["ratings"].values()) * 5
     details[body.action] = decision
     record.review = details
     record.review_stage = target
@@ -558,6 +604,7 @@ def mark_candidate_interest(
         interest.pop(user.id, None)
     details["interest"] = interest
     record.review = details
+    record.updated_at = utcnow()
     event(db, user, "candidate_interest", requirement.id, None,
           {"lead_id": lead.id, "interested": body.interested, "site_id": requirement.site_id})
     db.commit()
@@ -659,6 +706,62 @@ def acknowledge_search_closure(
         event(db, user, "candidate_search_acknowledged", requirement.id, None,
               {"reviewed_at": stamp.isoformat(), "site_id": requirement.site_id})
         db.commit()
+    return requirement.search_outcome
+
+
+class EntryDocumentsInput(BaseModel):
+    action: Literal["prepare", "sent", "received", "reviewed"]
+    revision: int = Field(ge=0)
+    email: str = Field(default="", max_length=150)
+    link: str = Field(default="", max_length=1500)
+    notes: str = Field(default="", max_length=600)
+
+
+@router.put("/requirements/{requirement_id}/entry-documents/{lead_id}")
+def update_entry_documents(
+    requirement_id: str, lead_id: str, body: EntryDocumentsInput,
+    user: User = Depends(authorized_user), db: Session = Depends(get_db),
+):
+    lock_org(db, user)
+    if not can_review_network(db, user):
+        raise HTTPException(403, "Solo gestión puede registrar documentación")
+    requirement = requirement_for(db, user, requirement_id, detail=True)
+    outcome = requirement.search_outcome or {}
+    if outcome.get("outcome") != "agreement" or not any(
+        row.get("id") == lead_id for row in outcome.get("confirmed", [])
+    ):
+        raise HTTPException(409, "Se requiere un cierre con este contratista confirmado")
+    lead = _scoped_chat_lead(db, user, requirement_id, lead_id)
+    docs = dict(outcome.get("entry_documents") or {})
+    previous = docs.get(lead_id) or {}
+    if previous.get("revision", 0) != body.revision:
+        raise HTTPException(409, "La documentación cambió. Actualiza antes de continuar.")
+    status = previous.get("status")
+    if body.action == "prepare":
+        if status not in {None, "draft"}:
+            raise HTTPException(409, "Ya existe un envío registrado")
+        email, link = body.email.strip(), body.link.strip()
+        try:
+            parsed = urlsplit(link)
+            safe = parsed.scheme == "https" and bool(parsed.hostname) and "." in parsed.hostname and not parsed.username and not parsed.password
+        except ValueError:
+            safe = False
+        if lead.email_opt_out:
+            raise HTTPException(409, "El contratista prefirió no compartir correo")
+        if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email) or email.lower().endswith(".invalid") or not safe:
+            raise HTTPException(422, "Ingresa un correo válido y un enlace HTTPS autorizado")
+        record = {"email": email, "link": link, "notes": body.notes.strip(), "status": "draft"}
+    else:
+        expected = {"sent": "draft", "received": "sent", "reviewed": "received"}[body.action]
+        if status != expected:
+            raise HTTPException(409, "La etapa actual no permite esta acción")
+        record = {**previous, "status": body.action}
+    record.update({"revision": body.revision + 1, "by": user.id, "actor": actor_name(db, user.id), "at": utcnow().isoformat()})
+    docs[lead_id] = record
+    requirement.search_outcome = {**outcome, "entry_documents": docs}
+    event(db, user, "entry_documents", requirement.id, None,
+          {"lead_id": lead_id, "status": record["status"]})
+    db.commit()
     return requirement.search_outcome
 
 

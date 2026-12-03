@@ -75,7 +75,9 @@ export type Item = {
   execution: string;
   awards: Award[];
 };
+export type EntryDocument = { email: string; link: string; notes: string; status: "draft" | "sent" | "received" | "reviewed"; revision: number; actor: string; at: string };
 export type SearchOutcome = {
+  entry_documents?: Record<string, EntryDocument>;
   outcome: "agreement" | "no_agreement";
   closed_at: string;
   reviewed_at?: string;
@@ -83,7 +85,15 @@ export type SearchOutcome = {
   confirmed: { id: string | null; name: string; specialty: string }[];
 };
 
+export type RequirementGroup = "all" | "action" | "wait" | "done";
+export type RequirementHubPage = Page<Requirement> & { counts?: Record<RequirementGroup, number>; matched_counts?: Record<RequirementGroup, number> };
+
 export type Requirement = {
+  hub_group?: Exclude<RequirementGroup, "all">;
+  hub_names?: string[];
+  hub_zone?: string;
+  workflow_task?: { action: "result" | "correct" | "submit" | "review" | "confirm" | "close" | "manage"; label: string; owner_role: "resident" | "supervisor" | null; owner_id: string | null; owner_name?: string } | null;
+  search_result?: "agreement" | "no_agreement" | null;
   id: string;
   site_id: string;
   site: string;

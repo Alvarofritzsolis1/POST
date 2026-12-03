@@ -103,8 +103,11 @@ def remove_contact(db, user, lead_id):
         NetworkRequirement.org_id == user.org_id, NetworkRequirement.id.in_(requirement_ids),
         NetworkRequirement.search_outcome.is_not(None),
     )):
+        docs = dict(requirement.search_outcome.get("entry_documents") or {})
+        docs.pop(lead_id, None)
         requirement.search_outcome = {
             **requirement.search_outcome,
+            **({"entry_documents": docs} if "entry_documents" in requirement.search_outcome else {}),
             "confirmed": [
                 {"id": None, "name": "Contacto eliminado", "specialty": ""}
                 if row["id"] == lead_id else row for row in requirement.search_outcome["confirmed"]
@@ -122,7 +125,7 @@ def remove_contact(db, user, lead_id):
         OpsChange.org_id == user.org_id,
         OpsChange.entity_type.in_([
             "network_candidate_follow_up", "network_candidate_decision",
-            "network_candidate_interest", "network_candidate_profile_corrected", "network_candidate_chat_control",
+            "network_candidate_interest", "network_candidate_profile_corrected", "network_candidate_chat_control", "network_entry_documents",
         ]),
     )):
         change = record.changes or {}
