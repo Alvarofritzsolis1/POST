@@ -31,7 +31,7 @@ function facts(req: Requirement) {
     req.publish_to_facebook ? "Esperando contactos aprobados" : "Gestión revisará la solicitud";
   const button = closed ? "Ver resultado" : action && (returned || draft) ? "Corregir solicitud" :
     action && stage === "confirmed" ? "Revisar y cerrar" : action && stage === "selected" ? "Confirmar acuerdo" :
-    action && stage === "enabled" ? "Revisar prospectos" : "Ver avance";
+    action && stage === "enabled" ? "Revisar prospectos" : action && req.workflow_task?.action === "manage" ? "Gestionar" : "Ver avance";
   const index = returned ? 1 : draft ? 0 : STAGE_INDEX[stage];
   return { closed, returned, draft, action, label, next, button, index };
 }
@@ -89,6 +89,7 @@ export default function RequirementsHub({ page, filter, onFilter, search, onSear
               </div></div>
             <div className={"nwh-status" + (f.returned ? " nwh-error" : f.closed ? " nwh-closed" : "")}>
               <strong>{f.label}</strong><small>{f.next}</small>
+              {req.workflow_task?.owner_role && <small>Responsable: {req.workflow_task.owner_role === "resident" ? req.resident : "Gestión / Supervisor"}</small>}
             </div>
             <ol className="nwh-track" aria-label={"Avance: " + f.label}>
               {STAGES.map((label, i) => {
