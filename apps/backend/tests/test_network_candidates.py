@@ -15,6 +15,7 @@ def _lead(n, **overrides):
             "specialty_source": "message", "workers": 4,
             "availability": str(date.today().replace(year=2099)),
             "interest_type": "service_offer", "work_area": "Coronel",
+            "experience": "5 años declarados", "contact_email": "qa@example.cl",
         }
         props.update(overrides)
         lead = FacebookLead(**props)
@@ -632,3 +633,44 @@ def test_resident_human_agent_five_day_reply(network, monkeypatch):
     assert not expired["can_reply"] and expired["can_write"]
     assert n["send"](n["a"], path, {"message": "Fuera de plazo", "human_response": True}).status_code == 409
     assert len(payloads) == 1
+
+
+def test_handoff_rejects_incomplete_profile(network):
+    n = network
+    req = n["send"](n["a"], "/requirements", request_body(n)).json()
+    lead = _lead(n, experience="")
+    path = f"/requirements/{req['id']}/candidates/{lead}/decision"
+    assert n["send"](n["admin"], path, {"action":"evaluate","version":0,"evaluation":EVALUATION}, method="PUT").status_code == 200
+    result = n["send"](n["admin"], path, {"action":"approve","version":1}, method="PUT")
+    assert result.status_code == 409
+    assert "Experiencia" in result.json()["detail"]
+
+
+def test_entry_documents_and_active_samples(network):
+    n = network
+    req = n["send"](n["a"], "/requirements", request_body(n)).json()
+    lead = _lead(n)
+    version = _approve(n, req, lead)
+    base = f"/requirements/{req['id']}"
+    decision = base + f"/candidates/{lead}/decision"
+    assert n["send"](n["a"], decision, {"action":"select","version":version}, method="PUT").status_code == 200
+    assert n["send"](n["a"], decision, {"action":"confirm","version":version+1}, method="PUT").status_code == 200
+    assert n["send"](n["a"], base+"/search-closure", {"outcome":"agreement","confirmed_ids":[lead],"version":req["version"]}, method="PUT").status_code == 200
+    path = base + f"/entry-documents/{lead}"
+    payload = {"action":"prepare","revision":0,"email":"qa@example.cl","link":"https://example.cl/documentos"}
+    assert n["send"](n["a"], path, payload, method="PUT").status_code == 403
+    assert n["send"](n["admin"], path, {**payload,"link":"javascript:alert(1)"}, method="PUT").status_code == 422
+    result = n["send"](n["admin"], path, payload, method="PUT")
+    assert result.status_code == 200, result.text
+    assert result.json()["entry_documents"][lead]["status"] == "draft"
+    assert n["send"](n["admin"], path, {"action":"reviewed","revision":1}, method="PUT").status_code == 409
+    for revision, action in enumerate(("sent","received","reviewed"), 1):
+        result = n["send"](n["admin"], path, {"action":action,"revision":revision}, method="PUT")
+        assert result.status_code == 200, result.text
+    assert n["send"](n["a"], base, method="GET").json()["search_outcome"]["entry_documents"][lead]["status"] == "reviewed"
+    assert n["send"](n["a"], "/activity-sample", {"section":"requirements"}).status_code == 200
+    assert n["send"](n["a"], "/activity-sample", {"section":"invalid"}).status_code == 422
+    data = n["send"](n["admin"], "/project-analysis?days=7", method="GET").json()
+    person = next(p for p in data["people"] if p["id"] == n["a_user"]["id"])
+    assert person["active_minutes"] == 1
+    assert person["active_by_section"] == {"requirements":1}
