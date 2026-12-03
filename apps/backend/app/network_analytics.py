@@ -1,6 +1,8 @@
 """Metrics for the search workflow, using recorded events and request deadlines."""
 
 from collections import Counter, defaultdict
+import csv
+from io import StringIO
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -16,7 +18,7 @@ def _aware(value):
     return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
 
 
-def search_analysis(db, user, query):
+def search_analysis(db, user, query, *, all_deadlines=False):
     current = today()
     period_start = current - timedelta(days=89)
     zone = ZoneInfo("America/Santiago")
@@ -137,5 +139,47 @@ def search_analysis(db, user, query):
             "pending": pending_by_user[person.id],
         } for person in people],
         "deadline_total": len(deadline_rows),
-        "deadlines": deadline_rows[:100],
+        "deadlines": deadline_rows if all_deadlines else deadline_rows[:100],
     }
+
+def analysis_csv(data, section):
+    output = StringIO()
+    writer = csv.writer(output, delimiter=";")
+
+    def write(row):
+        writer.writerow([
+            "'" + value if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@"))
+            else value for value in row
+        ])
+
+    if section == "people":
+        write(["Usuario", "Perfil", "Obras asignadas", "Última acción", "Acciones", "Decisiones", "Solicitudes pendientes"])
+        for person in data["people"]:
+            write([person["name"], person["role"], ", ".join(person["sites"]), person["last_action"],
+                   person["actions"], person["decisions"], person["pending"]])
+    elif section == "deadlines":
+        write(["Solicitud", "Obra", "Próxima acción", "Responsable", "Plazo", "Días abierta", "Días restantes"])
+        for row in data["deadlines"]:
+            write([row["title"], row["site"], row["action"], row["responsible"] or "Sin responsable asignado",
+                   row["deadline"], row["days_open"], row["days_remaining"]])
+    else:
+        write(["Indicador", "Grupo", "Valor", "Unidad", "Denominador"])
+        write(["Inicio del periodo", "", data["start"], "Fecha", ""])
+        write(["Fin del periodo", "", data["end"], "Fecha", ""])
+        for key, label in [
+            ("created", "Creados"), ("active", "Activos"), ("agreements", "Con acuerdo"),
+            ("without_agreement", "Sin acuerdo"), ("overdue", "Activos vencidos"),
+        ]:
+            write([label, "", data[key], "Solicitudes", ""])
+        write(["Cierres en plazo", "", data["closed_on_time"]["count"], "Solicitudes", data["closed_on_time"]["total"]])
+        for key, label in [
+            ("approve", "Hasta primer contacto aprobado"), ("select", "Hasta primera selección"),
+            ("confirm", "Hasta primer acuerdo"), ("network_candidate_search_closed", "Hasta cierre"),
+        ]:
+            metric = data["durations"][key]
+            write([label, "", metric["days"], "Días promedio", metric["count"]])
+        for key, label in [("by_site", "Obra"), ("by_area", "Zona"), ("weekly", "Semana"), ("monthly", "Mes")]:
+            for group in data[key]:
+                for measure, title in [("created", "Creados"), ("agreement", "Con acuerdo"), ("no_agreement", "Sin acuerdo")]:
+                    write([title, f"{label} · {group['group']}", group[measure], "Solicitudes", ""])
+    return "\ufeff" + output.getvalue()

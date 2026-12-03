@@ -168,6 +168,10 @@ def test_project_analysis_reads_recorded_transitions_and_assigned_deadlines(netw
     assert data["deadlines"][0]["action"] == "Revisar prospectos"
     assert data["deadlines"][0]["responsible"] == "Residente A"
     assert any(row["name"] == "Residente A" and row["pending"] == 1 for row in data["people"])
+    export = n["send"](n["admin"], "/project-analysis?export=deadlines", method="GET")
+    assert export.status_code == 200 and "text/csv" in export.headers["content-type"]
+    assert "Residente A" in export.text and "Revisar prospectos" in export.text
+    assert n["send"](n["a"], "/project-analysis?export=deadlines", method="GET").status_code == 403
 
 
 def test_supervisor_can_control_chat_without_granting_messenger_consent(network):

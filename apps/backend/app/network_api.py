@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import re
 from datetime import date, timedelta
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse, Response
@@ -32,7 +33,7 @@ from .network_models import (
     NetworkRequirement,
 )
 from .network_history import history_view
-from .network_analytics import search_analysis
+from .network_analytics import analysis_csv, search_analysis
 from .network_facebook import (
     confirmed_post_page, enqueue, has_open_post, public_caption, registration_eligible,
     registration_post_id, requirement_posts, status_view,
@@ -1947,6 +1948,7 @@ def sync(user: User = Depends(authorized_user), db: Session = Depends(get_db)):
 def project_analysis(
     site_id: str | None = None,
     specialty: str = "",
+    export: Literal["results", "people", "deadlines"] | None = None,
     user: User = Depends(administrator),
     db: Session = Depends(get_db),
 ):
@@ -1956,7 +1958,13 @@ def project_analysis(
         query = query.where(NetworkRequirement.site_id == site_id)
     if specialty:
         query = query.where(NetworkRequirement.specialty_key == key(specialty))
-    return search_analysis(db, user, query)
+    data = search_analysis(db, user, query, all_deadlines=export == "deadlines")
+    if export is None:
+        return data
+    return Response(analysis_csv(data, export), media_type="text/csv; charset=utf-8", headers={
+        "Content-Disposition": f'attachment; filename="red-de-obras-{export}.csv"',
+        "Cache-Control": "no-store",
+    })
 
 
 @router.get("/overview")

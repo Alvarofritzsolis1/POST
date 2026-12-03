@@ -54,6 +54,8 @@ export default function ProjectWorkflowAnalysis({ query, open }: { query: string
     <nav className="nwc-tabs" aria-label="Secciones del análisis">
       {SECTIONS.map(([id, label]) => <button type="button" key={id} className={section === id ? "active" : ""}
         aria-pressed={section === id} onClick={() => setSection(id)}>{label}</button>)}
+      <a className="nw-btn" href={"/api/v1/network/project-analysis?" +
+        (query ? query + "&" : "") + "export=" + section}>Descargar análisis</a>
     </nav>
     {error ? <p className="nw-error" role="alert">{error} <button type="button" onClick={() => setRetry(value => value + 1)}>Reintentar</button></p>
       : !analysis ? <p role="status">Consultando datos de Red de Obras…</p> : <>
