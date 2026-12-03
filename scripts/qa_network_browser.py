@@ -778,12 +778,24 @@ def main():
         with admin.expect_response(lambda r: r.request.method == "PUT" and "/entry-documents/" in r.url) as saved_doc:
             docs.get_by_role("button", name="Preparar correo", exact=True).click()
         assert saved_doc.value.ok, saved_doc.value.text()
+        persisted_doc = saved_doc.value.json()["entry_documents"][workflow_candidate["id"]]
+        assert persisted_doc["revision"] == 2, persisted_doc
+        assert persisted_doc["notes"] == "Cambio sintético no guardado", persisted_doc
+        assert persisted_doc["status"] == "draft", persisted_doc
         expect(docs.get_by_text("Correo preparado · no enviado", exact=True)).to_be_visible()
         expect(docs.get_by_role("button", name="Preparar correo", exact=True)).to_be_enabled()
         expect(docs.get_by_label("Indicaciones", exact=True)).to_have_value("Cambio sintético no guardado")
         assert api(admin_ctx, workflow_path)["search_outcome"]["entry_documents"][workflow_candidate["id"]]["notes"] == "Cambio sintético no guardado"
         result.get_by_role("button", name="Cerrar panel").click()
         expect(result).not_to_be_visible()
+        admin.get_by_role("button", name=workflow_title, exact=True).click()
+        reopened = admin.get_by_role("dialog", name="Detalle del requerimiento")
+        reopened_docs = reopened.get_by_role("region", name="Documentación de ingreso")
+        expect(reopened_docs.get_by_role("textbox", name="Indicaciones", exact=True)).to_have_value("Cambio sintético no guardado")
+        expect(reopened_docs.get_by_text("Correo preparado · no enviado", exact=True)).to_be_visible()
+        admin.screenshot(path=str(args.output / "supervisor-documentacion.png"), full_page=True)
+        reopened.get_by_role("button", name="Cerrar panel").click()
+        expect(reopened).not_to_be_visible()
         assert not errors, errors
         assert not failures, failures
         health = admin_ctx.request.get(args.url + "/api/v1/health")
