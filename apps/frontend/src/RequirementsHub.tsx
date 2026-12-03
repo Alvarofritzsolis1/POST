@@ -9,7 +9,7 @@ const GROUPS = [
   ["done", "Finalizados", FileCheck2],
 ] as const;
 const STAGES = ["Recibido", "Gestión", "Contactos", "Selección", "Acuerdo", "Cierre"];
-const STAGE_INDEX = { received: 0, management: 1, enabled: 2, selected: 3, confirmed: 4, closed: 5 };
+const STAGE_INDEX = { received: 0, management: 1, enabled: 3, selected: 4, confirmed: 5, closed: 5 };
 
 function facts(req: Requirement) {
   const stage = req.search_stage ?? "received";
@@ -23,10 +23,11 @@ function facts(req: Requirement) {
     stage === "confirmed" ? "Acuerdo confirmado" : stage === "selected" ? "En selección" :
     stage === "enabled" ? "Contactos disponibles" :
     stage === "management" && req.publish_to_facebook ? "En búsqueda" : "Recibido por gestión";
-  const next = closed ? req.search_result === "agreement" ? "Acuerdo registrado" :
+  const names = req.hub_names?.join(", ");
+  const next = closed ? req.search_result === "agreement" ? names ? "Elegido: "+names : "Acuerdo registrado" :
     req.search_result === "no_agreement" ? "Sin contratista confirmado" : "Consulta el historial" :
     returned ? req.return_reason : draft ? "Completa y envía la solicitud" :
-    stage === "confirmed" ? "Listo para finalizar" : stage === "selected" ? "Confirma el acuerdo con el contratista" :
+    stage === "confirmed" ? (names ? names+" · " : "")+"Listo para finalizar" : stage === "selected" ? "Confirma el acuerdo con "+(names || "el contratista") :
     stage === "enabled" ? (req.approved_contacts ?? 0) + " contratista(s) aprobado(s)" :
     req.publish_to_facebook ? "Esperando contactos aprobados" : "Gestión revisará la solicitud";
   const button = closed ? "Ver resultado" : action && (returned || draft) ? "Corregir solicitud" :
@@ -36,15 +37,17 @@ function facts(req: Requirement) {
   return { closed, returned, draft, action, label, next, button, index };
 }
 
-export default function RequirementsHub({ page, filter, onFilter, search, onSearch, site, onSite, sites, canCreate,
+export default function RequirementsHub({ page, filter, onFilter, search, onSearch, site, onSite, zone, onZone, sites, canCreate,
   resident, mine, onMine, onClear, extraFilters, loading, latest, open, edit, create, pagination }: {
   page: RequirementHubPage; filter: RequirementGroup; onFilter: (value: RequirementGroup) => void;
   search: string; onSearch: (value: string) => void; site: string; onSite: (value: string) => void;
+  zone: string; onZone: (value:string)=>void;
   sites: Catalog["sites"]; canCreate: boolean; resident: boolean; mine: boolean;
   onMine: (value: boolean) => void; onClear: () => void; extraFilters: boolean; loading: boolean; latest: string;
   open: (id: string) => void; edit: (id: string) => void; create: () => void; pagination: ReactNode;
 }) {
   const cards = [["all", "Todos", BriefcaseBusiness], ...GROUPS] as const;
+  const zones = [...new Set(sites.map(s=>s.public_location).filter((v):v is string=>!!v))].sort();
   return <section className="nwh" aria-label="Bandeja de requerimientos">
     <header className="nwh-head">
       <div><h2>{resident ? "Mis requerimientos" : "Gestión de requerimientos"}</h2>
@@ -61,13 +64,14 @@ export default function RequirementsHub({ page, filter, onFilter, search, onSear
     <div className="nwh-tools">
       <label className="nwh-search"><Search size={17}/><input aria-label="Buscar requerimientos"
         placeholder="Buscar especialidad, obra o contratista…" value={search} onChange={e => onSearch(e.target.value)}/></label>
+      {zones.length>1 && <select aria-label="Filtrar por zona" value={zone} onChange={e=>onZone(e.target.value)}><option value="">Todas las zonas</option>{zones.map(z=><option key={z} value={z}>{z}</option>)}</select>}
       {sites.length > 1 && <select aria-label="Filtrar por obra" value={site} onChange={e => onSite(e.target.value)}>
-        <option value="">Todas las obras</option>{sites.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+        <option value="">Todas las obras</option>{sites.filter(s=>!zone||s.public_location===zone).map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
       </select>}
       {resident && <select aria-label="Alcance de requerimientos" value={mine ? "mine" : "all"} onChange={e => onMine(e.target.value === "mine")}>
         <option value="mine">Mis obras</option><option value="all">Toda la red</option>
       </select>}
-      {(search || site || extraFilters || filter !== "all") && <button className="nw-btn" type="button" onClick={onClear}>Limpiar filtros</button>}
+      {(search || site || zone || extraFilters || filter !== "all") && <button className="nw-btn" type="button" onClick={onClear}>Limpiar filtros</button>}
       <small>{loading ? "Actualizando…" : page.total + " solicitudes"}</small>
     </div>
     {latest && page.rows.some(r => r.id === latest && r.state === "published") &&
@@ -78,13 +82,13 @@ export default function RequirementsHub({ page, filter, onFilter, search, onSear
       if (!rows.length || (filter !== "all" && filter !== key)) return null;
       const heading = !resident && key === "action" ? "Requieren acción" : label;
       return <section key={key} className="nwh-group" aria-label={heading}>
-        <h3><Icon size={15}/> {heading} · {page.counts?.[key] ?? rows.length}</h3>
+        <h3><Icon size={15}/> {heading} · {page.matched_counts?.[key] ?? page.counts?.[key] ?? rows.length}</h3>
         {rows.map(req => {
           const f = facts(req);
           return <article key={req.id} className={"nwh-row nw-card nw-feed-card" + (req.id === latest ? " nwh-latest" : "")}>
             <div className="nwh-identity"><span className="nwh-icon"><BriefcaseBusiness size={20}/></span>
               <div><button type="button" className="nwh-title" onClick={() => open(req.id)}>{req.title}</button>
-                <small>{req.site}{req.title !== req.specialty ? " · " + req.specialty : ""}</small>
+                <small>{req.site}{req.hub_zone ? " · "+req.hub_zone : ""}{req.title !== req.specialty ? " · " + req.specialty : ""}</small>
                 {req.priority === "urgent" && <small className="nwh-urgent">Urgente</small>}
               </div></div>
             <div className={"nwh-status" + (f.returned ? " nwh-error" : f.closed ? " nwh-closed" : "")}>
@@ -93,8 +97,8 @@ export default function RequirementsHub({ page, filter, onFilter, search, onSear
             </div>
             <ol className="nwh-track" aria-label={"Avance: " + f.label}>
               {STAGES.map((label, i) => {
-                const skipped = f.closed && req.search_result !== "agreement" && i > 1 && i < 5;
-                const complete = !f.draft && (f.closed ? req.search_result === "agreement" || i === 0 || i === 5 : i < f.index);
+                const skipped = f.closed && req.search_result !== "agreement" && i === 5;
+                const complete = !f.draft && (f.closed ? req.search_result === "agreement" || i === 0 : i < f.index);
                 const current = !f.closed && !f.draft && i === f.index;
                 return <li key={label} className={complete ? "complete" : current ? "current" : skipped ? "skipped" : ""}
                   aria-current={current ? "step" : undefined}>
@@ -110,6 +114,6 @@ export default function RequirementsHub({ page, filter, onFilter, search, onSear
         })}
       </section>;
     })}
-    {page.total > 24 && pagination}
+    {page.total > 10 && pagination}
   </section>;
 }
