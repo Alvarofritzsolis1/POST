@@ -205,7 +205,7 @@ def requirements(
     if site_id:
         require_site(db, user, site_id)
         query = query.where(NetworkRequirement.site_id == site_id)
-    if (mine or hub) and user.role == "resident":
+    if mine and user.role == "resident":
         query = query.where(NetworkRequirement.site_id.in_(assigned_sites(db, user)))
     if hub and user.role == "resident" and not can_review_network(db, user):
         query = query.where((NetworkRequirement.state != "draft") | (NetworkRequirement.created_by == user.id))
@@ -229,6 +229,8 @@ def requirements(
                 NetworkCandidateFollowUp.review_stage.in_(["enabled", "selected", "confirmed"]),
                 FacebookLead.display_name.ilike(pattern),
             ).exists()
+            if user.role == "resident":
+                contact_match = contact_match & NetworkRequirement.site_id.in_(assigned_sites(db, user))
             query = query.where(title | NetworkRequirement.specialty.ilike(pattern) | site_match | contact_match)
         else:
             query = query.where(title)
@@ -255,7 +257,7 @@ def requirements(
             else_="wait",
         )
         counts = {"all": 0, "action": 0, "wait": 0, "done": 0}
-        grouped = query.with_only_columns(group.label("hub_group"), func.count(NetworkRequirement.id)).group_by(group)
+        grouped = query.with_only_columns(group.label("hub_group"), func.count(NetworkRequirement.id)).group_by("hub_group")
         for name, count in db.execute(grouped):
             counts[name] = count
             counts["all"] += count
