@@ -163,6 +163,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
     [reqs, setReqs] = useState<RequirementHubPage>({ rows: [], total: 0 });
   const [hubFilter, setHubFilter] = useState<RequirementGroup>("all");
   const [hubMine, setHubMine] = useState(true);
+  const [hubZone,setHubZone] = useState("");
   const [latestRequest, setLatestRequest] = useState("");
   const [caps, setCaps] = useState<Page<Capacity>>({ rows: [], total: 0 }),
     [matches, setMatches] = useState<Page<Match>>({ rows: [], total: 0 });
@@ -264,8 +265,8 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
     // feeds, contractor lists and matching requests behind the Facebook UI.
     if (tab === "facebook" || tab === "publications") return;
     const id = ++generation.current;
-    const suffix =
-      "?" + query + (query ? "&" : "") + "limit=24&offset=" + page * 24;
+    const size = tab==="requirements" ? 10 : 24;
+    const suffix = "?" + query + (query ? "&" : "") + "limit="+size+"&offset=" + page * size;
     try {
       const data = await Promise.all([
         refreshCatalog(),
@@ -279,7 +280,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
                 "&priority=" +
                 priority +
                 "&mine=" +
-                (tab === "requirements" ? hubMine : mine) + (tab === "requirements" ? "&hub=true&hub_group=" + hubFilter : ""),
+                (tab === "requirements" ? hubMine : mine) + (tab === "requirements" ? "&hub=true&hub_group=" + hubFilter + "&zone=" + encodeURIComponent(hubZone) : ""),
             )
           : null,
         ["home", "capacities"].includes(tab)
@@ -316,7 +317,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
     } finally {
       if (id === generation.current) setLoading(false);
     }
-  }, [tab, query, page, debouncedSearch, priority, mine, hubFilter, hubMine, refreshCatalog]);
+  }, [tab, query, page, debouncedSearch, priority, mine, hubFilter, hubMine, hubZone, refreshCatalog]);
   useEffect(() => {
     let active = true;
     const sync = () => {
@@ -456,7 +457,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
     window.dispatchEvent(new Event("galant-network-changed"));
     if (req && panel === "request-form" && !selectedReq) {
       setLatestRequest(req.id);
-      setHubFilter("all"); setHubMine(true);
+      setHubFilter("all"); setHubMine(true); setHubZone("");
       setSearch(""); setSpecialty(""); setPriority(""); setSite(req.site_id);
       setPage(0); setTab("requirements");
     } else if (req && selectedReq) void openReq(req.id);
@@ -527,7 +528,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
       <button
         className="nw-icon"
         aria-label="Página siguiente"
-        disabled={(page + 1) * 24 >= total}
+        disabled={(page + 1) * (tab==="requirements"?10:24) >= total}
         onClick={() => setPage((p) => p + 1)}
       >
         <ChevronRight size={18} />
@@ -1045,9 +1046,10 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
           onFilter={value => { setHubFilter(value); setPage(0); }}
           search={search} onSearch={value => { setSearch(value); setPage(0); }}
           site={site} onSite={value => { setSite(value); setPage(0); }}
+          zone={hubZone} onZone={value=>{setHubZone(value);setSite("");setPage(0);}}
           sites={catalog.sites.filter(s => user.role !== "resident" || !hubMine || s.editable)}
-          mine={hubMine} onMine={value => { setHubMine(value); setSite(""); setPage(0); }}
-          onClear={() => { setSearch(""); setSite(""); setSpecialty(""); setPriority(""); setHubFilter("all"); setPage(0); }}
+          mine={hubMine} onMine={value => { setHubMine(value); setSite(""); setHubZone(""); setPage(0); }}
+          onClear={() => { setSearch(""); setSite(""); setSpecialty(""); setPriority(""); setHubFilter("all"); setHubZone(""); setPage(0); }}
           extraFilters={!!(specialty || priority)}
           canCreate={canPublish} resident={user.role === "resident"}
           loading={loading} latest={latestRequest}
