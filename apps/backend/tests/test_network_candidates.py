@@ -255,6 +255,8 @@ def test_requirements_hub_counts_filters_and_scope(network):
     assert {after.json()["rows"][0]["id"], next_page["rows"][0]["id"]} == {draft["id"], first["id"]}
     by_contact = n["send"](n["a"], url + "&q=Prospecto", method="GET").json()
     assert [row["id"] for row in by_contact["rows"]] == [first["id"]]
+    assert by_contact["counts"]["all"] == 3
+    assert by_contact["matched_counts"]["all"] == 1
     assert by_contact["rows"][0]["workflow_task"]["action"] == "review"
     assert by_contact["rows"][0]["workflow_task"]["owner_id"] == n["a_user"]["id"]
     by_site = n["send"](n["a"], url + "&q=Brisas", method="GET").json()
@@ -275,6 +277,13 @@ def test_requirements_hub_counts_filters_and_scope(network):
     assert result["rows"][0]["search_result"] == "no_agreement"
     assert result["rows"][0]["workflow_task"]["action"] == "result"
     assert result["rows"][0]["id"] == second["id"]
+    path = f"/requirements/{first['id']}/candidates/{lead_id}/decision"
+    selected = n["send"](n["a"], path, {"action":"select","version":2}, method="PUT")
+    assert selected.status_code == 200, selected.text
+    own_row = next(r for r in n["send"](n["a"], url, method="GET").json()["rows"] if r["id"] == first["id"])
+    assert own_row["hub_names"] == ["Prospecto único de prueba"]
+    other_row = next(r for r in n["send"](n["b"], "/requirements?hub=true", method="GET").json()["rows"] if r["id"] == first["id"])
+    assert other_row["hub_names"] == []
 
 
 def test_supervisor_can_control_chat_without_granting_messenger_consent(network):
