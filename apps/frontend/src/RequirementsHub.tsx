@@ -37,10 +37,11 @@ function facts(req: Requirement) {
 }
 
 export default function RequirementsHub({ page, filter, onFilter, search, onSearch, site, onSite, sites, canCreate,
-  resident, loading, latest, open, edit, create, pagination }: {
+  resident, mine, onMine, onClear, extraFilters, loading, latest, open, edit, create, pagination }: {
   page: RequirementHubPage; filter: RequirementGroup; onFilter: (value: RequirementGroup) => void;
   search: string; onSearch: (value: string) => void; site: string; onSite: (value: string) => void;
-  sites: Catalog["sites"]; canCreate: boolean; resident: boolean; loading: boolean; latest: string;
+  sites: Catalog["sites"]; canCreate: boolean; resident: boolean; mine: boolean;
+  onMine: (value: boolean) => void; onClear: () => void; extraFilters: boolean; loading: boolean; latest: string;
   open: (id: string) => void; edit: (id: string) => void; create: () => void; pagination: ReactNode;
 }) {
   const cards = [["all", "Todos", BriefcaseBusiness], ...GROUPS] as const;
@@ -63,6 +64,10 @@ export default function RequirementsHub({ page, filter, onFilter, search, onSear
       {sites.length > 1 && <select aria-label="Filtrar por obra" value={site} onChange={e => onSite(e.target.value)}>
         <option value="">Todas las obras</option>{sites.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
       </select>}
+      {resident && <select aria-label="Alcance de requerimientos" value={mine ? "mine" : "all"} onChange={e => onMine(e.target.value === "mine")}>
+        <option value="mine">Mis obras</option><option value="all">Toda la red</option>
+      </select>}
+      {(search || site || extraFilters || filter !== "all") && <button className="nw-btn" type="button" onClick={onClear}>Limpiar filtros</button>}
       <small>{loading ? "Actualizando…" : page.total + " solicitudes"}</small>
     </div>
     {latest && page.rows.some(r => r.id === latest && r.state === "published") &&
@@ -76,7 +81,7 @@ export default function RequirementsHub({ page, filter, onFilter, search, onSear
         <h3><Icon size={15}/> {heading} · {page.counts?.[key] ?? rows.length}</h3>
         {rows.map(req => {
           const f = facts(req);
-          return <article key={req.id} className={"nwh-row nw-feed-card" + (req.id === latest ? " nwh-latest" : "")}>
+          return <article key={req.id} className={"nwh-row nw-card nw-feed-card" + (req.id === latest ? " nwh-latest" : "")}>
             <div className="nwh-identity"><span className="nwh-icon"><BriefcaseBusiness size={20}/></span>
               <div><button type="button" className="nwh-title" onClick={() => open(req.id)}>{req.title}</button>
                 <small>{req.site}{req.title !== req.specialty ? " · " + req.specialty : ""}</small>
