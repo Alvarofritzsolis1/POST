@@ -21,7 +21,7 @@ type Analysis = {
   people: { id: string; name: string; role: string; enabled: boolean; sites: string[];
     last_action: string | null; actions: number; decisions: number; pending: number }[];
   deadline_total: number;
-  deadlines: { id: string; title: string; site: string; action: string; responsible: string | null;
+  deadlines: { id: string; title: string; site: string; action: string; responsible: string | null; responsible_role?: string | null;
     deadline: string; days_remaining: number; days_open: number }[];
 };
 
@@ -104,7 +104,7 @@ export default function ProjectWorkflowAnalysis({ query, open }: { query: string
             <tbody>{analysis.deadlines.map(row => <tr key={row.id}>
               <th scope="row"><button type="button" className="nw-text-button" onClick={() => open(row.id)}>{row.title}</button>
                 <small>{row.site}</small></th>
-              <td>{row.action}</td><td>{row.responsible ?? "Sin responsable asignado"}</td>
+              <td>{row.action}</td><td>{row.responsible ?? "Sin responsable asignado"}{row.responsible_role && <small>{ROLES[row.responsible_role] ?? row.responsible_role}</small>}</td>
               <td>{dateText(row.deadline)}</td><td>{row.days_open}</td>
               <td>{row.days_remaining < 0 ? "Vencida por " + Math.abs(row.days_remaining) + " día(s)"
                 : row.days_remaining === 0 ? "Vence hoy" : row.days_remaining + " día(s) restantes"}</td>
