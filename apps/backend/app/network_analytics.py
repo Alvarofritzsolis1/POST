@@ -18,9 +18,9 @@ def _aware(value):
     return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
 
 
-def search_analysis(db, user, query, *, all_deadlines=False):
+def search_analysis(db, user, query, *, all_deadlines=False, days=90):
     current = today()
-    period_start = current - timedelta(days=89)
+    period_start = current - timedelta(days=days - 1)
     zone = ZoneInfo("America/Santiago")
     start = datetime.combine(period_start, datetime.min.time(), zone)
     requirements = list(db.scalars(query))
@@ -35,6 +35,8 @@ def search_analysis(db, user, query, *, all_deadlines=False):
     activity = defaultdict(Counter)
     last_action = {}
     first = {}
+    milestone = {}
+    recent_actions = defaultdict(list)
     for action in db.scalars(select(OpsChange).where(
         OpsChange.org_id == user.org_id,
         OpsChange.entity_id.in_(query.with_only_columns(NetworkRequirement.id)),
@@ -44,16 +46,21 @@ def search_analysis(db, user, query, *, all_deadlines=False):
             "network_candidate_profile_corrected", "network_candidate_interest",
             "network_requirement_returned",
         ]),
-        OpsChange.created_at >= start,
+        # Earlier milestones are needed to measure intervals ending within the period.
+        OpsChange.created_at <= datetime.now(timezone.utc),
     ).order_by(OpsChange.created_at, OpsChange.id)):
         data = (action.changes.get("to") or {})
         key = data.get("action") if action.entity_type == "network_candidate_decision" else action.entity_type
-        activity[action.user_id][key] += 1
-        last_action[action.user_id] = action.created_at
         request = requests[action.entity_id]
+        if _aware(action.created_at) >= start:
+            activity[action.user_id][key] += 1
+            last_action[action.user_id] = action.created_at
+            recent_actions[action.user_id].append({"requirement_id": request.id, "title": request.title, "action": key, "at": action.created_at})
         if key in {"approve", "select", "confirm", "network_candidate_search_closed"}:
             elapsed = (_aware(action.created_at) - _aware(request.created_at)).total_seconds() / 86400
-            first.setdefault((request.id, key), max(0, elapsed))
+            milestone.setdefault((request.id, key), (_aware(action.created_at), action.user_id))
+            if _aware(action.created_at) >= start:
+                first.setdefault((request.id, key), max(0, elapsed))
 
     enabled = {person.id: person.enabled for person in people}
     memberships = defaultdict(list)
@@ -91,6 +98,15 @@ def search_analysis(db, user, query, *, all_deadlines=False):
         values = [days for (_, stage), days in first.items() if stage == key]
         durations[key] = {"count": len(values), "days": round(sum(values) / len(values), 1) if values else None}
 
+    stage_metrics = []
+    for prior, current_key, label in [(None, "approve", "Primer filtro"), ("approve", "select", "Selección"), ("select", "confirm", "Acuerdo"), ("confirm", "network_candidate_search_closed", "Cierre con acuerdo")]:
+        values = []
+        for row in requirements:
+            finish = milestone.get((row.id, current_key))
+            begin = milestone.get((row.id, prior)) if prior else (_aware(row.created_at), row.created_by)
+            if finish and begin and finish[0] >= start and finish[0] >= begin[0]:
+                values.append((finish[0] - begin[0]).total_seconds() / 3600)
+        stage_metrics.append({"label": label, "count": len(values), "hours": round(sum(values) / len(values), 2) if values else None})
     created = 0
     closed = []
     by_site = defaultdict(Counter)
@@ -137,6 +153,8 @@ def search_analysis(db, user, query, *, all_deadlines=False):
         "monthly": breakdown(monthly),
         "overdue": sum(row["days_remaining"] < 0 for row in deadline_rows),
         "durations": durations,
+        "stage_metrics": stage_metrics,
+        "pending_by_role": dict(Counter(row["responsible_role"] for row in deadline_rows)),
         "people": [{
             "id": person.id, "name": names[person.id], "role": person.role,
             "enabled": person.enabled, "sites": sorted(memberships[person.id]),
@@ -144,6 +162,7 @@ def search_analysis(db, user, query, *, all_deadlines=False):
             "actions": sum(activity[person.id].values()),
             "decisions": sum(activity[person.id][key] for key in ("approve", "select", "confirm")),
             "pending": pending_by_user[person.id],
+            "recent_actions": recent_actions[person.id][-10:][::-1],
         } for person in people],
         "deadline_total": len(deadline_rows),
         "deadlines": deadline_rows if all_deadlines else deadline_rows[:100],
