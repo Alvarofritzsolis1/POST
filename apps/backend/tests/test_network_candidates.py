@@ -674,3 +674,33 @@ def test_entry_documents_and_active_samples(network):
     person = next(p for p in data["people"] if p["id"] == n["a_user"]["id"])
     assert person["active_minutes"] == 1
     assert person["active_by_section"] == {"requirements":1}
+
+
+def test_management_assignment_and_stage_goals_are_explicit(network):
+    n = network
+    req = n["send"](n["a"], "/requirements", request_body(n)).json()
+    root = f"/requirements/{req['id']}/management-assignment"
+    initial = n["send"](n["admin"], root, method="GET").json()
+    assert initial["assignment"] is None
+    admin_id = next(row["id"] for row in n["send"](n["admin"], "/users", method="GET").json()
+                    if row["role"] == "admin")
+    assert admin_id in {row["id"] for row in initial["eligible"]}
+    payload = {"owner_id": admin_id, "revision": None, "management_hours": 36, "resident_hours": 12}
+    assert n["send"](n["a"], root, payload, method="PUT").status_code == 403
+    assert n["send"](n["admin"], root, {**payload, "owner_id": n["a_user"]["id"]}, method="PUT").status_code == 422
+    result = n["send"](n["admin"], root, payload, method="PUT")
+    assert result.status_code == 200, result.text
+    assert result.json()["assignment"]["owner_id"] == admin_id
+    assert n["send"](n["admin"], root, payload, method="PUT").status_code == 409
+    report = n["send"](n["admin"], "/project-analysis", method="GET").json()
+    row = next(item for item in report["deadlines"] if item["id"] == req["id"])
+    assert row["responsible"]
+    assert row["target_hours"] == 36
+    assert row["stage_hours"] is not None
+    assert next(p for p in report["people"] if p["id"] == admin_id)["pending"] == 1
+    version = _approve(n, req, _lead(n))
+    assert version == 2
+    report = n["send"](n["admin"], "/project-analysis", method="GET").json()
+    row = next(item for item in report["deadlines"] if item["id"] == req["id"])
+    assert row["responsible"] == "Residente A"
+    assert row["target_hours"] == 12
