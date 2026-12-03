@@ -362,7 +362,7 @@ export default function RequirementWorkspace({
       <strong>Solicitud devuelta para corregir</strong>
       <p>{requirement.return_reason}</p>
     </div>}
-    {!outcome && !requirement.return_reason && <div className="nwc-warning" role="status"><strong>{activeStep === "confirmed" ? "Finalizar requerimiento" : activeStep === "selected" ? "Confirmar acuerdo" : activeStep === "enabled" ? "Revisar prospectos aprobados" : requirement.state === "draft" ? "Completar y enviar solicitud" : "Gestión revisa y busca prospectos"}</strong><p>Próxima acción · {activeStep === "confirmed" || activeStep === "selected" || activeStep === "enabled" || requirement.state === "draft" ? requirement.resident : "Supervisor / Administración"}</p></div>}
+    {!outcome && !requirement.return_reason && <div className="nwc-warning" role="status"><strong>{activeStep === "confirmed" ? "Finalizar requerimiento" : activeStep === "selected" ? "Confirmar acuerdo" : activeStep === "enabled" ? "Revisar prospectos aprobados" : requirement.state === "draft" ? "Completar y enviar solicitud" : "Gestión revisa y busca prospectos"}</strong><p>Próxima acción · {activeStep === "confirmed" || activeStep === "selected" || activeStep === "enabled" || requirement.state === "draft" ? requirement.resident : requirement.workflow_task?.owner_name || "Supervisor / Administración"}</p></div>}
     {requirement.state === "archived" && <div className="nwc-warning" role="status">Solicitud retirada de la red. Se conserva su seguimiento.</div>}
     {resident && <ol className="nwc-timeline" aria-label="Avance del requerimiento">
       {([
