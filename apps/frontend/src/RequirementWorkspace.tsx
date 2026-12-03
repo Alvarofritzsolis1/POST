@@ -6,6 +6,7 @@ import {
   RefreshCw, Search, Users, BriefcaseBusiness, Trash2
 } from "lucide-react";
 import PersonAvatar from "./PersonAvatar";
+import EntryDocuments from "./EntryDocuments";
 import RequirementCandidateChat from "./RequirementCandidateChat";
 import { change, net, type Capacity, type Requirement, type SearchOutcome } from "./networkApi";
 import { dateText, errorText } from "./NetworkUI";
@@ -144,7 +145,7 @@ export default function RequirementWorkspace({
     const sync = () => {
       if (!document.hidden && !formChanged && !saving) void load(true);
     };
-    const timer = window.setInterval(sync, 60000);
+    const timer = window.setInterval(sync, 15000);
     window.addEventListener("focus", sync);
     return () => {
       window.clearInterval(timer);
@@ -337,7 +338,7 @@ export default function RequirementWorkspace({
         <div>
           <span className="nwc-eyebrow">CENTRO DE SEGUIMIENTO · {requirement.site}</span>
           <h2>{requirement.title}</h2>
-          <p>{requirement.specialty} · {requirement.workers} {requirement.workers === 1 ? "trabajador" : "trabajadores"} · Inicio {requirement.start_date_pending ? "por confirmar" : dateText(requirement.start_date)}</p>
+          <p>{requirement.specialty} · Inicio {requirement.start_date_pending ? "por confirmar" : dateText(requirement.start_date)}</p>
         </div>
       </div>
       <div className="nwc-header-actions">
@@ -380,6 +381,7 @@ export default function RequirementWorkspace({
       </div>
     </section> : canDecide && data && requirement.state === "published" &&
       <button type="button" className="nwc-ghost nwc-finish" onClick={() => { if (confirmAbandon()) setClosing(true); }}>Finalizar búsqueda</button>}
+    {outcome?.outcome === "agreement" && <EntryDocuments requirement={requirement} outcome={outcome} canReview={canReview} update={next=>setData(prev=>prev ? {...prev, search_outcome:next} : prev)}/>}
     {closing && <SearchCloseDialog confirmed={confirmed} busy={saving} cancel={() => setClosing(false)} complete={closeSearch}/>}
     {data?.classification_warning && <div className="nwc-warning" role="status"><CircleAlert size={18}/>{data.classification_warning}</div>}
     {!outcome && <div className="nwc-kpis" aria-label="Resumen del seguimiento">
