@@ -18,11 +18,40 @@ def _aware(value):
     return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
 
 
+CANDIDATE_TIMING = {
+    "approve": (None, "enabled", "Primer filtro"),
+    "select": ("enabled", "selected", "Selección"),
+    "confirm": ("selected", "confirmed", "Acuerdo"),
+}
+
+
+def _record_candidate_time(positions, samples, action, lead_id, at, submitted_at, period_start):
+    if not lead_id:
+        return
+    if action == "withdraw":
+        positions[lead_id] = ("enabled", at)
+        return
+    if action in {"hold", "reopen"}:
+        positions.pop(lead_id, None)
+        return
+    if action not in CANDIDATE_TIMING:
+        return
+    expected_stage, next_stage, label = CANDIDATE_TIMING[action]
+    previous = positions.get(lead_id)
+    begin = submitted_at
+    if expected_stage is not None:
+        begin = previous[1] if previous and previous[0] == expected_stage else None
+    if begin and period_start <= at and begin <= at:
+        samples[label].append((at - begin).total_seconds() / 3600)
+    positions[lead_id] = (next_stage, at)
+
+
 def search_analysis(db, user, query, *, all_deadlines=False, days=90, include_activity=True):
     current = today()
     period_start = current - timedelta(days=days - 1)
     zone = ZoneInfo("America/Santiago")
     start = datetime.combine(period_start, datetime.min.time(), zone)
+    now = datetime.now(timezone.utc)
     requirements = list(db.scalars(query))
     requests = {row.id: row for row in requirements}
     worksites = {site.id: site for site in db.scalars(
@@ -36,7 +65,10 @@ def search_analysis(db, user, query, *, all_deadlines=False, days=90, include_ac
     last_action = {}
     first = {}
     milestone = {}
-    latest_handoff = {}
+    returned = {}
+    candidate_positions = defaultdict(dict)
+    stage_samples = {label: [] for _, _, label in CANDIDATE_TIMING.values()}
+    stage_samples["Cierre con acuerdo"] = []
     submitted = {}
     recent_actions = defaultdict(list)
     for action in db.scalars(select(OpsChange).where(
@@ -49,21 +81,32 @@ def search_analysis(db, user, query, *, all_deadlines=False, days=90, include_ac
             "network_requirement_returned", "network_management_assignment", "network_entry_documents",
         ]),
         # Earlier milestones are needed to measure intervals ending within the period.
-        OpsChange.created_at <= datetime.now(timezone.utc),
+        OpsChange.created_at <= now,
     ).order_by(OpsChange.created_at, OpsChange.id)):
         data = (action.changes.get("to") or {})
         key = data.get("action") if action.entity_type == "network_candidate_decision" else action.entity_type
         request = requests[action.entity_id]
-        if _aware(action.created_at) >= start:
+        at = _aware(action.created_at)
+        if at >= start:
             activity[action.user_id][key] += 1
             last_action[action.user_id] = action.created_at
             recent_actions[action.user_id].append({"requirement_id": request.id, "title": request.title, "action": key, "at": action.created_at})
         if key == "network_requirement" and data.get("state") == "published":
             before = action.changes.get("from") or {}
             if before.get("state") != "published":
-                submitted[request.id] = _aware(action.created_at)
-        if key in {"approve", "select", "confirm", "network_requirement_returned"}:
-            latest_handoff[(request.id, key)] = _aware(action.created_at)
+                submitted[request.id] = at
+        if key == "network_requirement_returned":
+            returned[request.id] = at
+            candidate_positions.pop(request.id, None)
+        if action.entity_type == "network_candidate_decision":
+            _record_candidate_time(candidate_positions[request.id], stage_samples, key,
+                                   data.get("lead_id"), at, submitted.get(request.id), start)
+        if key == "network_candidate_search_closed" and at >= start and data.get("outcome") == "agreement":
+            winners = {winner.get("id") for winner in (request.search_outcome or {}).get("confirmed", [])}
+            agreements = [stamp for lead_id, (stage, stamp) in candidate_positions[request.id].items()
+                          if lead_id in winners and stage == "confirmed" and stamp <= at]
+            if agreements:
+                stage_samples["Cierre con acuerdo"].append((at - min(agreements)).total_seconds() / 3600)
         if key in {"approve", "select", "confirm", "network_candidate_search_closed"}:
             elapsed = (_aware(action.created_at) - _aware(request.created_at)).total_seconds() / 86400
             milestone.setdefault((request.id, key), (_aware(action.created_at), action.user_id))
@@ -104,15 +147,19 @@ def search_analysis(db, user, query, *, all_deadlines=False, days=90, include_ac
         if task["owner_role"] == "supervisor" and assignment.get("owner_id") in eligible_by_site[row.site_id]:
             owner = assignment["owner_id"]
         assigned = bool(owner and enabled.get(owner))
-        preceding = {"review": "approve", "confirm": "select", "close": "confirm", "correct": "network_requirement_returned"}.get(task["action"])
-        since = latest_handoff.get((row.id, preceding)) if preceding else None
-        if task["action"] == "manage":
+        task_stage = {"review": "enabled", "confirm": "selected", "close": "confirmed"}.get(task["action"])
+        if task_stage:
+            starts = [at for stage, at in candidate_positions[row.id].values() if stage == task_stage]
+            since = min(starts, default=None)
+        elif task["action"] == "correct":
+            since = returned.get(row.id)
+        else:
             # A resubmission starts management anew; ordinary edits do not.
             since = submitted.get(row.id)
-            returned_at = latest_handoff.get((row.id, "network_requirement_returned"))
+            returned_at = returned.get(row.id)
             if returned_at and (since is None or since < returned_at):
                 since = None
-        hours = round(max(0, (datetime.now(timezone.utc) - since).total_seconds() / 3600), 2) if since else None
+        hours = round(max(0, (now - since).total_seconds() / 3600), 2) if since else None
         target = assignment.get("management_hours" if task["owner_role"] == "supervisor" else "resident_hours", 48 if task["owner_role"] == "supervisor" else 24)
         if assigned:
             pending_by_user[owner] += 1
@@ -132,15 +179,10 @@ def search_analysis(db, user, query, *, all_deadlines=False, days=90, include_ac
         values = [days for (_, stage), days in first.items() if stage == key]
         durations[key] = {"count": len(values), "days": round(sum(values) / len(values), 1) if values else None}
 
-    stage_metrics = []
-    for prior, current_key, label in [(None, "approve", "Primer filtro"), ("approve", "select", "Selección"), ("select", "confirm", "Acuerdo"), ("confirm", "network_candidate_search_closed", "Cierre con acuerdo")]:
-        values = []
-        for row in requirements:
-            finish = milestone.get((row.id, current_key))
-            begin = milestone.get((row.id, prior)) if prior else (_aware(row.created_at), row.created_by)
-            if finish and begin and finish[0] >= start and finish[0] >= begin[0]:
-                values.append((finish[0] - begin[0]).total_seconds() / 3600)
-        stage_metrics.append({"label": label, "count": len(values), "hours": round(sum(values) / len(values), 2) if values else None})
+    stage_metrics = [
+        {"label": label, "count": len(values), "hours": round(sum(values) / len(values), 2) if values else None}
+        for label, values in stage_samples.items()
+    ]
     created = 0
     closed = []
     by_site = defaultdict(Counter)
@@ -242,6 +284,8 @@ def analysis_csv(data, section):
         ]:
             metric = data["durations"][key]
             write([label, "", metric["days"], "Días promedio", metric["count"]])
+        for metric in data["stage_metrics"]:
+            write([metric["label"], "", metric["hours"], "Horas promedio por ciclo", metric["count"]])
         for key, label in [("by_site", "Obra"), ("by_area", "Zona"), ("weekly", "Semana"), ("monthly", "Mes")]:
             for group in data[key]:
                 for measure, title in [("created", "Creados"), ("agreement", "Con acuerdo"), ("no_agreement", "Sin acuerdo")]:

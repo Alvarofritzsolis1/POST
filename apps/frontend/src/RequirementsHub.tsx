@@ -1,6 +1,6 @@
 import { ArrowRight, BriefcaseBusiness, Check, CircleAlert, Clock3, FileCheck2, Plus, Search } from "lucide-react";
 import type { ReactNode } from "react";
-import type { Catalog, Requirement, RequirementGroup, RequirementHubPage } from "./networkApi";
+import type { Catalog, Requirement, RequirementGroup, RequirementHubPage, RequirementFocus, SearchStage } from "./networkApi";
 import "./requirements-hub.css";
 
 const GROUPS = [
@@ -8,7 +8,10 @@ const GROUPS = [
   ["wait", "En gestión", Clock3],
   ["done", "Finalizados", FileCheck2],
 ] as const;
-const STAGES = ["Recibido", "Gestión", "Contactos", "Selección", "Acuerdo", "Cierre"];
+const STAGES = [
+  ["received", "Recibido"], ["management", "Gestión"], ["enabled", "Contactos"],
+  ["selected", "Selección"], ["confirmed", "Acuerdo"], ["closed", "Cierre"],
+] as const;
 const STAGE_INDEX = { received: 0, management: 1, enabled: 3, selected: 4, confirmed: 5, closed: 5 };
 
 function facts(req: Requirement) {
@@ -18,7 +21,8 @@ function facts(req: Requirement) {
   const draft = req.state === "draft" && !returned;
   const action = req.hub_group === "action";
   const label = closed ? req.search_result === "agreement" ? "Búsqueda resuelta" :
-    req.search_result === "no_agreement" ? "Cerrado sin acuerdo" : "Finalizado" :
+    req.search_result === "no_agreement" ? "Cerrado sin acuerdo" :
+    req.state === "cancelled" ? "Cancelada" : req.state === "archived" ? "Retirada de la red" : "Finalizado" :
     returned ? "Solicitud por corregir" : draft ? "Borrador sin enviar" :
     stage === "confirmed" ? "Acuerdo confirmado" : stage === "selected" ? "En selección" :
     stage === "enabled" ? "Contactos disponibles" :
@@ -34,7 +38,14 @@ function facts(req: Requirement) {
     action && stage === "confirmed" ? "Revisar y cerrar" : action && stage === "selected" ? "Confirmar acuerdo" :
     action && stage === "enabled" ? "Revisar prospectos" : action && req.workflow_task?.action === "manage" ? "Gestionar" : "Ver avance";
   const index = returned ? 1 : draft ? 0 : STAGE_INDEX[stage];
-  return { closed, returned, draft, action, label, next, button, index };
+  const focus: RequirementFocus | undefined = closed ? "result" :
+    action && stage === "confirmed" ? "close" :
+    action && stage === "selected" ? "confirm" :
+    action && stage === "enabled" ? "prospects" : undefined;
+  const completed = new Set<SearchStage>(req.completed_stages ??
+    (req.search_result === "agreement" ? STAGES.map(([key]) => key) :
+      req.search_result === "no_agreement" ? ["received", "management", "closed"] : []));
+  return { closed, returned, draft, action, label, next, button, index, focus, completed };
 }
 
 export default function RequirementsHub({ page, filter, onFilter, search, onSearch, site, onSite, zone, onZone, sites, canCreate,
@@ -44,7 +55,7 @@ export default function RequirementsHub({ page, filter, onFilter, search, onSear
   zone: string; onZone: (value:string)=>void;
   sites: Catalog["sites"]; canCreate: boolean; resident: boolean; mine: boolean;
   onMine: (value: boolean) => void; onClear: () => void; extraFilters: boolean; loading: boolean; latest: string;
-  open: (id: string) => void; edit: (id: string) => void; create: () => void; pagination: ReactNode;
+  open: (id: string, focus?: RequirementFocus) => void; edit: (id: string) => void; create: () => void; pagination: ReactNode;
 }) {
   const cards = [["all", "Todos", BriefcaseBusiness], ...GROUPS] as const;
   const zones = [...new Set(sites.map(s=>s.public_location).filter((v):v is string=>!!v))].sort();
@@ -96,18 +107,17 @@ export default function RequirementsHub({ page, filter, onFilter, search, onSear
               {req.workflow_task?.owner_role && <small>Responsable: {req.workflow_task.owner_role === "resident" ? req.resident : req.workflow_task.owner_name || "Gestión / Supervisor · sin asignar"}</small>}
             </div>
             <ol className="nwh-track" aria-label={"Avance: " + f.label}>
-              {STAGES.map((label, i) => {
-                const skipped = f.closed && req.search_result !== "agreement" && i === 5;
-                const complete = !f.draft && (f.closed ? req.search_result === "agreement" || i === 0 : i < f.index);
+              {STAGES.map(([key, label], i) => {
+                const complete = !f.draft && (f.closed ? f.completed.has(key) : i < f.index);
                 const current = !f.closed && !f.draft && i === f.index;
-                return <li key={label} className={complete ? "complete" : current ? "current" : skipped ? "skipped" : ""}
+                return <li key={key} className={complete ? "complete" : current ? "current" : ""}
                   aria-current={current ? "step" : undefined}>
-                  <span aria-hidden="true">{complete ? <Check size={12}/> : skipped ? "–" : i + 1}</span><small>{label}</small>
+                  <span aria-hidden="true">{complete ? <Check size={12}/> : i + 1}</span><small>{label}</small>
                 </li>;
               })}
             </ol>
             <button type="button" className={"nw-btn nwh-advance" + (f.action ? " nw-primary" : "")}
-              onClick={() => f.action && (f.returned || f.draft) ? edit(req.id) : open(req.id)}>
+              onClick={() => f.action && (f.returned || f.draft) ? edit(req.id) : open(req.id, f.focus)}>
               {f.button} <ArrowRight size={15}/>
             </button>
           </article>;

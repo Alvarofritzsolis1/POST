@@ -1,5 +1,5 @@
 """Regression: per-requirement candidate search, access control and durable follow-up."""
-from datetime import date
+from datetime import date, timedelta
 from app.facebook_crm_models import FacebookLead, FacebookLeadTrade
 from app.network_models import NetworkCandidateFollowUp
 from app.ops_models import Worksite
@@ -86,6 +86,51 @@ def test_candidate_handoff_controls_direct_access_and_is_per_requirement(network
                    n["send"](resident, f"/history/{first['id']}", method="GET").json()["rows"])
 
 
+def test_confirmed_capacity_is_checked_across_works(network):
+    n = network
+    first = n["send"](n["a"], "/requirements", request_body(n)).json()
+    second = n["send"](n["b"], "/requirements", {
+        **request_body(n), "site_id": n["sites"][1],
+    }).json()
+    lead_id = _lead(n)
+    def decision(req):
+        return f"/requirements/{req['id']}/candidates/{lead_id}/decision"
+    _approve(n, first, lead_id)
+    _approve(n, second, lead_id)
+    first_selected = n["send"](n["a"], decision(first), {"action": "select", "version": 2}, method="PUT")
+    assert first_selected.status_code == 200
+    second_selected = n["send"](n["b"], decision(second), {"action": "select", "version": 2}, method="PUT")
+    assert second_selected.status_code == 200
+    assert n["send"](n["a"], decision(first), {"action": "confirm", "version": 3}, method="PUT").status_code == 200
+    denied = n["send"](n["b"], decision(second), {"action": "confirm", "version": 3}, method="PUT")
+    assert denied.status_code == 409
+    assert "otro compromiso confirmado" in denied.json()["detail"]
+    assert first["site"] not in denied.json()["detail"]
+
+    # Enough declared capacity accommodates both overlapping commitments.
+    with n["Session"].begin() as db:
+        db.get(FacebookLead, lead_id).workers = 6
+    allowed = n["send"](n["b"], decision(second), {"action": "confirm", "version": 3}, method="PUT")
+    assert allowed.status_code == 200, allowed.text
+
+
+def test_commitment_outside_requested_dates_does_not_block(network):
+    n = network
+    first = n["send"](n["a"], "/requirements", request_body(n)).json()
+    lead_id = _lead(n, workers=3)
+    _approve(n, first, lead_id)
+    decision = f"/requirements/{first['id']}/candidates/{lead_id}/decision"
+    assert n["send"](n["a"], decision, {"action": "select", "version": 2}, method="PUT").status_code == 200
+    assert n["send"](n["a"], decision, {"action": "confirm", "version": 3}, method="PUT").status_code == 200
+    second = request_body(n)
+    for record in [second, *second["items"]]:
+        for field in ("start_date", "end_date", "deadline"):
+            if field in record:
+                record[field] = str(date.fromisoformat(record[field]) + timedelta(days=40))
+    created = n["send"](n["a"], "/requirements", second).json()
+    assert _approve(n, created, lead_id) == 2
+
+
 def test_candidate_decision_rejects_changed_trade(network):
     n = network
     req = n["send"](n["a"], "/requirements", request_body(n)).json()
@@ -152,6 +197,7 @@ def test_closure_without_agreement_requires_reason(network):
     closed = n["send"](n["a"], path, {**result, "reason": "No hubo disponibilidad"}, method="PUT")
     assert closed.status_code == 200, closed.text
     assert closed.json()["confirmed"] == []
+    assert closed.json()["completed_stages"] == ["received", "management", "closed"]
 
 
 def test_profile_correction_is_scoped_and_recalculates_affinity(network):
@@ -653,6 +699,67 @@ def test_handoff_rejects_incomplete_profile(network):
     result = n["send"](n["admin"], path, {"action":"approve","version":1}, method="PUT")
     assert result.status_code == 409
     assert "Experiencia" in result.json()["detail"]
+
+
+def test_ready_requires_resolved_profile_and_notes_preserve_stage(network):
+    n = network
+    req = n["send"](n["a"], "/requirements", request_body(n)).json()
+    lead_id = _lead(n, availability="A convenir")
+    base = f"/requirements/{req['id']}/candidates"
+    path = f"{base}/{lead_id}"
+    saved = n["send"](n["admin"], path + "/decision", {
+        "action": "evaluate", "version": 0, "evaluation": EVALUATION,
+    }, method="PUT")
+    assert saved.json()["review_stage"] == "incomplete"
+    current = n["send"](n["admin"], base, method="GET").json()["candidates"][0]
+    assert current["handoff"]["missing"] == ["Disponibilidad"]
+    fixed = n["send"](n["admin"], path + "/profile", {
+        "field": "availability", "value": req["start_date"],
+        "evidence": "Fecha declarada por el contratista", "revision": current["profile_revision"],
+    }, method="PATCH")
+    assert fixed.status_code == 200, fixed.text
+    readiness = n["send"](n["admin"], base, method="GET").json()
+    assert readiness["review_counts"]["ready"] == 1
+    assert readiness["review_counts"]["incomplete"] == 0
+    note = n["send"](n["admin"], path + "/follow-up", {"version": 1, "note": "Dato confirmado"}, method="PUT")
+    assert note.status_code == 200, note.text
+    approved = n["send"](n["admin"], path + "/decision", {"action": "approve", "version": 2}, method="PUT")
+    assert approved.status_code == 200, approved.text
+
+
+def test_analysis_uses_each_candidates_own_cycle(network):
+    from app.models import utcnow
+    from app.network_models import NetworkRequirement
+    from app.ops_models import OpsChange
+
+    n = network
+    req = n["send"](n["a"], "/requirements", request_body(n)).json()
+    first = _lead(n)
+    second = _lead(n, psid="second-analysis-prospect")
+    _approve(n, req, first)
+    _approve(n, req, second)
+    path = f"/requirements/{req['id']}/candidates/{second}/decision"
+    for version, action in enumerate(["select", "withdraw", "select", "confirm"], start=2):
+        response = n["send"](n["a"], path, {"action": action, "version": version}, method="PUT")
+        assert response.status_code == 200, response.text
+
+    now = utcnow()
+    hours_ago = iter([12, 10, 5, 4, 3, 2, 1, 0.5])
+    with n["Session"].begin() as db:
+        submitted_at = now - timedelta(hours=13)
+        db.get(NetworkRequirement, req["id"]).created_at = submitted_at
+        submission = db.query(OpsChange).filter_by(entity_id=req["id"], entity_type="network_requirement").one()
+        submission.created_at = submitted_at
+        events = db.query(OpsChange).filter_by(
+            entity_id=req["id"], entity_type="network_candidate_decision",
+        ).order_by(OpsChange.created_at, OpsChange.id)
+        for event in events:
+            event.created_at = now - timedelta(hours=next(hours_ago))
+    response = n["send"](n["admin"], "/project-analysis", method="GET")
+    assert response.status_code == 200, response.text
+    metrics = {row["label"]: row for row in response.json()["stage_metrics"]}
+    assert metrics["Selección"] == {"label": "Selección", "count": 2, "hours": 1.0}
+    assert metrics["Acuerdo"] == {"label": "Acuerdo", "count": 1, "hours": 0.5}
 
 
 def test_entry_documents_and_active_samples(network):

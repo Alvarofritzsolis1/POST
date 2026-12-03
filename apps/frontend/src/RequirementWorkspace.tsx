@@ -9,7 +9,7 @@ import PersonAvatar from "./PersonAvatar";
 import EntryDocuments from "./EntryDocuments";
 import ManagementAssignment from "./ManagementAssignment";
 import RequirementCandidateChat from "./RequirementCandidateChat";
-import { change, net, type Capacity, type Requirement, type SearchOutcome } from "./networkApi";
+import { change, net, type Capacity, type Requirement, type SearchOutcome, type RequirementFocus } from "./networkApi";
 import { dateText, errorText } from "./NetworkUI";
 import "./requirement-workspace.css";
 
@@ -39,6 +39,8 @@ type Candidate = {
   tracking: Tracking; my_interest: boolean; profile_revision: string;
   worksite_interest?: {name: string; at: string}[];
   handoff?: {completed:number;total:number;missing:string[]};
+  handoff_blockers?: string[];
+  commitment_conflict?: boolean;
   evaluation_score?: number|null;
 };
 type CapacityMatch = { id: string; score: number; reasons: string[]; capacity: Capacity };
@@ -54,24 +56,14 @@ type CandidatesResponse = {
   summary: Record<Stage, number>;
   review_counts: Record<typeof REVIEW_STAGES[number][0], number> & {archived?: number};
 };
-const STAGES: { value: Stage; label: string }[] = [
-  { value: "suggested", label: "Sugerido" },
-  { value: "interested", label: "Interesado confirmado" },
-  { value: "contacted", label: "Contactado" },
-  { value: "evaluating", label: "En evaluación" },
-  { value: "selected", label: "Preseleccionado" },
-  { value: "discarded", label: "Descartado" },
-];
-const stageLabel = (stage: Stage) => STAGES.find(s => s.value === stage)?.label || "Sugerido";
 const init = (candidate: Candidate | undefined) => ({
-  stage: candidate?.tracking.stage || "suggested" as Stage,
   note: candidate?.tracking.note || "",
   follow_up_on: candidate?.tracking.follow_up_on || "",
 });
 const easyDate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) ? dateText(value) : value || "Por confirmar";
 
 export default function RequirementWorkspace({
-  requirement, children, onCapacity, onEdit, onReviewPublication, onDelete, deleting, deleteError, canDeleteContact = false, canReview, canDecide, resident, userId,
+  requirement, children, onCapacity, onEdit, onReviewPublication, onDelete, deleting, deleteError, canDeleteContact = false, canReview, canDecide, resident, userId, initialFocus, specialties, communes,
 }: {
   requirement: Requirement;
   children: ReactNode;
@@ -86,6 +78,9 @@ export default function RequirementWorkspace({
   canDecide: boolean;
   resident: boolean;
   userId: string;
+  initialFocus?: RequirementFocus;
+  specialties: string[];
+  communes: string[];
 }) {
   const [tab, setTab] = useState<"candidates" | "facebook" | "admin">("candidates");
   const [data, setData] = useState<CandidatesResponse | null>(null);
@@ -100,14 +95,17 @@ export default function RequirementWorkspace({
   const [layout,setLayout] = useState<"all"|"profile"|"chat">("all");
   const [reviewFilter, setReviewFilter] = useState<ReviewStage | null>(null);
   const [query, setQuery] = useState("");
-  const [stageFilter, setStageFilter] = useState("all");
+  const [linkedOnly, setLinkedOnly] = useState(false);
+  const [chatQuestion, setChatQuestion] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [closing, setClosing] = useState(false);
   const [justClosed, setJustClosed] = useState(false);
-  const [form, setForm] = useState<{stage:Stage; note:string; follow_up_on:string}>({stage:"suggested", note:"", follow_up_on:""});
+  const [form, setForm] = useState(() => init(undefined));
+  const shell = useRef<HTMLDivElement>(null);
+  const focused = useRef(false);
 
   const load = useCallback(async (quiet = false) => {
     if (!quiet) setLoading(true);
@@ -138,7 +136,6 @@ export default function RequirementWorkspace({
   const candidates = data?.candidates || [];
   const selected = candidates.find(candidate => candidate.id === selectedId);
   const formChanged = !!selected && (
-    form.stage !== selected.tracking.stage ||
     form.note !== selected.tracking.note ||
     form.follow_up_on !== (selected.tracking.follow_up_on || "")
   );
@@ -161,16 +158,16 @@ export default function RequirementWorkspace({
   const filtered = useMemo(() => candidates.filter(candidate => {
     const text = [candidate.name, candidate.company, ...candidate.trades, candidate.work_area]
       .join(" ").toLocaleLowerCase("es-CL");
-    const stateOK = stageFilter === "all" ||
-      (stageFilter === "linked" ? candidate.linked : candidate.tracking.stage === stageFilter);
+    const stateOK = !linkedOnly || candidate.linked;
     return stateOK && (!reviewFilter || candidate.tracking.review_stage === reviewFilter) && text.includes(query.trim().toLocaleLowerCase("es-CL"));
-  }), [candidates, query, stageFilter, reviewFilter]);
+  }), [candidates, query, linkedOnly, reviewFilter]);
 
   function choose(id: string) {
     if (id === selectedId) return true;
     if ((formChanged || chatDraftDirty) && !window.confirm("Hay cambios sin guardar en la ficha o en un mensaje. ¿Descartarlos?")) return;
     setSelectedId(id);
     setChatLeadId("");
+    setChatQuestion("");
     setChatDraftDirty(false);
     setNotice("");
     return true;
@@ -189,18 +186,13 @@ export default function RequirementWorkspace({
       const updated = await change<Tracking>(
         "/requirements/" + encodeURIComponent(requirement.id) +
         "/candidates/" + encodeURIComponent(selected.id) + "/follow-up",
-        { stage: form.stage, note: form.note.trim(), follow_up_on: form.follow_up_on || null,
+        { note: form.note.trim(), follow_up_on: form.follow_up_on || null,
           version: selected.tracking.version }, "PUT"
       );
       setData(prev => prev ? ({
         ...prev,
         candidates: prev.candidates.map(candidate => candidate.id === selected.id
-          ? { ...candidate, tracking: updated } : candidate),
-        summary: updated.stage === selected.tracking.stage ? prev.summary : {
-          ...prev.summary,
-          [selected.tracking.stage]: Math.max(0, (prev.summary[selected.tracking.stage] || 0) - 1),
-          [updated.stage]: (prev.summary[updated.stage] || 0) + 1,
-        },
+          ? { ...candidate, tracking: { ...updated, review_stage: candidate.tracking.review_stage } } : candidate),
       }) : prev);
       setNotice("Seguimiento guardado");
       window.dispatchEvent(new Event("galant-network-follow-up-saved"));
@@ -290,6 +282,30 @@ export default function RequirementWorkspace({
   const activeStep = outcome ? "closed" :
     (["confirmed", "selected", "enabled"] as const).find(stage => !!data?.review_counts[stage]) ??
     requirement.search_stage;
+
+  useEffect(() => {
+    if (!data || !initialFocus || focused.current) return;
+    if (initialFocus === "close" && canDecide && !outcome &&
+        requirement.state === "published" && confirmed.length) {
+      focused.current = true;
+      setClosing(true);
+      return;
+    }
+    if (initialFocus === "confirm" && canDecide && !outcome) {
+      const choice = data.candidates.find(candidate => candidate.tracking.review_stage === "selected");
+      if (choice && selectedId !== choice.id) {
+        setSelectedId(choice.id);
+        return;
+      }
+    }
+    const target = shell.current?.querySelector<HTMLElement>('[data-workflow-focus="' + initialFocus + '"]');
+    if (target) {
+      focused.current = true;
+      target.focus();
+      target.scrollIntoView({ block: "nearest" });
+    }
+  }, [data, initialFocus, canDecide, outcome, requirement.state, confirmed.length, selectedId]);
+
   async function closeSearch(reason: string) {
     setSaving(true);
     setError("");
@@ -331,12 +347,12 @@ export default function RequirementWorkspace({
 
   const openChat = selected && chatLeadId === selected.id;
   const chat = openChat && <RequirementCandidateChat key={selected.id} userId={userId} requirementId={requirement.id}
-    leadId={selected.id} name={selected.name}
+    leadId={selected.id} name={selected.name} suggestedQuestion={chatQuestion}
     contactMissing={!selected.phone && !selected.email && !selected.phone_opt_out && !selected.email_opt_out}
     onBack={() => { if (confirmAbandon()) { setChatLeadId(""); setChatDraftDirty(false); } }}
     onDraftDirty={setChatDraftDirty}/>;
 
-  return <div className="nwc-shell">
+  return <div className="nwc-shell" ref={shell}>
     <div className="nwc-topline">
       <div className="nwc-titleline">
         <span className="nwc-symbol"><BriefcaseBusiness size={22}/></span>
@@ -372,7 +388,7 @@ export default function RequirementWorkspace({
         aria-current={activeStep === stage ? "step" : undefined}>{label}</li>)}
     </ol>}
     {outcome ? <section className={"nwc-outcome" + (justClosed ? " nwc-outcome--celebrate" : "")}
-      aria-label="Resultado del requerimiento" role="status">
+      aria-label="Resultado del requerimiento" role="status" data-workflow-focus="result" tabIndex={-1}>
       {justClosed && outcome.outcome === "agreement" && <span className="nwc-celebration" aria-hidden="true">
         <i/><i/><i/><i/><i/>
       </span>}
@@ -385,7 +401,7 @@ export default function RequirementWorkspace({
           <button type="button" className="nwc-ghost" disabled={saving} onClick={() => void acknowledgeClosure()}>Marcar cierre revisado</button>}
       </div>
     </section> : canDecide && data && requirement.state === "published" &&
-      <button type="button" className="nwc-ghost nwc-finish" onClick={() => { if (confirmAbandon()) setClosing(true); }}>Finalizar búsqueda</button>}
+      <button type="button" className="nwc-ghost nwc-finish" data-workflow-focus="close" onClick={() => { if (confirmAbandon()) setClosing(true); }}>Finalizar búsqueda</button>}
     {outcome?.outcome === "agreement" && <EntryDocuments requirement={requirement} outcome={outcome} canReview={canReview} update={next=>setData(prev=>prev ? {...prev, search_outcome:next} : prev)}/>}
     {canDeleteContact && !outcome && requirement.state === "published" && <ManagementAssignment key={requirement.id} id={requirement.id}/>}
     {closing && <SearchCloseDialog confirmed={confirmed} busy={saving} cancel={() => setClosing(false)} complete={closeSearch}/>}
@@ -432,15 +448,18 @@ export default function RequirementWorkspace({
     </>}
     {tab === "candidates" && canReview && <div className="nwc-tabs" role="group" aria-label="Espacio de trabajo"><button type="button" aria-pressed={layout==="all"} onClick={()=>setLayout("all")}>Todo</button><button type="button" aria-pressed={layout==="profile"} onClick={()=>setLayout("profile")}>Ampliar evaluación</button><button type="button" disabled={!selected} aria-pressed={layout==="chat"} onClick={()=>{if(selected && confirmAbandon()){setChatLeadId(selected.id);setLayout("chat");}}}>Chat amplio</button></div>}
     {tab === "candidates" && <div className={"nwc-content" + (canReview && openChat ? " nwc-content--chat" : "") + (canReview && layout==="profile" ? " nwc-focus-profile" : canReview && layout==="chat" && openChat ? " nwc-focus-chat" : "")}>
-      <section className="nwc-list" aria-label="Posibles candidatos">
+      <section className="nwc-list" aria-label="Posibles candidatos" data-workflow-focus="prospects" tabIndex={-1}>
         <div className="nwc-listhead">
           <div><h3>{resident ? "Contactos aprobados" : "Prospectos del requerimiento"}</h3><small>{filtered.length} perfiles visibles</small></div>
           <label className="nwc-search"><Search size={16}/><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Buscar por nombre u oficio" aria-label="Buscar candidatos"/></label>
-          <label className="nwc-filter"><Filter size={15}/><select value={stageFilter} onChange={e => setStageFilter(e.target.value)} aria-label="Filtrar candidatos por etapa">
+          <label className="nwc-filter"><Filter size={15}/><select value={reviewFilter ?? "all"}
+            onChange={e => setReviewFilter(e.target.value === "all" ? null : e.target.value as ReviewStage)}
+            aria-label="Filtrar candidatos por etapa">
             <option value="all">Todas las etapas</option>
-            <option value="linked">Relacionados a la necesidad</option>
-            {STAGES.map(s=><option key={s.value} value={s.value}>{s.label}</option>)}
+            {REVIEW_STAGES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            {outcome && canReview && <option value="archived">Archivados</option>}
           </select></label>
+          <label className="nw-check"><input type="checkbox" checked={linkedOnly} onChange={e => setLinkedOnly(e.target.checked)}/> Vinculados a la solicitud</label>
         </div>
         {loading && !data ? <div className="nwc-empty"><LoaderCircle className="nwc-spin" size={23}/> Buscando perfiles relacionados…</div> :
           filtered.length ? <div className="nwc-people">
@@ -450,11 +469,12 @@ export default function RequirementWorkspace({
               <span className="nwc-person-body"><strong>{candidate.name}</strong>
                 <small>{candidate.trades.slice(0,2).join(" · ") || "Oficio por confirmar"}</small>
                 <span className="nwc-person-status">{candidate.linked && <em>Vinculado</em>}
-                <em className={candidate.tracking.stage === "suggested" ? "muted" : "highlight"}>{candidate.tracking.review_stage === "archived" ? "Archivado" : REVIEW_STAGES.find(([value]) => value === candidate.tracking.review_stage)?.[1]}</em></span>
+                <em className={candidate.tracking.review_stage === "incomplete" ? "muted" : "highlight"}>{candidate.tracking.review_stage === "archived" ? "Archivado" : REVIEW_STAGES.find(([value]) => value === candidate.tracking.review_stage)?.[1]}</em></span>
               </span>
               <span className="nwc-fit">{candidate.fit.compatibility === null ? "—" : candidate.fit.compatibility + "%"}<small>afinidad</small></span>
             </button>)}
           </div> : <div className="nwc-empty">{resident && !candidates.length ? "Gestión revisa los perfiles. Los contactos aprobados aparecerán aquí." : "No hay perfiles para este filtro."}</div>}
+        {!!data && data.candidate_total > candidates.length && <p className="nwc-listnote">Se muestran {candidates.length} de {data.candidate_total} prospectos encontrados.</p>}
         {data?.source_limited && <p className="nwc-listnote">La búsqueda se limita a los 1500 contactos más recientes. Refina el alcance antes de considerar completa esta lista.</p>}
         {!!data?.capacities.length && <div className="nwc-caps">
           <h3>Contratistas disponibles en otras obras</h3>
@@ -474,7 +494,7 @@ export default function RequirementWorkspace({
               <div className="nwc-chips">{selected.trades.map(t=><span key={t}>{t}</span>)}{selected.linked && <span className="is-linked"><Check size={13}/> Relacionado</span>}</div>
             </div>
             <button type="button" className="nwc-open-chat" onClick={() => {
-              if (confirmAbandon()) setChatLeadId(selected.id);
+              if (confirmAbandon()) { setChatQuestion(""); setChatLeadId(selected.id); }
             }} aria-label={"Abrir chat con " + selected.name}>
               <MessageCircle size={17}/> Chat
             </button>
@@ -540,20 +560,29 @@ export default function RequirementWorkspace({
                 <dt>{label}</dt><dd>{selected.tracking.review?.evaluate?.evidence[key]}</dd>
               </div>)}</dl>
             </details>}
+          {!outcome && selected.commitment_conflict && <p className="nwc-softwarn" role="status">
+            La dotación o las fechas se cruzan con otro compromiso confirmado.
+          </p>}
           {!outcome && canReview && requirement.state === "published" &&
             <ProfileCorrection key={selected.id + "/" + selected.profile_revision}
-              candidate={selected} busy={saving || formChanged} correct={correctProfile}/>}
+              candidate={selected} specialties={specialties} communes={communes} busy={saving || formChanged} correct={correctProfile}
+              ask={question => {
+                if (confirmAbandon()) {
+                  setChatQuestion(question);
+                  setChatLeadId(selected.id);
+                  setLayout("chat");
+                }
+              }}/>}
           {!outcome && (resident || canDecide) && requirement.state === "published" &&
             ["enabled", "selected", "confirmed"].includes(selected.tracking.review_stage) &&
             <button type="button" className="nwc-ghost" aria-pressed={selected.my_interest} disabled={saving}
               onClick={() => void markInterest()}>{selected.my_interest ? "Retirar mi interés" : "Marcar mi interés"}</button>}
           {!outcome && (canReview || canDecide) && requirement.state === "published" &&
             <CandidateReview key={selected.id + "/" + selected.tracking.version} tracking={selected.tracking}
-              canReview={canReview} canDecide={canDecide} missing={selected.handoff?.missing??[]} busy={saving || formChanged} decide={decide}/>}
+              canReview={canReview} canDecide={canDecide} missing={selected.handoff_blockers??selected.handoff?.missing??[]} conflict={!!selected.commitment_conflict} busy={saving || formChanged} decide={decide}/>}
           {!outcome && <form className="nwc-track nwc-followup-form" onSubmit={e => { e.preventDefault(); void save(); }}>
-            <div className="nwc-trackhead"><h4><Clock3 size={17}/> Seguimiento del residente</h4><span>Solo para esta solicitud</span></div>
+            <div className="nwc-trackhead"><h4><Clock3 size={17}/> Notas y próxima gestión</h4><span>Solo para esta solicitud</span></div>
             <div className="nwc-trackfields">
-              <label>Etapa<select value={form.stage} onChange={e => setForm(old => ({...old,stage:e.target.value as Stage}))}>{STAGES.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}</select></label>
               <label>Próxima gestión<input type="date" value={form.follow_up_on} onChange={e => setForm(old => ({...old,follow_up_on:e.target.value}))}/></label>
             </div>
             <label>Observación<textarea rows={2} maxLength={2000} value={form.note} placeholder="Ej. Confirmar disponibilidad y experiencia en obra" onChange={e => setForm(old => ({...old,note:e.target.value}))}/></label>
@@ -592,12 +621,13 @@ export default function RequirementWorkspace({
   </div>;
 }
 
-function CandidateReview({ tracking, canReview, canDecide, busy, missing, decide }: {
+function CandidateReview({ tracking, canReview, canDecide, busy, missing, conflict, decide }: {
   tracking: Tracking;
   canReview: boolean;
   canDecide: boolean;
   busy: boolean;
   missing: string[];
+  conflict: boolean;
   decide: (action: Decision, evaluation?: Evaluation, reason?: string, ratings?: Ratings) => Promise<void>;
 }) {
   const evaluationId = useId();
@@ -636,9 +666,9 @@ function CandidateReview({ tracking, canReview, canDecide, busy, missing, decide
         onClick={() => void decide("approve")}>Aprobar y entregar a obra</button>}
       {canHold && <button type="button" disabled={busy || reason.trim().length < 8} onClick={() => void decide("hold", undefined, reason.trim())}>Dejar en espera</button>}
       {canReview && stage === "hold" && <button type="button" disabled={busy} onClick={() => void decide("reopen")}>Reanudar revisión</button>}
-      {canDecide && stage === "enabled" && <button type="button" disabled={busy} onClick={() => void decide("select")}>Seleccionar</button>}
+      {canDecide && stage === "enabled" && <button type="button" disabled={busy || conflict} onClick={() => void decide("select")}>Seleccionar</button>}
       {canDecide && stage === "selected" && <>
-        <button type="button" disabled={busy} onClick={() => void decide("confirm")}>Confirmar acuerdo</button>
+        <button type="button" data-workflow-focus="confirm" disabled={busy || conflict} onClick={() => void decide("confirm")}>Confirmar acuerdo</button>
         <button type="button" disabled={busy} onClick={() => void decide("withdraw")}>Retirar selección</button>
       </>}
     </div>
@@ -693,35 +723,69 @@ const PROFILE_FIELDS = [
   ["contact_phone", "Teléfono compartido"], ["contact_email", "Correo compartido"],
 ] as const;
 
-function ProfileCorrection({ candidate, busy, correct }: {
+const PENDING_FIELDS = {
+  Nombre: ["name", "¿Nos confirmas tu nombre para la ficha?"],
+  Oficio: ["specialty", "¿Qué oficio realizas para este tipo de trabajo?"],
+  Comuna: ["work_area", "¿En qué comuna o sector puedes trabajar?"],
+  Experiencia: ["experience", "¿Cuántos años de experiencia tienes en este oficio y qué trabajos has realizado?"],
+  Disponibilidad: ["availability", "¿Desde qué fecha puedes comenzar?"],
+  Contacto: ["contact_email", "Si te acomoda, ¿puedes compartir un teléfono o correo para coordinar? Es opcional."],
+} as const;
+
+function ProfileCorrection({ candidate, specialties, communes, busy, correct, ask }: {
   candidate: Candidate;
+  specialties: string[];
+  communes: string[];
   busy: boolean;
   correct: (field: string, value: string, evidence: string) => Promise<void>;
+  ask: (question: string) => void;
 }) {
-  const [field, setField] = useState<typeof PROFILE_FIELDS[number][0]>(
-    candidate.workers === null ? "workers" : !candidate.availability ? "availability" :
-    !candidate.work_area ? "work_area" : !candidate.experience ? "experience" : "specialty",
-  );
-  const [value, setValue] = useState("");
-  const [evidence, setEvidence] = useState("");
   const options = PROFILE_FIELDS.filter(([key]) =>
     (key !== "name" || !candidate.name_opt_out) && (key !== "contact_phone" || !candidate.phone_opt_out) && (key !== "contact_email" || !candidate.email_opt_out));
-  return <details className="nwc-profile-extras">
-    <summary>Resolver datos pendientes</summary>
-    <form className="nwc-track" onSubmit={event => {
-      event.preventDefault();
-      void correct(field, value.trim(), evidence.trim());
-    }}>
-      <div className="nwc-trackfields">
-        <label>Dato de la ficha<select value={field} onChange={event => {
-          setField(event.target.value as typeof field);
-          setValue("");
-        }}>
-          {options.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-        </select></label>
-        <label>Valor confirmado
+  const pending = (candidate.handoff?.missing ?? []).flatMap(label => {
+    const row = PENDING_FIELDS[label as keyof typeof PENDING_FIELDS];
+    if (!row) return [];
+    const [key, question] = row;
+    const field: typeof PROFILE_FIELDS[number][0] = key === "contact_email" && candidate.email_opt_out ? "contact_phone" : key;
+    return options.some(([option]) => option === field) ? [{label, field, question}] : [];
+  });
+  const [field, setField] = useState<typeof PROFILE_FIELDS[number][0]>(pending[0]?.field ?? "specialty");
+  const [value, setValue] = useState("");
+  const [evidence, setEvidence] = useState("");
+  const [immediate, setImmediate] = useState(false);
+  const fieldId = useId();
+  const details = useRef<HTMLDetailsElement>(null);
+  function pick(next: typeof field) {
+    setField(next);
+    setValue("");
+    setImmediate(false);
+  }
+  const confirmed = immediate ? "Inmediata" : value.trim();
+  return <div className="nwc-profile-extras">
+    {pending.length > 0 && <ul className="nwc-pending-actions">
+      {pending.map(item => <li key={item.label}>
+        <span>{item.label} pendiente</span>
+        <button type="button" className="nwc-ghost" onClick={() => {
+          pick(item.field);
+          if (details.current) details.current.open = true;
+          document.getElementById(fieldId)?.focus();
+        }}>Resolver {item.label.toLocaleLowerCase("es-CL")}</button>
+        <button type="button" className="nw-text-button" onClick={() => ask(item.question)}>Consultar por chat</button>
+      </li>)}
+    </ul>}
+    <details ref={details}>
+      <summary>Resolver datos pendientes</summary>
+      <form className="nwc-track" onSubmit={event => {
+        event.preventDefault();
+        void correct(field, confirmed, evidence.trim());
+      }}>
+        <div className="nwc-trackfields">
+          <label>Dato de la ficha<select value={field} onChange={event => pick(event.target.value as typeof field)}>
+            {options.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+          </select></label>
+          <label htmlFor={fieldId}>Valor confirmado</label>
           {field === "entity_type" || field === "team_available" ?
-            <select required value={value} onChange={event => setValue(event.target.value)}>
+            <select id={fieldId} required value={value} onChange={event => setValue(event.target.value)}>
               <option value="">Seleccionar</option>
               {field === "entity_type" ? <>
                 <option value="individual">Persona individual</option><option value="company">Empresa</option>
@@ -729,12 +793,20 @@ function ProfileCorrection({ candidate, busy, correct }: {
                 <option value="true">Sí</option><option value="false">No</option>
               </>}
             </select> :
-            <input required value={value} maxLength={1200} onChange={event => setValue(event.target.value)}/>}
-        </label>
-      </div>
-      <label>Evidencia o fuente<textarea required minLength={8} maxLength={2000} rows={2} value={evidence}
-        onChange={event => setEvidence(event.target.value)}/></label>
-      <div className="nwc-trackactions"><button type="submit" disabled={busy || !value.trim() || evidence.trim().length < 8}>Guardar dato</button></div>
-    </form>
-  </details>;
+            <input id={fieldId} required={!immediate} disabled={immediate} value={value} maxLength={1200}
+              type={field === "availability" ? "date" : field === "contact_email" ? "email" : field === "contact_phone" ? "tel" : field === "workers" ? "number" : "text"}
+              min={field === "workers" ? 1 : undefined} max={field === "workers" ? 5000 : undefined}
+              list={field === "specialty" ? fieldId + "-trades" : field === "work_area" ? fieldId + "-communes" : undefined}
+              onChange={event => setValue(event.target.value)}/>}
+          {field === "specialty" && <datalist id={fieldId + "-trades"}>{specialties.map(trade => <option value={trade} key={trade}/>)}</datalist>}
+          {field === "work_area" && <datalist id={fieldId + "-communes"}>{communes.map(name => <option value={name} key={name}/>)}</datalist>}
+          {field === "availability" && <label className="nw-check"><input type="checkbox" checked={immediate}
+            onChange={event => setImmediate(event.target.checked)}/> Disponibilidad inmediata confirmada</label>}
+        </div>
+        <label>Evidencia o fuente<textarea required minLength={8} maxLength={2000} rows={2} value={evidence}
+          onChange={event => setEvidence(event.target.value)}/></label>
+        <div className="nwc-trackactions"><button type="submit" disabled={busy || !confirmed || evidence.trim().length < 8}>Guardar dato</button></div>
+      </form>
+    </details>
+  </div>;
 }

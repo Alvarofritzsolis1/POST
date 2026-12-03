@@ -355,3 +355,7 @@
 .nwc-trackfields > div { min-width:0; }
 .nwc-trackfields > div > label { display:grid; gap:5px; margin-bottom:8px; }
 .nwc-scoreline { grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); }
+
+.nwc-pending-actions { list-style: none; padding: 0; margin: 0 0 12px; display: grid; gap: 6px; }
+.nwc-pending-actions li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.nwc-pending-actions span { font-weight: 650; }
