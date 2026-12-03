@@ -52,6 +52,8 @@ import {
   type Overview,
   type Page,
   type Requirement,
+  type RequirementGroup,
+  type RequirementHubPage,
 } from "./networkApi";
 import {
   AwardForm,
@@ -66,6 +68,7 @@ import { NetworkQuickForm } from "./NetworkQuickForm";
 const FacebookCenter = lazy(() => import("./FacebookCenter"));
 import GalancitoWidget from "./GalancitoWidget";
 import RequirementWorkspace from "./RequirementWorkspace";
+import RequirementsHub from "./RequirementsHub";
 import ProjectWorkflowAnalysis, { NetworkWorksiteSettings } from "./ProjectWorkflowAnalysis";
 import ContractorDirectory from "./ContractorDirectory";
 import {
@@ -157,7 +160,9 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
   const [tab, setTab] = useState("home"),
     [catalog, setCatalog] = useState<Catalog>(emptyCatalog);
   const [overview, setOverview] = useState<Overview | null>(null),
-    [reqs, setReqs] = useState<Page<Requirement>>({ rows: [], total: 0 });
+    [reqs, setReqs] = useState<RequirementHubPage>({ rows: [], total: 0 });
+  const [hubFilter, setHubFilter] = useState<RequirementGroup>("all");
+  const [latestRequest, setLatestRequest] = useState("");
   const [caps, setCaps] = useState<Page<Capacity>>({ rows: [], total: 0 }),
     [matches, setMatches] = useState<Page<Match>>({ rows: [], total: 0 });
   const [awards, setAwards] = useState<Page<Award>>({ rows: [], total: 0 }),
@@ -240,7 +245,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
         refreshCatalog(),
         net<Overview>("/overview?" + query + (mine ? "&mine=true" : "")),
         ["home", "requirements"].includes(tab)
-          ? net<Page<Requirement>>(
+          ? net<RequirementHubPage>(
               "/requirements" +
                 suffix +
                 "&q=" +
@@ -248,7 +253,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
                 "&priority=" +
                 priority +
                 "&mine=" +
-                mine,
+                mine + (tab === "requirements" ? "&hub=true&hub_group=" + hubFilter : ""),
             )
           : null,
         ["home", "capacities"].includes(tab)
@@ -285,7 +290,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
     } finally {
       if (id === generation.current) setLoading(false);
     }
-  }, [tab, query, page, debouncedSearch, priority, mine, refreshCatalog]);
+  }, [tab, query, page, debouncedSearch, priority, mine, hubFilter, refreshCatalog]);
   useEffect(() => {
     let active = true;
     const sync = () => {
@@ -332,8 +337,9 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
       ]);
       setDeleteError("");
       setSelectedReq(requirement);
-      setPanel(view === "publication" && (requirement.facebook?.can_prepare || requirement.facebook?.can_register)
-        ? "publication" : "detail");
+      setPanel(view === "edit" && requirement.editable ? "request-form" :
+        view === "publication" && (requirement.facebook?.can_prepare || requirement.facebook?.can_register)
+          ? "publication" : "detail");
       setFiles([]);
       setHistory({ rows: [], total: 0 });
     } catch (err) {
@@ -419,8 +425,12 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
     setPanel("");
     void refresh();
     window.dispatchEvent(new Event("galant-network-changed"));
-    // La publicación nueva confirma el resultado en el feed, sin abrir otro panel.
-    if (req && selectedReq) void openReq(req.id);
+    if (req && panel === "request-form" && !selectedReq) {
+      setLatestRequest(req.id);
+      setHubFilter("all");
+      setSearch(""); setSpecialty(""); setPriority(""); setSite(req.site_id);
+      setPage(0); setTab("requirements");
+    } else if (req && selectedReq) void openReq(req.id);
   }
   async function interest(m: Match, contact = true) {
     try {
@@ -525,16 +535,6 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
       deletionInFlight.current = false;
       setDeletingReq(null);
     }
-  }
-  const residentGroups = [
-    { name: "Requieren tu acción", rows: [] as Requirement[] },
-    { name: "En gestión", rows: [] as Requirement[] },
-    { name: "Finalizados", rows: [] as Requirement[] },
-  ];
-  for (const row of reqs.rows) {
-    const next = row.created_by === user.id &&
-      (!!row.return_reason || ["enabled", "selected", "confirmed"].includes(row.search_stage ?? ""));
-    residentGroups[row.search_stage === "closed" ? 2 : next ? 0 : 1].rows.push(row);
   }
   const reqCard = (r: Requirement) => {
     const fb = r.facebook;
@@ -665,7 +665,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
         <div className="nw-master-brand"><span aria-hidden="true"><LayoutDashboard size={21}/></span>
           <div><b>GALANT</b><h1>Red de Obras<span>.</span></h1></div>
         </div>
-        {canPublish && tab !== "home" && (
+        {canPublish && tab !== "home" && tab !== "requirements" && (
           <div className="nw-row nw-wrap">
             <button
               className="nw-btn"
@@ -752,7 +752,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
           ))}
         </nav>
       )}
-      <div className="nw-filters" hidden={["home", "contractors", "profiles", "facebook", "publications"].includes(tab)}>
+      <div className="nw-filters" hidden={["home", "requirements", "contractors", "profiles", "facebook", "publications"].includes(tab)}>
         <label>
           <Building2 size={16} />
           <select
@@ -1006,67 +1006,16 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
         </section>
       )}
       {tab === "requirements" && (
-        <>
-          <div className="nw-section-title">
-            <h2>
-              Necesito contratista <span>{reqs.total}</span>
-            </h2>
-            {canPublish && (
-              <button
-                className="nw-btn"
-                onClick={() => {
-                  setSelectedReq(null);
-                  setPanel("request-form");
-                }}
-              >
-                <Plus size={16} />
-                Crear requerimiento
-              </button>
-            )}
-          </div>
-          {reqs.rows.length ? (
-            user.role === "resident" && mode !== "kanban" ? (
-              <div className="nw-resident-board">
-                {residentGroups.map(({ name, rows }) => <section key={name}>
-                  <h3>{name}</h3>
-                  <div className={"nw-cards " + (mode === "list" ? "nw-list-view" : "")}>
-                    {rows.map(reqCard)}
-                  </div>
-                  {!rows.length && <Empty title="Sin solicitudes en este grupo" />}
-                </section>)}
-              </div>
-            ) : mode === "kanban" ? (
-              <div className="nw-kanban">
-                {[
-                  "none",
-                  "partial",
-                  "full",
-                  "in_progress",
-                  "completed",
-                  "cancelled",
-                ].map((state) => (
-                  <section key={state}>
-                    <h3>{labels[state] || state}</h3>
-                    {reqs.rows
-                      .filter((r) => r.allocation_state === state)
-                      .map(reqCard)}
-                  </section>
-                ))}
-              </div>
-            ) : (
-              <div
-                className={
-                  "nw-cards " + (mode === "list" ? "nw-list-view" : "")
-                }
-              >
-                {reqs.rows.map(reqCard)}
-              </div>
-            )
-          ) : (
-            <Empty title="No hay requerimientos con estos filtros" />
-          )}
-          {pageControls}
-        </>
+        <RequirementsHub page={reqs} filter={hubFilter}
+          onFilter={value => { setHubFilter(value); setPage(0); }}
+          search={search} onSearch={value => { setSearch(value); setPage(0); }}
+          site={site} onSite={value => { setSite(value); setPage(0); }}
+          sites={catalog.sites.filter(s => user.role !== "resident" || s.editable)}
+          canCreate={canPublish} resident={user.role === "resident"}
+          loading={loading} latest={latestRequest}
+          open={id => void openReq(id)} edit={id => void openReq(id, "edit")}
+          create={() => { setSelectedReq(null); setPanel("request-form"); }}
+          pagination={pageControls}/>
       )}
       {tab === "capacities" && (
         <>
