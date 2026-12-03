@@ -280,9 +280,10 @@ def requirements(
         rows, total = pagination(query.order_by(*order), db, limit, offset)
         groups = {}
     progress = workflow_progress(db, user, [r.id for r in rows])
+    assignments = management_assignments(db, user, [row.id for row in rows]) if hub else {}
     views = []
     for row in rows:
-        view = requirement_view(db, user, row, progress=progress.get(row.id, {}))
+        view = requirement_view(db, user, row, progress=progress.get(row.id, {}), assignment=assignments.get(row.id))
         if hub:
             view["hub_group"] = groups[row.id]
             view["search_result"] = row.search_outcome.get("outcome") if row.search_outcome and manages(db, user, row.site_id) else None
