@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import DeleteContractorProfile from "./DeleteContractorProfile";
 import {
   ArrowRight, Check, CheckCircle2, CircleAlert, Clock3, Mail, Phone, MessageCircle,
@@ -600,6 +600,7 @@ function CandidateReview({ tracking, canReview, canDecide, busy, missing, decide
   missing: string[];
   decide: (action: Decision, evaluation?: Evaluation, reason?: string, ratings?: Ratings) => Promise<void>;
 }) {
+  const evaluationId = useId();
   const [evidence, setEvidence] = useState<Evaluation>(tracking.review?.evaluate?.evidence ?? {});
   const [ratings,setRatings] = useState<Ratings>(tracking.review?.evaluate?.ratings ?? {});
   const [reason, setReason] = useState("");
@@ -612,7 +613,17 @@ function CandidateReview({ tracking, canReview, canDecide, busy, missing, decide
     </div>
     {canEvaluate && <form className="nwc-review-form" onSubmit={event => { event.preventDefault(); void decide("evaluate", evidence, undefined, ratings); }}>
       <div className="nwc-trackfields">
-        {EVALUATION_FIELDS.map(([key, label]) => <div key={key}><label>{label}<textarea required minLength={8} maxLength={2000} rows={2} value={evidence[key] || ""} onChange={event => setEvidence(prev => ({ ...prev, [key]: event.target.value }))}/></label><label>Nota: {label}<select required value={ratings[key]??""} onChange={e=>setRatings(prev=>({...prev,[key]:e.target.value===""?undefined:Number(e.target.value)}))}><option value="">Pendiente</option>{[0,1,2,3,4,5].map(n=><option key={n} value={n}>{n}/5</option>)}</select></label></div>)}
+        {EVALUATION_FIELDS.map(([key, label]) => <div key={key}>
+          <label htmlFor={evaluationId + "-evidence-" + key}>{label}</label>
+          <textarea id={evaluationId + "-evidence-" + key} required minLength={8} maxLength={2000} rows={2}
+            value={evidence[key] || ""} onChange={event => setEvidence(prev => ({ ...prev, [key]: event.target.value }))}/>
+          <label htmlFor={evaluationId + "-rating-" + key}>Nota: {label}</label>
+          <select id={evaluationId + "-rating-" + key} aria-label={"Nota: " + label} required value={ratings[key]??""}
+            onChange={event=>setRatings(prev=>({...prev,[key]:event.target.value===""?undefined:Number(event.target.value)}))}>
+            <option value="">Pendiente</option>
+            {[0,1,2,3,4,5].map(n=><option key={n} value={n}>{n}/5</option>)}
+          </select>
+        </div>)}
       </div>
       <div className="nwc-trackactions"><button type="submit" disabled={busy}>Guardar evaluación</button></div>
     </form>}
