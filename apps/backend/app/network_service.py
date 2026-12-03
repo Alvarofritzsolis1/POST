@@ -28,7 +28,7 @@ from .network_models import (
     NetworkRequirement,
 )
 from .ops_api import audit_change
-from .ops_models import Contractor, ContractorWorksite, Worksite
+from .ops_models import Contractor, ContractorWorksite, OpsChange, Worksite
 from .platform_models import UserPreferences
 
 
@@ -377,6 +377,31 @@ def search_stage(req, progress):
     return "received"
 
 
+def management_assignments(db, user, requirement_ids):
+    """Explicit assignment history, stored in the existing durable audit log."""
+    if not requirement_ids:
+        return {}
+    result = {}
+    for row in db.scalars(select(OpsChange).where(
+        OpsChange.org_id == user.org_id,
+        OpsChange.entity_type == "network_management_assignment",
+        OpsChange.entity_id.in_(requirement_ids),
+    ).order_by(OpsChange.created_at.desc(), OpsChange.id.desc())):
+        if row.entity_id not in result:
+            result[row.entity_id] = {**(row.changes.get("to") or {}), "revision": row.id}
+    return result
+
+
+def eligible_management(db, user, site_id):
+    reviewers = select(NetworkMembership.user_id).join(
+        NetworkMember, NetworkMember.user_id == NetworkMembership.user_id,
+    ).where(NetworkMembership.site_id == site_id, NetworkMember.can_review_network.is_(True))
+    return list(db.scalars(select(User).where(
+        User.org_id == user.org_id, User.enabled.is_(True),
+        (User.role == "admin") | ((User.role == "resident") & User.id.in_(reviewers)),
+    ).order_by(User.id)))
+
+
 def workflow_task(req, progress):
     """The next obligation, independent of the viewer and the rendering."""
     stage = search_stage(req, progress)
@@ -469,6 +494,7 @@ def requirement_view(db, user, req, detailed=False, progress=None):
         "search_closed": bool(req.search_outcome),
         "search_stage": search_stage(req, progress if own else {}),
         "workflow_task": workflow_task(req, progress) if own else None,
+        "management_assignment": management_assignments(db, user, [req.id]).get(req.id) if own and detailed else None,
         "approved_contacts": sum(progress.get(stage, 0) for stage in ("enabled", "selected", "confirmed")) if own else 0,
         "search_outcome": req.search_outcome if own and detailed else None,
         "allocation_state": state,
