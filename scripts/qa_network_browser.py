@@ -708,6 +708,7 @@ def main():
             ("Capacidad de coordinación", "Confirmó dotación y fechas en la prueba"),
         ]:
             review.get_by_label(label, exact=True).fill(evidence)
+            review.get_by_label("Nota: " + label, exact=True).select_option("4")
         review.get_by_role("button", name="Guardar evaluación").click()
         expect(review.get_by_role("button", name="Aprobar y entregar a obra")).to_be_enabled()
         admin.screenshot(path=str(args.output / "supervisor-evaluacion.png"), full_page=True)
