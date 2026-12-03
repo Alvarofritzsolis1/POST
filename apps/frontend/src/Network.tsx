@@ -162,6 +162,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
   const [overview, setOverview] = useState<Overview | null>(null),
     [reqs, setReqs] = useState<RequirementHubPage>({ rows: [], total: 0 });
   const [hubFilter, setHubFilter] = useState<RequirementGroup>("all");
+  const [hubMine, setHubMine] = useState(true);
   const [latestRequest, setLatestRequest] = useState("");
   const [caps, setCaps] = useState<Page<Capacity>>({ rows: [], total: 0 }),
     [matches, setMatches] = useState<Page<Match>>({ rows: [], total: 0 });
@@ -253,7 +254,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
                 "&priority=" +
                 priority +
                 "&mine=" +
-                mine + (tab === "requirements" ? "&hub=true&hub_group=" + hubFilter : ""),
+                (tab === "requirements" ? hubMine : mine) + (tab === "requirements" ? "&hub=true&hub_group=" + hubFilter : ""),
             )
           : null,
         ["home", "capacities"].includes(tab)
@@ -290,7 +291,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
     } finally {
       if (id === generation.current) setLoading(false);
     }
-  }, [tab, query, page, debouncedSearch, priority, mine, hubFilter, refreshCatalog]);
+  }, [tab, query, page, debouncedSearch, priority, mine, hubFilter, hubMine, refreshCatalog]);
   useEffect(() => {
     let active = true;
     const sync = () => {
@@ -416,6 +417,9 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
     setTab(next);
     setPage(0);
     setError("");
+    if (next === "requirements" && tab !== "requirements") {
+      setHubFilter("all"); setSpecialty("");
+    }
     if (next === "home") {
       setSite(""); setSpecialty(""); setSearch(""); setPriority(""); setMine(false);
     }
@@ -427,7 +431,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
     window.dispatchEvent(new Event("galant-network-changed"));
     if (req && panel === "request-form" && !selectedReq) {
       setLatestRequest(req.id);
-      setHubFilter("all");
+      setHubFilter("all"); setHubMine(true);
       setSearch(""); setSpecialty(""); setPriority(""); setSite(req.site_id);
       setPage(0); setTab("requirements");
     } else if (req && selectedReq) void openReq(req.id);
@@ -665,7 +669,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
         <div className="nw-master-brand"><span aria-hidden="true"><LayoutDashboard size={21}/></span>
           <div><b>GALANT</b><h1>Red de Obras<span>.</span></h1></div>
         </div>
-        {canPublish && tab !== "home" && tab !== "requirements" && (
+        {canPublish && tab !== "home" && (
           <div className="nw-row nw-wrap">
             <button
               className="nw-btn"
@@ -677,7 +681,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
               <Users size={16} />
               Tengo contratista disponible
             </button>
-            <button
+            {tab !== "requirements" && <button
               className="nw-btn nw-primary"
               onClick={() => {
                 setSelectedReq(null);
@@ -686,7 +690,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
             >
               <Plus size={17} />
               Nueva necesidad
-            </button>
+            </button>}
           </div>
         )}
       </div>}
@@ -1010,7 +1014,10 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
           onFilter={value => { setHubFilter(value); setPage(0); }}
           search={search} onSearch={value => { setSearch(value); setPage(0); }}
           site={site} onSite={value => { setSite(value); setPage(0); }}
-          sites={catalog.sites.filter(s => user.role !== "resident" || s.editable)}
+          sites={catalog.sites.filter(s => user.role !== "resident" || !hubMine || s.editable)}
+          mine={hubMine} onMine={value => { setHubMine(value); setSite(""); setPage(0); }}
+          onClear={() => { setSearch(""); setSite(""); setSpecialty(""); setPriority(""); setHubFilter("all"); setPage(0); }}
+          extraFilters={!!(specialty || priority)}
           canCreate={canPublish} resident={user.role === "resident"}
           loading={loading} latest={latestRequest}
           open={id => void openReq(id)} edit={id => void openReq(id, "edit")}
