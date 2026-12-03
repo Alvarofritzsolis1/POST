@@ -10,7 +10,7 @@ from sqlalchemy import select
 
 from .models import User
 from .network_models import NetworkMembership, NetworkRequirement
-from .network_service import actor_name, workflow_task, today, workflow_progress
+from .network_service import actor_name, workflow_task, today, workflow_progress, management_assignments, eligible_management
 from .ops_models import OpsChange, Worksite
 
 
@@ -36,6 +36,7 @@ def search_analysis(db, user, query, *, all_deadlines=False, days=90, include_ac
     last_action = {}
     first = {}
     milestone = {}
+    latest_handoff = {}
     recent_actions = defaultdict(list)
     for action in db.scalars(select(OpsChange).where(
         OpsChange.org_id == user.org_id,
@@ -44,7 +45,7 @@ def search_analysis(db, user, query, *, all_deadlines=False, days=90, include_ac
             "network_candidate_decision", "network_candidate_follow_up",
             "network_candidate_search_closed", "network_requirement",
             "network_candidate_profile_corrected", "network_candidate_interest",
-            "network_requirement_returned",
+            "network_requirement_returned", "network_management_assignment", "network_entry_documents",
         ]),
         # Earlier milestones are needed to measure intervals ending within the period.
         OpsChange.created_at <= datetime.now(timezone.utc),
@@ -56,6 +57,8 @@ def search_analysis(db, user, query, *, all_deadlines=False, days=90, include_ac
             activity[action.user_id][key] += 1
             last_action[action.user_id] = action.created_at
             recent_actions[action.user_id].append({"requirement_id": request.id, "title": request.title, "action": key, "at": action.created_at})
+        if key in {"approve", "select", "confirm", "network_requirement_returned"}:
+            latest_handoff[(request.id, key)] = _aware(action.created_at)
         if key in {"approve", "select", "confirm", "network_candidate_search_closed"}:
             elapsed = (_aware(action.created_at) - _aware(request.created_at)).total_seconds() / 86400
             milestone.setdefault((request.id, key), (_aware(action.created_at), action.user_id))
@@ -87,10 +90,22 @@ def search_analysis(db, user, query, *, all_deadlines=False, days=90, include_ac
     deadline_rows = []
     pending_by_user = Counter()
     names = {person.id: actor_name(db, person.id) for person in people}
+    assignments = management_assignments(db, user, [row.id for row in pending])
+    eligible_by_site = {site_id: {p.id for p in eligible_management(db, user, site_id)} for site_id in {r.site_id for r in pending}}
     for row in sorted(pending, key=lambda requirement: (requirement.deadline, requirement.id)):
         task = workflow_task(row, progress.get(row.id, {}))
+        assignment = assignments.get(row.id, {})
         owner = task["owner_id"]
+        if task["owner_role"] == "supervisor" and assignment.get("owner_id") in eligible_by_site[row.site_id]:
+            owner = assignment["owner_id"]
         assigned = bool(owner and enabled.get(owner))
+        preceding = {"review": "approve", "confirm": "select", "close": "confirm", "correct": "network_requirement_returned"}.get(task["action"])
+        since = latest_handoff.get((row.id, preceding)) if preceding else None
+        if task["action"] == "manage":
+            # A resubmission starts management anew; ordinary edits do not.
+            since = _aware(row.created_at) if not latest_handoff.get((row.id, "network_requirement_returned")) else None
+        hours = round(max(0, (datetime.now(timezone.utc) - since).total_seconds() / 3600), 2) if since else None
+        target = assignment.get("management_hours" if task["owner_role"] == "supervisor" else "resident_hours", 48 if task["owner_role"] == "supervisor" else 24)
         if assigned:
             pending_by_user[owner] += 1
         deadline_rows.append({
@@ -98,6 +113,8 @@ def search_analysis(db, user, query, *, all_deadlines=False, days=90, include_ac
             "action": task["label"],
             "responsible": names[owner] if assigned else None,
             "responsible_role": task["owner_role"],
+            "stage_hours": hours, "target_hours": target,
+            "stage_overdue": hours > target if hours is not None else None,
             "deadline": row.deadline, "days_remaining": (row.deadline - current).days,
             "days_open": max(0, (current - _aware(row.created_at).astimezone(zone).date()).days),
         })
@@ -165,6 +182,7 @@ def search_analysis(db, user, query, *, all_deadlines=False, days=90, include_ac
         "stage_metrics": stage_metrics,
         "activity_scope": "organization" if include_activity else "unavailable_for_filter",
         "pending_by_role": dict(Counter(row["responsible_role"] for row in deadline_rows)),
+        "stage_overdue": sum(row["stage_overdue"] is True for row in deadline_rows),
         "people": [{
             "id": person.id, "name": names[person.id], "role": person.role,
             "enabled": person.enabled, "sites": sorted(memberships[person.id]),
