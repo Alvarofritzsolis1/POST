@@ -81,6 +81,8 @@ from .network_service import (
     requirement_for,
     requirement_view,
     workflow_progress,
+    management_assignments,
+    eligible_management,
     site_users,
     today,
 )
@@ -2037,6 +2039,42 @@ def record_activity_sample(body: ActivitySample, user: User = Depends(authorized
     event(db, user, "active_minute", user.id, None, {"section": body.section})
     db.commit()
     return {"recorded": True}
+
+
+class ManagementAssignmentInput(BaseModel):
+    owner_id: str | None = Field(default=None, max_length=36)
+    revision: str | None = Field(default=None, max_length=36)
+    management_hours: int = Field(default=48, ge=1, le=720)
+    resident_hours: int = Field(default=24, ge=1, le=720)
+
+
+@router.get("/requirements/{record_id}/management-assignment")
+def get_management_assignment(record_id: str, user: User = Depends(administrator), db: Session = Depends(get_db)):
+    row = requirement_for(db, user, record_id, detail=True)
+    return {"assignment": management_assignments(db, user, [row.id]).get(row.id),
+            "eligible": [{"id": person.id, "name": actor_name(db, person.id)} for person in eligible_management(db, user, row.site_id)]}
+
+
+@router.put("/requirements/{record_id}/management-assignment")
+def put_management_assignment(record_id: str, body: ManagementAssignmentInput, user: User = Depends(administrator), db: Session = Depends(get_db)):
+    lock_org(db, user)
+    row = requirement_for(db, user, record_id, write=True)
+    if row.search_outcome or row.state != "published":
+        raise HTTPException(409, "La asignación requiere una búsqueda activa")
+    previous = management_assignments(db, user, [row.id]).get(row.id) or {}
+    if previous.get("revision") != body.revision:
+        raise HTTPException(409, "La asignación cambió. Actualiza antes de guardar")
+    eligible = eligible_management(db, user, row.site_id)
+    if body.owner_id and body.owner_id not in {person.id for person in eligible}:
+        raise HTTPException(422, "El responsable debe estar activo y autorizado para esta obra")
+    values = body.model_dump(exclude={"revision"})
+    event(db, user, "management_assignment", row.id, previous, values)
+    db.flush()
+    if body.owner_id and body.owner_id != previous.get("owner_id"):
+        notify(db, user, [body.owner_id], "management:" + row.id + ":" + management_assignments(db, user, [row.id])[row.id]["revision"],
+               "Responsabilidad de gestión asignada: " + row.title, "requirement", row.id, include_actor=True)
+    db.commit()
+    return get_management_assignment(record_id, user, db)
 
 
 @router.get("/project-analysis")
