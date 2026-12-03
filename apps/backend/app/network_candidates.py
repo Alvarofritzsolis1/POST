@@ -248,6 +248,7 @@ def requirement_candidates(
             ),
             "profile_revision": lead.updated_at.isoformat(),
             "handoff": _handoff_fields(lead, trades),
+            "evaluation_score": (tracked.review or {}).get("evaluate", {}).get("score") if tracked else None,
             "last_inbound_at": lead.last_inbound_at.isoformat() if lead.last_inbound_at else None,
             "profile": {
                 "summary": profile["summary"],
@@ -416,10 +417,18 @@ class CandidateEvaluation(BaseModel):
     coordination: Evidence
 
 
+class CandidateRatings(BaseModel):
+    skill: int = Field(ge=0, le=5)
+    experience: int = Field(ge=0, le=5)
+    quality: int = Field(ge=0, le=5)
+    coordination: int = Field(ge=0, le=5)
+
+
 class CandidateDecision(BaseModel):
     action: Literal["evaluate", "approve", "hold", "reopen", "select", "confirm", "withdraw"]
     version: int = Field(ge=0)
     evaluation: CandidateEvaluation | None = None
+    ratings: CandidateRatings | None = None
     reason: Evidence | None = None
 
 
@@ -498,6 +507,9 @@ def candidate_decision(
                 "reason": body.reason, "site_id": requirement.site_id}
     if body.action == "evaluate":
         decision["evidence"] = body.evaluation.model_dump()
+        if body.ratings is not None:
+            decision["ratings"] = body.ratings.model_dump()
+            decision["score"] = sum(decision["ratings"].values()) * 5
     details[body.action] = decision
     record.review = details
     record.review_stage = target
