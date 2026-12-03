@@ -95,6 +95,21 @@ def _fit(lead, trades: list[str], requirement):
     }
 
 
+def _handoff_fields(lead, trades):
+    name = (lead.display_name or "").strip()
+    fields = {
+        "Nombre": bool(name and name not in {"Interesado de Facebook", "Contacto sin nombre"}),
+        "Oficio": bool(trades),
+        "Comuna": bool((lead.work_area or "").strip()),
+        "Experiencia": bool((lead.experience or "").strip() and lead.experience != "No informado por el interesado"),
+        "Disponibilidad": bool((lead.availability or "").strip()),
+        "Contacto": bool((lead.contact_phone and not lead.phone_opt_out) or
+                         (lead.contact_email and not lead.email_opt_out) or lead.phone_opt_out or lead.email_opt_out),
+    }
+    return {"completed": sum(fields.values()), "total": len(fields),
+            "missing": [label for label, present in fields.items() if not present]}
+
+
 def _follow_up(record, *, show_review=False):
     return {
         "stage": record.stage if record else "suggested",
@@ -232,6 +247,7 @@ def requirement_candidates(
                 "Aún falta teléfono o correo. Conversar primero por Messenger y, si se acuerda coordinar, ofrecer compartir el medio que prefiera."
             ),
             "profile_revision": lead.updated_at.isoformat(),
+            "handoff": _handoff_fields(lead, trades),
             "last_inbound_at": lead.last_inbound_at.isoformat() if lead.last_inbound_at else None,
             "profile": {
                 "summary": profile["summary"],
@@ -465,6 +481,10 @@ def candidate_decision(
             trades.append(lead.specialty)
         if _fit(lead, trades, requirement) is None:
             raise HTTPException(409, "El oficio vigente no coincide con la solicitud. Revisa la ficha antes de continuar.")
+        if body.action == "approve":
+            missing = _handoff_fields(lead, trades)["missing"]
+            if missing:
+                raise HTTPException(409, "Completa la ficha antes de aprobar: " + ", ".join(missing))
     if record is None:
         record = NetworkCandidateFollowUp(
             org_id=user.org_id, requirement_id=requirement.id,
