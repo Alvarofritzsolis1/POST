@@ -204,6 +204,49 @@ def test_project_analysis_includes_returned_requests_but_not_unsent_drafts(netwo
     assert "Corregir solicitud devuelta" in export.text
 
 
+
+def test_requirements_hub_counts_filters_and_scope(network):
+    n = network
+    first = n["send"](n["a"], "/requirements", request_body(n)).json()
+    second = n["send"](n["a"], "/requirements", request_body(n)).json()
+    draft = n["send"](n["a"], "/requirements", request_body(n, draft=True)).json()
+    foreign = n["send"](n["b"], "/requirements", {
+        **request_body(n), "site_id": n["sites"][1],
+    }).json()
+    lead_id = _lead(n, display_name="Prospecto único de prueba")
+    url = "/requirements?hub=true"
+    before = n["send"](n["a"], url + "&limit=1", method="GET")
+    assert before.status_code == 200, before.text
+    assert before.json()["counts"] == {"all": 3, "action": 1, "wait": 2, "done": 0}
+    assert before.json()["total"] == 3
+    assert before.json()["rows"][0]["id"] == draft["id"]
+    assert n["send"](n["a"], url + "&q=Prospecto", method="GET").json()["total"] == 0
+
+    _approve(n, first, lead_id)
+    after = n["send"](n["a"], url + "&hub_group=action&limit=1", method="GET")
+    assert after.status_code == 200, after.text
+    assert after.json()["counts"] == {"all": 3, "action": 2, "wait": 1, "done": 0}
+    assert after.json()["total"] == 2
+    assert after.json()["rows"][0]["hub_group"] == "action"
+    next_page = n["send"](n["a"], url + "&hub_group=action&limit=1&offset=1", method="GET").json()
+    assert {after.json()["rows"][0]["id"], next_page["rows"][0]["id"]} == {draft["id"], first["id"]}
+    by_contact = n["send"](n["a"], url + "&q=Prospecto", method="GET").json()
+    assert [row["id"] for row in by_contact["rows"]] == [first["id"]]
+    by_site = n["send"](n["a"], url + "&q=Brisas", method="GET").json()
+    assert by_site["total"] == 3
+    assert foreign["id"] not in {row["id"] for row in by_site["rows"]}
+    assert n["send"](n["b"], url + "&q=Prospecto", method="GET").json()["total"] == 0
+
+    closed = n["send"](n["a"], f"/requirements/{second['id']}/search-closure", {
+        "outcome": "no_agreement", "version": second["version"], "reason": "Sin disponibilidad",
+    }, method="PUT")
+    assert closed.status_code == 200, closed.text
+    result = n["send"](n["a"], url + "&hub_group=done", method="GET").json()
+    assert result["counts"] == {"all": 3, "action": 2, "wait": 0, "done": 1}
+    assert result["rows"][0]["search_result"] == "no_agreement"
+    assert result["rows"][0]["id"] == second["id"]
+
+
 def test_supervisor_can_control_chat_without_granting_messenger_consent(network):
     n = network
     req = n["send"](n["a"], "/requirements", request_body(n)).json()
