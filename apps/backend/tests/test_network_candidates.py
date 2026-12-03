@@ -69,7 +69,10 @@ def test_candidate_handoff_controls_direct_access_and_is_per_requirement(network
     interest = n["send"](resident, candidate + "/interest", {"interested": True}, method="PUT")
     assert interest.status_code == 200, interest.text
     assert n["send"](resident, path, method="GET").json()["candidates"][0]["my_interest"]
-    assert not n["send"](admin, path, method="GET").json()["candidates"][0]["my_interest"]
+    management_candidate = n["send"](admin, path, method="GET").json()["candidates"][0]
+    assert not management_candidate["my_interest"]
+    assert management_candidate["worksite_interest"][0]["name"] == "Residente A"
+    assert n["send"](resident, path, method="GET").json()["candidates"][0]["worksite_interest"] == []
     assert n["send"](resident, candidate + "/chat", method="GET").status_code == 200
     assert n["send"](resident, f"/requirements/{second['id']}/candidates", method="GET").json()["candidates"] == []
     assert n["send"](resident, decision, {"action": "confirm", "version": 2}, method="PUT").status_code == 409
@@ -80,6 +83,21 @@ def test_candidate_handoff_controls_direct_access_and_is_per_requirement(network
     assert n["send"](resident, decision, {"action": "confirm", "version": 3}, method="PUT").status_code == 409
     assert not any("Mostró un montaje" in str(row) for row in
                    n["send"](resident, f"/history/{first['id']}", method="GET").json()["rows"])
+
+
+def test_candidate_decision_rejects_changed_trade(network):
+    n = network
+    req = n["send"](n["a"], "/requirements", request_body(n)).json()
+    lead_id = _lead(n)
+    version = _approve(n, req, lead_id)
+    with n["Session"].begin() as db:
+        db.get(FacebookLead, lead_id).specialty = "Electricidad"
+        for trade in db.query(FacebookLeadTrade).filter_by(lead_id=lead_id):
+            trade.active = False
+    path = f"/requirements/{req['id']}/candidates/{lead_id}/decision"
+    rejected = n["send"](n["a"], path, {"action": "select", "version": version}, method="PUT")
+    assert rejected.status_code == 409, rejected.text
+    assert "oficio" in rejected.json()["detail"].lower()
 
 
 def test_closure_preserves_confirmed_result_and_archives_alternatives(network):
@@ -220,6 +238,10 @@ def test_requirements_hub_counts_filters_and_scope(network):
     assert before.json()["counts"] == {"all": 3, "action": 1, "wait": 2, "done": 0}
     assert before.json()["total"] == 3
     assert before.json()["rows"][0]["id"] == draft["id"]
+    assert before.json()["rows"][0]["workflow_task"]["action"] == "submit"
+    management = n["send"](n["admin"], "/requirements?hub=true&hub_group=action", method="GET").json()
+    assert first["id"] in {row["id"] for row in management["rows"]}
+    assert next(row for row in management["rows"] if row["id"] == first["id"])["workflow_task"]["owner_role"] == "supervisor"
     assert n["send"](n["a"], url + "&q=Prospecto", method="GET").json()["total"] == 0
 
     _approve(n, first, lead_id)
@@ -232,6 +254,8 @@ def test_requirements_hub_counts_filters_and_scope(network):
     assert {after.json()["rows"][0]["id"], next_page["rows"][0]["id"]} == {draft["id"], first["id"]}
     by_contact = n["send"](n["a"], url + "&q=Prospecto", method="GET").json()
     assert [row["id"] for row in by_contact["rows"]] == [first["id"]]
+    assert by_contact["rows"][0]["workflow_task"]["action"] == "review"
+    assert by_contact["rows"][0]["workflow_task"]["owner_id"] == n["a_user"]["id"]
     by_site = n["send"](n["a"], url + "&q=Brisas", method="GET").json()
     assert by_site["total"] == 3
     assert foreign["id"] not in {row["id"] for row in by_site["rows"]}
@@ -248,6 +272,7 @@ def test_requirements_hub_counts_filters_and_scope(network):
     result = n["send"](n["a"], url + "&hub_group=done", method="GET").json()
     assert result["counts"] == {"all": 3, "action": 2, "wait": 0, "done": 1}
     assert result["rows"][0]["search_result"] == "no_agreement"
+    assert result["rows"][0]["workflow_task"]["action"] == "result"
     assert result["rows"][0]["id"] == second["id"]
 
 
