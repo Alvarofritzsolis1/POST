@@ -240,6 +240,9 @@ def requirement_candidates(
             "fit": fit,
             "tracking": _follow_up(tracked, show_review=can_review),
             "my_interest": bool(tracked and (tracked.review or {}).get("interest", {}).get(user.id)),
+            "worksite_interest": ([{"name": actor_name(db, actor_id), "at": at}
+                                  for actor_id, at in (tracked.review or {}).get("interest", {}).items()]
+                                 if tracked and can_review else []),
         })
     suggestions.sort(key=lambda row: (
         row["tracking"]["stage"] == "suggested",
@@ -451,6 +454,15 @@ def candidate_decision(
         raise HTTPException(422, "Registra evidencia para los cuatro criterios")
     if body.action == "hold" and not body.reason:
         raise HTTPException(422, "Registra el motivo de espera")
+    if body.action in {"approve", "select", "confirm"}:
+        trades = list(db.scalars(select(FacebookLeadTrade.trade).where(
+            FacebookLeadTrade.org_id == user.org_id, FacebookLeadTrade.lead_id == lead.id,
+            FacebookLeadTrade.active.is_(True),
+        )))
+        if lead.specialty:
+            trades.append(lead.specialty)
+        if _fit(lead, trades, requirement) is None:
+            raise HTTPException(409, "El oficio vigente no coincide con la solicitud. Revisa la ficha antes de continuar.")
     if record is None:
         record = NetworkCandidateFollowUp(
             org_id=user.org_id, requirement_id=requirement.id,
@@ -558,6 +570,7 @@ def mark_candidate_interest(
         interest.pop(user.id, None)
     details["interest"] = interest
     record.review = details
+    record.updated_at = utcnow()
     event(db, user, "candidate_interest", requirement.id, None,
           {"lead_id": lead.id, "interested": body.interested, "site_id": requirement.site_id})
     db.commit()
