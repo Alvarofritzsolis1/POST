@@ -37,6 +37,7 @@ def search_analysis(db, user, query, *, all_deadlines=False, days=90, include_ac
     first = {}
     milestone = {}
     latest_handoff = {}
+    submitted = {}
     recent_actions = defaultdict(list)
     for action in db.scalars(select(OpsChange).where(
         OpsChange.org_id == user.org_id,
@@ -57,12 +58,16 @@ def search_analysis(db, user, query, *, all_deadlines=False, days=90, include_ac
             activity[action.user_id][key] += 1
             last_action[action.user_id] = action.created_at
             recent_actions[action.user_id].append({"requirement_id": request.id, "title": request.title, "action": key, "at": action.created_at})
+        if key == "network_requirement" and data.get("state") == "published":
+            before = action.changes.get("from") or {}
+            if before.get("state") != "published":
+                submitted[request.id] = _aware(action.created_at)
         if key in {"approve", "select", "confirm", "network_requirement_returned"}:
             latest_handoff[(request.id, key)] = _aware(action.created_at)
         if key in {"approve", "select", "confirm", "network_candidate_search_closed"}:
             elapsed = (_aware(action.created_at) - _aware(request.created_at)).total_seconds() / 86400
             milestone.setdefault((request.id, key), (_aware(action.created_at), action.user_id))
-            if _aware(action.created_at) >= start:
+            if milestone[(request.id, key)][0] >= start:
                 first.setdefault((request.id, key), max(0, elapsed))
 
     active_minutes = defaultdict(Counter)
@@ -103,7 +108,10 @@ def search_analysis(db, user, query, *, all_deadlines=False, days=90, include_ac
         since = latest_handoff.get((row.id, preceding)) if preceding else None
         if task["action"] == "manage":
             # A resubmission starts management anew; ordinary edits do not.
-            since = _aware(row.created_at) if not latest_handoff.get((row.id, "network_requirement_returned")) else None
+            since = submitted.get(row.id)
+            returned_at = latest_handoff.get((row.id, "network_requirement_returned"))
+            if returned_at and (since is None or since < returned_at):
+                since = None
         hours = round(max(0, (datetime.now(timezone.utc) - since).total_seconds() / 3600), 2) if since else None
         target = assignment.get("management_hours" if task["owner_role"] == "supervisor" else "resident_hours", 48 if task["owner_role"] == "supervisor" else 24)
         if assigned:
@@ -214,10 +222,10 @@ def analysis_csv(data, section):
             write([person["name"], person["role"], ", ".join(person["sites"]), person["last_action"],
                    person["actions"], person["decisions"], person["pending"], person["active_minutes"]])
     elif section == "deadlines":
-        write(["Solicitud", "Obra", "Próxima acción", "Cargo responsable", "Responsable asignado", "Plazo", "Días abierta", "Días restantes"])
+        write(["Solicitud", "Obra", "Próxima acción", "Cargo responsable", "Responsable asignado", "Plazo", "Días abierta", "Días restantes", "Horas etapa", "Meta horas", "Meta vencida"])
         for row in data["deadlines"]:
             write([row["title"], row["site"], row["action"], row["responsible_role"], row["responsible"] or "Sin responsable asignado",
-                   row["deadline"], row["days_open"], row["days_remaining"]])
+                   row["deadline"], row["days_open"], row["days_remaining"], row["stage_hours"], row["target_hours"], row["stage_overdue"]])
     else:
         write(["Indicador", "Grupo", "Valor", "Unidad", "Denominador"])
         write(["Inicio del periodo", "", data["start"], "Fecha", ""])
