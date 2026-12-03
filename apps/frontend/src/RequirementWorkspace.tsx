@@ -34,6 +34,7 @@ type Candidate = {
   profile: { summary: string; percent: number; missing: string[] };
   fit: { compatibility: number | null; data_coverage: number; reasons: string[]; missing: string[] };
   tracking: Tracking; my_interest: boolean; profile_revision: string;
+  worksite_interest?: {name: string; at: string}[];
 };
 type CapacityMatch = { id: string; score: number; reasons: string[]; capacity: Capacity };
 type Comment = { id: string; name: string; picture_url: string | null; body: string;
@@ -355,6 +356,7 @@ export default function RequirementWorkspace({
       <strong>Solicitud devuelta para corregir</strong>
       <p>{requirement.return_reason}</p>
     </div>}
+    {!outcome && !requirement.return_reason && <div className="nwc-warning" role="status"><strong>{activeStep === "confirmed" ? "Finalizar requerimiento" : activeStep === "selected" ? "Confirmar acuerdo" : activeStep === "enabled" ? "Revisar prospectos aprobados" : requirement.state === "draft" ? "Completar y enviar solicitud" : "Gestión revisa y busca prospectos"}</strong><p>Próxima acción · {activeStep === "confirmed" || activeStep === "selected" || activeStep === "enabled" || requirement.state === "draft" ? requirement.resident : "Supervisor / Administración"}</p></div>}
     {requirement.state === "archived" && <div className="nwc-warning" role="status">Solicitud retirada de la red. Se conserva su seguimiento.</div>}
     {resident && <ol className="nwc-timeline" aria-label="Avance del requerimiento">
       {([
@@ -510,6 +512,7 @@ export default function RequirementWorkspace({
               <span>{selected.contact_action}</span>
             </div>
           </section>
+          {canReview && !!selected.worksite_interest?.length && <div className="nwc-warning" role="status"><strong>Interés de obra</strong><p>{selected.worksite_interest.map(item => item.name).join(", ")}</p></div>}
           <section className="nwc-profile-summary">
             <h4><FileText size={16}/> Resumen para el residente</h4>
             <p>{selected.profile.summary}</p>
