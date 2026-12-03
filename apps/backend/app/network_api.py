@@ -193,6 +193,7 @@ def contractor_clearance(
 def requirements(
     site_id: str | None = None,
     specialty: str = "",
+    zone: str = "",
     q: str = "",
     priority: str = "",
     mine: bool = False,
@@ -213,6 +214,9 @@ def requirements(
         query = query.where((NetworkRequirement.state != "draft") | (NetworkRequirement.created_by == user.id))
     if specialty:
         query = query.where(NetworkRequirement.specialty_key == key(specialty))
+    if hub and zone:
+        query = query.where(NetworkRequirement.site_id.in_(select(Worksite.id).where(Worksite.org_id == user.org_id, Worksite.public_area == zone)))
+    count_query = query
     if q:
         pattern = "%" + q[:180].strip() + "%"
         title = NetworkRequirement.title.ilike(pattern)
@@ -233,15 +237,17 @@ def requirements(
             ).exists()
             if user.role == "resident":
                 contact_match = contact_match & NetworkRequirement.site_id.in_(assigned_sites(db, user))
-            query = query.where(title | NetworkRequirement.specialty.ilike(pattern) | site_match | contact_match)
+            zone_match = select(Worksite.id).where(Worksite.id == NetworkRequirement.site_id, Worksite.org_id == user.org_id, Worksite.public_area.ilike(pattern)).exists()
+            private_note = NetworkRequirement.description.ilike(pattern)
+            if user.role == "resident":
+                private_note = private_note & NetworkRequirement.site_id.in_(assigned_sites(db, user))
+            query = query.where(title | NetworkRequirement.specialty.ilike(pattern) | site_match | zone_match | private_note | contact_match)
         else:
             query = query.where(title)
     if priority:
-        query = query.where(
-            NetworkRequirement.priority.in_(["high", "urgent"])
-            if priority == "attention"
-            else NetworkRequirement.priority == priority
-        )
+        priority_filter = NetworkRequirement.priority.in_(["high", "urgent"]) if priority == "attention" else NetworkRequirement.priority == priority
+        query = query.where(priority_filter)
+        count_query = count_query.where(priority_filter)
     counts = None
     order = [NetworkRequirement.created_at.desc(), NetworkRequirement.id]
     if hub:
@@ -263,16 +269,20 @@ def requirements(
             (review_scope & (NetworkRequirement.state == "published") & ~delivered, "action"),
             else_="wait",
         )
-        counts = {"all": 0, "action": 0, "wait": 0, "done": 0}
-        grouped = query.with_only_columns(group.label("hub_group"), func.count(NetworkRequirement.id)).group_by("hub_group")
-        for name, count in db.execute(grouped):
-            counts[name] = count
-            counts["all"] += count
+        def count_groups(source):
+            result = {"all": 0, "action": 0, "wait": 0, "done": 0}
+            grouped = source.with_only_columns(group.label("hub_group"), func.count(NetworkRequirement.id)).group_by("hub_group")
+            for name, count in db.execute(grouped):
+                result[name] = count
+                result["all"] += count
+            return result
+        counts = count_groups(count_query)
+        matched_counts = count_groups(query) if q else counts
         if hub_group != "all":
             query = query.where(group == hub_group)
         order.insert(0, case((group == "action", 0), (group == "wait", 1), else_=2))
     if hub:
-        total = counts[hub_group]
+        total = matched_counts[hub_group]
         grouped_rows = list(db.execute(query.add_columns(group.label("hub_group")).order_by(*order).limit(limit).offset(offset)))
         rows = [row for row, _ in grouped_rows]
         groups = {row.id: group_name for row, group_name in grouped_rows}
@@ -281,16 +291,25 @@ def requirements(
         groups = {}
     progress = workflow_progress(db, user, [r.id for r in rows])
     assignments = management_assignments(db, user, [row.id for row in rows]) if hub else {}
+    candidate_names = {}
+    if hub and rows:
+        for req_id, stage, name in db.execute(select(NetworkCandidateFollowUp.requirement_id, NetworkCandidateFollowUp.review_stage, FacebookLead.display_name).join(FacebookLead, FacebookLead.id == NetworkCandidateFollowUp.lead_id).where(NetworkCandidateFollowUp.org_id == user.org_id, FacebookLead.org_id == user.org_id, NetworkCandidateFollowUp.requirement_id.in_([r.id for r in rows if manages(db, user, r.site_id)]), NetworkCandidateFollowUp.review_stage.in_(["selected", "confirmed"])).order_by(FacebookLead.display_name, FacebookLead.id)):
+            if name:
+                candidate_names.setdefault(req_id, {}).setdefault(stage, []).append(name)
     views = []
     for row in rows:
         view = requirement_view(db, user, row, progress=progress.get(row.id, {}), assignment=assignments.get(row.id))
         if hub:
             view["hub_group"] = groups[row.id]
-            view["search_result"] = row.search_outcome.get("outcome") if row.search_outcome and manages(db, user, row.site_id) else None
+            own = manages(db, user, row.site_id)
+            view["search_result"] = row.search_outcome.get("outcome") if row.search_outcome and own else None
+            view["hub_names"] = ([item["name"] for item in row.search_outcome.get("confirmed", []) if item.get("name")] if row.search_outcome and own else candidate_names.get(row.id, {}).get(view["search_stage"], []))
+            view["hub_zone"] = db.get(Worksite, row.site_id).public_area or ""
         views.append(view)
     result = {"rows": views, "total": total}
     if counts is not None:
         result["counts"] = counts
+        result["matched_counts"] = matched_counts
     return result
 
 class DraftCopyInput(BaseModel):
