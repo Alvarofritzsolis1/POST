@@ -860,10 +860,18 @@ def main():
         expect(review.get_by_text("Contacto entregado a obra", exact=True)).to_be_visible()
         review.get_by_role("button", name="Tablero", exact=True).click()
         board = review.get_by_label("Tablero de selección")
+        expect(review.get_by_role("region", name="Ficha del candidato")).not_to_be_visible()
+        expect(review.get_by_role("complementary", name="Conversación del prospecto")).not_to_be_visible()
         expect(board.get_by_role("region", name="Entregados a obra").get_by_text(
             "Prospecto sintético de Red de Obras", exact=True
         )).to_be_visible()
+        previous_viewport = admin.viewport_size
+        admin.set_viewport_size({"width": 390, "height": 844})
+        assert board.evaluate("(el) => el.scrollWidth <= el.clientWidth + 2"), "Tablero desborda en móvil"
+        if previous_viewport:
+            admin.set_viewport_size(previous_viewport)
         review.get_by_role("button", name="Ocultar tablero").click()
+        expect(review.get_by_role("region", name="Ficha del candidato")).to_be_visible()
         review.get_by_role("button", name="Abrir chat con Prospecto sintético de Red de Obras").click()
         review.get_by_role("button", name="Tomar control humano").click()
         review.get_by_role("button", name="Devolver a Galancito").click()

@@ -487,7 +487,7 @@ export default function RequirementWorkspace({
 
       <div className="nwc-stage-toolbar"><div className="nwc-review-steps" role="group" aria-label="Etapas de los prospectos">
       {REVIEW_STAGES.filter(([stage]) => stage !== "hold").map(([stage, label], index) => <button key={stage} type="button" data-stage={stage}
-        aria-pressed={reviewFilter === stage} onClick={() => {setReviewFilter(prev => prev === stage ? null : stage);setHideList(false);setLayout("all");}}>
+        aria-pressed={reviewFilter === stage} onClick={() => {setReviewFilter(prev => prev === stage ? null : stage);setHideList(false);setLayout("all");setShowBoard(false);}}>
         <span className="nwc-stage-number">{index + 1}</span><strong>{data?.review_counts[stage] ?? "—"}</strong><span>{label}</span>
       </button>)}
       </div><div className="nwc-stage-actions"><button type="button" className="nwc-ghost nwc-finish" aria-pressed={showBoard}
@@ -498,7 +498,7 @@ export default function RequirementWorkspace({
       {showBoard && <div className="nwc-prospect-board" aria-label="Tablero de selección">
         {REVIEW_STAGES.map(([stage, label]) => {
           const group = candidates.filter(candidate => candidate.tracking.review_stage === stage);
-          return <section key={stage} aria-label={label}>
+          return <section key={stage} aria-label={label} data-stage={stage}>
             <h3>{label} <span>{data?.review_counts[stage] ?? "—"}</span></h3>
             {group.map(candidate => <button key={candidate.id} type="button" onClick={() => {
               if (choose(candidate.id)) {
@@ -518,7 +518,7 @@ export default function RequirementWorkspace({
     </>}
 
     {!compactReview && <>{tab === "candidates" && canReview && <div className="nwc-tabs nwc-workspace-controls" role="group" aria-label="Espacio de trabajo"><button type="button" aria-pressed={layout==="all"} onClick={()=>{setLayout("all");setHideList(false);if(selected)setChatLeadId(selected.id);}}>Todo</button><button type="button" aria-pressed={hideList} onClick={()=>setHideList(value=>!value)}>{hideList?"Mostrar lista":"Ocultar lista"}</button><button type="button" aria-pressed={layout==="profile"} onClick={()=>setLayout("profile")}>Ampliar evaluación</button><button type="button" disabled={!selected} aria-pressed={layout==="chat"} onClick={()=>{if(selected && confirmAbandon()){setChatLeadId(selected.id);setLayout("chat");}}}>Chat amplio</button></div>}</>}
-    {tab === "candidates" && <div className={"nwc-content" + (canReview && openChat && selectionVisible ? " nwc-content--chat" : "") + (canReview && layout==="profile" ? " nwc-focus-profile" : canReview && layout==="chat" && openChat && selectionVisible ? " nwc-focus-chat" : "") + (canReview && hideList ? " nwc-hide-list" : "")}>
+    {tab === "candidates" && <div hidden={compactReview && showBoard} className={"nwc-content" + (canReview && openChat && selectionVisible ? " nwc-content--chat" : "") + (canReview && layout==="profile" ? " nwc-focus-profile" : canReview && layout==="chat" && openChat && selectionVisible ? " nwc-focus-chat" : "") + (canReview && hideList ? " nwc-hide-list" : "")}>
       <section className="nwc-list" aria-label="Posibles candidatos" data-workflow-focus="prospects" tabIndex={-1}>
         <div className="nwc-listhead">
           <div className="nwc-list-title"><h3 aria-label={resident ? "Contactos aprobados" : "Prospectos del requerimiento"}>{resident ? "Contactos aprobados" : compactReview ? "Prospectos" : "Prospectos del requerimiento"} {compactReview && <span className="nwc-count">{filtered.length}</span>}</h3>{!compactReview && <small>{filtered.length} perfiles visibles</small>}{compactReview && <button type="button" className="nwc-ghost" aria-expanded={filtersOpen} onClick={()=>setFiltersOpen(v=>!v)}>Buscar en red</button>}</div>

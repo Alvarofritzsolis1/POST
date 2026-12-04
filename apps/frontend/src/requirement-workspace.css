@@ -491,3 +491,15 @@
  .nwc-compact-workspace .nwc-review-steps { grid-template-columns:repeat(2,minmax(0,1fr)); }
  .nwc-compact-workspace .nwc-chat-timeline { max-height:40dvh; }
 }
+
+/* Maestro: tablero y gestión son vistas alternativas; los formularios y el chat permanecen montados. */
+.nwc-compact-workspace .nwc-prospect-board { grid-template-columns:repeat(6,minmax(0,1fr)); overflow:visible; align-items:stretch; }
+.nwc-compact-workspace .nwc-prospect-board section { min-width:0; background:var(--board-bg,#f1f4f3); border-color:var(--board-line,#dfe5e2); }
+.nwc-compact-workspace .nwc-prospect-board h3 { color:var(--board-ink,#536772); overflow-wrap:anywhere; }
+.nwc-compact-workspace .nwc-prospect-board section[data-stage="incomplete"] { --board-bg:#fff1f2; --board-line:#ebc4c8; --board-ink:#a3323f; }
+.nwc-compact-workspace .nwc-prospect-board section[data-stage="ready"] { --board-bg:#fff8e7; --board-line:#ebdcae; --board-ink:#805a15; }
+.nwc-compact-workspace .nwc-prospect-board section[data-stage="enabled"],.nwc-compact-workspace .nwc-prospect-board section[data-stage="selected"] { --board-bg:#edf4fa; --board-line:#d4e2ef; --board-ink:#285b87; }
+.nwc-compact-workspace .nwc-prospect-board section[data-stage="confirmed"] { --board-bg:#e6f4ed; --board-line:#cde6d9; --board-ink:#17694e; }
+@media(max-width:1100px) { .nwc-compact-workspace .nwc-prospect-board { grid-template-columns:repeat(3,minmax(0,1fr)); } }
+@media(max-width:650px) { .nwc-compact-workspace .nwc-prospect-board { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media(max-width:360px) { .nwc-compact-workspace .nwc-prospect-board { grid-template-columns:minmax(0,1fr); } }
