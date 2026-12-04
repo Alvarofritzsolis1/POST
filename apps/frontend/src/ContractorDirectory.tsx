@@ -108,6 +108,7 @@ export default function ContractorDirectory({userId, specialties, initialQuery =
             onClick={() => {setAvailability(availability === "available" ? "all" : "available");setPage(0);}}>Disponibles</button>
           {data?.work_area && <button className="nw-btn" type="button" aria-pressed={commune === data.work_area}
             onClick={() => {setCommune(commune === data.work_area ? "" : data.work_area ?? "");setPage(0);}}><MapPin size={15}/> En {data.work_area}</button>}
+          {commune && commune !== data?.work_area && <button type="button" className="nw-btn" aria-pressed={true} aria-label={"Quitar filtro de comuna: " + commune} onClick={() => {setCommune("");setPage(0);}}><MapPin size={15}/> {commune} · Quitar filtro</button>}
           <details><summary>Más filtros</summary><div className="nw-smart-chips">
             <label>Comuna <select aria-label="Comuna de contratistas" value={commune}
               onChange={event => {setCommune(event.target.value);setPage(0);}}>
