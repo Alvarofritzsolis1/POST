@@ -283,7 +283,7 @@ def main():
         supervisor.get_by_role("navigation", name="Red de Obras", exact=True).get_by_role(
             "button", name="Requerimientos", exact=True).click()
         expect(supervisor.get_by_role("heading", name="Gestión de requerimientos")).to_be_visible()
-        expect(supervisor.get_by_label("Filtrar por obra").locator("option")).to_have_count(2)
+        expect(supervisor.get_by_role("combobox", name="Filtrar por obra", exact=True).locator("option")).to_have_count(2)
         supervisor_ctx.close()
         start = (
             datetime.now(ZoneInfo("America/Santiago")).date() + timedelta(days=12)
