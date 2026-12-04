@@ -881,7 +881,8 @@ def main():
         management = admin.get_by_role("region", name="Bandeja de gestión de requerimientos")
         management.get_by_role("group", name="Estado de gestión").get_by_role("button", name="Finalizados", exact=True).click()
         management.get_by_role("textbox", name="Buscar requerimientos").fill(workflow_title)
-        closed_row = management.get_by_role("row").filter(has=management.get_by_role("button", name="Gestionar " + workflow_title, exact=True))
+        # Playwright evaluates has relative to each row, not the outer region.
+        closed_row = management.get_by_role("row").filter(has=admin.get_by_role("button", name="Gestionar " + workflow_title, exact=True))
         expect(closed_row.locator(".nwh-management-state")).to_have_text("Resuelto")
         expect(closed_row.locator(".nwh-management-state")).to_have_attribute("data-tone", "good")
         expect(closed_row.locator(".nwh-next")).to_contain_text("Prospecto sintético de Red de Obras")
