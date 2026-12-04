@@ -783,7 +783,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
           <button type="submit" className="nw-btn nw-primary">Buscar</button>
         </form>
       )}
-      {tab !== "requirements" && trackingTabs.some(([id]) => id === tab) && (
+      {((tab === "home" && managementHub) || (trackingTabs.some(([id]) => id === tab) && (tab !== "requirements" || !managementHub))) && (
         <nav className="nw-tracking-tabs" aria-label="Seguimiento de las necesidades">
           {trackingTabs.map(([id, label, Icon]) => (
             <button key={id} type="button" onClick={() => go(id)}
