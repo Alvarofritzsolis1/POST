@@ -776,8 +776,8 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
       </nav>
       {(tab === "contractors" || tab === "profiles") && <ContractorDirectory key={tab} userId={user.id}
         specialties={catalog.specialties} initialQuery={contractorQuery.trim()} initialCommune={contractorCommune}
-        openMap={query=>{setContractorQuery(query);go("contractors");}}
-        openCards={query=>{setContractorQuery(query);go("profiles");}}
+        openMap={(query,area)=>{setContractorQuery(query);go("contractors");setContractorCommune(area);}}
+        openCards={(query,area)=>{setContractorQuery(query);go("profiles");setContractorCommune(area);}}
         smart={tab === "profiles"} works={catalog.sites.filter(item => item.editable)}
         openRequirement={id => void openReq(id, "detail")} />}
       {tab === "home" && <h2 className="nw-master-question">¿Qué necesitas hoy?</h2>}

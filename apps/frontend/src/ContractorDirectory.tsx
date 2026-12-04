@@ -21,7 +21,7 @@ const PAGE=24;
 export default function ContractorDirectory({userId, specialties, initialQuery = "", initialCommune = "", smart = false, works = [], openRequirement, openMap, openCards}: {
   userId: string; specialties: string[]; initialQuery?: string; initialCommune?: string;
   smart?: boolean; works?: Catalog["sites"]; openRequirement?: (id:string) => void;
-  openMap: (query:string) => void; openCards:(query:string)=>void;
+  openMap: (query:string, commune:string) => void; openCards:(query:string, commune:string)=>void;
 }) {
   const [q,setQ]=useState(initialQuery);
   const [trade,setTrade]=useState("");
@@ -87,7 +87,7 @@ export default function ContractorDirectory({userId, specialties, initialQuery =
   return <section className={"nw-directory" + (smart ? " nw-directory-smart" : "")}>
     {smart ? <>
       <div className="nw-directory-heading"><h2>Encuentra contratistas</h2>
-        <button type="button" className="nw-btn" onClick={() => openMap(q)}><Map size={16}/> Ver mapa</button>
+        <button type="button" className="nw-btn" onClick={() => openMap(q,commune)}><Map size={16}/> Ver mapa</button>
       </div>
       <section className="nw-smart-filters" aria-label="Buscar contratistas">
         <form className="nw-directory-filters" onSubmit={event => {event.preventDefault(); void load();}}>
@@ -136,7 +136,7 @@ export default function ContractorDirectory({userId, specialties, initialQuery =
       {interestError && <p role="alert" className="nw-error">{interestError}</p>}
     </> : <>
       <div className="nw-directory-heading"><h2>Contratistas</h2>
-        <button type="button" className="nw-btn" onClick={()=>openCards(q)}>Fichas <ArrowRight size={16}/></button>
+        <button type="button" className="nw-btn" onClick={()=>openCards(q,commune)}>Fichas <ArrowRight size={16}/></button>
       </div>
       <div className="nw-directory-filters nw-map-filters">
         <label><Search size={16}/><input aria-label="Buscar contratistas" placeholder="Buscar por oficio o nombre"
