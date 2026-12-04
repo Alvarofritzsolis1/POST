@@ -350,11 +350,30 @@ def test_supervisor_can_control_chat_without_granting_messenger_consent(network)
     assert n["send"](supervisor, f"/requirements/{req['id']}", method="GET").json()["can_review_candidates"]
     external = n["send"](n["b"], "/requirements", {**request_body(n), "site_id": n["sites"][1]}).json()
     assert n["send"](supervisor, f"/requirements/{external['id']}/candidates", method="GET").status_code == 403
+    overview = n["send"](supervisor, "/requirements?hub=true", method="GET").json()
+    assert overview["management_counts"]["active"] == 1
+    assert [row["id"] for row in overview["rows"]] == [req["id"]]
+    assert overview["management_counts"]["incomplete"] == 1
+    assert overview["rows"][0]["management_review"]["best_affinity"] == 80
+    filtered = n["send"](supervisor, "/requirements?hub=true&management_group=incomplete&limit=1", method="GET").json()
+    assert filtered["total"] == 1
+    assert filtered["rows"][0]["id"] == req["id"]
+    queue = n["send"](supervisor, "/publication-queue?state=review", method="GET")
+    assert queue.status_code == 200, queue.text
+    assert queue.json()["counts"] == {"review": 1}
+    assert [row["id"] for row in queue.json()["rows"]] == [req["id"]]
+    assert n["send"](n["a"], "/publication-queue", method="GET").status_code == 403
+    assert not n["send"](supervisor, f"/publication-queue?site_id={external['site_id']}", method="GET").json()["rows"]
+    assert "management_counts" not in n["send"](n["a"], "/requirements?hub=true", method="GET").json()
     root = f"/requirements/{req['id']}/candidates/{lead_id}"
     evaluated = n["send"](supervisor, root + "/decision", {
         "action": "evaluate", "version": 0, "evaluation": EVALUATION,
     }, method="PUT")
     assert evaluated.status_code == 200, evaluated.text
+    ready = n["send"](supervisor, "/requirements?hub=true&management_group=ready", method="GET").json()
+    assert ready["management_counts"]["ready"] == 1
+    assert [row["management_review"]["ready"] for row in ready["rows"]] == [1]
+    assert ready["management_counts"]["incomplete"] == 0
     approved = n["send"](supervisor, root + "/decision", {"action": "approve", "version": 1}, method="PUT")
     assert approved.status_code == 200, approved.text
     ctl = root + "/chat/control"
@@ -365,6 +384,24 @@ def test_supervisor_can_control_chat_without_granting_messenger_consent(network)
     note = n["send"](supervisor, root + "/chat", {"channel": "internal", "message": "Revisión confirmada"})
     assert note.status_code == 202, note.text
     assert note.json()["author_role"] == "supervisor"
+    another = n["send"](n["a"], "/requirements", request_body(n)).json()
+    returned = n["send"](supervisor, f"/requirements/{another['id']}/return", {
+        "version": another["version"], "reason": "Aclarar el alcance del aviso",
+    })
+    assert returned.status_code == 200, returned.text
+    returned_queue = n["send"](supervisor, "/publication-queue?state=returned", method="GET").json()
+    assert [row["id"] for row in returned_queue["rows"]] == [another["id"]]
+    assert n["send"](supervisor, f"/requirements/{another['id']}", method="GET").status_code == 200
+    assert n["send"](n["b"], f"/requirements/{another['id']}", method="GET").status_code == 404
+    assert n["send"](n["a"], root + "/decision", {"action": "select", "version": 2}, method="PUT").status_code == 200
+    assert n["send"](n["a"], root + "/decision", {"action": "confirm", "version": 3}, method="PUT").status_code == 200
+    closed = n["send"](n["a"], f"/requirements/{req['id']}/search-closure", {
+        "outcome": "agreement", "version": req["version"], "confirmed_ids": [lead_id],
+    }, method="PUT")
+    assert closed.status_code == 200, closed.text
+    for client in (n["admin"], supervisor, n["a"]):
+        result = n["send"](client, "/requirements?hub=true&hub_group=done", method="GET").json()
+        assert [(row["id"], row["search_result"]) for row in result["rows"]] == [(req["id"], "agreement")]
     with n["Session"]() as db:
         assert not db.get(FacebookLead, lead_id).ai_consent
 
@@ -381,6 +418,12 @@ def test_only_admin_changes_worksite_public_location(network):
     assert n["send"](n["admin"], path, private, method="PATCH").status_code == 422
     sites = n["send"](n["a"], "/catalog", method="GET").json()["sites"]
     assert next(site for site in sites if site["id"] == n["sites"][0])["public_location"] == "Concepción"
+
+    history_path = "/configuration/history"
+    assert n["send"](n["a"], history_path, method="GET").status_code == 403
+    history = n["send"](n["admin"], history_path, method="GET")
+    assert history.status_code == 200, history.text
+    assert [row["action"] for row in history.json()].count("Zona pública actualizada") == 1
 
 
 def test_scoped_candidate_workspace_and_follow_up(network):
@@ -760,6 +803,12 @@ def test_analysis_uses_each_candidates_own_cycle(network):
     metrics = {row["label"]: row for row in response.json()["stage_metrics"]}
     assert metrics["Selección"] == {"label": "Selección", "count": 2, "hours": 1.0}
     assert metrics["Acuerdo"] == {"label": "Acuerdo", "count": 1, "hours": 0.5}
+    analysis = response.json()
+    assert analysis["stage_compliance"] == {"on_time": 4, "measured": 4}
+    assert {row["action"] for row in analysis["completed_stages"]} == {"Primera gestión", "Contacto habilitado", "Selección", "Acuerdo"}
+    assert analysis["participation"]["used"] == 2
+    filtered = n["send"](n["admin"], "/project-analysis?site_id="+req["site_id"], method="GET").json()
+    assert filtered["participation"]["eligible"] < analysis["participation"]["eligible"]
 
 
 def test_entry_documents_and_active_samples(network):
@@ -820,3 +869,37 @@ def test_management_assignment_and_stage_goals_are_explicit(network):
     row = next(item for item in report["deadlines"] if item["id"] == req["id"])
     assert row["responsible"] == "Residente A"
     assert row["target_hours"] == 12
+
+
+def test_network_configuration_zones_use_existing_worksite_scope(network):
+    n = network
+    zones = "/configuration/zones"
+    assert n["send"](n["a"], "/configuration/summary", method="GET").status_code == 403
+    response = n["send"](n["admin"], zones, {"name": "Biobío"})
+    assert response.status_code == 201, response.text
+    zone = response.json()
+    assert n["send"](n["admin"], zones, {"name": "Biobio"}).status_code == 409
+    req = n["send"](n["a"], "/requirements", request_body(n)).json()
+    assignment = f"/configuration/sites/{req['site_id']}/zone"
+    assert n["send"](n["a"], assignment, {"zone_id": zone["id"]}, method="PUT").status_code == 403
+    assert n["send"](n["admin"], assignment, {"zone_id": zone["id"]}, method="PUT").status_code == 200
+    result = n["send"](n["a"], "/requirements?hub=true&mine=true&zone=Biobío", method="GET")
+    assert result.status_code == 200, result.text
+    assert [(row["id"], row["hub_zone"]) for row in result.json()["rows"]] == [(req["id"], "Biobío")]
+    summary = n["send"](n["admin"], "/configuration/summary", method="GET").json()
+    assert summary["zones"] == [zone]
+    assert summary["assignments"] == {req["site_id"]: zone["id"]}
+    assert n["send"](n["admin"], zones+"/"+zone["id"], {"name": "Biobío", "active": False}, method="PUT").status_code == 200
+    other = f"/configuration/sites/{n['sites'][1]}/zone"
+    assert n["send"](n["admin"], other, {"zone_id": zone["id"]}, method="PUT").status_code == 409
+    assert n["send"](n["a"], "/requirements", request_body(n)).status_code == 409
+    assert n["send"](n["a"], f"/requirements/{req['id']}", method="GET").status_code == 200
+    assert n["send"](n["admin"], assignment, {"zone_id": ""}, method="PUT").status_code == 200
+    status = f"/configuration/sites/{req['site_id']}/status"
+    assert n["send"](n["a"], status, {"active": False}, method="PUT").status_code == 403
+    assert n["send"](n["admin"], status, {"active": False}, method="PUT").status_code == 200
+    assert n["send"](n["a"], "/requirements", request_body(n)).status_code == 409
+    assert n["send"](n["admin"], status, {"active": True}, method="PUT").status_code == 200
+    assert n["send"](n["a"], "/requirements", request_body(n)).status_code == 201
+    actions = [row["action"] for row in n["send"](n["admin"], "/configuration/history", method="GET").json()]
+    assert "Zona de la obra actualizada" in actions

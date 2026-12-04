@@ -179,3 +179,11 @@ class FacebookDirectoryNote(Base):
     author_role: Mapped[str] = mapped_column(String(16))
     body: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class FacebookDirectoryInterest(Base):
+    """Personal shortlist for a worksite, independent of candidate approval."""
+    __tablename__ = "facebook_directory_interests"
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    site_id: Mapped[str] = mapped_column(ForeignKey("worksites.id", ondelete="CASCADE"), primary_key=True)
+    lead_id: Mapped[str] = mapped_column(ForeignKey("facebook_leads.id", ondelete="CASCADE"), primary_key=True)

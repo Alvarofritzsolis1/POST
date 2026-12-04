@@ -49,7 +49,7 @@ export function NetworkQuickForm({
   catalog: Catalog;
   done: (message: string, req?: Requirement) => void;
 }) {
-  const sites = catalog.sites.filter((s) => s.editable);
+  const sites = catalog.sites.filter((s) => s.editable && s.network_active !== false);
   const key = useRef(crypto.randomUUID());
   const posterEditor = useRef<SocialPosterHandle>(null);
   const submitting = useRef(false);

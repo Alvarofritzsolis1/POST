@@ -32,8 +32,11 @@ from .network_models import (
     NetworkParticipant,
     NetworkPendingItem,
     NetworkRequirement,
+    NetworkZone,
+    NetworkWorksiteZone,
 )
 from .network_history import history_view
+from .network_candidates import candidate_management_summaries
 from .galancito_communes import commune_catalog
 from .network_analytics import analysis_csv, search_analysis
 from .network_facebook import (
@@ -98,13 +101,15 @@ def pagination(query, db, limit, offset):
     return list(db.scalars(query.limit(limit).offset(offset))), total
 
 
-def scoped_requirements(db, user, include_archived=False):
+def scoped_requirements(db, user, include_archived=False, scoped_review=False):
     query = select(NetworkRequirement).where(
         NetworkRequirement.org_id == user.org_id,
         NetworkRequirement.state != "deleted",
     )
     if not include_archived:
         query = query.where(NetworkRequirement.state != "archived")
+    if user.role == "resident" and scoped_review:
+        return query.where(NetworkRequirement.site_id.in_(assigned_sites(db, user)))
     if user.role == "resident":
         query = query.where(
             (NetworkRequirement.state != "draft")
@@ -118,15 +123,32 @@ def scoped_requirements(db, user, include_archived=False):
     return query
 
 
+def worksite_zone_name(user):
+    zone = select(NetworkZone.name).join(NetworkWorksiteZone, NetworkWorksiteZone.zone_id == NetworkZone.id).where(
+        NetworkWorksiteZone.site_id == Worksite.id, NetworkZone.org_id == user.org_id,
+    ).correlate(Worksite).scalar_subquery()
+    return func.coalesce(zone, Worksite.public_area)
+
+
+def worksite_accepting_activity(user):
+    active = select(NetworkWorksiteZone.active & func.coalesce(NetworkZone.active, True)).outerjoin(
+        NetworkZone, (NetworkZone.id == NetworkWorksiteZone.zone_id) & (NetworkZone.org_id == user.org_id),
+    ).where(NetworkWorksiteZone.site_id == Worksite.id).correlate(Worksite).scalar_subquery()
+    return func.coalesce(active, True)
+
+
+def require_active_network_site(db, user, site_id):
+    active = db.scalar(select(worksite_accepting_activity(user)).where(
+        Worksite.id == site_id, Worksite.org_id == user.org_id,
+    ))
+    if not active:
+        raise HTTPException(409, "La obra o su zona está inactiva para nuevas publicaciones")
+
+
 @router.get("/catalog")
 def catalog(user: User = Depends(authorized_user), db: Session = Depends(get_db)):
-    sites = list(
-        db.scalars(
-            select(Worksite)
-            .where(Worksite.org_id == user.org_id)
-            .order_by(Worksite.name)
-        )
-    )
+    sites = db.execute(select(Worksite, worksite_zone_name(user), worksite_accepting_activity(user))
+                       .where(Worksite.org_id == user.org_id).order_by(Worksite.name)).all()
     links = list(
         db.scalars(
             select(ContractorWorksite).where(ContractorWorksite.org_id == user.org_id)
@@ -134,9 +156,10 @@ def catalog(user: User = Depends(authorized_user), db: Session = Depends(get_db)
     )
     return {
         "communes": commune_catalog(),
+        "can_review_requirements": can_review_network(db, user),
         "sites": [
-            {"id": s.id, "name": s.name, "editable": manages(db, user, s.id), "public_location": s.public_area}
-            for s in sites
+            {"id": s.id, "name": s.name, "editable": manages(db, user, s.id), "public_location": s.public_area, "network_zone": zone, "network_active": active}
+            for s, zone, active in sites
         ],
         "contractors": [
             {
@@ -203,21 +226,23 @@ def requirements(
     hub_group: Literal["all", "action", "wait", "done"] = "all",
     limit: int = Query(30, ge=1, le=100),
     offset: int = Query(0, ge=0),
+    management_group: Literal["all", "active", "ready", "incomplete", "contacts", "done"] = "all",
     user: User = Depends(authorized_user),
     db: Session = Depends(get_db),
 ):
-    query = scoped_requirements(db, user)
+    reviewer = hub and can_review_network(db, user)
+    query = scoped_requirements(db, user, scoped_review=reviewer)
     if site_id:
         require_site(db, user, site_id)
         query = query.where(NetworkRequirement.site_id == site_id)
-    if mine and user.role == "resident":
+    if user.role == "resident" and mine and not reviewer:
         query = query.where(NetworkRequirement.site_id.in_(assigned_sites(db, user)))
-    if hub and user.role == "resident" and not can_review_network(db, user):
+    if hub and user.role == "resident" and not reviewer:
         query = query.where((NetworkRequirement.state != "draft") | (NetworkRequirement.created_by == user.id))
     if specialty:
         query = query.where(NetworkRequirement.specialty_key == key(specialty))
     if hub and zone:
-        query = query.where(NetworkRequirement.site_id.in_(select(Worksite.id).where(Worksite.org_id == user.org_id, Worksite.public_area == zone)))
+        query = query.where(NetworkRequirement.site_id.in_(select(Worksite.id).where(Worksite.org_id == user.org_id, worksite_zone_name(user) == zone)))
     count_query = query
     if q:
         pattern = "%" + q[:180].strip() + "%"
@@ -239,7 +264,8 @@ def requirements(
             ).exists()
             if user.role == "resident":
                 contact_match = contact_match & NetworkRequirement.site_id.in_(assigned_sites(db, user))
-            zone_match = select(Worksite.id).where(Worksite.id == NetworkRequirement.site_id, Worksite.org_id == user.org_id, Worksite.public_area.ilike(pattern)).exists()
+            zone_match = select(Worksite.id).where(Worksite.id == NetworkRequirement.site_id, Worksite.org_id == user.org_id,
+                Worksite.public_area.ilike(pattern) | worksite_zone_name(user).ilike(pattern)).exists()
             private_note = NetworkRequirement.description.ilike(pattern)
             if user.role == "resident":
                 private_note = private_note & NetworkRequirement.site_id.in_(assigned_sites(db, user))
@@ -283,6 +309,38 @@ def requirements(
         if hub_group != "all":
             query = query.where(group == hub_group)
         order.insert(0, case((group == "action", 0), (group == "wait", 1), else_=2))
+    management_counts = None
+    management_reviews = {}
+    management_view = hub and (reviewer or user.role == "supervisor")
+    if management_view:
+        scoped = list(db.scalars(query))
+        active = [row for row in scoped if not row.search_outcome and row.state not in {"archived", "cancelled"}]
+        active_ids = {row.id for row in active}
+        management_reviews = candidate_management_summaries(db, user, active)
+        progress = workflow_progress(db, user, list(active_ids))
+        delivered = {
+            row.id: sum(progress.get(row.id, {}).get(stage, 0) for stage in ("enabled", "selected", "confirmed"))
+            for row in active
+        }
+        management_counts = {
+            "active": len(active), "done": len(scoped) - len(active),
+            "ready": sum(review["ready"] for review in management_reviews.values()),
+            "incomplete": sum(review["incomplete"] for review in management_reviews.values()),
+            "contacts": sum(delivered.values()),
+        }
+        if management_group != "all":
+            if management_group == "done":
+                matching = [row.id for row in scoped if row.id not in active_ids]
+            elif management_group == "active":
+                matching = list(active_ids)
+            elif management_group == "contacts":
+                matching = [row_id for row_id, count in delivered.items() if count]
+            else:
+                matching = [row_id for row_id, review in management_reviews.items() if review[management_group]]
+            query = query.where(NetworkRequirement.id.in_(matching))
+            matched_counts = count_groups(query)
+        order.insert(0, case((NetworkRequirement.priority == "urgent", 0),
+                             (NetworkRequirement.priority == "high", 1), else_=2))
     if hub:
         total = matched_counts[hub_group]
         grouped_rows = list(db.execute(query.add_columns(group.label("hub_group")).order_by(*order).limit(limit).offset(offset)))
@@ -298,6 +356,13 @@ def requirements(
         for req_id, stage, name in db.execute(select(NetworkCandidateFollowUp.requirement_id, NetworkCandidateFollowUp.review_stage, FacebookLead.display_name).join(FacebookLead, FacebookLead.id == NetworkCandidateFollowUp.lead_id).where(NetworkCandidateFollowUp.org_id == user.org_id, FacebookLead.org_id == user.org_id, NetworkCandidateFollowUp.requirement_id.in_([r.id for r in rows if manages(db, user, r.site_id)]), NetworkCandidateFollowUp.review_stage.in_(["selected", "confirmed"])).order_by(FacebookLead.display_name, FacebookLead.id)):
             if name:
                 candidate_names.setdefault(req_id, {}).setdefault(stage, []).append(name)
+    if management_view:
+        management_reviews.update(candidate_management_summaries(
+            db, user, [row for row in rows if row.id not in management_reviews and row.search_outcome],
+        ))
+    row_zones = dict(db.execute(select(Worksite.id, worksite_zone_name(user)).where(
+        Worksite.org_id == user.org_id, Worksite.id.in_({row.site_id for row in rows}),
+    )).all()) if hub and rows else {}
     views = []
     for row in rows:
         view = requirement_view(db, user, row, progress=progress.get(row.id, {}), assignment=assignments.get(row.id))
@@ -307,9 +372,14 @@ def requirements(
             view["search_result"] = row.search_outcome.get("outcome") if row.search_outcome and own else None
             view["completed_stages"] = row.search_outcome.get("completed_stages") if row.search_outcome and own else None
             view["hub_names"] = ([item["name"] for item in row.search_outcome.get("confirmed", []) if item.get("name")] if row.search_outcome and own else candidate_names.get(row.id, {}).get(view["search_stage"], []))
-            view["hub_zone"] = db.get(Worksite, row.site_id).public_area or ""
+            view["hub_zone"] = row_zones.get(row.site_id) or ""
+        if management_view:
+            view["management_review"] = management_reviews.get(row.id)
         views.append(view)
     result = {"rows": views, "total": total}
+    if management_counts is not None:
+        result["management_counts"] = management_counts
+        result["management_source_limited"] = any(review["source_limited"] for review in management_reviews.values())
     if counts is not None:
         result["counts"] = counts
         result["matched_counts"] = matched_counts
@@ -514,6 +584,7 @@ def create_requirement(
         ):
             raise HTTPException(409, "La clave de publicación ya se utilizó")
         return requirement_view(db, user, prior, True)
+    require_active_network_site(db, user, site.id)
     row = NetworkRequirement(
         org_id=user.org_id,
         created_by=user.id,
@@ -557,6 +628,8 @@ def update_requirement(
     lock_org(db, user)
     row = requirement_for(db, user, record_id, write=True)
     site = require_site(db, user, body.site_id, write=True)
+    if row.site_id != site.id or (row.state == "draft" and body.state == "published"):
+        require_active_network_site(db, user, site.id)
     public_fields = ("publish_to_facebook", "public_location", "public_summary",
                      "specialty", "start_date", "start_date_pending", "state")
     changes_public = bool(body.poster_data) or any(
@@ -963,6 +1036,7 @@ def create_capacity(
         if prior.created_by != user.id or prior.contractor_id != body.contractor_id:
             raise HTTPException(409, "La clave de publicación ya se utilizó")
         return capacity_view(db, user, prior)
+    require_active_network_site(db, user, body.site_id)
     # Fill required values before the first flush.
     row = NetworkCapacity(
         org_id=user.org_id,
@@ -2100,6 +2174,190 @@ def put_management_assignment(record_id: str, body: ManagementAssignmentInput, u
     return get_management_assignment(record_id, user, db)
 
 
+@router.get("/publication-queue")
+def publication_queue(
+    q: str = "",
+    site_id: str = "",
+    zone: str = "",
+    state: Literal["all", "review", "preparing", "published", "returned"] = "all",
+    limit: int = Query(12, ge=1, le=50),
+    offset: int = Query(0, ge=0),
+    user: User = Depends(authorized_user),
+    db: Session = Depends(get_db),
+):
+    if not can_review_network(db, user):
+        raise HTTPException(403, "No tienes permiso de gestión de avisos")
+    req, post = NetworkRequirement, NetworkFacebookPost
+    order = [post.updated_at.desc(), post.id]
+    if page_id := settings().facebook_page_id:
+        order.insert(0, (post.page_id == page_id).desc())
+    post_state = select(post.state).where(
+        post.org_id == user.org_id, post.requirement_id == req.id,
+    ).order_by(*order).limit(1).scalar_subquery()
+    publication_state = case(
+        ((req.state == "draft") & (req.return_reason != ""), "returned"),
+        (post_state.in_(["published", "registered"]), "published"),
+        ((post_state.is_not(None)) | req.publish_to_facebook.is_(True), "preparing"),
+        else_="review",
+    )
+    query = select(req).join(Worksite, Worksite.id == req.site_id).where(
+        req.org_id == user.org_id, req.state != "deleted", Worksite.org_id == user.org_id,
+        ((req.state == "published") & req.search_outcome.is_(None))
+        | ((req.state == "draft") & (req.return_reason != ""))
+        | post_state.is_not(None),
+    )
+    if user.role == "resident":
+        query = query.where(req.site_id.in_(assigned_sites(db, user)))
+    if site_id:
+        query = query.where(req.site_id == site_id)
+    if zone:
+        query = query.where(worksite_zone_name(user) == zone)
+    if q.strip():
+        pattern = "%" + q.strip()[:180] + "%"
+        query = query.where(req.title.ilike(pattern) | req.specialty.ilike(pattern) |
+                            Worksite.name.ilike(pattern) | Worksite.public_area.ilike(pattern) | worksite_zone_name(user).ilike(pattern))
+    counts = dict(db.execute(query.with_only_columns(
+        publication_state, func.count(req.id), maintain_column_froms=True,
+    ).group_by(publication_state)).all())
+    if state != "all":
+        query = query.where(publication_state == state)
+    records = db.execute(query.add_columns(Worksite.name, worksite_zone_name(user), publication_state)
+                         .order_by(req.created_at.desc(), req.id).limit(limit).offset(offset))
+    rows = []
+    for row, site, area, bucket in records:
+        facebook = status_view(db, row)
+        rows.append({
+            "id": row.id, "title": row.title, "specialty": row.specialty, "site": site,
+            "zone": area, "priority": row.priority, "created_at": row.created_at,
+            "start_date": None if row.start_date_pending else row.start_date, "state": bucket,
+            "can_manage": facebook["can_prepare"] or facebook["can_register"],
+            "post_url": facebook["post_url"], "facebook_state": facebook["state"],
+        })
+    return {"rows": rows, "counts": counts, "total": sum(counts.values()) if state == "all" else counts.get(state, 0)}
+
+
+CONFIGURATION_EVENTS = {
+    "worksite": "Obra creada",
+    "network_account": "Cuenta o permisos actualizados",
+    "network_worksite_public_area": "Zona pública actualizada",
+    "network_management_assignment": "Responsable o plazo actualizado",
+    "network_zone": "Zona de Red de Obras actualizada",
+    "network_worksite_zone": "Zona de la obra actualizada",
+    "network_worksite_status": "Estado de la obra actualizado",
+}
+
+
+@router.get("/configuration/summary")
+def configuration_summary(user: User = Depends(administrator), db: Session = Depends(get_db)):
+    zones = db.scalars(select(NetworkZone).where(NetworkZone.org_id == user.org_id).order_by(NetworkZone.name))
+    assignments = db.execute(select(NetworkWorksiteZone.site_id, NetworkWorksiteZone.zone_id)
+                             .join(Worksite, Worksite.id == NetworkWorksiteZone.site_id)
+                             .join(NetworkZone, NetworkZone.id == NetworkWorksiteZone.zone_id)
+                             .where(Worksite.org_id == user.org_id, NetworkZone.org_id == user.org_id))
+    return {
+        "zones": [{"id": zone.id, "name": zone.name, "active": zone.active} for zone in zones],
+        "assignments": dict(assignments.all()),
+        "work_states": dict(db.execute(select(NetworkWorksiteZone.site_id, NetworkWorksiteZone.active)
+            .join(Worksite, Worksite.id == NetworkWorksiteZone.site_id).where(Worksite.org_id == user.org_id)).all()),
+        "users": db.scalar(select(func.count(User.id)).where(User.org_id == user.org_id)),
+        "history": db.scalar(select(func.count(OpsChange.id)).where(
+            OpsChange.org_id == user.org_id, OpsChange.entity_type.in_(CONFIGURATION_EVENTS),
+        )),
+    }
+
+
+class NetworkZoneInput(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    active: bool = True
+
+
+@router.post("/configuration/zones", status_code=201)
+@router.put("/configuration/zones/{zone_id}")
+def save_network_zone(body: NetworkZoneInput, zone_id: str | None = None,
+                      user: User = Depends(administrator), db: Session = Depends(get_db)):
+    lock_org(db, user)
+    name = " ".join(body.name.split())
+    name_key = key(name)
+    if len(name_key) < 2:
+        raise HTTPException(422, "Indica un nombre de zona")
+    zone = record_for(db, NetworkZone, user, zone_id) if zone_id else None
+    duplicate = db.scalar(select(NetworkZone.id).where(NetworkZone.org_id == user.org_id,
+                                                       NetworkZone.name_key == name_key))
+    if duplicate and duplicate != zone_id:
+        raise HTTPException(409, "Ya existe una zona con ese nombre")
+    before = {"name": zone.name, "active": zone.active} if zone else None
+    if zone is None:
+        zone = NetworkZone(org_id=user.org_id)
+        db.add(zone)
+    zone.name, zone.name_key, zone.active = name, name_key, body.active
+    db.flush()
+    event(db, user, "zone", zone.id, before, {"name": name, "active": body.active})
+    db.commit()
+    return {"id": zone.id, "name": zone.name, "active": zone.active}
+
+
+class WorksiteZoneInput(BaseModel):
+    zone_id: str = ""
+
+
+@router.put("/configuration/sites/{site_id}/zone")
+def set_worksite_zone(site_id: str, body: WorksiteZoneInput,
+                      user: User = Depends(administrator), db: Session = Depends(get_db)):
+    lock_org(db, user)
+    require_site(db, user, site_id, write=True)
+    assignment = db.get(NetworkWorksiteZone, site_id)
+    previous = (assignment.zone_id or "") if assignment else ""
+    if body.zone_id == previous:
+        return {"zone_id": previous}
+    if body.zone_id:
+        zone = record_for(db, NetworkZone, user, body.zone_id)
+        if not zone.active:
+            raise HTTPException(409, "Activa la zona antes de asignarla a una obra")
+        if assignment:
+            assignment.zone_id = zone.id
+        else:
+            db.add(NetworkWorksiteZone(site_id=site_id, zone_id=zone.id))
+    elif assignment:
+        assignment.zone_id = None
+    event(db, user, "worksite_zone", site_id, {"zone_id": previous}, {"zone_id": body.zone_id})
+    db.commit()
+    return {"zone_id": body.zone_id}
+
+
+class WorksiteStatusInput(BaseModel):
+    active: bool
+
+
+@router.put("/configuration/sites/{site_id}/status")
+def set_worksite_status(site_id: str, body: WorksiteStatusInput,
+                        user: User = Depends(administrator), db: Session = Depends(get_db)):
+    lock_org(db, user)
+    require_site(db, user, site_id, write=True)
+    assignment = db.get(NetworkWorksiteZone, site_id)
+    previous = assignment.active if assignment else True
+    if previous != body.active:
+        if assignment is None:
+            assignment = NetworkWorksiteZone(site_id=site_id)
+            db.add(assignment)
+        assignment.active = body.active
+        event(db, user, "worksite_status", site_id, {"active": previous}, {"active": body.active})
+        db.commit()
+    return {"active": body.active}
+
+
+@router.get("/configuration/history")
+def configuration_history(
+    user: User = Depends(administrator),
+    db: Session = Depends(get_db),
+):
+    rows = db.scalars(select(OpsChange).where(
+        OpsChange.org_id == user.org_id,
+        OpsChange.entity_type.in_(CONFIGURATION_EVENTS),
+    ).order_by(OpsChange.created_at.desc(), OpsChange.id).limit(50))
+    return [{"id": row.id, "action": CONFIGURATION_EVENTS[row.entity_type],
+             "actor": actor_name(db, row.user_id), "at": row.created_at} for row in rows]
+
+
 @router.get("/project-analysis")
 def project_analysis(
     site_id: str | None = None,
@@ -2116,7 +2374,7 @@ def project_analysis(
     if specialty:
         query = query.where(NetworkRequirement.specialty_key == key(specialty))
     data = search_analysis(db, user, query, all_deadlines=export == "deadlines", days=days,
-                           include_activity=not site_id and not specialty)
+                           include_activity=not site_id and not specialty, site_id=site_id)
     if export is None:
         return data
     return Response(analysis_csv(data, export), media_type="text/csv; charset=utf-8", headers={

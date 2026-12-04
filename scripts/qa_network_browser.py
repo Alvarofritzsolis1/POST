@@ -101,6 +101,9 @@ def main():
             workflow = api(admin_ctx, "/requirements/" + report["workflow_id"])
             assert workflow["search_outcome"]["outcome"] == "agreement"
             assert workflow["search_outcome"]["confirmed"][0]["name"] == "Prospecto sintético de Red de Obras"
+            site = next(work for work in api(admin_ctx, "/catalog")["sites"] if work["editable"])
+            favorites = api(admin_ctx, "/contractors-directory?smart=true&interested=true&site_id=" + site["id"])
+            assert [row["name"] for row in favorites["rows"]] == ["Prospecto sintético de Red de Obras"]
             conversation = report["conversation_id"]
             # Admins join explicitly; possession of an ID never grants message access.
             mutation(
@@ -124,7 +127,7 @@ def main():
             expect(admin.get_by_text("Actualizando información compartida…", exact=True)).not_to_be_visible()
             admin.screenshot(path=str(args.output / "administrador.png"), full_page=True)
             admin.get_by_role("navigation", name="Red de Obras", exact=True).get_by_role("button", name="Requerimientos", exact=True).click()
-            admin.get_by_role("button", name=req["title"], exact=True).click()
+            admin.get_by_role("button", name="Gestionar " + req["title"], exact=True).click()
             expect(admin.get_by_role("dialog").get_by_role("heading", name="Prospectos del requerimiento")).to_be_visible()
             drawer = admin.get_by_role("dialog")
             assert drawer.locator(".nwc-header-actions .nw-request-delete").count() == 0
@@ -162,6 +165,26 @@ def main():
         admin.get_by_role("textbox", name="Buscar contratistas", exact=True).fill("Carpintería")
         admin.get_by_role("button", name="Buscar", exact=True).click()
         expect(admin.get_by_role("textbox", name="Buscar contratistas", exact=True)).to_have_value("Carpintería")
+        admin.get_by_role("navigation", name="Red de Obras", exact=True).get_by_role(
+            "button", name="Fichas", exact=True).click()
+        expect(admin.get_by_role("heading", name="Encuentra contratistas")).to_be_visible()
+        expect(admin.get_by_role("combobox", name="Ordenar contratistas")).to_have_value("affinity")
+        smart_card = admin.locator(".nw-smart-card").filter(has_text="Prospecto sintético de Red de Obras")
+        smart_card.get_by_role("button", name="Me interesa", exact=True).click()
+        expect(smart_card.get_by_role("button", name="Me interesa", exact=True)).to_have_attribute("aria-pressed", "true")
+        admin.get_by_role("button", name="Me interesan (1)", exact=True).click()
+        expect(smart_card).to_be_visible()
+        admin.get_by_role("button", name="Ver mapa", exact=True).click()
+        contractor_map = admin.get_by_role("region", name="Mapa por comuna")
+        expect(contractor_map).to_be_visible()
+        expect(admin.get_by_role("heading", name="Contratistas", exact=True)).to_be_visible()
+        expect(admin.locator(".nw-smart-card")).to_have_count(0)
+        contractor_map.get_by_role("button", name="Concepción, 1 ficha", exact=True).click()
+        expect(admin.get_by_role("combobox", name="Comuna de contratistas")).to_have_value("Concepción")
+        expect(admin.locator(".nw-contractor-map-result").filter(has_text="Prospecto sintético de Red de Obras")).to_be_visible()
+        admin.locator(".nw-directory-heading").get_by_role("button", name="Fichas", exact=True).click()
+        expect(admin.get_by_role("heading", name="Encuentra contratistas")).to_be_visible()
+        expect(admin.get_by_role("region", name="Mapa por comuna")).to_have_count(0)
         directory_card = admin.locator(".nw-directory-grid article").filter(has_text="Prospecto sintético de Red de Obras")
         directory_card.get_by_role("button", name="Ver ficha", exact=True).click()
         directory_profile = admin.get_by_role("dialog", name="Prospecto sintético de Red de Obras")
@@ -174,11 +197,45 @@ def main():
         expect(directory_profile.get_by_text("Ficha actualizada", exact=True)).to_be_visible()
         directory_profile.get_by_role("button", name="Cerrar panel").click()
         navigation = admin.get_by_role("navigation", name="Red de Obras", exact=True)
-        navigation.get_by_role("button", name="Central de publicaciones", exact=True).click()
+        navigation.get_by_role("button", name="Requerimientos", exact=True).click()
+        expect(admin.get_by_role("heading", name="Gestión de requerimientos")).to_be_visible()
+        expect(admin.get_by_role("table", name="Requerimientos por gestionar")).to_be_visible()
+        expect(admin.get_by_role("button", name="Fichas por aprobar")).to_contain_text("0")
+        expect(navigation.get_by_role("button", name="Central de publicaciones", exact=True)).to_have_count(0)
+        expect(admin.get_by_text("Medición voluntaria de uso", exact=True)).to_have_count(0)
+        navigation.get_by_role("button", name="Facebook", exact=True).click()
+        admin.get_by_role("navigation", name="Centro Facebook").get_by_role("button", name="Central de publicaciones").click()
         expect(admin.get_by_role("heading", name="Publicaciones que necesitan atención")).to_be_visible()
         navigation.get_by_role("button", name="Configuración", exact=True).click()
+        expect(admin.get_by_role("heading", name="Configuración Red de Obras")).to_be_visible()
+        settings_nav = admin.get_by_role("navigation", name="Secciones de configuración")
+        settings_nav.get_by_role("button", name="Zonas", exact=True).click()
+        admin.get_by_role("button", name="Nueva zona", exact=True).click()
+        admin.get_by_label("Nombre de la zona", exact=True).fill("Biobío QA")
+        admin.get_by_role("button", name="Guardar zona", exact=True).click()
+        expect(admin.get_by_role("heading", name="Biobío QA", exact=True)).to_be_visible()
+        settings_nav.get_by_role("button", name="Obras", exact=True).click()
+        admin.get_by_role("button", name="Nueva obra", exact=True).click()
+        admin.get_by_label("Nombre de la obra", exact=True).fill("ZZ Obra QA")
+        admin.get_by_role("button", name="Crear obra", exact=True).click()
+        expect(admin.get_by_role("heading", name="ZZ Obra QA", exact=True)).to_be_visible()
+        admin.get_by_role("combobox", name="Zona de ZZ Obra QA", exact=True).select_option(label="Biobío QA")
+        expect(admin.get_by_role("heading", name="Biobío QA", exact=True)).to_be_visible()
+        new_work = admin.get_by_role("article").filter(has=admin.get_by_role("heading", name="ZZ Obra QA", exact=True))
+        new_work.get_by_role("button", name="Desactivar obra", exact=True).click()
+        expect(new_work.get_by_text("Inactiva para nuevas publicaciones", exact=True)).to_be_visible()
+        new_work.get_by_role("button", name="Activar obra", exact=True).click()
+        expect(new_work.get_by_text("Activa", exact=True)).to_be_visible()
+        settings_nav.get_by_role("button", name="Historial", exact=True).click()
+        expect(admin.get_by_role("heading", name="Historial de configuración")).to_be_visible()
+        settings_nav.get_by_role("button", name="Análisis de proyecto", exact=True).click()
         expect(admin.get_by_role("heading", name="Análisis de proyecto")).to_be_visible()
-        admin.get_by_role("button", name="Usuarios y permisos", exact=True).click()
+        expect(admin.get_by_role("heading", name="Qué requiere atención", exact=True)).to_be_visible()
+        expect(admin.get_by_role("combobox", name="Periodo del análisis")).to_have_value("30")
+        admin.get_by_role("group", name="Estado de las etapas").get_by_role("button", name="Realizadas").click()
+        expect(admin.get_by_role("button", name="Realizadas", exact=True)).to_have_attribute("aria-pressed", "true")
+        settings_nav.get_by_role("button", name="Usuarios y permisos", exact=True).click()
+        admin.get_by_role("button", name="Administrar usuarios y permisos", exact=True).click()
         accounts = admin.get_by_role("dialog", name="Administrar usuarios")
         expect(accounts).to_be_visible()
         accounts.get_by_role("button", name="Cerrar panel").click()
@@ -256,6 +313,28 @@ def main():
             residents.append((ctx, page))
         a_ctx, a = residents[0]
         b_ctx, b = residents[1]
+        supervisor_email = f"supervisor-{run}@network.example.cl"
+        invitation = mutation(admin_ctx, root + "/users", {
+            "name": "Supervisor QA", "email": supervisor_email, "role": "resident",
+            "site_ids": [destination["id"]], "can_review_network": True,
+        })
+        supervisor_ctx, supervisor = context()
+        token = invitation["activation_path"].split("=", 1)[1]
+        activation = supervisor_ctx.request.post(args.url + "/api/v1/auth/network-password",
+                                                 data={"token": token, "password": password})
+        assert activation.ok, activation.text()
+        login(supervisor, supervisor_email)
+        supervisor.get_by_role("navigation", name="Red de Obras", exact=True).get_by_role(
+            "button", name="Requerimientos", exact=True).click()
+        expect(supervisor.get_by_role("heading", name="Gestión de requerimientos")).to_be_visible()
+        expect(supervisor.get_by_role("combobox", name="Filtrar por obra", exact=True).locator("option")).to_have_count(2)
+        supervisor.get_by_role("navigation", name="Red de Obras", exact=True).get_by_role(
+            "button", name="Facebook", exact=True).click()
+        expect(supervisor.get_by_role("heading", name="Central de publicaciones")).to_be_visible()
+        expect(supervisor.get_by_role("table", name="Avisos de las obras")).to_be_visible()
+        expect(supervisor.get_by_role("combobox", name="Obra del aviso").locator("option")).to_have_count(2)
+        expect(supervisor.get_by_role("navigation", name="Centro Facebook", exact=True)).to_have_count(0)
+        supervisor_ctx.close()
         start = (
             datetime.now(ZoneInfo("America/Santiago")).date() + timedelta(days=12)
         ).isoformat()
@@ -415,7 +494,7 @@ def main():
         admin.get_by_role("navigation", name="Red de Obras", exact=True).get_by_role(
             "button", name="Requerimientos", exact=True
         ).click()
-        admin.get_by_role("button", name=title, exact=True).click()
+        admin.get_by_role("button", name="Gestionar " + title, exact=True).click()
         for qty, company in [("60", companies[0]), ("40", companies[1])]:
             drawer = admin.get_by_role("dialog")
             drawer.get_by_role("button", name="Partidas y documentos", exact=True).click()
@@ -698,7 +777,7 @@ def main():
         admin.get_by_role("navigation", name="Red de Obras", exact=True).get_by_role(
             "button", name="Requerimientos", exact=True
         ).click()
-        admin.get_by_role("button", name=workflow_title, exact=True).click()
+        admin.get_by_role("button", name="Gestionar " + workflow_title, exact=True).click()
         review = admin.get_by_role("dialog")
         review.locator(".nwc-person").filter(has_text="Prospecto sintético de Red de Obras").click()
         for label, evidence in [
@@ -769,7 +848,7 @@ def main():
         expect(a.locator(".nwh-row").filter(has_text=workflow_title).get_by_role("button", name="Ver resultado")).to_be_visible()
         a.screenshot(path=str(args.output / "residente-requerimientos-maestro.png"), full_page=True)
         admin.get_by_role("navigation", name="Red de Obras", exact=True).get_by_role("button", name="Requerimientos", exact=True).click()
-        admin.get_by_role("button", name=workflow_title, exact=True).click()
+        admin.get_by_role("button", name="Gestionar " + workflow_title, exact=True).click()
         result = admin.get_by_role("dialog")
         docs = result.get_by_role("region", name="Documentación de ingreso")
         docs.get_by_label("Correo del contratista").fill("qa@example.cl")
@@ -794,7 +873,7 @@ def main():
         assert api(admin_ctx, workflow_path)["search_outcome"]["entry_documents"][workflow_candidate["id"]]["notes"] == "Cambio sintético no guardado"
         result.get_by_role("button", name="Cerrar panel").click()
         expect(result).not_to_be_visible()
-        admin.get_by_role("button", name=workflow_title, exact=True).click()
+        admin.get_by_role("button", name="Gestionar " + workflow_title, exact=True).click()
         reopened = admin.get_by_role("dialog", name="Detalle del requerimiento")
         reopened_docs = reopened.get_by_role("region", name="Documentación de ingreso")
         expect(reopened_docs.get_by_role("textbox", name="Indicaciones", exact=True)).to_have_value("Cambio sintético no guardado")

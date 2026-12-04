@@ -38,3 +38,20 @@
 @media(max-width:1150px) { .nw .nwh-row { grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1fr); }.nwh-track { grid-column:1/3; grid-row:2; }.nw .nwh-advance { grid-column:3; grid-row:1/3; } }
 @media(max-width:650px) { .nwh-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); }.nwh-head h2 { font-size:22px; }.nw .nwh-row { grid-template-columns:minmax(0,1fr); gap:12px; }.nwh-track,.nw .nwh-advance { grid-column:1; grid-row:auto; }.nwh-track li small { font-size:10px; }.nwh-metric { padding:9px; }.nwh-metric strong { font-size:21px; } }
 @media(prefers-reduced-motion:reduce) { .nwh-received,.nw .nwh-row.nwh-latest { animation:none; } }
+.nwh-management-metrics {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin-bottom:10px}
+.nwh-management-metrics button {display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 12px;border:1px solid var(--nw-line,#d7e4e1);border-radius:10px;background:#fff;color:#526c7a;text-align:left;font:inherit}
+.nwh-management-metrics strong {font-size:22px;color:#172c3c}
+.nwh-management-metrics [data-filter="ready"] {background:#fff8ec;border-color:#f0d5a6;color:#7c4e13}
+.nwh-management-metrics [data-filter="incomplete"] {background:#fff3f4;border-color:#ecc2c7;color:#962933}
+.nwh-management-metrics [aria-pressed="true"] {outline:2px solid #007e73;outline-offset:-2px}
+.nwh-management-filters {display:flex;flex-wrap:wrap;gap:2px;background:#e8eeec;border-radius:9px;padding:3px}
+.nwh-management-filters button {border:0;border-radius:6px;padding:7px 9px;background:transparent;color:#405c69;font:inherit;font-size:12px}
+.nwh-management-filters button[aria-pressed="true"] {background:#fff;color:#173343}
+.nwh-management-table {overflow-x:auto;border:1px solid #d7e4e1;border-radius:12px;background:#fff}
+.nwh-management-table table {width:100%;min-width:620px;border-collapse:collapse;text-align:left}
+.nwh-management-table th,.nwh-management-table td {padding:9px 12px;border-bottom:1px solid #e1eae8}
+.nwh-management-table th {background:#f1f5f4;color:#526c7a;font-size:12px}
+.nwh-management-table td small {display:block;color:#526c7a;margin-top:3px}
+.nwh-management-table td .nwh-urgent {display:inline-block;color:#a82b36}
+.nwh-management-state {display:inline-flex;border-radius:6px;background:#e9f3f1;color:#145b54;padding:4px 7px;font-size:12px}
+@media(max-width:720px) {.nwh-management-metrics {grid-template-columns:repeat(2,minmax(0,1fr))}}

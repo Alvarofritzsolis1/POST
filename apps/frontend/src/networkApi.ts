@@ -7,7 +7,8 @@ export const change = <T>(path: string, body?: unknown, method = "POST") =>
   });
 export type Page<T> = { rows: T[]; total: number };
 export type Catalog = {
-  sites: { id: string; name: string; editable: boolean; public_location?: string }[];
+  can_review_requirements?: boolean;
+  sites: { id: string; name: string; editable: boolean; public_location?: string; network_zone?: string; network_active?: boolean }[];
   contractors: {
     id: string;
     name: string;
@@ -90,9 +91,11 @@ export type SearchOutcome = {
 };
 
 export type RequirementGroup = "all" | "action" | "wait" | "done";
-export type RequirementHubPage = Page<Requirement> & { counts?: Record<RequirementGroup, number>; matched_counts?: Record<RequirementGroup, number> };
+export type ManagementFilter = "all" | "active" | "ready" | "incomplete" | "contacts" | "done";
+export type RequirementHubPage = Page<Requirement> & { counts?: Record<RequirementGroup, number>; matched_counts?: Record<RequirementGroup, number>; management_counts?: Record<Exclude<ManagementFilter, "all">, number>; management_source_limited?: boolean };
 
 export type Requirement = {
+  management_review?: { ready: number; incomplete: number; best_affinity: number | null; source_limited: boolean } | null;
   hub_group?: Exclude<RequirementGroup, "all">;
   hub_names?: string[];
   completed_stages?: SearchStage[] | null;

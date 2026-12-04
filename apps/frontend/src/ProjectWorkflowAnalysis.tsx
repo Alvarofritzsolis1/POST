@@ -22,10 +22,15 @@ type Analysis = {
   stage_overdue?: number;
   pending_by_role?: Record<string,number>;
   activity_scope?: string;
+  stage_compliance: {on_time:number;measured:number};
+  participation: {used:number;eligible:number};
+  cohort_resolved: number;
+  completed_stages: {id:string;title:string;site:string;action:string;responsible:string;
+    stage_hours:number;target_hours:number;stage_overdue:boolean;at:string}[];
   people: { id: string; name: string; role: string; enabled: boolean; sites: string[];
     last_action: string | null; actions: number; decisions: number; pending: number;
     recent_actions?: {requirement_id:string; title:string; action:string; at:string}[];
-    active_minutes?: number|null; active_by_section?: Record<string,number> }[];
+  }[];
   deadline_total: number;
   deadlines: { id: string; title: string; site: string; action: string; responsible: string | null; responsible_role?: string | null;
     deadline: string; days_remaining: number; days_open: number; stage_hours?:number|null; target_hours?:number; stage_overdue?:boolean|null }[];
@@ -40,12 +45,15 @@ const ROLES: Record<string, string> = {
   admin: "Administrador", resident: "Residente", supervisor: "Supervisor", analyst: "Analista",
 };
 
-export default function ProjectWorkflowAnalysis({ query, open }: { query: string; open: (id: string) => void }) {
+export default function ProjectWorkflowAnalysis({ query, open, sites, site, onSite }: {
+  query:string; open:(id:string)=>void; sites:Catalog["sites"]; site:string; onSite:(value:string)=>void;
+}) {
   const [section, setSection] = useState<typeof SECTIONS[number][0]>("results");
   const [analysis, setAnalysis] = useState<Analysis | null>(null);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
-  const [days,setDays] = useState("90");
+  const [days,setDays] = useState("30");
+  const [attention,setAttention] = useState<"pending"|"late"|"done">("pending");
   const [personId,setPersonId] = useState("");
   const [deadlineFilter,setDeadlineFilter] = useState("all");
   const requestQuery = query + (query ? "&" : "") + "days=" + days;
@@ -66,13 +74,17 @@ export default function ProjectWorkflowAnalysis({ query, open }: { query: string
       {SECTIONS.map(([id, label]) => <button type="button" key={id} className={section === id ? "active" : ""}
         aria-pressed={section === id} onClick={() => setSection(id)}>{label}</button>)}
       <a className="nw-btn" href={"/api/v1/network/project-analysis?" +
-        requestQuery + "&export=" + section}>Descargar análisis</a>
-      <label>Periodo <select value={days} onChange={e=>setDays(e.target.value)}><option value="7">7 días</option><option value="30">30 días</option><option value="90">90 días</option></select></label>
+        requestQuery + "&export=" + section}>Exportar CSV</a>
+      <label>Periodo <select aria-label="Periodo del análisis" value={days} onChange={e=>setDays(e.target.value)}><option value="7">7 días</option><option value="30">30 días</option><option value="90">90 días</option></select></label>
+      <label>Obra <select aria-label="Obra del análisis" value={site} onChange={e=>onSite(e.target.value)}>
+        <option value="">Todas las obras</option>{sites.map(work=><option value={work.id} key={work.id}>{work.name}</option>)}
+      </select></label>
     </nav>
     {error ? <p className="nw-error" role="alert">{error} <button type="button" onClick={() => setRetry(value => value + 1)}>Reintentar</button></p>
       : !analysis ? <p role="status">Consultando datos de Red de Obras…</p> : <>
         <p className="nw-muted">Periodo de actividad {dateText(analysis.start)} al {dateText(analysis.end)}</p>
         {section === "results" && <>
+          <WorkflowResults analysis={analysis} attention={attention} select={setAttention} open={open}/>
           <div className="nw-operational-strip">
             <span><b>{analysis.created}</b> creados en el periodo</span>
             <span><b>{analysis.active}</b> activos hoy</span>
@@ -106,16 +118,16 @@ export default function ProjectWorkflowAnalysis({ query, open }: { query: string
           <table>
             <caption>Actividad de gestión registrada por usuario</caption>
             <thead><tr><th>Usuario</th><th>Perfil</th><th>Obras asignadas</th><th>Última acción</th>
-              <th>Acciones</th><th>Decisiones</th><th>Solicitudes pendientes</th><th>Uso estimado</th><th>Detalle</th></tr></thead>
+              <th>Acciones</th><th>Decisiones</th><th>Solicitudes pendientes</th><th>Detalle</th></tr></thead>
             <tbody>{analysis.people.map(person => <tr key={person.id}>
               <th scope="row">{person.name}{!person.enabled && " · Inactivo"}</th>
               <td>{ROLES[person.role] ?? person.role}</td><td>{person.sites.join(", ") || "Sin asignación por obra"}</td>
               <td>{person.last_action ? dateTime(person.last_action) : "Sin actividad en el periodo"}</td>
-              <td>{person.actions}</td><td>{person.decisions}</td><td>{person.pending}</td><td>{person.active_minutes == null ? "Sin medición" : person.active_minutes+" min"}</td><td><button className="nw-btn" onClick={()=>setPersonId(person.id)}>Detalle</button></td>
+              <td>{person.actions}</td><td>{person.decisions}</td><td>{person.pending}</td><td><button className="nw-btn" onClick={()=>setPersonId(person.id)}>Detalle</button></td>
             </tr>)}</tbody>
           </table>
         </div>}
-        {section === "people" && person && <section className="nw-surface"><div className="nw-section-title"><h3>{person.name}</h3><button className="nw-btn" onClick={()=>setPersonId("")}>Cerrar detalle</button></div><p>{ROLES[person.role]??person.role} · {person.pending} solicitudes pendientes</p><h4>Actividad reciente</h4>{person.recent_actions?.length ? person.recent_actions.map((a,i)=><p key={i}><button className="nw-text-button" onClick={()=>open(a.requirement_id)}>{a.title}</button> · {a.action} · {dateTime(a.at)}</p>):<p>Sin registros en el periodo</p>}<h4>Minutos de uso estimado por sección</h4><MetricBars rows={Object.entries(person.active_by_section??{}).map(([label,value])=>({label,value,caption:"minutos muestreados"}))}/><p>Medición voluntaria, no equivale a tiempo trabajado ni productividad. No se atribuye a una obra.</p></section>}
+        {section === "people" && person && <section className="nw-surface"><div className="nw-section-title"><h3>{person.name}</h3><button className="nw-btn" onClick={()=>setPersonId("")}>Cerrar detalle</button></div><p>{ROLES[person.role]??person.role} · {person.pending} solicitudes pendientes</p><h4>Actividad reciente</h4>{person.recent_actions?.length ? person.recent_actions.map((a,i)=><p key={i}><button className="nw-text-button" onClick={()=>open(a.requirement_id)}>{a.title}</button> · {a.action} · {dateTime(a.at)}</p>):<p>Sin registros en el periodo</p>}</section>}
         {section === "deadlines" && <label>Mostrar <select value={deadlineFilter} onChange={e=>setDeadlineFilter(e.target.value)}><option value="all">Todas las pendientes</option><option value="late">Vencidas</option><option value="current">En plazo</option></select></label>}
         {section === "deadlines" && (analysis.deadlines.length ? <div className="nw-analysis-table">
           <table>
@@ -134,6 +146,45 @@ export default function ProjectWorkflowAnalysis({ query, open }: { query: string
         </div> : <p>Sin solicitudes activas para estos filtros.</p>)}
       </>}
   </section>;
+}
+
+function WorkflowResults({analysis, attention, select, open}: {
+  analysis:Analysis; attention:"pending"|"late"|"done"; select:(value:"pending"|"late"|"done")=>void; open:(id:string)=>void;
+}) {
+  const percent=(n:number,d:number)=>d ? Math.round(n/d*100)+"%" : "—";
+  const compliance=analysis.stage_compliance;
+  const participation=analysis.participation;
+  const rows=attention==="done" ? analysis.completed_stages :
+    analysis.deadlines.filter(row=>attention==="pending" || row.stage_overdue);
+  return <>
+    <div className="nw-analysis-kpis">
+      <article><small>Resueltas</small><strong>{analysis.agreements}</strong><small>{percent(analysis.cohort_resolved,analysis.created)} de las {analysis.created} solicitudes creadas en el periodo</small></article>
+      <article><small>Vencidas</small><strong>{analysis.stage_overdue ?? 0}</strong><small>{analysis.active} solicitudes abiertas</small></article>
+      <article><small>Cumplimiento</small><strong>{percent(compliance.on_time,compliance.measured)}</strong><small>{compliance.on_time}/{compliance.measured} etapas completadas y medidas</small></article>
+      <article><small>Participación</small><strong>{percent(participation.used,participation.eligible)}</strong><small>{participation.used}/{participation.eligible} usuarios habilitados con acciones registradas</small></article>
+    </div>
+    <section className="nw-analysis-attention nw-surface">
+      <header className="nw-settings-heading"><h3>Qué requiere atención</h3>
+        <div className="nw-row nw-wrap" role="group" aria-label="Estado de las etapas">
+          {([["pending","Pendientes"],["late","Vencidas"],["done","Realizadas"]] as const).map(([key,label])=>
+            <button className="nw-btn" key={key} type="button" aria-pressed={attention===key} onClick={()=>select(key)}>{label}</button>)}
+        </div>
+      </header>
+      {rows.length ? <div className="nw-analysis-table"><table>
+        <thead><tr><th>Requerimiento</th><th>{attention==="done" ? "Quién realizó la etapa" : "Quién debe continuar"}</th><th>Etapa</th><th>{attention==="done" ? "Duración" : "Espera"}</th><th>Meta</th><th>Estado</th><th>Acción</th></tr></thead>
+        <tbody>{rows.slice(0,8).map(row=>{
+          const overdue=row.stage_overdue;
+          return <tr key={row.id+row.action}><th scope="row">{row.title}<small>{row.site}</small></th>
+            <td>{row.responsible || ("responsible_role" in row && row.responsible_role ? (ROLES[row.responsible_role] ?? row.responsible_role)+" · sin asignación" : "Sin asignación")}</td>
+            <td>{row.action}</td><td>{row.stage_hours == null ? "Sin hito registrado" : row.stage_hours+" h"}</td>
+            <td>{row.target_hours ? row.target_hours+" h" : "—"}</td>
+            <td>{overdue ? "Vencida" : attention==="done" ? "Realizada en plazo" : row.stage_hours == null ? "Pendiente de medir" : "En plazo"}</td>
+            <td><button type="button" className="nw-btn" onClick={()=>open(row.id)} aria-label={"Ver "+row.title}>Ver →</button></td>
+          </tr>;
+        })}</tbody>
+      </table></div> : <p>No hay etapas en este estado para los filtros actuales.</p>}
+    </section>
+  </>;
 }
 
 function MetricBars({rows}: {rows:{label:string;value:number|null;caption:string}[]}) {
@@ -160,19 +211,7 @@ function AnalysisBreakdown({title, rows, chronological = false}: {title: string;
   </details>;
 }
 
-export function NetworkWorksiteSettings({sites, refresh}: {
-  sites: Catalog["sites"];
-  refresh: () => Promise<void>;
-}) {
-  return <details className="nw-surface nw-analysis-breakdown">
-    <summary>Obras y zonas públicas</summary>
-    <div className="nw-site-zones">
-      {sites.map(site => <WorksiteZone key={site.id + ":" + (site.public_location ?? "")} site={site} refresh={refresh}/>)}
-    </div>
-  </details>;
-}
-
-function WorksiteZone({site, refresh}: {site: Catalog["sites"][number]; refresh: () => Promise<void>}) {
+export function WorksiteZone({site, refresh}: {site: Catalog["sites"][number]; refresh: () => Promise<void>}) {
   const [location, setLocation] = useState(site.public_location ?? "");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -192,11 +231,32 @@ function WorksiteZone({site, refresh}: {site: Catalog["sites"][number]; refresh:
       setBusy(false);
     }
   }}>
-    <label>{site.name}<input value={location} maxLength={120} placeholder="Comuna o sector aproximado"
+    <label>Comuna o sector público<input value={location} maxLength={120} placeholder="Comuna o sector aproximado"
       onChange={event => setLocation(event.target.value)}/></label>
     <button className="nw-btn" type="submit" disabled={busy || location.trim() === (site.public_location ?? "")}>
-      {busy ? "Guardando…" : "Guardar zona"}
+      {busy ? "Guardando…" : "Guardar comuna"}
     </button>
     {error && <p className="nw-error" role="alert">{error}</p>}
   </form>;
+}
+
+
+export function NetworkConfigurationHistory() {
+  const [rows, setRows] = useState<{ id: string; action: string; actor: string; at: string }[] | null>(null);
+  const [error, setError] = useState("");
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    let active = true;
+    setError("");
+    net<NonNullable<typeof rows>>("/configuration/history").then(value => { if (active) setRows(value); })
+      .catch(reason => { if (active) setError(errorText(reason)); });
+    return () => { active = false; };
+  }, [retry]);
+  return <section aria-label="Historial de configuración">
+    <h3>Historial de configuración</h3>
+    {error ? <p role="alert">{error} <button className="nw-btn" onClick={() => setRetry(value => value + 1)}>Reintentar</button></p>
+      : rows === null ? <p role="status">Cargando historial…</p> : rows.length ? <ul className="nw-directory-activity">
+        {rows.map(row => <li key={row.id}><strong>{row.action}</strong><span>{row.actor} · {dateTime(row.at)}</span></li>)}
+      </ul> : <p>Sin cambios de configuración registrados.</p>}
+  </section>;
 }

@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 
 from .models import User
-from .network_models import NetworkMembership, NetworkRequirement
+from .network_models import NetworkMembership, NetworkRequirement, NetworkWorksiteZone, NetworkZone
 from .network_service import actor_name, workflow_task, today, workflow_progress, management_assignments, eligible_management
 from .ops_models import OpsChange, Worksite
 
@@ -46,7 +46,7 @@ def _record_candidate_time(positions, samples, action, lead_id, at, submitted_at
     positions[lead_id] = (next_stage, at)
 
 
-def search_analysis(db, user, query, *, all_deadlines=False, days=90, include_activity=True):
+def search_analysis(db, user, query, *, all_deadlines=False, days=90, include_activity=True, site_id=None):
     current = today()
     period_start = current - timedelta(days=days - 1)
     zone = ZoneInfo("America/Santiago")
@@ -57,6 +57,9 @@ def search_analysis(db, user, query, *, all_deadlines=False, days=90, include_ac
     worksites = {site.id: site for site in db.scalars(
         select(Worksite).where(Worksite.org_id == user.org_id),
     )}
+    site_zones = dict(db.execute(select(NetworkWorksiteZone.site_id, NetworkZone.name)
+        .join(NetworkZone, NetworkZone.id == NetworkWorksiteZone.zone_id)
+        .where(NetworkZone.org_id == user.org_id)).all())
     people = list(db.scalars(select(User).where(
         User.org_id == user.org_id,
         User.role.in_(["admin", "resident", "supervisor", "analyst"]),
@@ -70,6 +73,9 @@ def search_analysis(db, user, query, *, all_deadlines=False, days=90, include_ac
     stage_samples = {label: [] for _, _, label in CANDIDATE_TIMING.values()}
     stage_samples["Cierre con acuerdo"] = []
     submitted = {}
+    historical_goals = {}
+    first_review = {}
+    completed_stages = {}
     recent_actions = defaultdict(list)
     for action in db.scalars(select(OpsChange).where(
         OpsChange.org_id == user.org_id,
@@ -98,15 +104,47 @@ def search_analysis(db, user, query, *, all_deadlines=False, days=90, include_ac
         if key == "network_requirement_returned":
             returned[request.id] = at
             candidate_positions.pop(request.id, None)
+            first_review.pop(request.id, None)
+        if key == "network_management_assignment":
+            historical_goals[request.id] = data
+        hours = None
+        label = None
         if action.entity_type == "network_candidate_decision":
+            label = CANDIDATE_TIMING.get(key, (None, None, None))[2]
+            count = len(stage_samples[label]) if label else 0
             _record_candidate_time(candidate_positions[request.id], stage_samples, key,
                                    data.get("lead_id"), at, submitted.get(request.id), start)
+            if label and len(stage_samples[label]) > count:
+                hours = stage_samples[label][-1]
         if key == "network_candidate_search_closed" and at >= start and data.get("outcome") == "agreement":
             winners = {winner.get("id") for winner in (request.search_outcome or {}).get("confirmed", [])}
             agreements = [stamp for lead_id, (stage, stamp) in candidate_positions[request.id].items()
                           if lead_id in winners and stage == "confirmed" and stamp <= at]
             if agreements:
-                stage_samples["Cierre con acuerdo"].append((at - min(agreements)).total_seconds() / 3600)
+                label = "Cierre con acuerdo"
+                hours = (at - min(agreements)).total_seconds() / 3600
+                stage_samples[label].append(hours)
+        def record_stage(stage, elapsed, target):
+            completed_stages.setdefault((request.id, stage), {
+                "id": request.id, "title": request.title, "site": worksites[request.site_id].name,
+                "action": stage, "owner_id": action.user_id,
+                "stage_hours": round(elapsed, 2), "target_hours": target,
+                "stage_overdue": elapsed > target, "at": action.created_at,
+            })
+
+        goals = historical_goals.get(request.id, {})
+        submitted_at = submitted.get(request.id)
+        if key in {"evaluate", "approve"} and submitted_at and submitted_at <= at and request.id not in first_review:
+            first_review[request.id] = at
+            if at >= start:
+                record_stage("Primera gestión", (at - submitted_at).total_seconds() / 3600, goals.get("management_hours", 24))
+        if at >= start and key == "approve":
+            reviewed = first_review.get(request.id)
+            if reviewed and reviewed < at:
+                record_stage("Contacto habilitado", (at - reviewed).total_seconds() / 3600, goals.get("management_hours", 48))
+        elif hours is not None and label:
+            default_target = 48 if key == "confirm" else 24
+            record_stage(label, hours, goals.get("resident_hours", default_target))
         if key in {"approve", "select", "confirm", "network_candidate_search_closed"}:
             elapsed = (_aware(action.created_at) - _aware(request.created_at)).total_seconds() / 86400
             milestone.setdefault((request.id, key), (_aware(action.created_at), action.user_id))
@@ -153,6 +191,8 @@ def search_analysis(db, user, query, *, all_deadlines=False, days=90, include_ac
             since = min(starts, default=None)
         elif task["action"] == "correct":
             since = returned.get(row.id)
+        elif row.id in first_review:
+            since = first_review[row.id]
         else:
             # A resubmission starts management anew; ordinary edits do not.
             since = submitted.get(row.id)
@@ -161,11 +201,14 @@ def search_analysis(db, user, query, *, all_deadlines=False, days=90, include_ac
                 since = None
         hours = round(max(0, (now - since).total_seconds() / 3600), 2) if since else None
         target = assignment.get("management_hours" if task["owner_role"] == "supervisor" else "resident_hours", 48 if task["owner_role"] == "supervisor" else 24)
+        if task["action"] == "manage" and row.id not in first_review:
+            target = assignment.get("management_hours", 24)
         if assigned:
             pending_by_user[owner] += 1
         deadline_rows.append({
             "id": row.id, "title": row.title, "site": worksites[row.site_id].name,
-            "action": task["label"],
+            "action": ("Contacto habilitado" if row.id in first_review else "Primera gestión")
+                      if task["action"] == "manage" else task["label"],
             "responsible": names[owner] if assigned else None,
             "responsible_role": task["owner_role"],
             "stage_hours": hours, "target_hours": target,
@@ -193,7 +236,7 @@ def search_analysis(db, user, query, *, all_deadlines=False, days=90, include_ac
     def add_event(site, timestamp, label):
         day = _aware(timestamp).astimezone(zone).date()
         by_site[site.name][label] += 1
-        by_area[site.public_area or "Zona sin configurar"][label] += 1
+        by_area[site_zones.get(site.id) or site.public_area or "Zona sin configurar"][label] += 1
         weekly[day - timedelta(days=day.weekday())][label] += 1
         monthly[day.replace(day=1)][label] += 1
 
@@ -215,6 +258,11 @@ def search_analysis(db, user, query, *, all_deadlines=False, days=90, include_ac
             for group, counts in sorted(groups.items())
         ]
 
+    eligible = [person for person in people if person.enabled and (
+        not site_id or person.role in {"admin", "supervisor", "analyst"} or worksites[site_id].name in memberships[person.id]
+    )]
+    completed = [{**row, "responsible": names.get(row["owner_id"]) or actor_name(db, row["owner_id"])}
+                 for row in completed_stages.values()]
     return {
         "start": period_start,
         "end": current,
@@ -230,6 +278,11 @@ def search_analysis(db, user, query, *, all_deadlines=False, days=90, include_ac
         "overdue": sum(row["days_remaining"] < 0 for row in deadline_rows),
         "durations": durations,
         "stage_metrics": stage_metrics,
+        "stage_compliance": {"on_time": sum(not row["stage_overdue"] for row in completed), "measured": len(completed)},
+        "participation": {"used": sum(bool(activity[person.id]) for person in eligible), "eligible": len(eligible)},
+        "cohort_resolved": sum(outcome["outcome"] == "agreement" and _aware(row.created_at) >= start
+                               for row, outcome, _ in closed),
+        "completed_stages": completed[::-1][:100],
         "activity_scope": "organization" if include_activity else "unavailable_for_filter",
         "pending_by_role": dict(Counter(row["responsible_role"] for row in deadline_rows)),
         "stage_overdue": sum(row["stage_overdue"] is True for row in deadline_rows),
@@ -259,10 +312,10 @@ def analysis_csv(data, section):
         ])
 
     if section == "people":
-        write(["Usuario", "Perfil", "Obras asignadas", "Última acción", "Acciones", "Decisiones", "Solicitudes pendientes", "Minutos activos estimados"])
+        write(["Usuario", "Perfil", "Obras asignadas", "Última acción", "Acciones", "Decisiones", "Solicitudes pendientes"])
         for person in data["people"]:
             write([person["name"], person["role"], ", ".join(person["sites"]), person["last_action"],
-                   person["actions"], person["decisions"], person["pending"], person["active_minutes"]])
+                   person["actions"], person["decisions"], person["pending"]])
     elif section == "deadlines":
         write(["Solicitud", "Obra", "Próxima acción", "Cargo responsable", "Responsable asignado", "Plazo", "Días abierta", "Días restantes", "Horas etapa", "Meta horas", "Meta vencida"])
         for row in data["deadlines"]:
@@ -278,6 +331,8 @@ def analysis_csv(data, section):
         ]:
             write([label, "", data[key], "Solicitudes", ""])
         write(["Cierres en plazo", "", data["closed_on_time"]["count"], "Solicitudes", data["closed_on_time"]["total"]])
+        write(["Etapas completadas en plazo", "", data["stage_compliance"]["on_time"], "Etapas", data["stage_compliance"]["measured"]])
+        write(["Participación", "", data["participation"]["used"], "Usuarios", data["participation"]["eligible"]])
         for key, label in [
             ("approve", "Hasta primer contacto aprobado"), ("select", "Hasta primera selección"),
             ("confirm", "Hasta primer acuerdo"), ("network_candidate_search_closed", "Hasta cierre"),

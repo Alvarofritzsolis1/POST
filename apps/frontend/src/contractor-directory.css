@@ -11,3 +11,56 @@
 @media (max-width: 1019px) {
   .nw-directory-dossier.with-chat .nw-directory-dossier-profile { display: none; }
 }
+.nw-directory-smart .nw-directory-grid {grid-template-columns:repeat(auto-fill,minmax(min(100%,245px),1fr))}
+.nw-smart-filters {padding:10px;border:1px solid #d4e2df;border-radius:12px;background:#fff;margin:10px 0}
+.nw-smart-filters .nw-directory-filters {margin:0 0 10px}
+.nw-smart-chips,.nw-smart-results,.nw-smart-details {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.nw-smart-chips {margin:6px 0}
+.nw-smart-chips .nw-btn {min-height:31px;padding:5px 9px}
+.nw-smart-chips [aria-pressed=true] {background:#dff0ea;border-color:#80b7a9;color:#07594f}
+.nw-smart-chips details {margin-left:auto;max-width:100%}
+.nw-smart-chips summary {cursor:pointer;color:#087a70}
+.nw-smart-results,.nw-smart-details {justify-content:space-between}
+.nw-smart-results {margin:10px 0}
+.nw-smart-results small {margin-left:10px}
+.nw-smart-results select,.nw-smart-chips select {padding:6px 8px;border:1px solid #d4e2df;border-radius:8px;background:#fff}
+.nw-smart-details small {display:block}
+.nw-smart-details strong {font-size:17px;color:#087a70}
+.nw-smart-available {padding:4px 8px;background:#e1f2ea;color:#11675a;border-radius:20px;font-size:12px}
+.nw-smart-card small {color:#526b68}
+.nw-smart-evidence {border-block:1px solid #e1eae7;padding:7px 0}
+.nw-smart-evidence span {overflow-wrap:anywhere}
+.nw-smart-card .nw-smart-open {margin-top:auto;justify-content:space-between}
+.nw-smart-card .nw-smart-heart {padding:3px 6px;min-height:28px}
+.nw-smart-card .nw-smart-heart[aria-pressed=true] {color:#087a70}
+.nw-contractor-map-layout {display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:14px;align-items:start}
+.nw-contractor-map,.nw-contractor-map-list {background:#fff;border:1px solid #d4e2df;border-radius:13px;padding:12px;min-width:0}
+.nw-contractor-map-toolbar {display:flex;justify-content:space-between;gap:10px;align-items:start;flex-wrap:wrap}
+.nw-contractor-map-toolbar small {display:block;color:#526b68}
+.nw-contractor-map-canvas {height:380px;position:relative;overflow:hidden;margin:10px 0;background-color:#eaf1ed;background-image:linear-gradient(#cbded455 1px,transparent 1px),linear-gradient(90deg,#cbded455 1px,transparent 1px);background-size:34px 34px;border-radius:9px}
+.nw-contractor-map-canvas .nw-contractor-marker {position:absolute;z-index:2;pointer-events:auto;left:calc(50% + var(--marker-x) * var(--map-zoom));top:calc(50% + var(--marker-y) * var(--map-zoom));translate:-50% -50%;height:36px;min-width:36px;border:2px solid white;border-radius:99px;background:#087a70;color:white;font-weight:700;cursor:pointer;box-shadow:0 3px 10px #183b3655}
+.nw-contractor-marker[aria-pressed=true] {outline:2px solid #184875;outline-offset:2px;z-index:3}
+.nw-contractor-map-empty {text-align:center;margin:30px 10px;color:#526b68}
+.nw-contractor-map-legend {display:flex;flex-wrap:wrap;gap:6px}
+.nw-contractor-map-legend [aria-pressed=true] {background:#dff0ea;border-color:#80b7a9}
+.nw-contractor-map-list {max-height:550px;overflow:auto}
+.nw-contractor-map-list>h3 {margin:0;padding:5px 0 10px}
+.nw-contractor-map-result {display:flex;justify-content:space-between;align-items:center;gap:8px;border-top:1px solid #e1eae7;padding:11px 0}
+.nw-contractor-map-result .nw-directory-name small {display:block}
+.nw-contractor-map-result .nw-directory-name h3 {font-size:14px}
+.nw-contractor-map-result .nw-btn {flex-shrink:0}
+.nw-contractor-map-layout .nw-directory-pagination {grid-column:1/-1}
+@media(max-width:840px) {.nw-contractor-map-layout {grid-template-columns:minmax(0,1fr)}.nw-contractor-map-canvas {height:285px}}
+
+.nw-map-zoom-0 {--map-zoom:1}
+.nw-map-zoom-1 {--map-zoom:1.25}
+.nw-map-zoom-2 {--map-zoom:1.5}
+.nw-map-zoom-3 {--map-zoom:1.75}
+.nw-marker-talcahuano {--marker-x:-13%;--marker-y:-36%}
+.nw-marker-hualpen {--marker-x:-11%;--marker-y:-21%}
+.nw-marker-concepcion {--marker-x:13%;--marker-y:-12%}
+.nw-marker-san-pedro-de-la-paz {--marker-x:-8%;--marker-y:-9%}
+.nw-marker-chiguayante {--marker-x:26%;--marker-y:9%}
+.nw-marker-coronel {--marker-x:-25%;--marker-y:36%}
+.nw-contractor-map-heat .nw-contractor-marker {box-shadow:0 0 20px 12px #0d907c66}
+.nw-contractor-map-heat .nw-marker-many {box-shadow:0 0 28px 20px #0d907c88}

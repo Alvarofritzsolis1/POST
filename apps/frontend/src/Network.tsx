@@ -1,3 +1,6 @@
+import NetworkConfiguration, {type ConfigurationSection} from "./NetworkConfiguration";
+import NetworkPublicationQueue from "./NetworkPublicationQueue";
+import ManagementRequirements from "./ManagementRequirements";
 import {
   lazy,
   Suspense,
@@ -22,6 +25,7 @@ import {
   LayoutGrid,
   List,
   MessageSquare,
+  Map as MapIcon,
   Network,
   Plus,
   ContactRound,
@@ -55,6 +59,7 @@ import {
   type RequirementFocus,
   type RequirementGroup,
   type RequirementHubPage,
+  type ManagementFilter,
 } from "./networkApi";
 import {
   AwardForm,
@@ -70,7 +75,7 @@ const FacebookCenter = lazy(() => import("./FacebookCenter"));
 import GalancitoWidget from "./GalancitoWidget";
 import RequirementWorkspace from "./RequirementWorkspace";
 import RequirementsHub from "./RequirementsHub";
-import ProjectWorkflowAnalysis, { NetworkWorksiteSettings } from "./ProjectWorkflowAnalysis";
+import ProjectWorkflowAnalysis from "./ProjectWorkflowAnalysis";
 import ContractorDirectory from "./ContractorDirectory";
 import {
   Badge,
@@ -91,7 +96,6 @@ const tabs = [
   ["capacities", "Disponibles", Users],
   ["contractors", "Contratistas", Users],
   ["profiles", "Fichas", ContactRound],
-  ["publications", "Central de publicaciones", FileCheck2],
   ["facebook", "Facebook", Facebook],
   ["configuration", "Configuración", Settings],
 ] as const;
@@ -162,6 +166,8 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
     [catalog, setCatalog] = useState<Catalog>(emptyCatalog);
   const [overview, setOverview] = useState<Overview | null>(null),
     [reqs, setReqs] = useState<RequirementHubPage>({ rows: [], total: 0 });
+  const managementHub = !!catalog.can_review_requirements || user.role === "admin" || user.role === "supervisor";
+  const [managementFilter, setManagementFilter] = useState<ManagementFilter>("all");
   const [hubFilter, setHubFilter] = useState<RequirementGroup>("all");
   const [hubMine, setHubMine] = useState(true);
   const [hubZone,setHubZone] = useState("");
@@ -197,31 +203,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
     [activeCoord, setActiveCoord] = useState<Coordination | null>(null);
   const [files, setFiles] = useState<Attachment[]>([]),
     [history, setHistory] = useState<History>({ rows: [], total: 0 });
-  const [measureUsage, setMeasureUsage] = useState(false);
-  const [measurementError, setMeasurementError] = useState(false);
-  useEffect(() => {
-    if (!measureUsage) return;
-    let lastInteraction = 0;
-    let live = true;
-    const touch = () => { lastInteraction = Date.now(); };
-    const sections = ["home", "requirements", "profiles", "contractors", "capacities", "matches", "messages", "awards", "configuration", "facebook", "publications"];
-    const section = panel === "detail" ? "candidate_review" : sections.includes(tab) ? tab : null;
-    const interval = window.setInterval(() => {
-      if (!section || document.hidden || !document.hasFocus() || Date.now() - lastInteraction > 60000) return;
-      void change("/activity-sample", {section}).then(() => { if (live) setMeasurementError(false); })
-        .catch(() => { if (live) setMeasurementError(true); });
-    }, 60000);
-    window.addEventListener("pointerdown", touch);
-    window.addEventListener("keydown", touch);
-    window.addEventListener("scroll", touch, true);
-    return () => {
-      live = false;
-      window.clearInterval(interval);
-      window.removeEventListener("pointerdown", touch);
-      window.removeEventListener("keydown", touch);
-      window.removeEventListener("scroll", touch, true);
-    };
-  }, [measureUsage, tab, panel]);
+  const [configurationSection, setConfigurationSection] = useState<ConfigurationSection>("Obras");
   const [debouncedSearch, setDebouncedSearch] = useState(search);
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedSearch(search), 250);
@@ -257,7 +239,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
   }, [refreshCatalog]);
   const canPublish =
     ["admin", "resident", "supervisor", "analyst"].includes(user.role) &&
-    catalog.sites.some((s) => s.editable);
+    catalog.sites.some((s) => s.editable && s.network_active !== false);
   const query = new URLSearchParams({
     ...(site ? { site_id: site } : {}),
     ...(specialty ? { specialty } : {}),
@@ -265,7 +247,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
   const refresh = useCallback(async () => {
     // Facebook has its own loading and polling. Never fetch unrelated Network
     // feeds, contractor lists and matching requests behind the Facebook UI.
-    if (tab === "facebook" || tab === "publications") return;
+    if (tab === "facebook") return;
     const id = ++generation.current;
     const size = tab==="requirements" ? 10 : 24;
     const suffix = "?" + query + (query ? "&" : "") + "limit="+size+"&offset=" + page * size;
@@ -282,7 +264,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
                 "&priority=" +
                 priority +
                 "&mine=" +
-                (tab === "requirements" ? hubMine : mine) + (tab === "requirements" ? "&hub=true&hub_group=" + hubFilter + "&zone=" + encodeURIComponent(hubZone) : ""),
+                (tab === "requirements" ? hubMine : mine) + (tab === "requirements" ? "&hub=true&hub_group=" + hubFilter + "&zone=" + encodeURIComponent(hubZone) + "&management_group=" + managementFilter : ""),
             )
           : null,
         ["home", "capacities"].includes(tab)
@@ -319,7 +301,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
     } finally {
       if (id === generation.current) setLoading(false);
     }
-  }, [tab, query, page, debouncedSearch, priority, mine, hubFilter, hubMine, hubZone, refreshCatalog]);
+  }, [tab, query, page, debouncedSearch, priority, mine, hubFilter, hubMine, hubZone, managementFilter, refreshCatalog]);
   useEffect(() => {
     let active = true;
     const sync = () => {
@@ -336,7 +318,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
     };
   }, []);
   useEffect(() => {
-    if (tab === "facebook" || tab === "publications") {
+    if (tab === "facebook") {
       generation.current++;
       setLoading(false);
       return;
@@ -447,7 +429,10 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
     setPage(0);
     setError("");
     if (next === "requirements" && tab !== "requirements") {
-      setHubFilter("all"); setSpecialty("");
+      setHubFilter("all"); setManagementFilter("all"); setSpecialty("");
+    }
+    if (next === "configuration") {
+      setSite(""); setSpecialty("");
     }
     if (next === "home") {
       setSite(""); setSpecialty(""); setSearch(""); setPriority(""); setMine(false);
@@ -692,7 +677,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
   const activeGestiones = reqs.rows.filter((req) => !req.search_closed && req.state !== "cancelled" &&
     req.allocation_state !== "completed" && (user.role !== "resident" || req.created_by === user.id));
   return (
-    <section className={"nw nw-portal nw-master" + (["facebook", "publications"].includes(tab)
+    <section className={"nw nw-portal nw-master" + (tab === "facebook"
       ? " nw-facebook-workspace" : tab === "home" ? " nw-home" : "")}>
       {tab !== "facebook" && <div className="nw-heading">
         <div className="nw-master-brand"><span aria-hidden="true"><LayoutDashboard size={21}/></span>
@@ -724,7 +709,8 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
         )}
       </div>}
       <nav className="nw-tabs" aria-label="Red de Obras">
-        {tabs.filter(([id]) => (!["facebook", "publications", "configuration"].includes(id) || user.role === "admin") &&
+        {tabs.filter(([id]) => (id !== "configuration" || user.role === "admin") &&
+          (id !== "facebook" || user.role === "admin" || catalog.can_review_requirements) &&
           (!["contractors", "profiles"].includes(id) || ["admin", "resident"].includes(user.role))).map(([id, label, Icon]) => (
           <button
             key={id}
@@ -737,15 +723,12 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
           </button>
         ))}
       </nav>
-      <details className="nw-analysis-breakdown" style={{marginBottom:8}}>
-        <summary>Medición voluntaria de uso</summary>
-        <label><input type="checkbox" checked={measureUsage} onChange={e => setMeasureUsage(e.target.checked)}/> Compartir minutos estimados de actividad durante esta sesión</label>
-        <p className="nw-muted">Solo registra la sección y una muestra por minuto de uso visible reciente. No registra texto, mensajes, teclas ni capturas. Disponible a administración por 90 días; no mide productividad.</p>
-        {measurementError && <p role="status">No se pudo registrar la última muestra.</p>}
-      </details>
       {(tab === "contractors" || tab === "profiles") && <ContractorDirectory key={tab} userId={user.id}
-        specialties={catalog.specialties} initialQuery={tab === "contractors" ? contractorQuery.trim() : ""}
-        title={tab === "profiles" ? "Fichas de contratistas" : "Contratistas"} />}
+        specialties={catalog.specialties} initialQuery={contractorQuery.trim()}
+        openMap={query=>{setContractorQuery(query);go("contractors");}}
+        openCards={query=>{setContractorQuery(query);go("profiles");}}
+        smart={tab === "profiles"} works={catalog.sites.filter(item => item.editable)}
+        openRequirement={id => void openReq(id, "detail")} />}
       {tab === "home" && <h2 className="nw-master-question">¿Qué necesitas hoy?</h2>}
       {tab === "home" && canPublish && (
         <section className="nw-publish-hub" aria-label="Publicación rápida">
@@ -791,7 +774,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
           ))}
         </nav>
       )}
-      <div className="nw-filters" hidden={["home", "requirements", "contractors", "profiles", "facebook", "publications"].includes(tab)}>
+      <div className="nw-filters" hidden={["home", "requirements", "contractors", "profiles", "facebook", "configuration"].includes(tab)}>
         <label>
           <Building2 size={16} />
           <select
@@ -912,9 +895,13 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
           </div>
         )}
       </div>
-      {["facebook", "publications"].includes(tab) && user.role === "admin" && (
+      {tab === "facebook" && user.role !== "admin" && catalog.can_review_requirements && (
+        <NetworkPublicationQueue sites={catalog.sites.filter(work => work.editable)}
+          open={id => void openReq(id, "detail")} review={id => void openReq(id, "publication")} />
+      )}
+      {tab === "facebook" && user.role === "admin" && (
         <Suspense fallback={<div className="nw-loading" role="status">Abriendo Facebook…</div>}>
-          <FacebookCenter key={tab} initialTab={tab === "publications" ? "pending" : "overview"} catalog={catalog} onReviewPublication={(id) => void openReq(id, "publication")} />
+          <FacebookCenter key={tab} initialTab="overview" catalog={catalog} onOpenRequirement={(id) => void openReq(id, "detail")} onReviewPublication={(id) => void openReq(id, "publication")} />
         </Suspense>
       )}
       {error && (
@@ -946,7 +933,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
               <div className="nw-master-panel-head">
                 <h2 id="nw-master-gestiones">Mis gestiones</h2>
                 <button type="button" className="nw-text-button" onClick={() => {
-                  setMine(user.role === "resident"); go("requirements");
+                  setHubMine(true); setHubZone(""); setSite(""); setPriority(""); go("requirements");
                 }}>Ver todas <ArrowRight size={15} /></button>
               </div>
               {activeGestiones.length ? (
@@ -954,7 +941,10 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
               ) : <Empty title="No tienes gestiones pendientes" />}
             </section>
             <section className="nw-surface" aria-labelledby="nw-master-red">
-              <div className="nw-master-panel-head"><h2 id="nw-master-red">Mi red</h2></div>
+              <div className="nw-master-panel-head"><h2 id="nw-master-red">Mi red</h2>
+                {["admin", "resident"].includes(user.role) && <button type="button" className="nw-text-button"
+                  onClick={() => {setContractorQuery("");go("contractors");}}><MapIcon size={16}/> Ver mapa</button>}
+              </div>
               <nav className="nw-home-summary" aria-label="Resumen operativo">
             <button type="button" onClick={() => { setPriority(""); go("requirements"); }}><Building2 size={17}/><strong>{number(overview.requirements)}</strong> necesidades activas</button>
             {!!overview.urgent && <button type="button" className="nw-home-urgent" onClick={() => { setPriority("attention"); go("requirements"); }}><strong>{number(overview.urgent)}</strong> alta prioridad o urgentes <ArrowRight size={14}/></button>}
@@ -962,7 +952,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
             <button type="button" onClick={() => go("messages")}><MessageSquare size={17}/><strong>{number(overview.unread_messages)}</strong> mensajes nuevos</button>
           </nav>
               {["admin", "resident"].includes(user.role) && <button type="button" className="nw-btn"
-                onClick={() => go("profiles")}><ContactRound size={17} /> Consultar fichas <ArrowRight size={15} /></button>}
+                onClick={() => {setContractorQuery("");go("profiles");}}><ContactRound size={17} /> Consultar fichas <ArrowRight size={15} /></button>}
             </section>
           </div>
           <details className="nw-feed-insights">
@@ -1015,42 +1005,31 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
           </details>
         </>
       )}
-      {tab === "configuration" && user.role === "admin" && overview && (
-        <section aria-labelledby="nw-project-analysis">
-          <div className="nw-section-title">
-            <h2 id="nw-project-analysis">Análisis de proyecto</h2>
-            <div className="nw-row nw-wrap">
-              {onOpenUsers && <button type="button" className="nw-btn" onClick={onOpenUsers}>Usuarios y permisos</button>}
-              <a className="nw-btn" href={"/api/v1/network/report?" + query}>Descargar reporte</a>
-            </div>
-          </div>
-          <ProjectWorkflowAnalysis query={query} open={id => void openReq(id)} />
-          <NetworkWorksiteSettings sites={catalog.sites} refresh={() => refreshCatalog(true)} />
-
-          <div className="nw-dashboard-grid">
-            <section className="nw-surface">
-              <h3>Solicitudes activas por obra</h3>
-              <Bars values={overview.by_site} />
-            </section>
-            <section className="nw-surface">
-              <h3>Solicitudes activas por oficio</h3>
-              <Bars values={overview.by_specialty} />
-            </section>
-          </div>
-          <div className="nw-operational-strip">
-            <span><b>{number(overview.awards)}</b> adjudicaciones vigentes</span>
-            <span><b>{number(overview.active_coordinations)}</b> coordinaciones activas</span>
-            <span><b>{overview.average_award_days ?? "—"}</b> días promedio hasta la primera adjudicación</span>
-          </div>
-        </section>
+      {tab === "configuration" && user.role === "admin" && (
+        <NetworkConfiguration sites={catalog.sites} section={configurationSection} select={setConfigurationSection}
+          refresh={() => refreshCatalog(true)} openUsers={onOpenUsers}
+          analysis={<section>
+            <h3>Análisis de proyecto</h3>
+            <ProjectWorkflowAnalysis query={query} open={id => void openReq(id)}
+              sites={catalog.sites} site={site} onSite={value=>{setSite(value);setPage(0);}} />
+            <a className="nw-btn" href={"/api/v1/network/report?" + query}>Descargar reporte operativo</a>
+          </section>}/>
       )}
-      {tab === "requirements" && (
+      {tab === "requirements" && (managementHub ? (
+        <ManagementRequirements page={reqs} sites={catalog.sites.filter(work => work.editable)} filter={managementFilter}
+          onFilter={value => { setManagementFilter(value); setPage(0); }}
+          search={search} onSearch={value => { setSearch(value); setPage(0); }}
+          site={site} onSite={value => { setSite(value); setPage(0); }}
+          zone={hubZone} onZone={value => { setHubZone(value); setSite(""); setPage(0); }}
+          create={canPublish ? () => { setSelectedReq(null); setPanel("request-form"); } : undefined}
+          loading={loading} open={id => void openReq(id, "detail")} pagination={pageControls} />
+      ) : (
         <RequirementsHub page={reqs} filter={hubFilter}
           onFilter={value => { setHubFilter(value); setPage(0); }}
           search={search} onSearch={value => { setSearch(value); setPage(0); }}
           site={site} onSite={value => { setSite(value); setPage(0); }}
           zone={hubZone} onZone={value=>{setHubZone(value);setSite("");setPage(0);}}
-          sites={catalog.sites.filter(s => user.role !== "resident" || !hubMine || s.editable)}
+          sites={catalog.sites}
           mine={hubMine} onMine={value => { setHubMine(value); setSite(""); setHubZone(""); setPage(0); }}
           onClear={() => { setSearch(""); setSite(""); setSpecialty(""); setPriority(""); setHubFilter("all"); setHubZone(""); setPage(0); }}
           extraFilters={!!(specialty || priority)}
@@ -1059,7 +1038,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
           open={(id, focus) => void openReq(id, "detail", focus)} edit={id => void openReq(id, "edit")}
           create={() => { setSelectedReq(null); setPanel("request-form"); }}
           pagination={pageControls}/>
-      )}
+      ))}
       {tab === "capacities" && (
         <>
           <div className="nw-section-title">
