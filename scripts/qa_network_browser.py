@@ -101,6 +101,9 @@ def main():
             workflow = api(admin_ctx, "/requirements/" + report["workflow_id"])
             assert workflow["search_outcome"]["outcome"] == "agreement"
             assert workflow["search_outcome"]["confirmed"][0]["name"] == "Prospecto sintético de Red de Obras"
+            site = next(work for work in api(admin_ctx, "/catalog")["sites"] if work["editable"])
+            favorites = api(admin_ctx, "/contractors-directory?smart=true&interested=true&site_id=" + site["id"])
+            assert [row["name"] for row in favorites["rows"]] == ["Prospecto sintético de Red de Obras"]
             conversation = report["conversation_id"]
             # Admins join explicitly; possession of an ID never grants message access.
             mutation(
