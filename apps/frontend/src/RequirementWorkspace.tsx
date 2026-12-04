@@ -11,6 +11,7 @@ import ManagementAssignment from "./ManagementAssignment";
 import RequirementCandidateChat from "./RequirementCandidateChat";
 import { change, net, type Capacity, type Requirement, type SearchOutcome, type RequirementFocus } from "./networkApi";
 import { dateText, errorText } from "./NetworkUI";
+import { ApiError } from "./api";
 import "./requirement-workspace.css";
 
 type Stage = "suggested" | "interested" | "contacted" | "evaluating" | "selected" | "discarded";
@@ -107,22 +108,33 @@ export default function RequirementWorkspace({
   const [form, setForm] = useState(() => init(undefined));
   const shell = useRef<HTMLDivElement>(null);
   const focused = useRef(false);
+  const loadGeneration = useRef(0);
+  const invalidateLoad = () => { ++loadGeneration.current; setLoading(false); };
 
   const load = useCallback(async (quiet = false) => {
+    const generation = ++loadGeneration.current;
     if (!quiet) setLoading(true);
     try {
       const next = await net<CandidatesResponse>("/requirements/" + encodeURIComponent(requirement.id) + "/candidates?limit=150");
+      if (generation !== loadGeneration.current) return;
       setData(next);
       setSelectedId(prev => prev && next.candidates.some(candidate => candidate.id === prev) ? prev : (next.candidates[0]?.id || ""));
       setError("");
     } catch (err) {
+      if (generation !== loadGeneration.current) return;
+      if (err instanceof ApiError && (err.status === 403 || err.status === 404)) {
+        setData(null);
+        setSelectedId("");
+        setChatLeadId("");
+        setChatDraftDirty(false);
+      }
       setError(errorText(err));
     } finally {
-      if (!quiet) setLoading(false);
+      if (generation === loadGeneration.current) setLoading(false);
     }
   }, [requirement.id]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { void load(); return () => { ++loadGeneration.current; }; }, [load]);
   useEffect(() => {
     const removed = (event: Event) => {
       const id = (event as CustomEvent<string>).detail;
@@ -164,6 +176,7 @@ export default function RequirementWorkspace({
   }), [candidates, query, linkedOnly, reviewFilter]);
 
   function choose(id: string) {
+    if (saving) return false;
     if (id === selectedId) return true;
     if ((formChanged || chatDraftDirty) && !window.confirm("Hay cambios sin guardar en la ficha o en un mensaje. ¿Descartarlos?")) return;
     setSelectedId(id);
@@ -175,11 +188,13 @@ export default function RequirementWorkspace({
   }
 
   function confirmAbandon() {
+    if (saving) return false;
     return (!formChanged && !chatDraftDirty) || window.confirm("Hay cambios sin guardar en la ficha o en un mensaje. ¿Descartarlos?");
   }
 
   async function save() {
     if (!selected || saving) return;
+    invalidateLoad();
     setSaving(true);
     setError("");
     setNotice("");
@@ -207,6 +222,7 @@ export default function RequirementWorkspace({
 
   async function decide(action: Decision, evaluation?: Evaluation, reason?: string, ratings?: Ratings) {
     if (!selected || saving) return;
+    invalidateLoad();
     setSaving(true);
     setError("");
     setNotice("");
@@ -243,6 +259,7 @@ export default function RequirementWorkspace({
 
   async function markInterest() {
     if (!selected || saving) return;
+    invalidateLoad();
     setSaving(true);
     setError("");
     try {
@@ -262,6 +279,7 @@ export default function RequirementWorkspace({
 
   async function correctProfile(field: string, value: string, evidence: string) {
     if (!selected || saving) return;
+    invalidateLoad();
     setSaving(true);
     setError("");
     try {
@@ -308,6 +326,7 @@ export default function RequirementWorkspace({
   }, [data, initialFocus, canDecide, outcome, requirement.state, confirmed.length, selectedId]);
 
   async function closeSearch(reason: string) {
+    invalidateLoad();
     setSaving(true);
     setError("");
     try {
@@ -332,6 +351,7 @@ export default function RequirementWorkspace({
   }
 
   async function acknowledgeClosure() {
+    invalidateLoad();
     setSaving(true);
     setError("");
     try {
@@ -424,7 +444,7 @@ export default function RequirementWorkspace({
       <button type="button" className={tab === "candidates" ? "active" : ""} onClick={() => { if (confirmAbandon()) { setTab("candidates"); setChatLeadId(""); setChatDraftDirty(false); } }} aria-current={tab==="candidates"?"page":undefined}><Users size={17}/> Candidatos</button>
       <button type="button" className={tab === "facebook" ? "active" : ""} onClick={() => { if (confirmAbandon()) { setTab("facebook"); setChatLeadId(""); setChatDraftDirty(false); } }} aria-current={tab==="facebook"?"page":undefined}><Facebook size={17}/> Publicación e interacciones <span>{data?.comments.length || 0}</span></button>
       <button type="button" className={tab === "admin" ? "active" : ""} onClick={() => { if (confirmAbandon()) { setTab("admin"); setChatLeadId(""); setChatDraftDirty(false); } }} aria-current={tab==="admin"?"page":undefined}><FileText size={17}/> Partidas y documentos</button>
-      <button className="nwc-refresh" type="button" onClick={() => void load()} aria-label="Actualizar candidatos" title="Actualizar candidatos"><RefreshCw size={17}/></button>
+      <button className="nwc-refresh" type="button" disabled={saving} onClick={() => void load()} aria-label="Actualizar candidatos" title="Actualizar candidatos"><RefreshCw size={17}/></button>
     </nav>
     {error && <div className="nwc-error" role="alert"><CircleAlert size={18}/>{error} <button type="button" onClick={() => void load()}>Reintentar</button></div>}
 
