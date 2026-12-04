@@ -55,3 +55,56 @@
 .nwh-management-table td .nwh-urgent {display:inline-block;color:#a82b36}
 .nwh-management-state {display:inline-flex;border-radius:6px;background:#e9f3f1;color:#145b54;padding:4px 7px;font-size:12px}
 @media(max-width:720px) {.nwh-management-metrics {grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* HTML maestro: bandeja compacta, estados semánticos y acciones visibles. */
+.nw.nw-compact-management .nw-tabs { margin-bottom:14px; flex-wrap:nowrap; overflow-x:auto; gap:4px; }
+.nw.nw-compact-management .nw-tabs > button { flex:0 0 auto; padding:9px 13px; }
+.nw.nw-compact-management .nw-tabs .nw-tab-count { background:#e6f1ed; color:#176e61; border-radius:20px; padding:1px 7px; font-weight:700; }
+.nw .nwh-management { gap:10px; padding:4px 0 14px; }
+.nw .nwh-management .nwh-head h2 { font-size:26px; font-weight:700; }
+.nw .nwh-management .nwh-head p { margin:3px 0 0; font-size:12px; }
+.nw .nwh-management .nwh-head .nw-btn { min-height:40px; }
+.nw .nwh-management .nwh-management-metrics { margin-bottom:0; gap:9px; }
+.nw .nwh-management-metrics button { min-height:46px; padding:8px 12px; font-size:12px; }
+.nw .nwh-management-metrics [data-filter="ready"] strong { color:#805a15; }
+.nw .nwh-management-metrics [data-filter="incomplete"] strong { color:#a62c3c; }
+.nw .nwh-management-metrics [data-filter="contacts"] strong { color:#087e73; }
+.nw .nwh-management .nwh-tools { gap:7px; }
+.nw .nwh-management .nwh-search,.nw .nwh-management .nwh-tools select { min-height:37px; }
+.nw .nwh-management .nwh-management-filters { gap:2px; padding:3px; }
+.nw .nwh-management .nwh-management-filters button { padding:6px 8px; white-space:nowrap; }
+.nw .nwh-master-table table { table-layout:fixed; min-width:790px; }
+.nw .nwh-master-table th:nth-child(1) { width:27%; }
+.nw .nwh-master-table th:nth-child(2) { width:19%; }
+.nw .nwh-master-table th:nth-child(3) { width:13%; }
+.nw .nwh-master-table th:nth-child(4) { width:15%; }
+.nw .nwh-master-table th:nth-child(5) { width:12%; }
+.nw .nwh-master-table th:nth-child(6) { width:14%; }
+.nw .nwh-master-table th { padding:9px 11px; font-size:12px; letter-spacing:normal; line-height:1.25; }
+.nw .nwh-master-table td { padding:8px 11px; vertical-align:middle; font-size:13px; overflow-wrap:anywhere; }
+.nw .nwh-master-table td small { font-size:11px; margin-top:3px; line-height:1.35; }
+.nw .nwh-master-table tbody tr:last-child td { border-bottom:0; }
+.nw .nwh-master-table tbody tr[data-tone="good"] { background:#f3f9f5; }
+.nw .nwh-master-table tbody tr:hover { background:#edf5f2; }
+.nw .nwh-master-table tbody tr td:first-child { border-left:3px solid #5791bd; }
+.nw .nwh-master-table tbody tr[data-tone="good"] td:first-child { border-left-color:#087e73; }
+.nw .nwh-master-table tbody tr[data-tone="wait"] td:first-child { border-left-color:#d0a141; }
+.nw .nwh-master-table tbody tr[data-tone="bad"] td:first-child,.nw .nwh-master-table tbody tr[data-urgent="true"] td:first-child { border-left-color:#b94653; }
+.nw .nwh-master-table .nwh-management-state { display:inline-flex; align-items:center; gap:4px; border:1px solid transparent; font-size:11px; font-weight:700; padding:3px 7px; line-height:1.3; }
+.nw .nwh-master-table .nwh-management-state[data-tone="good"] { color:#17694e; background:#e4f3eb; border-color:#cfe5da; }
+.nw .nwh-master-table .nwh-management-state[data-tone="wait"] { color:#805a15; background:#fff4da; border-color:#f0ddab; }
+.nw .nwh-master-table .nwh-management-state[data-tone="bad"] { color:#a42c38; background:#fce9e9; border-color:#edc5c8; }
+.nw .nwh-master-table .nwh-management-state[data-tone="info"] { color:#285b87; background:#e9f1fa; border-color:#d3e1ed; }
+.nw .nwh-master-table .nwh-management-state svg { flex-shrink:0; }
+.nw .nwh-master-table .nwh-ready { color:#805a15; }
+.nw .nwh-master-table .nwh-zero { color:#66757c; }
+.nw .nwh-master-table .nwh-contact-count { color:#087e73; }
+.nw .nwh-master-table .nwh-incomplete { display:flex; align-items:center; gap:4px; color:#a62c3c; font-weight:650; }
+.nw .nwh-master-table .nwh-incomplete svg { flex-shrink:0; }
+.nw .nwh-master-table .nwh-urgent { color:#a62c3c; background:#fce9e9; border-radius:12px; padding:2px 7px; }
+.nw .nwh-master-table .nw-btn { min-height:34px; padding:7px 11px; font-size:12px; border-radius:8px; }
+@media(max-width:720px) {
+  .nw .nwh-management .nwh-management-filters { max-width:100%; overflow-x:auto; flex-wrap:nowrap; }
+  .nw .nwh-management .nwh-search { min-width:100%; }
+  .nw .nwh-management .nwh-tools select { flex:1; }
+}
