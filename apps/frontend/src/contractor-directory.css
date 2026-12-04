@@ -11,3 +11,25 @@
 @media (max-width: 1019px) {
   .nw-directory-dossier.with-chat .nw-directory-dossier-profile { display: none; }
 }
+.nw-directory-smart .nw-directory-grid {grid-template-columns:repeat(auto-fill,minmax(min(100%,245px),1fr))}
+.nw-smart-filters {padding:10px;border:1px solid #d4e2df;border-radius:12px;background:#fff;margin:10px 0}
+.nw-smart-filters .nw-directory-filters {margin:0 0 10px}
+.nw-smart-chips,.nw-smart-results,.nw-smart-details {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.nw-smart-chips {margin:6px 0}
+.nw-smart-chips .nw-btn {min-height:31px;padding:5px 9px}
+.nw-smart-chips [aria-pressed=true] {background:#dff0ea;border-color:#80b7a9;color:#07594f}
+.nw-smart-chips details {margin-left:auto;max-width:100%}
+.nw-smart-chips summary {cursor:pointer;color:#087a70}
+.nw-smart-results,.nw-smart-details {justify-content:space-between}
+.nw-smart-results {margin:10px 0}
+.nw-smart-results small {margin-left:10px}
+.nw-smart-results select,.nw-smart-chips select {padding:6px 8px;border:1px solid #d4e2df;border-radius:8px;background:#fff}
+.nw-smart-details small {display:block}
+.nw-smart-details strong {font-size:17px;color:#087a70}
+.nw-smart-available {padding:4px 8px;background:#e1f2ea;color:#11675a;border-radius:20px;font-size:12px}
+.nw-smart-card small {color:#526b68}
+.nw-smart-evidence {border-block:1px solid #e1eae7;padding:7px 0}
+.nw-smart-evidence span {overflow-wrap:anywhere}
+.nw-smart-card .nw-smart-open {margin-top:auto;justify-content:space-between}
+.nw-smart-card .nw-smart-heart {padding:3px 6px;min-height:28px}
+.nw-smart-card .nw-smart-heart[aria-pressed=true] {color:#087a70}

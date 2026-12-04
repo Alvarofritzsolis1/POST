@@ -23,13 +23,13 @@ from .models import User, utcnow
 from .ops_models import OpsChange, Worksite
 from .security import authorized_user, administrator
 from .facebook_contact_removal import remove_contact
-from .network_service import requirement_for, capacity_view, event, today, lock_org, actor_name, notify, can_review_network, assigned_sites
+from .network_service import requirement_for, capacity_view, event, today, lock_org, actor_name, notify, can_review_network, assigned_sites, require_site
 from .network_models import (
     NetworkCandidateFollowUp, NetworkCandidateChatNote, NetworkMatch, NetworkCapacity,
     NetworkFacebookPost, NetworkMember, NetworkMembership, NetworkRequirement,
 )
 from .facebook_crm_models import (
-    FacebookLead, FacebookLeadTrade, FacebookNeedAssociation, FacebookChatMessage, FacebookDirectoryNote,
+    FacebookLead, FacebookLeadTrade, FacebookNeedAssociation, FacebookChatMessage, FacebookDirectoryNote, FacebookDirectoryInterest,
 )
 from .facebook_publication_models import FacebookPostComment
 from .galancito_contact_profile import contact_profile
@@ -1172,6 +1172,13 @@ def _directory_lead(db, user, lead_id):
 def contractors_directory(
     q: str = Query(default="", max_length=160),
     trade: str = Query(default="", max_length=120),
+    smart: bool = False,
+    site_id: str = "",
+    commune: str = Query(default="", max_length=120),
+    available: bool = False,
+    availability_state: Literal["all", "available", "future", "unknown"] = "all",
+    interested: bool = False,
+    sort: Literal["affinity", "recent", "availability", "experience"] = "affinity",
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=24, ge=1, le=60),
     user: User = Depends(authorized_user),
@@ -1185,25 +1192,63 @@ def contractors_directory(
         trades_by_id.setdefault(row.lead_id, []).append(canonical_trade(row.trade))
     wanted, needle = normalized_trade(trade), plain(q)
     query_trades = {normalized_trade(value) for value in trade_terms(q)}
-    rows, total = [], 0
+    site = require_site(db, user, site_id, write=True) if smart and site_id else None
+    saved = set(db.scalars(select(FacebookDirectoryInterest.lead_id).where(
+        FacebookDirectoryInterest.user_id == user.id, FacebookDirectoryInterest.site_id == site.id,
+    ))) if site else set()
+    by_trade = {}
+    evaluations = {}
+    if site:
+        requests = db.scalars(select(NetworkRequirement).where(
+            NetworkRequirement.org_id == user.org_id, NetworkRequirement.site_id == site.id,
+            NetworkRequirement.state == "published", NetworkRequirement.search_outcome.is_(None),
+        ).order_by(NetworkRequirement.created_at.desc(), NetworkRequirement.id))
+        requests = list(requests)
+        for request in requests:
+            for key in {normalized_trade(value) for value in (trade_terms(request.specialty) or [request.specialty])}:
+                by_trade.setdefault(key, []).append(request)
+        if requests:
+            evaluation_query = select(NetworkCandidateFollowUp).where(
+                NetworkCandidateFollowUp.org_id == user.org_id,
+                NetworkCandidateFollowUp.requirement_id.in_([request.id for request in requests]),
+            )
+            if not can_review_network(db, user):
+                evaluation_query = evaluation_query.where(NetworkCandidateFollowUp.review_stage.in_(DELIVERED_STAGES))
+            evaluations = {(row.requirement_id, row.lead_id): row for row in db.scalars(evaluation_query)}
+    rows, total, available_count = [], 0, 0
+    counts, areas = {}, {}
+    area_filter = plain(commune)
     for lead in db.scalars(select(FacebookLead).where(
         FacebookLead.org_id == user.org_id
     ).order_by(FacebookLead.updated_at.desc(), FacebookLead.id).execution_options(yield_per=100)):
         trades = list(dict.fromkeys(trades_by_id.get(lead.id, []) or
                                    ([canonical_trade(lead.specialty)] if lead.specialty else [])))
         keys = {normalized_trade(value) for value in trades}
-        if trade == "__unclassified" and trades:
-            continue
-        if trade and trade != "__unclassified" and wanted not in keys:
-            continue
         name = lead.display_name or "Contacto sin nombre"
-        searchable = plain(" ".join([name, lead.company or "", lead.work_area or "",
-                                    *(lead.work_communes or []), *trades]))
+        communes = list(dict.fromkeys(lead.work_communes or ([lead.work_area] if lead.work_area else [])))
+        searchable = plain(" ".join([name, lead.company or "", lead.work_area or "", *communes, *trades]))
         if needle and not (needle in searchable or keys.intersection(query_trades)):
             continue
-        if offset <= total < offset + limit:
-            profile = contact_profile(lead)
-            rows.append({
+        if smart:
+            counts[""] = counts.get("", 0) + 1
+            for value in trades:
+                counts[value] = counts.get(value, 0) + 1
+        if (trade == "__unclassified" and trades) or (trade and trade != "__unclassified" and wanted not in keys):
+            continue
+        declared = _date(lead.availability)
+        is_available = bool((declared and declared <= today()) or plain(lead.availability or "") in {
+            "inmediata", "disponibilidad inmediata", "disponible ahora",
+        }) if smart else False
+        declared_state = "available" if is_available else "future" if declared else "unknown"
+        if smart and ((available and not is_available) or (interested and lead.id not in saved)
+                      or (availability_state != "all" and availability_state != declared_state)):
+            continue
+        for value in communes if smart else []:
+            areas[value] = areas.get(value, 0) + 1
+        if smart and area_filter and not any(plain(value) == area_filter for value in communes):
+            continue
+        if smart or offset <= total < offset + limit:
+            row = {
                 "id": lead.id, "name": name, "company": lead.company or "",
                 "trades": trades, "work_area": lead.work_area or "",
                 "work_communes": lead.work_communes or [],
@@ -1212,10 +1257,73 @@ def contractors_directory(
                 "updated_at": lead.updated_at.isoformat(),
                 "phone": "" if lead.phone_opt_out else lead.contact_phone or "",
                 "email": "" if lead.email_opt_out else lead.contact_email or "",
-                "summary": profile["summary"], "missing": profile["missing"],
-            })
+            }
+            if smart:
+                matches = {}
+                for key in keys:
+                    for request in by_trade.get(key, []):
+                        matches[request.id] = request
+                ranked = sorted(((request, _fit(lead, trades, request)) for request in matches.values()),
+                                key=lambda item: -(item[1]["compatibility"] if item[1] else 0))
+                handoff = _handoff_fields(lead, trades)
+                tracked = evaluations.get((ranked[0][0].id, lead.id)) if ranked else None
+                evaluation = (tracked.review or {}) if tracked else {}
+                score = (evaluation.get("evaluate") or {}).get("score")
+                row.update({
+                    "evaluation_score": score if not evaluation.get("reopen") or
+                        (evaluation.get("evaluate") or {}).get("at", "") > (evaluation.get("reopen") or {}).get("at", "") else None,
+                    "matches": [{"id": request.id, "title": request.title, "score": fit["compatibility"]}
+                                for request, fit in ranked[:12] if fit],
+                    "matched_total": len(ranked), "best_affinity": ranked[0][1] if ranked else None,
+                    "is_available": is_available, "interested": lead.id in saved,
+                    "same_commune": bool(site and site.public_area and any(plain(value) == plain(site.public_area) for value in communes)),
+                    "essential_completed": handoff["completed"], "essential_total": handoff["total"],
+                    "essential_missing": handoff["missing"],
+                })
+            rows.append((lead, row))
+        available_count += is_available
         total += 1
-    return {"rows": rows, "total": total, "can_delete": user.role == "admin"}
+    if smart:
+        if sort == "affinity":
+            rows.sort(key=lambda item: (-(item[1]["best_affinity"] or {}).get("compatibility", 0),
+                                        not item[1]["is_available"], not item[1]["same_commune"]))
+        elif sort == "availability":
+            rows.sort(key=lambda item: (not item[1]["is_available"], not item[1]["same_commune"]))
+        elif sort == "experience":
+            def experience(item):
+                years = re.search(r"\b(\d{1,2})\s+años?\b", item[1]["experience"], re.IGNORECASE)
+                return -int(years[1]) if years else 1
+            rows.sort(key=experience)
+        rows = rows[offset:offset + limit]
+    for lead, row in rows:
+        profile = contact_profile(lead)
+        row.update(summary=profile["summary"], missing=profile["missing"])
+    result = {"rows": [row for _, row in rows], "total": total, "can_delete": user.role == "admin"}
+    if smart:
+        result.update(trade_counts=counts, communes=areas, available_count=available_count, interested_count=len(saved),
+                      work_area=site.public_area if site else "")
+    return result
+
+
+class DirectoryInterestInput(BaseModel):
+    site_id: str
+    interested: bool
+
+
+@router.put("/contractors-directory/{lead_id}/interest")
+def directory_interest(lead_id: str, body: DirectoryInterestInput,
+                       user: User = Depends(authorized_user), db: Session = Depends(get_db)):
+    site = require_site(db, user, body.site_id, write=True)
+    lock_org(db, user)
+    _directory_lead(db, user, lead_id)
+    key = (user.id, site.id, lead_id)
+    record = db.get(FacebookDirectoryInterest, key)
+    if body.interested and record is None:
+        db.add(FacebookDirectoryInterest(user_id=user.id, site_id=site.id, lead_id=lead_id))
+    elif not body.interested and record is not None:
+        db.delete(record)
+    db.commit()
+    return {"interested": body.interested}
 
 
 def _directory_record(db, user, lead):

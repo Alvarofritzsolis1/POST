@@ -720,7 +720,8 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
       </nav>
       {(tab === "contractors" || tab === "profiles") && <ContractorDirectory key={tab} userId={user.id}
         specialties={catalog.specialties} initialQuery={tab === "contractors" ? contractorQuery.trim() : ""}
-        title={tab === "profiles" ? "Fichas de contratistas" : "Contratistas"} />}
+        smart={tab === "profiles"} works={catalog.sites.filter(item => item.editable)}
+        openRequirement={id => void openReq(id, "detail")} />}
       {tab === "home" && <h2 className="nw-master-question">¿Qué necesitas hoy?</h2>}
       {tab === "home" && canPublish && (
         <section className="nw-publish-hub" aria-label="Publicación rápida">

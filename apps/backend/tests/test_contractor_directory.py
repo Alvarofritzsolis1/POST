@@ -76,3 +76,34 @@ def test_integral_profile_edit_preserves_privacy_and_checks_revision(network):
     visible = n["send"](n["a"], path, method="GET").json()
     assert visible["details"]["tools"] == body["tools"]
     assert "notes" not in visible["details"]
+
+
+
+def test_smart_directory_affinity_and_shortlist_are_scoped_to_work(network):
+    n = network
+    requirement = n["send"](n["a"], "/requirements", request_body(n)).json()
+    lead_id = _lead(n, availability=utcnow().date().isoformat())
+    path = "/contractors-directory?smart=true&site_id=" + requirement["site_id"]
+    response = n["send"](n["a"], path + "&available=true&commune=Coronel&limit=1", method="GET")
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["trade_counts"]["Carpintería"] == 1
+    assert payload["available_count"] == 1
+    row = payload["rows"][0]
+    assert row["id"] == lead_id
+    assert row["best_affinity"]["compatibility"] == 100
+    assert row["matches"][0]["id"] == requirement["id"]
+    assert row["essential_completed"] == row["essential_total"]
+    assert n["send"](n["b"], path, method="GET").status_code == 403
+    assert n["send"](n["a"], path + "&interested=true", method="GET").json()["total"] == 0
+    interest = "/contractors-directory/" + lead_id + "/interest"
+    settings = {"site_id": requirement["site_id"], "interested": True}
+    assert n["send"](n["b"], interest, settings, method="PUT").status_code == 403
+    for _ in range(2):
+        assert n["send"](n["a"], interest, settings, method="PUT").status_code == 200
+    shortlist = n["send"](n["a"], path + "&interested=true", method="GET").json()
+    assert shortlist["interested_count"] == 1
+    assert shortlist["rows"][0]["interested"] is True
+    assert n["send"](n["admin"], path + "&interested=true", method="GET").json()["total"] == 0
+    assert n["send"](n["admin"], "/contractors-directory/" + lead_id, method="DELETE").status_code == 200
+    assert n["send"](n["a"], path + "&interested=true", method="GET").json()["interested_count"] == 0

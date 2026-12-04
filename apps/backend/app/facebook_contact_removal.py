@@ -6,7 +6,7 @@ from fastapi import HTTPException
 from sqlalchemy import delete, select, text, or_
 from .facebook_crm_models import (
     FacebookLead, FacebookChatMessage, FacebookLeadTrade, FacebookNeedAssociation,
-    FacebookLeadTrace, FacebookRemovedContact, FacebookDirectoryNote,
+    FacebookLeadTrace, FacebookRemovedContact, FacebookDirectoryNote, FacebookDirectoryInterest,
 )
 from .network_models import NetworkCandidateFollowUp, NetworkCandidateChatNote, NetworkNotification, NetworkRequirement
 from .ops_models import OpsChange
@@ -113,6 +113,7 @@ def remove_contact(db, user, lead_id):
                 if row["id"] == lead_id else row for row in requirement.search_outcome["confirmed"]
             ],
         }
+    db.execute(delete(FacebookDirectoryInterest).where(FacebookDirectoryInterest.lead_id == lead_id))
     for model in (FacebookDirectoryNote, NetworkCandidateChatNote, NetworkCandidateFollowUp,
                   FacebookLeadTrace, FacebookNeedAssociation, FacebookLeadTrade, FacebookChatMessage):
         db.execute(delete(model).where(model.org_id == user.org_id, model.lead_id == lead_id))
