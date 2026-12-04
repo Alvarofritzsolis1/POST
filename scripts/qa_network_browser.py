@@ -863,6 +863,23 @@ def main():
         expect(a.locator(".nwh-row").filter(has_text=workflow_title).get_by_role("button", name="Ver resultado")).to_be_visible()
         a.screenshot(path=str(args.output / "residente-requerimientos-maestro.png"), full_page=True)
         admin.get_by_role("navigation", name="Red de Obras", exact=True).get_by_role("button", name="Requerimientos", exact=True).click()
+        management = admin.get_by_role("region", name="Bandeja de gestión de requerimientos")
+        management.get_by_role("group", name="Estado de gestión").get_by_role("button", name="Finalizados", exact=True).click()
+        management.get_by_role("textbox", name="Buscar requerimientos").fill(workflow_title)
+        closed_row = management.get_by_role("row").filter(has=management.get_by_role("button", name="Gestionar " + workflow_title, exact=True))
+        expect(closed_row.locator(".nwh-management-state")).to_have_text("Resuelto")
+        expect(closed_row.locator(".nwh-management-state")).to_have_attribute("data-tone", "good")
+        expect(closed_row.locator(".nwh-next")).to_contain_text("Prospecto sintético de Red de Obras")
+        admin.screenshot(path=str(args.output / "supervisor-requerimientos-maestro.png"), full_page=True)
+        original_viewport = admin.viewport_size
+        admin.set_viewport_size({"width": 390, "height": 844})
+        expect(management.get_by_role("table", name="Requerimientos por gestionar")).to_be_visible()
+        assert admin.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), "Desbordamiento horizontal en gestión de requerimientos"
+        admin.screenshot(path=str(args.output / "supervisor-requerimientos-maestro-movil.png"), full_page=True)
+        if original_viewport:
+            admin.set_viewport_size(original_viewport)
+        management.get_by_role("textbox", name="Buscar requerimientos").fill("")
+        management.get_by_role("group", name="Estado de gestión").get_by_role("button", name="Todos", exact=True).click()
         admin.get_by_role("button", name="Gestionar " + workflow_title, exact=True).click()
         result = admin.get_by_role("dialog")
         docs = result.get_by_role("region", name="Documentación de ingreso")
