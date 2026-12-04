@@ -1,7 +1,7 @@
 name: GALANT - Despliegue automatico seguro
 
 # Solo integraciones en main; jamás despliega desde PR, otras ramas ni cron.
-# Un commit sin incremento explícito y sincronizado de versión se omite.
+# Cada commit nuevo de main ejecuta CI completa antes de actualizar el VPS.
 on:
   push:
     branches: [main]
@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   comprobar_version:
-    name: Validar nueva versión aprobada en main
+    name: Validar commit y versiones sincronizadas en main
     if: ${{ github.repository == 'Alvarofritzsolis1/POST' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     outputs:
@@ -25,7 +25,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 0
           persist-credentials: false
       - name: Comprobar versiones y commit exacto antes de usar secretos
         id: version
