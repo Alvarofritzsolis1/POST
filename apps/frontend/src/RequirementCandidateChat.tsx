@@ -56,10 +56,10 @@ function storeDrafts(key: string, drafts: Drafts) {
 }
 
 export default function RequirementCandidateChat({
-  userId, requirementId, leadId, name, contactMissing, onBack, onDraftDirty,
+  userId, requirementId, leadId, name, contactMissing, suggestedQuestion, onBack, onDraftDirty,
 }: {
   userId: string; requirementId?: string; leadId: string; name: string;
-  contactMissing: boolean; onBack: () => void; onDraftDirty: (value: boolean) => void;
+  contactMissing: boolean; suggestedQuestion?: string; onBack: () => void; onDraftDirty: (value: boolean) => void;
 }) {
   const [thread, setThread] = useState<Thread | null>(null);
   const draftKey = "galant.network.draft.v1:" + JSON.stringify([userId, requirementId ?? "directory", leadId]);
@@ -241,6 +241,10 @@ export default function RequirementCandidateChat({
       </div>}
       {contactMissing && thread?.can_reply && thread.reply_mode !== "human_agent" && channel === "messenger" && <button type="button" className="nwc-chat-suggestion"
         disabled={busy} onClick={suggest}>Sugerir cómo pedir un medio de contacto <span>Opcional</span></button>}
+      {suggestedQuestion && thread?.can_reply && channel === "messenger" && !draft.trim() &&
+        <button type="button" className="nwc-chat-suggestion" disabled={busy} onClick={() => setDraft(suggestedQuestion)}>
+          Usar pregunta sugerida
+        </button>}
       <label htmlFor={inputId}>{channel === "internal" ? "Mensaje interno · visible para el equipo autorizado" : "Mensaje al contacto"}</label>
       <div className="nwc-chat-compose-row">
         <textarea id={inputId} rows={3} maxLength={550}

@@ -38,9 +38,14 @@ from .galancito_triage import plain
 
 router = APIRouter(prefix="/api/v1/network", tags=["Red de Obras - candidatos"])
 
+COMMITMENT_MESSAGE = "La dotación o las fechas se cruzan con otro compromiso confirmado. Revisa la disponibilidad antes de continuar."
+
 STAGES = {"suggested", "interested", "contacted", "evaluating", "selected", "discarded"}
 REVIEW_STAGES = ("incomplete", "ready", "enabled", "selected", "confirmed", "hold")
 DELIVERED_STAGES = {"enabled", "selected", "confirmed"}
+REVIEW_PRIORITY = {stage: index for index, stage in enumerate(
+    ("selected", "confirmed", "enabled", "ready", "incomplete", "hold", "archived")
+)}
 
 
 
@@ -102,12 +107,70 @@ def _handoff_fields(lead, trades):
         "Oficio": bool(trades),
         "Comuna": bool((lead.work_area or "").strip()),
         "Experiencia": bool((lead.experience or "").strip() and lead.experience != "No informado por el interesado"),
-        "Disponibilidad": bool((lead.availability or "").strip()),
+        "Disponibilidad": bool(_date(lead.availability) or plain(lead.availability or "") in {"inmediata", "disponibilidad inmediata", "disponible ahora"}),
         "Contacto": bool((lead.contact_phone and not lead.phone_opt_out) or
                          (lead.contact_email and not lead.email_opt_out) or lead.phone_opt_out or lead.email_opt_out),
     }
     return {"completed": sum(fields.values()), "total": len(fields),
             "missing": [label for label, present in fields.items() if not present]}
+
+
+def _commitments(db, user, requirement, lead_ids):
+    if not lead_ids:
+        return {}
+    rows = db.execute(select(
+        NetworkCandidateFollowUp.lead_id, NetworkRequirement,
+    ).join(NetworkRequirement, NetworkRequirement.id == NetworkCandidateFollowUp.requirement_id).where(
+        NetworkCandidateFollowUp.org_id == user.org_id,
+        NetworkCandidateFollowUp.lead_id.in_(lead_ids),
+        NetworkCandidateFollowUp.review_stage == "confirmed",
+        NetworkRequirement.org_id == user.org_id,
+        NetworkRequirement.id != requirement.id,
+        NetworkRequirement.state.notin_(["deleted", "cancelled"]),
+        NetworkRequirement.end_date >= today(),
+        (NetworkRequirement.start_date <= requirement.end_date)
+        | NetworkRequirement.start_date_pending.is_(True)
+        | requirement.start_date_pending,
+        (NetworkRequirement.end_date >= requirement.start_date)
+        | NetworkRequirement.start_date_pending.is_(True)
+        | requirement.start_date_pending,
+    ))
+    result = {}
+    for lead_id, other in rows:
+        result.setdefault(lead_id, []).append(other)
+    return result
+
+
+def _commitment_conflict(lead, requirement, others):
+    if not others:
+        return False
+    if not lead.workers or requirement.start_date_pending or any(row.start_date_pending for row in others):
+        return True
+    # Inclusive dates. Check the peak demand; separate commitments may never overlap each other.
+    staffing = {}
+    for other in others:
+        start = max(requirement.start_date, other.start_date).toordinal()
+        release = min(requirement.end_date, other.end_date).toordinal() + 1
+        staffing[start] = staffing.get(start, 0) + other.workers
+        staffing[release] = staffing.get(release, 0) - other.workers
+    committed = 0
+    for day in sorted(staffing):
+        committed += staffing[day]
+        if committed + requirement.workers > lead.workers:
+            return True
+    return False
+
+
+def _review_tracking(record, *, show_review, blockers):
+    result = _follow_up(record, show_review=show_review)
+    # Profile data is shared across requirements. Recompute pending handoffs whenever it changes.
+    if result["review_stage"] in {"incomplete", "ready"}:
+        review = (record.review or {}) if record else {}
+        evaluated_at = (review.get("evaluate") or {}).get("at")
+        reopened_at = (review.get("reopen") or {}).get("at")
+        evaluated = evaluated_at and (not reopened_at or evaluated_at > reopened_at)
+        result["review_stage"] = "ready" if evaluated and not blockers else "incomplete"
+    return result
 
 
 def _follow_up(record, *, show_review=False):
@@ -197,6 +260,7 @@ def requirement_candidates(
         )
     ))
     records = {row.lead_id: row for row in db.scalars(tracking_query)}
+    commitments = _commitments(db, user, requirement, ids) if not requirement.search_outcome else {}
     suggestions = []
     for lead in leads:
         trades = list(dict.fromkeys([*trades_by_id[lead.id], *([lead.specialty] if lead.specialty else [])]))
@@ -207,6 +271,13 @@ def requirement_candidates(
             continue
         if not fit and not linked and not tracked:
             continue
+        handoff = _handoff_fields(lead, trades)
+        conflict = _commitment_conflict(lead, requirement, commitments.get(lead.id, []))
+        blockers = [*handoff["missing"]]
+        if fit is None:
+            blockers.append("Confirma que el oficio corresponde a la solicitud.")
+        if conflict:
+            blockers.append(COMMITMENT_MESSAGE)
         if fit is None:
             fit = {
                 "compatibility": None, "data_coverage": 0,
@@ -247,7 +318,9 @@ def requirement_candidates(
                 "Aún falta teléfono o correo. Conversar primero por Messenger y, si se acuerda coordinar, ofrecer compartir el medio que prefiera."
             ),
             "profile_revision": lead.updated_at.isoformat(),
-            "handoff": _handoff_fields(lead, trades),
+            "handoff": handoff,
+            "handoff_blockers": blockers,
+            "commitment_conflict": conflict,
             "evaluation_score": (tracked.review or {}).get("evaluate", {}).get("score") if tracked else None,
             "last_inbound_at": lead.last_inbound_at.isoformat() if lead.last_inbound_at else None,
             "profile": {
@@ -257,14 +330,14 @@ def requirement_candidates(
             },
             "linked": linked,
             "fit": fit,
-            "tracking": _follow_up(tracked, show_review=can_review),
+            "tracking": _review_tracking(tracked, show_review=can_review, blockers=blockers),
             "my_interest": bool(tracked and (tracked.review or {}).get("interest", {}).get(user.id)),
             "worksite_interest": ([{"name": actor_name(db, actor_id), "at": at}
                                   for actor_id, at in (tracked.review or {}).get("interest", {}).items()]
                                  if tracked and can_review else []),
         })
     suggestions.sort(key=lambda row: (
-        row["tracking"]["stage"] == "suggested",
+        REVIEW_PRIORITY.get(row["tracking"]["review_stage"], len(REVIEW_PRIORITY)),
         not row["linked"],
         -(row["fit"]["compatibility"] or 0),
         -(row["fit"]["data_coverage"] or 0),
@@ -356,7 +429,7 @@ def requirement_candidates(
 
 
 class CandidateFollowUpInput(BaseModel):
-    stage: Literal["suggested", "interested", "contacted", "evaluating", "selected", "discarded"]
+    stage: Literal["suggested", "interested", "contacted", "evaluating", "selected", "discarded"] | None = None
     note: str = Field(default="", max_length=2000)
     follow_up_on: date | None = None
     version: int = Field(ge=0)
@@ -389,7 +462,8 @@ def update_candidate_follow_up(
             lead_id=lead.id, created_by=user.id,
         )
         db.add(record)
-    record.stage = body.stage
+    if body.stage is not None:
+        record.stage = body.stage
     record.note = body.note.strip()
     record.follow_up_on = body.follow_up_on
     record.updated_by = user.id
@@ -470,30 +544,40 @@ def candidate_decision(
     if requirement.state != "published" or requirement.search_outcome:
         raise HTTPException(409, "El requerimiento debe estar activo")
     lead = _scoped_chat_lead(db, user, requirement.id, lead_id)
+    db.refresh(lead, with_for_update=True)
     record = _tracking_record(db, user, requirement.id, lead.id, lock=True)
-    before = _follow_up(record, show_review=True)
+    trades = list(db.scalars(select(FacebookLeadTrade.trade).where(
+        FacebookLeadTrade.org_id == user.org_id,
+        FacebookLeadTrade.lead_id == lead.id,
+        FacebookLeadTrade.active.is_(True),
+    )))
+    if lead.specialty:
+        trades.append(lead.specialty)
+    missing = _handoff_fields(lead, trades)["missing"]
+    incompatible = _fit(lead, trades, requirement) is None
+    others = _commitments(db, user, requirement, [lead.id]).get(lead.id, [])
+    conflict = _commitment_conflict(lead, requirement, others)
+    blocked = bool(missing or incompatible or conflict)
+    before = _review_tracking(record, show_review=True, blockers=blocked)
     if body.version != before["version"]:
         raise HTTPException(409, "La ficha cambió. Actualiza antes de decidir.")
+    if body.action in {"approve", "select", "confirm"}:
+        if incompatible:
+            raise HTTPException(409, "El oficio vigente no coincide con la solicitud. Revisa la ficha antes de continuar.")
+        if conflict:
+            raise HTTPException(409, COMMITMENT_MESSAGE)
+        if body.action == "approve" and missing:
+            raise HTTPException(409, "Completa la ficha antes de aprobar: " + ", ".join(missing))
     origins, target = TRANSITIONS[body.action]
     if before["review_stage"] not in origins:
         raise HTTPException(409, "La etapa actual no permite esta decisión")
-    if body.action == "evaluate" and not body.evaluation:
-        raise HTTPException(422, "Registra evidencia para los cuatro criterios")
+    if body.action == "evaluate":
+        if not body.evaluation:
+            raise HTTPException(422, "Registra evidencia para los cuatro criterios")
+        if blocked:
+            target = "incomplete"
     if body.action == "hold" and not body.reason:
         raise HTTPException(422, "Registra el motivo de espera")
-    if body.action in {"approve", "select", "confirm"}:
-        trades = list(db.scalars(select(FacebookLeadTrade.trade).where(
-            FacebookLeadTrade.org_id == user.org_id, FacebookLeadTrade.lead_id == lead.id,
-            FacebookLeadTrade.active.is_(True),
-        )))
-        if lead.specialty:
-            trades.append(lead.specialty)
-        if _fit(lead, trades, requirement) is None:
-            raise HTTPException(409, "El oficio vigente no coincide con la solicitud. Revisa la ficha antes de continuar.")
-        if body.action == "approve":
-            missing = _handoff_fields(lead, trades)["missing"]
-            if missing:
-                raise HTTPException(409, "Completa la ficha antes de aprobar: " + ", ".join(missing))
     if record is None:
         record = NetworkCandidateFollowUp(
             org_id=user.org_id, requirement_id=requirement.id,
@@ -524,7 +608,7 @@ def candidate_decision(
         notify(db, user, [requirement.created_by], f"candidate-approved:{record.id}:{record.version}",
                "Hay un contacto aprobado en " + requirement.title, "requirement", requirement.id)
     db.commit()
-    return _follow_up(record, show_review=can_review_network(db, user))
+    return _review_tracking(record, show_review=can_review_network(db, user), blockers=blocked)
 
 
 class CandidateProfileCorrection(BaseModel):
@@ -661,7 +745,14 @@ def close_candidate_search(
             record.version += 1
             record.updated_at = stamp
             record.updated_by = user.id
+    review_actions = {action for record in records for action in (record.review or {})}
+    completed_stages = ["received", "management"]
+    completed_stages += [
+        stage for action, stage in (("approve", "enabled"), ("select", "selected"), ("confirm", "confirmed"))
+        if action in review_actions or ids
+    ]
     requirement.search_outcome = {
+        "completed_stages": [*completed_stages, "closed"],
         "outcome": body.outcome, "closed_at": stamp.isoformat(), "by": user.id,
         "reason": body.reason, "confirmed": confirmed,
     }

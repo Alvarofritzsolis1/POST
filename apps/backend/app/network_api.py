@@ -34,6 +34,7 @@ from .network_models import (
     NetworkRequirement,
 )
 from .network_history import history_view
+from .galancito_communes import commune_catalog
 from .network_analytics import analysis_csv, search_analysis
 from .network_facebook import (
     confirmed_post_page, enqueue, has_open_post, public_caption, registration_eligible,
@@ -132,6 +133,7 @@ def catalog(user: User = Depends(authorized_user), db: Session = Depends(get_db)
         )
     )
     return {
+        "communes": commune_catalog(),
         "sites": [
             {"id": s.id, "name": s.name, "editable": manages(db, user, s.id), "public_location": s.public_area}
             for s in sites
@@ -303,6 +305,7 @@ def requirements(
             view["hub_group"] = groups[row.id]
             own = manages(db, user, row.site_id)
             view["search_result"] = row.search_outcome.get("outcome") if row.search_outcome and own else None
+            view["completed_stages"] = row.search_outcome.get("completed_stages") if row.search_outcome and own else None
             view["hub_names"] = ([item["name"] for item in row.search_outcome.get("confirmed", []) if item.get("name")] if row.search_outcome and own else candidate_names.get(row.id, {}).get(view["search_stage"], []))
             view["hub_zone"] = db.get(Worksite, row.site_id).public_area or ""
         views.append(view)

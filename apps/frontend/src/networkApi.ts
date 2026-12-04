@@ -15,6 +15,7 @@ export type Catalog = {
     site_ids: string[];
   }[];
   specialties: string[];
+  communes?: string[];
 };
 export type Account = {
   id: string;
@@ -76,7 +77,10 @@ export type Item = {
   awards: Award[];
 };
 export type EntryDocument = { email: string; link: string; notes: string; status: "draft" | "sent" | "received" | "reviewed"; revision: number; actor: string; at: string };
+export type SearchStage = "received" | "management" | "enabled" | "selected" | "confirmed" | "closed";
+export type RequirementFocus = "prospects" | "confirm" | "close" | "result";
 export type SearchOutcome = {
+  completed_stages?: SearchStage[];
   entry_documents?: Record<string, EntryDocument>;
   outcome: "agreement" | "no_agreement";
   closed_at: string;
@@ -91,6 +95,7 @@ export type RequirementHubPage = Page<Requirement> & { counts?: Record<Requireme
 export type Requirement = {
   hub_group?: Exclude<RequirementGroup, "all">;
   hub_names?: string[];
+  completed_stages?: SearchStage[] | null;
   hub_zone?: string;
   workflow_task?: { action: "result" | "correct" | "submit" | "review" | "confirm" | "close" | "manage"; label: string; owner_role: "resident" | "supervisor" | null; owner_id: string | null; owner_name?: string } | null;
   search_result?: "agreement" | "no_agreement" | null;
@@ -113,7 +118,7 @@ export type Requirement = {
   state: string;
   allocation_state: string;
   search_closed?: boolean;
-  search_stage?: "received" | "management" | "enabled" | "selected" | "confirmed" | "closed";
+  search_stage?: SearchStage;
   approved_contacts?: number;
   search_outcome?: SearchOutcome | null;
   description: string;

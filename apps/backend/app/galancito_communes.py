@@ -24,3 +24,7 @@ def commune_mentions(value: str):
 
 def find_communes(text: str) -> list[str]:
     return list(dict.fromkeys(name for _, name in commune_mentions(plain(text))))
+
+
+def commune_catalog() -> list[str]:
+    return sorted(_COMMUNES.values())

@@ -52,6 +52,7 @@ import {
   type Overview,
   type Page,
   type Requirement,
+  type RequirementFocus,
   type RequirementGroup,
   type RequirementHubPage,
 } from "./networkApi";
@@ -188,6 +189,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
   const deletionInFlight = useRef(false);
   const [panel, setPanel] = useState(""),
     [selectedReq, setSelectedReq] = useState<Requirement | null>(null),
+    [requirementFocus, setRequirementFocus] = useState<RequirementFocus>(),
     [selectedCap, setSelectedCap] = useState<Capacity | null>(null);
   const [selectedItem, setSelectedItem] = useState<Item | null>(null),
     [selectedAward, setSelectedAward] = useState<Award | null>(null);
@@ -354,7 +356,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
       window.removeEventListener("galant-network-changed", update);
     };
   }, [refresh, tab]);
-  async function openReq(id: string, view = "detail") {
+  async function openReq(id: string, view = "detail", focus?: RequirementFocus) {
     try {
       // An adjudication dialog needs the current contractor catalog, including
       // changes made in another browser or through the administrative API.
@@ -364,6 +366,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
       ]);
       setDeleteError("");
       setSelectedReq(requirement);
+      setRequirementFocus(focus);
       setPanel(view === "edit" && requirement.editable ? "request-form" :
         view === "publication" && (requirement.facebook?.can_prepare || requirement.facebook?.can_register)
           ? "publication" : "detail");
@@ -1053,7 +1056,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
           extraFilters={!!(specialty || priority)}
           canCreate={canPublish} resident={user.role === "resident"}
           loading={loading} latest={latestRequest}
-          open={id => void openReq(id)} edit={id => void openReq(id, "edit")}
+          open={(id, focus) => void openReq(id, "detail", focus)} edit={id => void openReq(id, "edit")}
           create={() => { setSelectedReq(null); setPanel("request-form"); }}
           pagination={pageControls}/>
       )}
@@ -1367,7 +1370,8 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
             />
           )}
           {panel === "detail" && selectedReq && (
-            <RequirementWorkspace
+            <RequirementWorkspace key={selectedReq.id}
+              initialFocus={requirementFocus} specialties={catalog.specialties} communes={catalog.communes ?? []}
               canDeleteContact={user.role === "admin"}
               canReview={!!selectedReq.can_review_candidates}
               canDecide={user.role === "admin" || (user.role === "resident" && selectedReq.created_by === user.id)}

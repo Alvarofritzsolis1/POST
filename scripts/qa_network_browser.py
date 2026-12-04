@@ -749,9 +749,15 @@ def main():
         request_detail.get_by_role("button", name="Marcar mi interés").click()
         expect(request_detail.get_by_role("button", name="Retirar mi interés")).to_be_visible()
         request_detail.get_by_role("button", name="Seleccionar", exact=True).click()
-        request_detail.get_by_role("button", name="Confirmar acuerdo", exact=True).click()
-        expect(request_detail.get_by_role("button", name="Confirmar acuerdo", exact=True)).to_have_count(0)
-        request_detail.get_by_role("button", name="Finalizar búsqueda", exact=True).click()
+        expect(request_detail.get_by_role("button", name="Confirmar acuerdo", exact=True)).to_be_enabled()
+        request_detail.get_by_role("button", name="Cerrar panel").click()
+        workflow_row.get_by_role("button", name="Confirmar acuerdo", exact=True).click()
+        confirm_agreement = request_detail.get_by_role("button", name="Confirmar acuerdo", exact=True)
+        expect(confirm_agreement).to_be_focused()
+        confirm_agreement.click()
+        expect(confirm_agreement).to_have_count(0)
+        request_detail.get_by_role("button", name="Cerrar panel").click()
+        workflow_row.get_by_role("button", name="Revisar y cerrar", exact=True).click()
         closure_dialog = a.get_by_role("dialog", name="Finalizar con acuerdo")
         expect(closure_dialog.get_by_text("Prospecto sintético de Red de Obras", exact=True)).to_be_visible()
         closure_dialog.get_by_role("button", name="Confirmar cierre").click()
@@ -796,6 +802,24 @@ def main():
         admin.screenshot(path=str(args.output / "supervisor-documentacion.png"), full_page=True)
         reopened.get_by_role("button", name="Cerrar panel").click()
         expect(reopened).not_to_be_visible()
+        unfilled_title = "Cierre sin acuerdo " + run
+        unfilled = mutation(a_ctx, root + "/requirements", {
+            "site_id": destination["id"], "specialty": "Carpintería", "title": unfilled_title,
+            "workers": 3, "start_date": start, "end_date": end, "deadline": start, "state": "published",
+            "items": [{"name": "Instalación", "quantity": 1, "unit": "gl", "start_date": start, "end_date": end}],
+        })
+        csrf = next(c["value"] for c in a_ctx.cookies() if c["name"] == "galant_post_csrf")
+        saved = a_ctx.request.put(args.url + root + "/requirements/" + unfilled["id"] + "/search-closure",
+            data={"outcome": "no_agreement", "version": unfilled["version"], "reason": "Sin candidatos compatibles"},
+            headers={"X-CSRF-Token": csrf})
+        assert saved.ok, saved.text()
+        a.reload()
+        a.get_by_role("navigation", name="Red de Obras", exact=True).get_by_role("button", name="Requerimientos", exact=True).click()
+        a.get_by_role("group", name="Filtrar por estado").get_by_role("button", name="Finalizados").click()
+        unfilled_row = a.locator(".nwh-row").filter(has_text=unfilled_title)
+        expect(unfilled_row.get_by_text("Cerrado sin acuerdo", exact=True)).to_be_visible()
+        expect(unfilled_row.locator(".nwh-track li.complete").filter(has_text="Cierre")).to_have_count(1)
+        expect(unfilled_row.locator(".nwh-track li.complete").filter(has_text="Acuerdo")).to_have_count(0)
         assert not errors, errors
         assert not failures, failures
         health = admin_ctx.request.get(args.url + "/api/v1/health")
