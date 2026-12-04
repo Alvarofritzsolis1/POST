@@ -353,6 +353,17 @@ def test_supervisor_can_control_chat_without_granting_messenger_consent(network)
     overview = n["send"](supervisor, "/requirements?hub=true", method="GET").json()
     assert overview["management_counts"]["active"] == 1
     assert [row["id"] for row in overview["rows"]] == [req["id"]]
+    assert overview["management_counts"]["incomplete"] == 1
+    assert overview["rows"][0]["management_review"]["best_affinity"] == 80
+    filtered = n["send"](supervisor, "/requirements?hub=true&management_group=incomplete&limit=1", method="GET").json()
+    assert filtered["total"] == 1
+    assert filtered["rows"][0]["id"] == req["id"]
+    queue = n["send"](supervisor, "/publication-queue?state=review", method="GET")
+    assert queue.status_code == 200, queue.text
+    assert queue.json()["counts"] == {"review": 1}
+    assert [row["id"] for row in queue.json()["rows"]] == [req["id"]]
+    assert n["send"](n["a"], "/publication-queue", method="GET").status_code == 403
+    assert not n["send"](supervisor, f"/publication-queue?site_id={external['site_id']}", method="GET").json()["rows"]
     assert "management_counts" not in n["send"](n["a"], "/requirements?hub=true", method="GET").json()
     root = f"/requirements/{req['id']}/candidates/{lead_id}"
     evaluated = n["send"](supervisor, root + "/decision", {
@@ -362,6 +373,7 @@ def test_supervisor_can_control_chat_without_granting_messenger_consent(network)
     ready = n["send"](supervisor, "/requirements?hub=true&management_group=ready", method="GET").json()
     assert ready["management_counts"]["ready"] == 1
     assert [row["management_review"]["ready"] for row in ready["rows"]] == [1]
+    assert ready["management_counts"]["incomplete"] == 0
     approved = n["send"](supervisor, root + "/decision", {"action": "approve", "version": 1}, method="PUT")
     assert approved.status_code == 200, approved.text
     ctl = root + "/chat/control"
@@ -372,6 +384,24 @@ def test_supervisor_can_control_chat_without_granting_messenger_consent(network)
     note = n["send"](supervisor, root + "/chat", {"channel": "internal", "message": "Revisión confirmada"})
     assert note.status_code == 202, note.text
     assert note.json()["author_role"] == "supervisor"
+    another = n["send"](n["a"], "/requirements", request_body(n)).json()
+    returned = n["send"](supervisor, f"/requirements/{another['id']}/return", {
+        "version": another["version"], "reason": "Aclarar el alcance del aviso",
+    })
+    assert returned.status_code == 200, returned.text
+    returned_queue = n["send"](supervisor, "/publication-queue?state=returned", method="GET").json()
+    assert [row["id"] for row in returned_queue["rows"]] == [another["id"]]
+    assert n["send"](supervisor, f"/requirements/{another['id']}", method="GET").status_code == 200
+    assert n["send"](n["b"], f"/requirements/{another['id']}", method="GET").status_code == 404
+    assert n["send"](n["a"], root + "/decision", {"action": "select", "version": 2}, method="PUT").status_code == 200
+    assert n["send"](n["a"], root + "/decision", {"action": "confirm", "version": 3}, method="PUT").status_code == 200
+    closed = n["send"](n["a"], f"/requirements/{req['id']}/search-closure", {
+        "outcome": "agreement", "version": req["version"], "confirmed_ids": [lead_id],
+    }, method="PUT")
+    assert closed.status_code == 200, closed.text
+    for client in (n["admin"], supervisor, n["a"]):
+        result = n["send"](client, "/requirements?hub=true&hub_group=done", method="GET").json()
+        assert [(row["id"], row["search_result"]) for row in result["rows"]] == [(req["id"], "agreement")]
     with n["Session"]() as db:
         assert not db.get(FacebookLead, lead_id).ai_consent
 

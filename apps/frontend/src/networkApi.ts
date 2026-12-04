@@ -92,10 +92,10 @@ export type SearchOutcome = {
 
 export type RequirementGroup = "all" | "action" | "wait" | "done";
 export type ManagementFilter = "all" | "active" | "ready" | "incomplete" | "contacts" | "done";
-export type RequirementHubPage = Page<Requirement> & { counts?: Record<RequirementGroup, number>; matched_counts?: Record<RequirementGroup, number>; management_counts?: Record<Exclude<ManagementFilter, "all">, number> };
+export type RequirementHubPage = Page<Requirement> & { counts?: Record<RequirementGroup, number>; matched_counts?: Record<RequirementGroup, number>; management_counts?: Record<Exclude<ManagementFilter, "all">, number>; management_source_limited?: boolean };
 
 export type Requirement = {
-  management_review?: { ready: number; incomplete: number };
+  management_review?: { ready: number; incomplete: number; best_affinity: number | null; source_limited: boolean } | null;
   hub_group?: Exclude<RequirementGroup, "all">;
   hub_names?: string[];
   completed_stages?: SearchStage[] | null;

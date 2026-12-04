@@ -1,3 +1,4 @@
+import NetworkPublicationQueue from "./NetworkPublicationQueue";
 import ManagementRequirements from "./ManagementRequirements";
 import {
   lazy,
@@ -703,7 +704,8 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
         )}
       </div>}
       <nav className="nw-tabs" aria-label="Red de Obras">
-        {tabs.filter(([id]) => (!["facebook", "configuration"].includes(id) || user.role === "admin") &&
+        {tabs.filter(([id]) => (id !== "configuration" || user.role === "admin") &&
+          (id !== "facebook" || user.role === "admin" || catalog.can_review_requirements) &&
           (!["contractors", "profiles"].includes(id) || ["admin", "resident"].includes(user.role))).map(([id, label, Icon]) => (
           <button
             key={id}
@@ -885,9 +887,13 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
           </div>
         )}
       </div>
+      {tab === "facebook" && user.role !== "admin" && catalog.can_review_requirements && (
+        <NetworkPublicationQueue sites={catalog.sites.filter(work => work.editable)}
+          open={id => void openReq(id, "detail")} review={id => void openReq(id, "publication")} />
+      )}
       {tab === "facebook" && user.role === "admin" && (
         <Suspense fallback={<div className="nw-loading" role="status">Abriendo Facebook…</div>}>
-          <FacebookCenter key={tab} initialTab="overview" catalog={catalog} onReviewPublication={(id) => void openReq(id, "publication")} />
+          <FacebookCenter key={tab} initialTab="overview" catalog={catalog} onOpenRequirement={(id) => void openReq(id, "detail")} onReviewPublication={(id) => void openReq(id, "publication")} />
         </Suspense>
       )}
       {error && (

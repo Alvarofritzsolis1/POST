@@ -134,7 +134,10 @@ def requirement_for(db, user, record_id, detail=False, write=False):
         raise HTTPException(409, "Solicitud retirada de la red")
     own = manages(db, user, row.site_id)
     if row.state == "draft" and (
-        not own or (row.return_reason and user.role == "resident" and row.created_by != user.id)
+        not own or (
+            row.return_reason and user.role == "resident" and row.created_by != user.id
+            and not can_review_network(db, user)
+        )
     ):
         raise HTTPException(404, "Requerimiento no encontrado")
     if (detail or write) and not own:

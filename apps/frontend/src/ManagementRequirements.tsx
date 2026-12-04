@@ -57,9 +57,10 @@ export default function ManagementRequirements({ page, sites, filter, onFilter, 
           .map(work => <option key={work.id} value={work.id}>{work.name}</option>)}
       </select>
     </div>
+    {page.management_source_limited && <p className="nw-muted">Las fichas y la afinidad se calculan con los 1.500 contactos más recientes y los prospectos vinculados.</p>}
     <div className="nwh-management-table">
       <table aria-label="Requerimientos por gestionar" aria-busy={loading}>
-        <thead><tr>{["Oficio / obra", "Estado", "Por aprobar", "Contactos habilitados", "Acción"]
+        <thead><tr>{["Oficio / obra", "Estado", "Por aprobar", "Contactos habilitados", "Mejor afinidad", "Acción"]
           .map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
         <tbody>{page.rows.map(row => <tr key={row.id}>
           <td><strong>{row.specialty}</strong><small>{row.site}{row.hub_zone ? " · " + row.hub_zone : ""}</small>
@@ -67,8 +68,10 @@ export default function ManagementRequirements({ page, sites, filter, onFilter, 
             {row.priority === "urgent" && <small className="nwh-urgent">Urgente</small>}</td>
           <td><span className="nwh-management-state">{status(row)}</span></td>
           <td><strong>{row.management_review?.ready ?? 0}</strong>
-            <small>{row.management_review?.incomplete ? row.management_review.incomplete + " fichas incompletas" : "Sin fichas incompletas registradas"}</small></td>
+            <small>{row.management_review?.incomplete ? row.management_review.incomplete + " fichas incompletas" : "Sin fichas incompletas"}</small></td>
           <td><strong>{row.approved_contacts ?? 0}</strong></td>
+          <td>{row.management_review?.best_affinity != null
+            ? <><strong>{row.management_review.best_affinity}%</strong><small>Estimada</small></> : "—"}</td>
           <td><button className="nw-btn nw-primary" type="button" aria-label={"Gestionar " + row.title}
             onClick={() => open(row.id)}>Gestionar</button></td>
         </tr>)}</tbody>

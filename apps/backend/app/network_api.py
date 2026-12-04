@@ -34,6 +34,7 @@ from .network_models import (
     NetworkRequirement,
 )
 from .network_history import history_view
+from .network_candidates import candidate_management_summaries
 from .galancito_communes import commune_catalog
 from .network_analytics import analysis_csv, search_analysis
 from .network_facebook import (
@@ -98,13 +99,15 @@ def pagination(query, db, limit, offset):
     return list(db.scalars(query.limit(limit).offset(offset))), total
 
 
-def scoped_requirements(db, user, include_archived=False):
+def scoped_requirements(db, user, include_archived=False, scoped_review=False):
     query = select(NetworkRequirement).where(
         NetworkRequirement.org_id == user.org_id,
         NetworkRequirement.state != "deleted",
     )
     if not include_archived:
         query = query.where(NetworkRequirement.state != "archived")
+    if user.role == "resident" and scoped_review:
+        return query.where(NetworkRequirement.site_id.in_(assigned_sites(db, user)))
     if user.role == "resident":
         query = query.where(
             (NetworkRequirement.state != "draft")
@@ -208,12 +211,12 @@ def requirements(
     user: User = Depends(authorized_user),
     db: Session = Depends(get_db),
 ):
-    query = scoped_requirements(db, user)
+    reviewer = hub and can_review_network(db, user)
+    query = scoped_requirements(db, user, scoped_review=reviewer)
     if site_id:
         require_site(db, user, site_id)
         query = query.where(NetworkRequirement.site_id == site_id)
-    reviewer = hub and can_review_network(db, user)
-    if user.role == "resident" and (mine or reviewer):
+    if user.role == "resident" and mine and not reviewer:
         query = query.where(NetworkRequirement.site_id.in_(assigned_sites(db, user)))
     if hub and user.role == "resident" and not reviewer:
         query = query.where((NetworkRequirement.state != "draft") | (NetworkRequirement.created_by == user.id))
@@ -287,34 +290,37 @@ def requirements(
             query = query.where(group == hub_group)
         order.insert(0, case((group == "action", 0), (group == "wait", 1), else_=2))
     management_counts = None
+    management_reviews = {}
     management_view = hub and (reviewer or user.role == "supervisor")
     if management_view:
-        def tracked_count(stages):
-            return select(func.count(NetworkCandidateFollowUp.lead_id)).where(
-                NetworkCandidateFollowUp.org_id == user.org_id,
-                NetworkCandidateFollowUp.requirement_id == NetworkRequirement.id,
-                NetworkCandidateFollowUp.review_stage.in_(stages),
-            ).scalar_subquery()
-
-        done = (NetworkRequirement.search_outcome.is_not(None)) | NetworkRequirement.state.in_(["archived", "cancelled"])
-        ready = tracked_count(["ready"])
-        incomplete = tracked_count(["incomplete"])
-        contacts = tracked_count(["enabled", "selected", "confirmed"])
-        metrics = {
-            "active": (~done, case((~done, 1), else_=0)),
-            "ready": (~done & (ready > 0), case((~done, ready), else_=0)),
-            "incomplete": (~done & (incomplete > 0), case((~done, incomplete), else_=0)),
-            "contacts": (~done & (contacts > 0), case((~done, contacts), else_=0)),
-            "done": (done, case((done, 1), else_=0)),
+        scoped = list(db.scalars(query))
+        active = [row for row in scoped if not row.search_outcome and row.state not in {"archived", "cancelled"}]
+        active_ids = {row.id for row in active}
+        management_reviews = candidate_management_summaries(db, user, active)
+        progress = workflow_progress(db, user, list(active_ids))
+        delivered = {
+            row.id: sum(progress.get(row.id, {}).get(stage, 0) for stage in ("enabled", "selected", "confirmed"))
+            for row in active
         }
-        totals = db.execute(query.with_only_columns(
-            *(func.coalesce(func.sum(value), 0) for _, value in metrics.values()),
-            maintain_column_froms=True,
-        )).one()
-        management_counts = dict(zip(metrics, totals))
+        management_counts = {
+            "active": len(active), "done": len(scoped) - len(active),
+            "ready": sum(review["ready"] for review in management_reviews.values()),
+            "incomplete": sum(review["incomplete"] for review in management_reviews.values()),
+            "contacts": sum(delivered.values()),
+        }
         if management_group != "all":
-            query = query.where(metrics[management_group][0])
+            if management_group == "done":
+                matching = [row.id for row in scoped if row.id not in active_ids]
+            elif management_group == "active":
+                matching = list(active_ids)
+            elif management_group == "contacts":
+                matching = [row_id for row_id, count in delivered.items() if count]
+            else:
+                matching = [row_id for row_id, review in management_reviews.items() if review[management_group]]
+            query = query.where(NetworkRequirement.id.in_(matching))
             matched_counts = count_groups(query)
+        order.insert(0, case((NetworkRequirement.priority == "urgent", 0),
+                             (NetworkRequirement.priority == "high", 1), else_=2))
     if hub:
         total = matched_counts[hub_group]
         grouped_rows = list(db.execute(query.add_columns(group.label("hub_group")).order_by(*order).limit(limit).offset(offset)))
@@ -330,6 +336,10 @@ def requirements(
         for req_id, stage, name in db.execute(select(NetworkCandidateFollowUp.requirement_id, NetworkCandidateFollowUp.review_stage, FacebookLead.display_name).join(FacebookLead, FacebookLead.id == NetworkCandidateFollowUp.lead_id).where(NetworkCandidateFollowUp.org_id == user.org_id, FacebookLead.org_id == user.org_id, NetworkCandidateFollowUp.requirement_id.in_([r.id for r in rows if manages(db, user, r.site_id)]), NetworkCandidateFollowUp.review_stage.in_(["selected", "confirmed"])).order_by(FacebookLead.display_name, FacebookLead.id)):
             if name:
                 candidate_names.setdefault(req_id, {}).setdefault(stage, []).append(name)
+    if management_view:
+        management_reviews.update(candidate_management_summaries(
+            db, user, [row for row in rows if row.id not in management_reviews and row.search_outcome],
+        ))
     views = []
     for row in rows:
         view = requirement_view(db, user, row, progress=progress.get(row.id, {}), assignment=assignments.get(row.id))
@@ -341,12 +351,12 @@ def requirements(
             view["hub_names"] = ([item["name"] for item in row.search_outcome.get("confirmed", []) if item.get("name")] if row.search_outcome and own else candidate_names.get(row.id, {}).get(view["search_stage"], []))
             view["hub_zone"] = db.get(Worksite, row.site_id).public_area or ""
         if management_view:
-            workflow = progress.get(row.id, {})
-            view["management_review"] = {"ready": workflow.get("ready", 0), "incomplete": workflow.get("incomplete", 0)}
+            view["management_review"] = management_reviews.get(row.id)
         views.append(view)
     result = {"rows": views, "total": total}
     if management_counts is not None:
         result["management_counts"] = management_counts
+        result["management_source_limited"] = any(review["source_limited"] for review in management_reviews.values())
     if counts is not None:
         result["counts"] = counts
         result["matched_counts"] = matched_counts
@@ -2135,6 +2145,68 @@ def put_management_assignment(record_id: str, body: ManagementAssignmentInput, u
                "Responsabilidad de gestión asignada: " + row.title, "requirement", row.id, include_actor=True)
     db.commit()
     return get_management_assignment(record_id, user, db)
+
+
+@router.get("/publication-queue")
+def publication_queue(
+    q: str = "",
+    site_id: str = "",
+    zone: str = "",
+    state: Literal["all", "review", "preparing", "published", "returned"] = "all",
+    limit: int = Query(12, ge=1, le=50),
+    offset: int = Query(0, ge=0),
+    user: User = Depends(authorized_user),
+    db: Session = Depends(get_db),
+):
+    if not can_review_network(db, user):
+        raise HTTPException(403, "No tienes permiso de gestión de avisos")
+    req, post = NetworkRequirement, NetworkFacebookPost
+    order = [post.updated_at.desc(), post.id]
+    if page_id := settings().facebook_page_id:
+        order.insert(0, (post.page_id == page_id).desc())
+    post_state = select(post.state).where(
+        post.org_id == user.org_id, post.requirement_id == req.id,
+    ).order_by(*order).limit(1).scalar_subquery()
+    publication_state = case(
+        ((req.state == "draft") & (req.return_reason != ""), "returned"),
+        (post_state.in_(["published", "registered"]), "published"),
+        ((post_state.is_not(None)) | req.publish_to_facebook.is_(True), "preparing"),
+        else_="review",
+    )
+    query = select(req).join(Worksite, Worksite.id == req.site_id).where(
+        req.org_id == user.org_id, req.state != "deleted", Worksite.org_id == user.org_id,
+        ((req.state == "published") & req.search_outcome.is_(None))
+        | ((req.state == "draft") & (req.return_reason != ""))
+        | post_state.is_not(None),
+    )
+    if user.role == "resident":
+        query = query.where(req.site_id.in_(assigned_sites(db, user)))
+    if site_id:
+        query = query.where(req.site_id == site_id)
+    if zone:
+        query = query.where(Worksite.public_area == zone)
+    if q.strip():
+        pattern = "%" + q.strip()[:180] + "%"
+        query = query.where(req.title.ilike(pattern) | req.specialty.ilike(pattern) |
+                            Worksite.name.ilike(pattern) | Worksite.public_area.ilike(pattern))
+    counts = dict(db.execute(query.with_only_columns(
+        publication_state, func.count(req.id), maintain_column_froms=True,
+    ).group_by(publication_state)).all())
+    if state != "all":
+        query = query.where(publication_state == state)
+    records = db.execute(query.add_columns(Worksite.name, Worksite.public_area, publication_state)
+                         .order_by(req.created_at.desc(), req.id).limit(limit).offset(offset))
+    rows = []
+    for row, site, area, bucket in records:
+        facebook = status_view(db, row)
+        rows.append({
+            "id": row.id, "title": row.title, "specialty": row.specialty, "site": site,
+            "zone": area, "priority": row.priority, "created_at": row.created_at,
+            "start_date": None if row.start_date_pending else row.start_date, "state": bucket,
+            "can_manage": facebook["can_prepare"] or facebook["can_register"],
+            "post_url": facebook["post_url"], "facebook_state": facebook["state"],
+        })
+    return {"rows": rows, "counts": counts, "total": sum(counts.values()) if state == "all" else counts.get(state, 0)}
 
 
 @router.get("/configuration/history")

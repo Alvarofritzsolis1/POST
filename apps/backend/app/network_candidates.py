@@ -185,18 +185,24 @@ def _follow_up(record, *, show_review=False):
     }
 
 
-@router.get("/requirements/{requirement_id}/candidates")
-def requirement_candidates(
-    requirement_id: str,
-    limit: int = Query(80, ge=1, le=150),
-    user: User = Depends(authorized_user),
-    db: Session = Depends(get_db),
-):
-    # The existing authorization boundary limits detailed information to the
-    # corresponding site. Never use the admin-only Facebook CRM endpoints.
-    requirement = requirement_for(db, user, requirement_id, detail=True)
-    can_review = can_review_network(db, user)
-    resident_view = user.role == "resident" and not can_review
+def _recent_candidate_leads(db, user):
+    return list(db.scalars(select(FacebookLead).where(FacebookLead.org_id == user.org_id)
+                           .order_by(FacebookLead.updated_at.desc(), FacebookLead.id).limit(1501)))
+
+
+def _candidate_trades(db, user, ids):
+    result = {lead_id: [] for lead_id in ids}
+    if ids:
+        for trade in db.scalars(select(FacebookLeadTrade).where(
+            FacebookLeadTrade.org_id == user.org_id,
+            FacebookLeadTrade.lead_id.in_(ids),
+            FacebookLeadTrade.active.is_(True),
+        )):
+            result[trade.lead_id].append(trade.trade)
+    return result
+
+
+def _candidate_prospects(db, user, requirement, *, resident_view, recent=None, known_trades=None, by_trade=None):
     tracking_query = select(NetworkCandidateFollowUp).where(
         NetworkCandidateFollowUp.org_id == user.org_id,
         NetworkCandidateFollowUp.requirement_id == requirement.id,
@@ -207,51 +213,7 @@ def requirement_candidates(
         tracking_query = tracking_query.where(NetworkCandidateFollowUp.review_stage.in_(visible_stages))
     elif resident_view:
         tracking_query = tracking_query.where(NetworkCandidateFollowUp.review_stage.in_(DELIVERED_STAGES))
-    if resident_view or requirement.search_outcome:
-        leads = list(db.scalars(leads_query.where(
-            FacebookLead.id.in_(tracking_query.with_only_columns(NetworkCandidateFollowUp.lead_id))
-        )))
-        limited_source = False
-    else:
-        leads = list(db.scalars(
-            leads_query.order_by(FacebookLead.updated_at.desc(), FacebookLead.id).limit(1501)
-        ))
-        limited_source = len(leads) > 1500
-        leads = leads[:1500]
-        # Previously tracked or linked candidates stay visible outside the recent window.
-        pinned_ids = set(db.scalars(
-            select(NetworkCandidateFollowUp.lead_id).where(
-                NetworkCandidateFollowUp.org_id == user.org_id,
-                NetworkCandidateFollowUp.requirement_id == requirement.id,
-            )
-        ))
-        pinned_ids.update(db.scalars(
-            select(FacebookNeedAssociation.lead_id).where(
-                FacebookNeedAssociation.org_id == user.org_id,
-                FacebookNeedAssociation.requirement_id == requirement.id,
-                FacebookNeedAssociation.state == "linked",
-            )
-        ))
-        pinned_ids.update(db.scalars(
-            select(FacebookLead.id).where(
-                FacebookLead.org_id == user.org_id,
-                FacebookLead.requirement_id == requirement.id,
-            )
-        ))
-        missing_ids = pinned_ids - {lead.id for lead in leads}
-        if missing_ids:
-            leads.extend(db.scalars(leads_query.where(FacebookLead.id.in_(missing_ids))))
-    ids = [lead.id for lead in leads]
-    trades_by_id: dict[str, list[str]] = {id: [] for id in ids}
-    if ids:
-        for trade in db.scalars(
-            select(FacebookLeadTrade).where(
-                FacebookLeadTrade.org_id == user.org_id,
-                FacebookLeadTrade.lead_id.in_(ids),
-                FacebookLeadTrade.active.is_(True),
-            )
-        ):
-            trades_by_id[trade.lead_id].append(trade.trade)
+    records = {row.lead_id: row for row in db.scalars(tracking_query)}
     linked_ids = set(db.scalars(
         select(FacebookNeedAssociation.lead_id).where(
             FacebookNeedAssociation.org_id == user.org_id,
@@ -259,9 +221,35 @@ def requirement_candidates(
             FacebookNeedAssociation.state == "linked",
         )
     ))
-    records = {row.lead_id: row for row in db.scalars(tracking_query)}
+    if resident_view or requirement.search_outcome:
+        leads = list(db.scalars(leads_query.where(FacebookLead.id.in_(records))))
+        limited_source = False
+    else:
+        leads = recent if recent is not None else _recent_candidate_leads(db, user)
+        limited_source = len(leads) > 1500
+        leads = leads[:1500]
+        if by_trade is not None:
+            sought = trade_terms(requirement.specialty) or [requirement.specialty]
+            matched = {lead.id: lead for trade in sought for lead in by_trade.get(normalized_trade(trade), ())}
+            leads = list(matched.values())
+        # Previously tracked or linked candidates stay visible outside the recent window.
+        direct_ids = set(db.scalars(select(FacebookLead.id).where(
+            FacebookLead.org_id == user.org_id,
+            FacebookLead.requirement_id == requirement.id,
+        )))
+        missing_ids = (direct_ids | linked_ids | records.keys()) - {lead.id for lead in leads}
+        if missing_ids:
+            leads.extend(db.scalars(leads_query.where(FacebookLead.id.in_(missing_ids))))
+    ids = [lead.id for lead in leads]
+    known_trades = known_trades or {}
+    trades_by_id = _candidate_trades(db, user, [lead_id for lead_id in ids if lead_id not in known_trades])
     commitments = _commitments(db, user, requirement, ids) if not requirement.search_outcome else {}
-    suggestions = []
+    return limited_source, _classify_prospects(
+        leads, {**known_trades, **trades_by_id}, linked_ids, records, commitments, requirement, resident_view,
+    )
+
+
+def _classify_prospects(leads, trades_by_id, linked_ids, records, commitments, requirement, resident_view):
     for lead in leads:
         trades = list(dict.fromkeys([*trades_by_id[lead.id], *([lead.specialty] if lead.specialty else [])]))
         fit = _fit(lead, trades, requirement)
@@ -284,6 +272,52 @@ def requirement_candidates(
                 "reasons": ["Relación previa registrada; oficio pendiente de confirmar"],
                 "missing": ["Confirmar oficio y compatibilidad"],
             }
+        yield lead, trades, fit, linked, tracked, handoff, conflict, blockers
+
+
+def candidate_management_summaries(db, user, requirements):
+    """Summarize the same eligible candidates and stages as the detail screen."""
+    if not requirements:
+        return {}
+    recent = _recent_candidate_leads(db, user) if any(not row.search_outcome for row in requirements) else None
+    known_trades = _candidate_trades(db, user, [lead.id for lead in recent[:1500]]) if recent else {}
+    by_trade = {}
+    for lead in (recent or [])[:1500]:
+        trades = {normalized_trade(trade) for trade in [*known_trades[lead.id], lead.specialty] if trade}
+        for trade in trades:
+            by_trade.setdefault(trade, []).append(lead)
+    summaries = {}
+    for requirement in requirements:
+        limited, prospects = _candidate_prospects(
+            db, user, requirement, resident_view=False, recent=recent, known_trades=known_trades, by_trade=by_trade,
+        )
+        summary = {"ready": 0, "incomplete": 0, "best_affinity": None, "source_limited": limited}
+        for _, _, fit, _, tracked, _, _, blockers in prospects:
+            stage = _review_tracking(tracked, show_review=False, blockers=blockers)["review_stage"]
+            if stage in {"ready", "incomplete"}:
+                summary[stage] += 1
+            score = fit["compatibility"]
+            if score is not None and (summary["best_affinity"] is None or score > summary["best_affinity"]):
+                summary["best_affinity"] = score
+        summaries[requirement.id] = summary
+    return summaries
+
+
+@router.get("/requirements/{requirement_id}/candidates")
+def requirement_candidates(
+    requirement_id: str,
+    limit: int = Query(80, ge=1, le=150),
+    user: User = Depends(authorized_user),
+    db: Session = Depends(get_db),
+):
+    # The existing authorization boundary limits detailed information to the
+    # corresponding site. Never use the admin-only Facebook CRM endpoints.
+    requirement = requirement_for(db, user, requirement_id, detail=True)
+    can_review = can_review_network(db, user)
+    resident_view = user.role == "resident" and not can_review
+    limited_source, prospects = _candidate_prospects(db, user, requirement, resident_view=resident_view)
+    suggestions = []
+    for lead, trades, fit, linked, tracked, handoff, conflict, blockers in prospects:
         profile = contact_profile(lead)
         suggestions.append({
             "id": lead.id,
