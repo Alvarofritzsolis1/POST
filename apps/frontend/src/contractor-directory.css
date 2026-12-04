@@ -64,3 +64,22 @@
 .nw-marker-coronel {--marker-x:-25%;--marker-y:36%}
 .nw-contractor-map-heat .nw-contractor-marker {box-shadow:0 0 20px 12px #0d907c66}
 .nw-contractor-map-heat .nw-marker-many {box-shadow:0 0 28px 20px #0d907c88}
+
+/* Esquema local del HTML maestro; el mapa no depende de servicios externos. */
+.nw-map-terrain {position:absolute;inset:0;width:100%;height:100%;pointer-events:none;transform-origin:center}
+.nw-contractor-map-canvas .nw-contractor-marker {font-size:13px;min-width:34px;height:34px;isolation:isolate}
+.nw-marker-name {position:absolute;top:calc(100% + 4px);left:50%;transform:translateX(-50%);white-space:nowrap;background:#fffef5e8;color:#244b49;font-size:11px;font-weight:650;padding:2px 5px;border-radius:4px;pointer-events:none}
+.nw-marker-talcahuano {--marker-x:-13.24%;--marker-y:-34%}
+.nw-marker-hualpen {--marker-x:-10.88%;--marker-y:-15.82%}
+.nw-marker-concepcion {--marker-x:12.5%;--marker-y:-7.09%}
+.nw-marker-san-pedro-de-la-paz {--marker-x:-11.32%;--marker-y:4.91%}
+.nw-marker-chiguayante {--marker-x:25%;--marker-y:20%}
+.nw-marker-coronel {--marker-x:-27.21%;--marker-y:35.09%}
+.nw-home-map {min-width:0;margin:6px 0 12px}
+.nw-home-map .nw-contractor-map {padding:8px;border-radius:12px}
+.nw-home-map .nw-contractor-map-canvas {height:235px}
+.nw-home-map .nw-contractor-map-toolbar .nw-btn {padding:5px 8px;min-height:30px;font-size:12px}
+.nw-home-map .nw-contractor-map-legend .nw-btn {font-size:11px;padding:4px 7px;min-height:28px}
+.nw-home-map-total {width:100%;justify-content:space-between;margin-top:7px}
+.nw-contractor-map-canvas .nw-contractor-marker:focus-visible {outline:3px solid #184875;outline-offset:3px}
+@media(max-width:600px){.nw-home-map .nw-contractor-map-canvas{height:260px}.nw-marker-name{display:none}.nw-contractor-map-legend .nw-btn{min-height:34px}}

@@ -56,10 +56,10 @@ function storeDrafts(key: string, drafts: Drafts) {
 }
 
 export default function RequirementCandidateChat({
-  userId, requirementId, leadId, name, contactMissing, suggestedQuestion, onBack, onDraftDirty,
+  userId, requirementId, leadId, name, contactMissing, suggestedQuestion, onBack, onDraftDirty, compact = false,
 }: {
   userId: string; requirementId?: string; leadId: string; name: string;
-  contactMissing: boolean; suggestedQuestion?: string; onBack: () => void; onDraftDirty: (value: boolean) => void;
+  compact?: boolean; contactMissing: boolean; suggestedQuestion?: string; onBack: () => void; onDraftDirty: (value: boolean) => void;
 }) {
   const [thread, setThread] = useState<Thread | null>(null);
   const draftKey = "galant.network.draft.v1:" + JSON.stringify([userId, requirementId ?? "directory", leadId]);
@@ -198,11 +198,11 @@ export default function RequirementCandidateChat({
   }
   return <div className="nwc-chat" aria-label={"Conversación con " + name}>
     <div className="nwc-chat-heading">
-      <button type="button" className="nwc-chat-back" onClick={onBack}>
-        <ArrowLeft size={17}/> Volver a la ficha
+      <button type="button" className="nwc-chat-back" onClick={onBack} aria-label="Volver a la ficha" title="Volver a la ficha">
+        <ArrowLeft size={17}/>{!compact && " Volver a la ficha"}
       </button>
-      <div><strong><MessageCircle size={18}/> Chat · {name}</strong>
-        <small>Messenger y mensajes internos · Historial del contacto</small></div>
+      <div><strong><MessageCircle size={18}/> {compact ? "Conversación" : "Chat · " + name}</strong>
+        <small>{compact ? name : "Messenger y mensajes internos · Historial del contacto"}</small></div>
       <button type="button" className="nwc-chat-reload" onClick={() => void refresh()}
         aria-label="Actualizar conversación" title="Actualizar"><RefreshCw size={17}/></button>
     </div>
