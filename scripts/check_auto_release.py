@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
-"""Determina si un push a main aprueba una *nueva* versión para el VPS.
-
-El único indicador de una versión autorizada es un incremento coherente
-de versión backend + frontend + lockfile, confirmado tras merge a main.
-Un push que solo cambie documentación, código o tests no activa despliegue.
+"""Autoriza un commit nuevo de main para CI y despliegue seguro.
+La numeración debe seguir sincronizada y no puede retroceder, pero un cambio
+funcional no necesita incrementar el número: el SHA identifica el despliegue.
 """
 from __future__ import annotations
 
@@ -54,23 +52,24 @@ def release_versions(source):
 def check(base: str, head: str) -> tuple[bool, str]:
     if not SHA_RE.fullmatch(base) or not SHA_RE.fullmatch(head):
         raise ValueError("La comprobación requiere 2 SHA de 40 caracteres")
-    if base == head:
-        return False, "mismo commit"
     if git("rev-parse", "HEAD") != head:
         raise ValueError("HEAD no coincide con el commit autorizado")
+    if base == head:
+        return False, "mismo commit"
     if git("merge-base", "--is-ancestor", base, head) != "":
         raise ValueError("La comparación de commits no es válida")
     changed = set(git("diff", "--name-only", base, head).splitlines())
     edited = changed.intersection(FILES)
-    if not edited:
-        return False, "sin cambio de versión (no se actualiza el VPS)"
-    if edited != set(FILES):
-        raise ValueError("Versión incompleta: deben modificarse backend, frontend y lockfile juntos")
     old = release_versions(lambda path: git("show", f"{base}:{path}"))
-    new = release_versions(lambda path: Path(path).read_text(encoding="utf-8"))
-    if release_tuple(new) <= release_tuple(old):
+    new = release_versions(lambda path: git("show", f"{head}:{path}"))
+    if release_tuple(new) < release_tuple(old):
         raise ValueError(f"Versión no creciente: {old} -> {new}")
-    return True, f"{old} -> {new}"
+    if new != old:
+        if edited != set(FILES):
+            raise ValueError("Versión incompleta: deben modificarse backend, frontend y lockfile juntos")
+        return True, f"{old} -> {new}"
+    return True, f"nuevo commit {head[:12]} con versión {new}; requiere CI completa"
+
 
 
 def main() -> None:

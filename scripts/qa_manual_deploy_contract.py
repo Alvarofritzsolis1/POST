@@ -1,4 +1,4 @@
-"""Guardrails for safe GALANT manual + version-gated auto deployments."""
+"""Guardrails for safe GALANT manual + commit-gated auto deployments."""
 from pathlib import Path
 import re
 
@@ -36,7 +36,7 @@ for control in ("backup-preview.sh", "verify-restore-preview.sh",
     assert control in updater, f"Missing deployment safety control: {control}"
 
 # El camino automático NO debe modificar el contrato del botón manual.
-# Solo una nueva versión de main (incremento de backend/frontend/lockfile)
+# Solo un nuevo commit de main con versiones sincronizadas y sin retroceso
 # puede acceder a secretos de GALANT-VPS, una vez que la CI reutilizable termina.
 auto_header = auto.split("\npermissions:", 1)[0]
 assert re.search(r"(?m)^on:\s*$", auto_header)
@@ -79,4 +79,4 @@ assert updater.index('wait_for_health "$target_ref"') < updater.index('--trainin
 assert installer.index('app.cli init-db') < installer.index('up -d --no-build galancito-trainer')
 assert '--training-worker-only' in installer
 
-print("GALANT: despliegue manual intacto y automático con versión/CI/SSH/rollback verificados.")
+print("GALANT: despliegue manual intacto y automático con commit/versiones/CI/SSH/rollback verificados.")
