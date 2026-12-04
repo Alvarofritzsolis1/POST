@@ -93,7 +93,7 @@ export default function RequirementWorkspace({
     return () => { window.dispatchEvent(new CustomEvent("galant-network-chat-draft", { detail: false })); };
   }, [chatDraftDirty]);
   const [showBoard, setShowBoard] = useState(false);
-  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(initialFocus === "close" && canReview);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [listPage, setListPage] = useState(0);
   const [hideList, setHideList] = useState(false);
@@ -178,12 +178,12 @@ export default function RequirementWorkspace({
     return stateOK && (!reviewFilter || candidate.tracking.review_stage === reviewFilter) && text.includes(query.trim().toLocaleLowerCase("es-CL"));
   }), [candidates, query, linkedOnly, reviewFilter]);
 
+  const listPageSize = 4;
   useEffect(() => { setListPage(0); }, [query, reviewFilter, linkedOnly]);
   useEffect(() => {
     const index = filtered.findIndex(candidate => candidate.id === selectedId);
-    if (index >= 0) setListPage(Math.floor(index / 4));
-  }, [selectedId]);
-  const listPageSize = 4;
+    if (index >= 0) setListPage(Math.floor(index / listPageSize));
+  }, [selectedId, reviewFilter, query, linkedOnly]);
   const currentListPage = Math.min(listPage, Math.max(0, Math.ceil(filtered.length / listPageSize) - 1));
 
   function choose(id: string) {
@@ -389,7 +389,7 @@ export default function RequirementWorkspace({
   const visibleCandidates = compactReview ? filtered.slice(currentListPage * listPageSize, (currentListPage + 1) * listPageSize) : filtered;
   const chat = openChat && <RequirementCandidateChat key={selected.id} userId={userId} requirementId={requirement.id}
     leadId={selected.id} name={selected.name} suggestedQuestion={chatQuestion}
-    contactMissing={!selected.phone && !selected.email && !selected.phone_opt_out && !selected.email_opt_out}
+    compact={compactReview} contactMissing={!selected.phone && !selected.email && !selected.phone_opt_out && !selected.email_opt_out}
     onBack={() => { if (confirmAbandon()) { setChatLeadId(""); setChatDraftDirty(false); setLayout("all"); } }}
     onDraftDirty={setChatDraftDirty}/>;
 
@@ -456,11 +456,11 @@ export default function RequirementWorkspace({
     </div>}
     {compactReview && <div id="nwc-requirement-details" className="nwc-details-panel" hidden={!detailsOpen && tab === "candidates"}>
       {!outcome && !requirement.return_reason && <div className="nwc-warning" role="status"><strong>{activeStep === "confirmed" ? "Finalizar requerimiento" : activeStep === "selected" ? "Confirmar acuerdo" : activeStep === "enabled" ? "Revisar prospectos aprobados" : requirement.state === "draft" ? "Completar y enviar solicitud" : "Gestión revisa y busca prospectos"}</strong><p>Próxima acción · {activeStep === "confirmed" || activeStep === "selected" || activeStep === "enabled" || requirement.state === "draft" ? requirement.resident : requirement.workflow_task?.owner_name || "Supervisor / Administración"}</p></div>}
-      <div className="nwc-detail-actions">{requirement.editable && <button className="nwc-ghost" type="button" onClick={() => { if (confirmAbandon()) onEdit(); }}><FileText size={16}/> Editar solicitud</button>}{canDecide && data && requirement.state === "published" &&
+      <div className="nwc-detail-actions">{tab !== "candidates" && onReviewPublication && <button type="button" className="nwc-ghost" onClick={() => { if (confirmAbandon()) onReviewPublication(); }}><Facebook size={16}/> Gestionar aviso</button>}{requirement.editable && <button className="nwc-ghost" type="button" onClick={() => { if (confirmAbandon()) onEdit(); }}><FileText size={16}/> Editar solicitud</button>}{canDecide && data && requirement.state === "published" &&
       <button type="button" className="nwc-ghost nwc-finish" data-workflow-focus="close" onClick={() => { if (confirmAbandon()) setClosing(true); }}>Finalizar búsqueda</button>}</div>
       {canDeleteContact && !outcome && requirement.state === "published" && <ManagementAssignment key={requirement.id} id={requirement.id}/>}
       <nav className="nwc-tabs" aria-label="Secciones del requerimiento">
-      <button type="button" className={tab === "candidates" ? "active" : ""} onClick={() => { if (confirmAbandon()) { setTab("candidates"); setChatLeadId(""); setChatDraftDirty(false); } }} aria-current={tab==="candidates"?"page":undefined}><Users size={17}/> Candidatos</button>
+      <button type="button" className={tab === "candidates" ? "active" : ""} onClick={() => { if (confirmAbandon()) { setTab("candidates"); setDetailsOpen(false); setChatLeadId(""); setChatDraftDirty(false); } }} aria-current={tab==="candidates"?"page":undefined}><Users size={17}/> Candidatos</button>
       <button type="button" className={tab === "facebook" ? "active" : ""} onClick={() => { if (confirmAbandon()) { setTab("facebook"); setChatLeadId(""); setChatDraftDirty(false); } }} aria-current={tab==="facebook"?"page":undefined}><Facebook size={17}/> Publicación e interacciones <span>{data?.comments.length || 0}</span></button>
       <button type="button" className={tab === "admin" ? "active" : ""} onClick={() => { if (confirmAbandon()) { setTab("admin"); setChatLeadId(""); setChatDraftDirty(false); } }} aria-current={tab==="admin"?"page":undefined}><FileText size={17}/> Partidas y documentos</button>
       <button className="nwc-refresh" type="button" disabled={saving} onClick={() => void load()} aria-label="Actualizar candidatos" title="Actualizar candidatos"><RefreshCw size={17}/></button>
@@ -473,7 +473,7 @@ export default function RequirementWorkspace({
     </section>}
     </div>}
     {!compactReview && <>    <nav className="nwc-tabs" aria-label="Secciones del requerimiento">
-      <button type="button" className={tab === "candidates" ? "active" : ""} onClick={() => { if (confirmAbandon()) { setTab("candidates"); setChatLeadId(""); setChatDraftDirty(false); } }} aria-current={tab==="candidates"?"page":undefined}><Users size={17}/> Candidatos</button>
+      <button type="button" className={tab === "candidates" ? "active" : ""} onClick={() => { if (confirmAbandon()) { setTab("candidates"); setDetailsOpen(false); setChatLeadId(""); setChatDraftDirty(false); } }} aria-current={tab==="candidates"?"page":undefined}><Users size={17}/> Candidatos</button>
       <button type="button" className={tab === "facebook" ? "active" : ""} onClick={() => { if (confirmAbandon()) { setTab("facebook"); setChatLeadId(""); setChatDraftDirty(false); } }} aria-current={tab==="facebook"?"page":undefined}><Facebook size={17}/> Publicación e interacciones <span>{data?.comments.length || 0}</span></button>
       <button type="button" className={tab === "admin" ? "active" : ""} onClick={() => { if (confirmAbandon()) { setTab("admin"); setChatLeadId(""); setChatDraftDirty(false); } }} aria-current={tab==="admin"?"page":undefined}><FileText size={17}/> Partidas y documentos</button>
       <button className="nwc-refresh" type="button" disabled={saving} onClick={() => void load()} aria-label="Actualizar candidatos" title="Actualizar candidatos"><RefreshCw size={17}/></button>
