@@ -795,6 +795,21 @@ def main():
         admin.get_by_role("button", name="Gestionar " + workflow_title, exact=True).click()
         review = admin.get_by_role("dialog")
         review.locator(".nwc-person").filter(has_text="Prospecto sintético de Red de Obras").click()
+        stages = review.get_by_role("group", name="Etapas de los prospectos")
+        expect(stages.get_by_role("button")).to_have_count(5)
+        expect(stages.locator('[data-stage="ready"]')).to_be_visible()
+        expect(review.get_by_role("complementary", name="Conversación del prospecto")).to_be_visible()
+        expect(review.get_by_role("log", name="Historial de Messenger y mensajes internos")).to_be_visible()
+        workspace_controls = review.get_by_role("group", name="Espacio de trabajo")
+        workspace_controls.get_by_role("button", name="Ocultar lista", exact=True).click()
+        expect(review.get_by_role("region", name="Posibles candidatos")).not_to_be_visible()
+        workspace_controls.get_by_role("button", name="Mostrar lista", exact=True).click()
+        expect(review.get_by_role("region", name="Posibles candidatos")).to_be_visible()
+        workspace_controls.get_by_role("button", name="Chat amplio", exact=True).click()
+        expect(review.get_by_role("region", name="Ficha del candidato")).not_to_be_visible()
+        workspace_controls.get_by_role("button", name="Todo", exact=True).click()
+        expect(review.get_by_role("region", name="Ficha del candidato")).to_be_visible()
+        admin.screenshot(path=str(args.output / "seguimiento-inteligente-maestro.png"), full_page=True)
         for label, evidence in [
             ("Dominio del oficio", "Se revisó un ejemplo de instalación"),
             ("Experiencia comprobada", "Se revisaron dos trabajos declarados"),
