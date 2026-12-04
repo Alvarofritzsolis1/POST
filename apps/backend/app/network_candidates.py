@@ -1215,7 +1215,7 @@ def contractors_directory(
             if not can_review_network(db, user):
                 evaluation_query = evaluation_query.where(NetworkCandidateFollowUp.review_stage.in_(DELIVERED_STAGES))
             evaluations = {(row.requirement_id, row.lead_id): row for row in db.scalars(evaluation_query)}
-    rows, total, available_count = [], 0, 0
+    rows, total, available_count, without_commune = [], 0, 0, 0
     counts, areas = {}, {}
     area_filter = plain(commune)
     for lead in db.scalars(select(FacebookLead).where(
@@ -1282,6 +1282,7 @@ def contractors_directory(
                 })
             rows.append((lead, row))
         available_count += is_available
+        without_commune += not communes
         total += 1
     if smart:
         if sort == "affinity":
@@ -1301,6 +1302,7 @@ def contractors_directory(
     result = {"rows": [row for _, row in rows], "total": total, "can_delete": user.role == "admin"}
     if smart:
         result.update(trade_counts=counts, communes=areas, available_count=available_count, interested_count=len(saved),
+                      without_commune=without_commune,
                       work_area=site.public_area if site else "")
     return result
 

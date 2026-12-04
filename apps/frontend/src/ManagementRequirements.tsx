@@ -30,7 +30,7 @@ export default function ManagementRequirements({ page, sites, filter, onFilter, 
   zone: string; onZone: (value: string) => void;
   open: (id: string) => void; create?: () => void; loading: boolean; pagination: ReactNode;
 }) {
-  const zones = [...new Set(sites.flatMap(work => work.public_location ? [work.public_location] : []))].sort();
+  const zones = [...new Set(sites.flatMap(work => work.network_zone ? [work.network_zone] : []))].sort();
   return <section className="nwh nwh-management" aria-label="Bandeja de gestión de requerimientos">
     <header className="nwh-head">
       <div><h2>Gestión de requerimientos</h2><p>Revisa prospectos y el avance de los contactos con la obra.</p></div>
@@ -53,7 +53,7 @@ export default function ManagementRequirements({ page, sites, filter, onFilter, 
         <option value="">Todas las zonas</option>{zones.map(value => <option key={value}>{value}</option>)}
       </select>
       <select aria-label="Filtrar por obra" value={site} onChange={event => onSite(event.target.value)}>
-        <option value="">Todas las obras</option>{sites.filter(work => !zone || work.public_location === zone)
+        <option value="">Todas las obras</option>{sites.filter(work => !zone || work.network_zone === zone)
           .map(work => <option key={work.id} value={work.id}>{work.name}</option>)}
       </select>
     </div>

@@ -59,7 +59,7 @@ export default function RequirementsHub({ page, filter, onFilter, search, onSear
 }) {
   const cards = [["all", "Todos", BriefcaseBusiness], ...GROUPS] as const;
   const scope = resident && mine ? sites.filter(work => work.editable) : sites;
-  const zones = [...new Set(scope.map(s=>s.public_location).filter((v):v is string=>!!v))].sort();
+  const zones = [...new Set(scope.map(s=>s.network_zone).filter((v):v is string=>!!v))].sort();
   return <section className="nwh" aria-label="Bandeja de requerimientos">
     <header className="nwh-head">
       <div><h2>{resident ? "Mis requerimientos" : "Gestión de requerimientos"}</h2>
@@ -80,7 +80,7 @@ export default function RequirementsHub({ page, filter, onFilter, search, onSear
         placeholder="Buscar especialidad, obra o contratista…" value={search} onChange={e => onSearch(e.target.value)}/></label>
       {zones.length>1 && <select aria-label="Filtrar por zona" value={zone} onChange={e=>onZone(e.target.value)}><option value="">Todas las zonas</option>{zones.map(z=><option key={z} value={z}>{z}</option>)}</select>}
       {scope.length > 1 && <select aria-label="Filtrar por obra" value={site} onChange={e => onSite(e.target.value)}>
-        <option value="">Todas las obras</option>{scope.filter(s=>!zone||s.public_location===zone).map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+        <option value="">Todas las obras</option>{scope.filter(s=>!zone||s.network_zone===zone).map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
       </select>}
       {resident && <select aria-label="Alcance de requerimientos" value={mine ? "mine" : "all"} onChange={e => onMine(e.target.value === "mine")}>
         <option value="mine">Mis obras</option><option value="all">Toda la red</option>

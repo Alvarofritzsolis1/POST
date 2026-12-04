@@ -78,7 +78,7 @@ export function RequirementForm({
   const [specialtyPreview, setSpecialtyPreview] = useState(current?.specialty ?? "");
   const posterEditor = useRef<SocialPosterHandle>(null);
   const clientKey = useRef(crypto.randomUUID());
-  const ownSites = catalog.sites.filter((s) => s.editable);
+  const ownSites = catalog.sites.filter((s) => s.editable && (s.network_active !== false || s.id === current?.site_id));
   const update = (i: number, field: keyof Part, value: string | number) =>
     setParts((p) =>
       p.map((v, index) => (index === i ? { ...v, [field]: value } : v)),
@@ -542,7 +542,7 @@ export function CapacityForm({
   current?: Capacity;
   done: (message: string) => void;
 }) {
-  const ownSites = catalog.sites.filter((s) => s.editable);
+  const ownSites = catalog.sites.filter((s) => s.editable && (s.network_active !== false || s.id === current?.site_id));
   const [site, setSite] = useState(current?.site_id || ownSites[0]?.id || ""),
     [company, setCompany] = useState(current?.contractor_id || "");
   const [pending, setPending] = useState(current?.pending_items || []);

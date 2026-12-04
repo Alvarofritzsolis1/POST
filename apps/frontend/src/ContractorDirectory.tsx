@@ -3,6 +3,7 @@ import {Search, MessageCircle, Users, MapPin, BriefcaseBusiness, Heart, Map, Arr
 import {change, net, type Catalog} from "./networkApi";
 import {Drawer, errorText} from "./NetworkUI";
 import RequirementCandidateChat from "./RequirementCandidateChat";
+import ContractorCommuneMap from "./ContractorCommuneMap";
 import DirectoryProfessionalProfile from "./DirectoryProfessionalProfile";
 import DeleteContractorProfile from "./DeleteContractorProfile";
 import "./requirement-workspace.css";
@@ -15,11 +16,12 @@ type Person = {id:string;name:string;company:string;trades:string[];work_area:st
   best_affinity?: {compatibility:number; reasons:string[]; missing:string[]} | null;
 };
 type Directory = {rows:Person[];total:number;can_delete:boolean; trade_counts?: Record<string,number>;
-  communes?: Record<string,number>; available_count?:number; interested_count?:number; work_area?:string};
+  communes?: Record<string,number>; without_commune?:number; available_count?:number; interested_count?:number; work_area?:string};
 const PAGE=24;
-export default function ContractorDirectory({userId, specialties, initialQuery = "", title = "Contratistas", smart = false, works = [], openRequirement}: {
-  userId: string; specialties: string[]; initialQuery?: string; title?: string;
+export default function ContractorDirectory({userId, specialties, initialQuery = "", smart = false, works = [], openRequirement, openMap, openCards}: {
+  userId: string; specialties: string[]; initialQuery?: string;
   smart?: boolean; works?: Catalog["sites"]; openRequirement?: (id:string) => void;
+  openMap: (query:string) => void; openCards:(query:string)=>void;
 }) {
   const [q,setQ]=useState(initialQuery);
   const [trade,setTrade]=useState("");
@@ -30,7 +32,7 @@ export default function ContractorDirectory({userId, specialties, initialQuery =
   const [availability,setAvailability]=useState("all");
   const [interested,setInterested]=useState(false);
   const [sort,setSort]=useState("affinity");
-  const [map,setMap]=useState(false);
+
   const [savingInterest,setSavingInterest]=useState("");
   const [interestError,setInterestError]=useState("");
   const [page,setPage]=useState(0);
@@ -46,7 +48,7 @@ export default function ContractorDirectory({userId, specialties, initialQuery =
     setLoading(true);setError("");
     try {
       const params = new URLSearchParams({q,trade,offset:String(page*PAGE),limit:String(PAGE)});
-      if (smart) Object.entries({smart:"true",site_id:workId,commune,availability_state:availability,interested:String(interested),sort})
+      Object.entries({smart:"true",site_id:smart ? workId : "",commune,availability_state:availability,interested:String(interested),sort:smart ? sort : "recent"})
         .forEach(([key,value]) => params.set(key,value));
       const result=await net<Directory>("/contractors-directory?"+params);
       if(id===seq.current){setData(result);if(page>0&&page*PAGE>=result.total)setPage(Math.max(0,Math.ceil(result.total/PAGE)-1));}
@@ -85,7 +87,7 @@ export default function ContractorDirectory({userId, specialties, initialQuery =
   return <section className={"nw-directory" + (smart ? " nw-directory-smart" : "")}>
     {smart ? <>
       <div className="nw-directory-heading"><h2>Encuentra contratistas</h2>
-        <button type="button" className="nw-btn" aria-expanded={map} onClick={() => setMap(!map)}><Map size={16}/> {map ? "Ocultar mapa" : "Ver mapa"}</button>
+        <button type="button" className="nw-btn" onClick={() => openMap(q)}><Map size={16}/> Ver mapa</button>
       </div>
       <section className="nw-smart-filters" aria-label="Buscar contratistas">
         <form className="nw-directory-filters" onSubmit={event => {event.preventDefault(); void load();}}>
@@ -123,13 +125,6 @@ export default function ContractorDirectory({userId, specialties, initialQuery =
           </div></details>
         </div>
       </section>
-      {map && <section className="nw-smart-filters" aria-label="Mapa por comuna">
-        <h3>Ubicación declarada por comuna</h3>
-        <div className="nw-smart-chips">{Object.entries(data?.communes ?? {}).sort().map(([area,count]) =>
-          <a className="nw-btn" key={area} target="_blank" rel="noreferrer"
-            href={"https://www.openstreetmap.org/search?query="+encodeURIComponent(area+", Chile")}>{area} · {count}</a>)}</div>
-        {!Object.keys(data?.communes ?? {}).length && <p>Sin comunas registradas para estos filtros.</p>}
-      </section>}
       <div className="nw-smart-results"><div><strong>{data?.total ?? "—"} contratistas</strong>
         <small>{data?.available_count ?? 0} con disponibilidad declarada</small></div>
         <select aria-label="Ordenar contratistas" value={sort} onChange={event => {setSort(event.target.value);setPage(0);}}>
@@ -140,21 +135,36 @@ export default function ContractorDirectory({userId, specialties, initialQuery =
       </div>
       {interestError && <p role="alert" className="nw-error">{interestError}</p>}
     </> : <>
-    <div className="nw-directory-heading"><div><h2>{title}</h2><p>Busca por oficio, comuna o nombre y conversa directamente.</p></div>
-      <span>{data?.total??"—"} fichas</span></div>
-    <div className="nw-directory-filters">
-      <label><Search size={18}/><input aria-label="Buscar contratistas" placeholder="Buscar pintor, gasfíter, comuna…" value={q} onChange={e=>{setQ(e.target.value);setPage(0);}}/></label>
-      <select aria-label="Filtrar especialidad" value={trade} onChange={e=>{setTrade(e.target.value);setPage(0);}}>
-        <option value="">Todas las especialidades</option><option value="__unclassified">Por clasificar</option>
-        {[...new Set(specialties)].map(s=><option key={s}>{s}</option>)}
-      </select>
-      <button type="button" className="nw-btn" onClick={()=>void load()}>Actualizar</button>
-    </div>
+      <div className="nw-directory-heading"><h2>Contratistas</h2>
+        <button type="button" className="nw-btn" onClick={()=>openCards(q)}>Fichas <ArrowRight size={16}/></button>
+      </div>
+      <div className="nw-directory-filters nw-map-filters">
+        <label><Search size={16}/><input aria-label="Buscar contratistas" placeholder="Buscar por oficio o nombre"
+          value={q} onChange={e=>{setQ(e.target.value);setPage(0);}}/></label>
+        <select aria-label="Filtrar especialidad" value={trade} onChange={e=>{setTrade(e.target.value);setPage(0);}}>
+          <option value="">Todos los oficios</option><option value="__unclassified">Por clasificar</option>
+          {Array.from(new Set([...specialties,...Object.keys(data?.trade_counts ?? {})])).filter(Boolean).map(value=><option key={value}>{value}</option>)}
+        </select>
+        <select aria-label="Comuna de contratistas" value={commune} onChange={e=>{setCommune(e.target.value);setPage(0);}}>
+          <option value="">Todas las comunas</option>
+          {Array.from(new Set([...Object.keys(data?.communes ?? {}),...(commune ? [commune] : [])])).sort().map(value=><option key={value}>{value}</option>)}
+        </select>
+        <select aria-label="Disponibilidad de contratistas" value={availability}
+          onChange={e=>{setAvailability(e.target.value);setPage(0);}}>
+          <option value="all">Toda disponibilidad</option><option value="available">Disponible declarado</option>
+          <option value="future">Desde una fecha futura</option><option value="unknown">Por confirmar</option>
+        </select>
+        <button type="button" className="nw-btn" onClick={clearFilters}>Limpiar</button>
+      </div>
     </>}
     {error&&<div role="alert" className="nw-error">{error} <button onClick={()=>void load()}>Reintentar</button></div>}
     {loading&&<p role="status">Actualizando contratistas…</p>}
     {!loading&&!error&&!data?.rows.length&&<p>No hay fichas con estos filtros.</p>}
-    <div className="nw-directory-grid">
+    <div className={smart ? "" : "nw-contractor-map-layout"}>
+    {!smart && <ContractorCommuneMap communes={data?.communes ?? {}} selected={commune}
+      select={value=>{setCommune(value);setPage(0);}} withoutCommune={data?.without_commune ?? 0}/>}
+    <div className={smart ? "nw-directory-grid" : "nw-contractor-map-list"} aria-label={smart ? "Fichas inteligentes" : "Resultados del mapa"}>
+      {!smart && <h3>{data?.total ?? 0} fichas</h3>}
       {(data?.rows||[]).map(p=>smart ? <article key={p.id} className="nw-smart-card">
         <div className="nw-directory-name"><span className="nw-directory-icon"><BriefcaseBusiness size={19}/></span>
           <div><h3>{p.trades[0] || "Por clasificar"}</h3><small>{p.company || p.name}</small></div></div>
@@ -173,15 +183,17 @@ export default function ContractorDirectory({userId, specialties, initialQuery =
         </div>
         <small><MapPin size={13}/> {p.work_communes.join(", ") || p.work_area || "Comuna por confirmar"}</small>
         <button type="button" className="nw-btn nw-primary nw-smart-open" onClick={() => open(p,false)}>Ver ficha <ArrowRight size={16}/></button>
-      </article> : <article key={p.id}>
-        <div className="nw-directory-name"><span className="nw-directory-icon"><Users size={22}/></span><div><h3>{p.name}</h3><small>{p.company||p.trades.join(" · ")||"Por clasificar"}</small></div></div>
-        <div className="nw-directory-trades">{p.trades.map(t=><span key={t}>{t}</span>)}</div>
-        <div className="nw-directory-facts"><span><MapPin size={15}/>{p.work_communes.join(", ")||p.work_area||"Comuna por confirmar"}</span><span><Users size={15}/>{p.workers===null?"Dotación por confirmar":p.workers+" personas"}</span><span><BriefcaseBusiness size={15}/>{p.experience||"Experiencia por confirmar"}</span></div>
-        <small>Disponibilidad declarada: {p.availability||"Por confirmar"}</small>
-        <div className="nw-directory-actions"><button className="nw-btn" onClick={()=>open(p,false)}>Ver ficha</button><button className="nw-btn nw-primary" onClick={()=>open(p,true)}><MessageCircle size={16}/> Conversar</button></div>
+      </article> : <article key={p.id} className="nw-contractor-map-result">
+        <div className="nw-directory-name"><span className="nw-directory-icon"><MapPin size={18}/></span><div>
+          <h3>{p.company || p.name}</h3><small>{p.trades.join(" · ") || "Por clasificar"}</small>
+          <small>{p.work_communes.join(", ") || p.work_area || "Comuna por confirmar"}</small>
+          {p.is_available && <small className="nw-smart-available">Disponible declarado</small>}
+        </div></div>
+        <button className="nw-btn" onClick={()=>open(p,false)} aria-label="Ver ficha">Ficha <ArrowRight size={15}/></button>
       </article>)}
     </div>
     <div className="nw-directory-pagination"><button className="nw-btn" disabled={page===0||loading} onClick={()=>setPage(v=>v-1)}>Anterior</button><span>Página {page+1} de {Math.max(1,Math.ceil((data?.total||0)/PAGE))}</span><button className="nw-btn" disabled={loading||(page+1)*PAGE>=(data?.total||0)} onClick={()=>setPage(v=>v+1)}>Siguiente</button></div>
+    </div>
     {selected&&<Drawer title={selected.name} onClose={close} wide>
       <div className={"nw-directory-dossier" + (chat ? " with-chat" : "")}>
         <div className="nw-directory-dossier-profile">

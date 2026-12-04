@@ -1,3 +1,4 @@
+import NetworkConfiguration, {type ConfigurationSection} from "./NetworkConfiguration";
 import NetworkPublicationQueue from "./NetworkPublicationQueue";
 import ManagementRequirements from "./ManagementRequirements";
 import {
@@ -24,6 +25,7 @@ import {
   LayoutGrid,
   List,
   MessageSquare,
+  Map as MapIcon,
   Network,
   Plus,
   ContactRound,
@@ -73,7 +75,7 @@ const FacebookCenter = lazy(() => import("./FacebookCenter"));
 import GalancitoWidget from "./GalancitoWidget";
 import RequirementWorkspace from "./RequirementWorkspace";
 import RequirementsHub from "./RequirementsHub";
-import ProjectWorkflowAnalysis, { NetworkWorksiteSettings, NetworkConfigurationHistory } from "./ProjectWorkflowAnalysis";
+import ProjectWorkflowAnalysis from "./ProjectWorkflowAnalysis";
 import ContractorDirectory from "./ContractorDirectory";
 import {
   Badge,
@@ -201,7 +203,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
     [activeCoord, setActiveCoord] = useState<Coordination | null>(null);
   const [files, setFiles] = useState<Attachment[]>([]),
     [history, setHistory] = useState<History>({ rows: [], total: 0 });
-  const [configurationSection, setConfigurationSection] = useState("Obras");
+  const [configurationSection, setConfigurationSection] = useState<ConfigurationSection>("Obras");
   const [debouncedSearch, setDebouncedSearch] = useState(search);
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedSearch(search), 250);
@@ -237,7 +239,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
   }, [refreshCatalog]);
   const canPublish =
     ["admin", "resident", "supervisor", "analyst"].includes(user.role) &&
-    catalog.sites.some((s) => s.editable);
+    catalog.sites.some((s) => s.editable && s.network_active !== false);
   const query = new URLSearchParams({
     ...(site ? { site_id: site } : {}),
     ...(specialty ? { specialty } : {}),
@@ -719,7 +721,9 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
         ))}
       </nav>
       {(tab === "contractors" || tab === "profiles") && <ContractorDirectory key={tab} userId={user.id}
-        specialties={catalog.specialties} initialQuery={tab === "contractors" ? contractorQuery.trim() : ""}
+        specialties={catalog.specialties} initialQuery={contractorQuery.trim()}
+        openMap={query=>{setContractorQuery(query);go("contractors");}}
+        openCards={query=>{setContractorQuery(query);go("profiles");}}
         smart={tab === "profiles"} works={catalog.sites.filter(item => item.editable)}
         openRequirement={id => void openReq(id, "detail")} />}
       {tab === "home" && <h2 className="nw-master-question">¿Qué necesitas hoy?</h2>}
@@ -926,7 +930,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
               <div className="nw-master-panel-head">
                 <h2 id="nw-master-gestiones">Mis gestiones</h2>
                 <button type="button" className="nw-text-button" onClick={() => {
-                  setMine(user.role === "resident"); go("requirements");
+                  setHubMine(true); setHubZone(""); setSite(""); setPriority(""); go("requirements");
                 }}>Ver todas <ArrowRight size={15} /></button>
               </div>
               {activeGestiones.length ? (
@@ -934,7 +938,10 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
               ) : <Empty title="No tienes gestiones pendientes" />}
             </section>
             <section className="nw-surface" aria-labelledby="nw-master-red">
-              <div className="nw-master-panel-head"><h2 id="nw-master-red">Mi red</h2></div>
+              <div className="nw-master-panel-head"><h2 id="nw-master-red">Mi red</h2>
+                {["admin", "resident"].includes(user.role) && <button type="button" className="nw-text-button"
+                  onClick={() => {setContractorQuery("");go("contractors");}}><MapIcon size={16}/> Ver mapa</button>}
+              </div>
               <nav className="nw-home-summary" aria-label="Resumen operativo">
             <button type="button" onClick={() => { setPriority(""); go("requirements"); }}><Building2 size={17}/><strong>{number(overview.requirements)}</strong> necesidades activas</button>
             {!!overview.urgent && <button type="button" className="nw-home-urgent" onClick={() => { setPriority("attention"); go("requirements"); }}><strong>{number(overview.urgent)}</strong> alta prioridad o urgentes <ArrowRight size={14}/></button>}
@@ -942,7 +949,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
             <button type="button" onClick={() => go("messages")}><MessageSquare size={17}/><strong>{number(overview.unread_messages)}</strong> mensajes nuevos</button>
           </nav>
               {["admin", "resident"].includes(user.role) && <button type="button" className="nw-btn"
-                onClick={() => go("profiles")}><ContactRound size={17} /> Consultar fichas <ArrowRight size={15} /></button>}
+                onClick={() => {setContractorQuery("");go("profiles");}}><ContactRound size={17} /> Consultar fichas <ArrowRight size={15} /></button>}
             </section>
           </div>
           <details className="nw-feed-insights">
@@ -996,32 +1003,13 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
         </>
       )}
       {tab === "configuration" && user.role === "admin" && (
-        <section className="nw-surface nw-master-settings" aria-labelledby="nw-settings-title">
-          <h2 id="nw-settings-title">Configuración Red de Obras</h2>
-          <nav className="nwc-tabs" aria-label="Secciones de configuración">
-            {["Obras", "Zonas", "Usuarios y permisos", "Historial", "Análisis de proyecto"].map(label =>
-              <button type="button" key={label} className={configurationSection === label ? "active" : ""}
-                aria-pressed={configurationSection === label} onClick={() => setConfigurationSection(label)}>{label}</button>)}
-          </nav>
-          {configurationSection === "Obras" && <NetworkWorksiteSettings sites={catalog.sites} refresh={() => refreshCatalog(true)} />}
-          {configurationSection === "Zonas" && <div className="nw-dashboard-grid">
-            {[...new Set(catalog.sites.map(work => work.public_location || ""))].sort().map(zone =>
-              <section className="nw-surface" key={zone}><h3>{zone || "Sin zona pública"}</h3>
-                <ul>{catalog.sites.filter(work => (work.public_location || "") === zone).map(work =>
-                  <li key={work.id}>{work.name}</li>)}</ul></section>)}
-            {catalog.sites.length === 0 && <p>No hay obras registradas.</p>}
-            <button className="nw-btn" type="button" onClick={() => setConfigurationSection("Obras")}>Editar zonas de las obras</button>
-          </div>}
-          {configurationSection === "Usuarios y permisos" && <section><h3>Acceso por obra</h3>
-            {onOpenUsers && <button type="button" className="nw-btn" onClick={onOpenUsers}>Administrar usuarios y permisos</button>}
-          </section>}
-          {configurationSection === "Historial" && <NetworkConfigurationHistory />}
-          {configurationSection === "Análisis de proyecto" && <section>
+        <NetworkConfiguration sites={catalog.sites} section={configurationSection} select={setConfigurationSection}
+          refresh={() => refreshCatalog(true)} openUsers={onOpenUsers}
+          analysis={<section>
             <h3>Análisis de proyecto</h3>
             <ProjectWorkflowAnalysis query={query} open={id => void openReq(id)} />
             <a className="nw-btn" href={"/api/v1/network/report?" + query}>Descargar reporte operativo</a>
-          </section>}
-        </section>
+          </section>}/>
       )}
       {tab === "requirements" && (managementHub ? (
         <ManagementRequirements page={reqs} sites={catalog.sites.filter(work => work.editable)} filter={managementFilter}

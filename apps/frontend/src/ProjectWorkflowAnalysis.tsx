@@ -160,19 +160,7 @@ function AnalysisBreakdown({title, rows, chronological = false}: {title: string;
   </details>;
 }
 
-export function NetworkWorksiteSettings({sites, refresh}: {
-  sites: Catalog["sites"];
-  refresh: () => Promise<void>;
-}) {
-  return <section aria-label="Obras y zonas públicas">
-    <h3>Obras y zonas públicas</h3>
-    <div className="nw-site-zones">
-      {sites.map(site => <WorksiteZone key={site.id + ":" + (site.public_location ?? "")} site={site} refresh={refresh}/>)}
-    </div>
-  </section>;
-}
-
-function WorksiteZone({site, refresh}: {site: Catalog["sites"][number]; refresh: () => Promise<void>}) {
+export function WorksiteZone({site, refresh}: {site: Catalog["sites"][number]; refresh: () => Promise<void>}) {
   const [location, setLocation] = useState(site.public_location ?? "");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -192,10 +180,10 @@ function WorksiteZone({site, refresh}: {site: Catalog["sites"][number]; refresh:
       setBusy(false);
     }
   }}>
-    <label>{site.name}<input value={location} maxLength={120} placeholder="Comuna o sector aproximado"
+    <label>Comuna o sector público<input value={location} maxLength={120} placeholder="Comuna o sector aproximado"
       onChange={event => setLocation(event.target.value)}/></label>
     <button className="nw-btn" type="submit" disabled={busy || location.trim() === (site.public_location ?? "")}>
-      {busy ? "Guardando…" : "Guardar zona"}
+      {busy ? "Guardando…" : "Guardar comuna"}
     </button>
     {error && <p className="nw-error" role="alert">{error}</p>}
   </form>;

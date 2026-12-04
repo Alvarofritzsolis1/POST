@@ -863,3 +863,37 @@ def test_management_assignment_and_stage_goals_are_explicit(network):
     row = next(item for item in report["deadlines"] if item["id"] == req["id"])
     assert row["responsible"] == "Residente A"
     assert row["target_hours"] == 12
+
+
+def test_network_configuration_zones_use_existing_worksite_scope(network):
+    n = network
+    zones = "/configuration/zones"
+    assert n["send"](n["a"], "/configuration/summary", method="GET").status_code == 403
+    response = n["send"](n["admin"], zones, {"name": "Biobío"})
+    assert response.status_code == 201, response.text
+    zone = response.json()
+    assert n["send"](n["admin"], zones, {"name": "Biobio"}).status_code == 409
+    req = n["send"](n["a"], "/requirements", request_body(n)).json()
+    assignment = f"/configuration/sites/{req['site_id']}/zone"
+    assert n["send"](n["a"], assignment, {"zone_id": zone["id"]}, method="PUT").status_code == 403
+    assert n["send"](n["admin"], assignment, {"zone_id": zone["id"]}, method="PUT").status_code == 200
+    result = n["send"](n["a"], "/requirements?hub=true&mine=true&zone=Biobío", method="GET")
+    assert result.status_code == 200, result.text
+    assert [(row["id"], row["hub_zone"]) for row in result.json()["rows"]] == [(req["id"], "Biobío")]
+    summary = n["send"](n["admin"], "/configuration/summary", method="GET").json()
+    assert summary["zones"] == [zone]
+    assert summary["assignments"] == {req["site_id"]: zone["id"]}
+    assert n["send"](n["admin"], zones+"/"+zone["id"], {"name": "Biobío", "active": False}, method="PUT").status_code == 200
+    other = f"/configuration/sites/{n['sites'][1]}/zone"
+    assert n["send"](n["admin"], other, {"zone_id": zone["id"]}, method="PUT").status_code == 409
+    assert n["send"](n["a"], "/requirements", request_body(n)).status_code == 409
+    assert n["send"](n["a"], f"/requirements/{req['id']}", method="GET").status_code == 200
+    assert n["send"](n["admin"], assignment, {"zone_id": ""}, method="PUT").status_code == 200
+    status = f"/configuration/sites/{req['site_id']}/status"
+    assert n["send"](n["a"], status, {"active": False}, method="PUT").status_code == 403
+    assert n["send"](n["admin"], status, {"active": False}, method="PUT").status_code == 200
+    assert n["send"](n["a"], "/requirements", request_body(n)).status_code == 409
+    assert n["send"](n["admin"], status, {"active": True}, method="PUT").status_code == 200
+    assert n["send"](n["a"], "/requirements", request_body(n)).status_code == 201
+    actions = [row["action"] for row in n["send"](n["admin"], "/configuration/history", method="GET").json()]
+    assert "Zona de la obra actualizada" in actions

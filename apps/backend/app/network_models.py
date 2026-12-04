@@ -355,3 +355,18 @@ class NetworkCandidateChatNote(Record, Base):
     author_name: Mapped[str] = mapped_column(String(255), nullable=False)
     author_role: Mapped[str] = mapped_column(String(16), nullable=False)
     body: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class NetworkZone(Record, Base):
+    __tablename__ = "network_zones"
+    __table_args__ = (UniqueConstraint("org_id", "name_key", name="uq_network_zone_name"),)
+    name: Mapped[str] = mapped_column(String(120))
+    name_key: Mapped[str] = mapped_column(String(120))
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class NetworkWorksiteZone(Base):
+    __tablename__ = "network_worksite_zones"
+    site_id: Mapped[str] = mapped_column(ForeignKey("worksites.id", ondelete="CASCADE"), primary_key=True)
+    zone_id: Mapped[str | None] = mapped_column(ForeignKey("network_zones.id", ondelete="SET NULL"), index=True)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)

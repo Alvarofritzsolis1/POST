@@ -30,7 +30,7 @@ export default function NetworkPublicationQueue({ sites, open, review }: {
   const [data, setData] = useState<Queue>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const zones = [...new Set(sites.flatMap(work => work.public_location ? [work.public_location] : []))].sort();
+  const zones = [...new Set(sites.flatMap(work => work.network_zone ? [work.network_zone] : []))].sort();
 
   useEffect(() => {
     const update = () => refresh(value => value + 1);
@@ -75,7 +75,7 @@ export default function NetworkPublicationQueue({ sites, open, review }: {
         <option value="">Todas las zonas</option>{zones.map(value => <option key={value}>{value}</option>)}
       </select>
       <select aria-label="Obra del aviso" value={site} onChange={event => { setSite(event.target.value); setPage(0); }}>
-        <option value="">Todas las obras</option>{sites.filter(work => !zone || work.public_location === zone)
+        <option value="">Todas las obras</option>{sites.filter(work => !zone || work.network_zone === zone)
           .map(work => <option key={work.id} value={work.id}>{work.name}</option>)}
       </select>
       <button type="button" className="nw-btn" onClick={() => {
