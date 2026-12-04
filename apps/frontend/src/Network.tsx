@@ -431,6 +431,9 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
     if (next === "requirements" && tab !== "requirements") {
       setHubFilter("all"); setManagementFilter("all"); setSpecialty("");
     }
+    if (next === "configuration") {
+      setSite(""); setSpecialty("");
+    }
     if (next === "home") {
       setSite(""); setSpecialty(""); setSearch(""); setPriority(""); setMine(false);
     }
