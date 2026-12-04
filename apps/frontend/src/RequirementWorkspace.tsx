@@ -409,6 +409,7 @@ export default function RequirementWorkspace({
         <span className={"nwc-priority " + (requirement.priority === "urgent" || requirement.priority === "high" ? "is-urgent" : "")}>
           {requirement.priority === "urgent" ? "Urgente" : requirement.priority === "high" ? "Alta prioridad" : requirement.priority === "low" ? "Baja prioridad" : "Normal"}
         </span>
+        {compactReview && <button type="button" className="nwc-ghost" aria-label="Partidas y documentos" title="Partidas y documentos" aria-current={tab==="admin"?"page":undefined} onClick={()=>{if(confirmAbandon()){setTab("admin");setDetailsOpen(true);setChatLeadId("");setChatDraftDirty(false);}}}><FileText size={17}/> <span>Documentos</span></button>}
         {compactReview ? <button type="button" className="nwc-ghost" aria-expanded={detailsOpen} aria-controls="nwc-requirement-details" onClick={()=>setDetailsOpen(v=>!v)}>Detalles {detailsOpen ? "▴" : "▾"}</button> : <>{onReviewPublication && <button className="nwc-ghost" type="button"
           onClick={() => { if (confirmAbandon()) onReviewPublication(); }}>
           <Facebook size={16} aria-hidden="true"/> Gestionar aviso
@@ -463,7 +464,7 @@ export default function RequirementWorkspace({
       <nav className="nwc-tabs" aria-label="Secciones del requerimiento">
       <button type="button" className={tab === "candidates" ? "active" : ""} onClick={() => { if (confirmAbandon()) { setTab("candidates"); setDetailsOpen(false); setChatLeadId(""); setChatDraftDirty(false); } }} aria-current={tab==="candidates"?"page":undefined}><Users size={17}/> Candidatos</button>
       <button type="button" className={tab === "facebook" ? "active" : ""} onClick={() => { if (confirmAbandon()) { setTab("facebook"); setChatLeadId(""); setChatDraftDirty(false); } }} aria-current={tab==="facebook"?"page":undefined}><Facebook size={17}/> Publicación e interacciones <span>{data?.comments.length || 0}</span></button>
-      <button type="button" className={tab === "admin" ? "active" : ""} onClick={() => { if (confirmAbandon()) { setTab("admin"); setChatLeadId(""); setChatDraftDirty(false); } }} aria-current={tab==="admin"?"page":undefined}><FileText size={17}/> Partidas y documentos</button>
+      
       <button className="nwc-refresh" type="button" disabled={saving} onClick={() => void load()} aria-label="Actualizar candidatos" title="Actualizar candidatos"><RefreshCw size={17}/></button>
     </nav>
     {onDelete && <section className="nw-delete-section">
