@@ -18,8 +18,8 @@ type Person = {id:string;name:string;company:string;trades:string[];work_area:st
 type Directory = {rows:Person[];total:number;can_delete:boolean; trade_counts?: Record<string,number>;
   communes?: Record<string,number>; without_commune?:number; available_count?:number; interested_count?:number; work_area?:string};
 const PAGE=24;
-export default function ContractorDirectory({userId, specialties, initialQuery = "", smart = false, works = [], openRequirement, openMap, openCards}: {
-  userId: string; specialties: string[]; initialQuery?: string;
+export default function ContractorDirectory({userId, specialties, initialQuery = "", initialCommune = "", smart = false, works = [], openRequirement, openMap, openCards}: {
+  userId: string; specialties: string[]; initialQuery?: string; initialCommune?: string;
   smart?: boolean; works?: Catalog["sites"]; openRequirement?: (id:string) => void;
   openMap: (query:string) => void; openCards:(query:string)=>void;
 }) {
@@ -28,7 +28,7 @@ export default function ContractorDirectory({userId, specialties, initialQuery =
   const [site,setSite]=useState("");
   const work = works.find(item => item.id === site) ?? works[0];
   const workId = work?.id ?? "";
-  const [commune,setCommune]=useState("");
+  const [commune,setCommune]=useState(initialCommune);
   const [availability,setAvailability]=useState("all");
   const [interested,setInterested]=useState(false);
   const [sort,setSort]=useState("affinity");
