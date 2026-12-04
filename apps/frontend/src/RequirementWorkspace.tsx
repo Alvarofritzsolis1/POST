@@ -95,6 +95,7 @@ export default function RequirementWorkspace({
   const [showBoard, setShowBoard] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(initialFocus === "close" && canReview);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [capacityOpen, setCapacityOpen] = useState(false);
   const [listPage, setListPage] = useState(0);
   const [hideList, setHideList] = useState(false);
   const [layout,setLayout] = useState<"all"|"profile"|"chat">("all");
@@ -393,7 +394,7 @@ export default function RequirementWorkspace({
     onBack={() => { if (confirmAbandon()) { setChatLeadId(""); setChatDraftDirty(false); setLayout("all"); } }}
     onDraftDirty={setChatDraftDirty}/>;
 
-  return <div className={"nwc-shell" + (compactReview ? " nwc-master-review nwc-compact-workspace" : "")} data-tab={tab} data-expanded={detailsOpen || showBoard || filtersOpen || !!data?.capacities.length || !!data?.source_limited || (data?.candidate_total ?? 0) > candidates.length || !!error || !!requirement.return_reason || !!data?.classification_warning || requirement.state === "archived"} ref={shell}>
+  return <div className={"nwc-shell" + (compactReview ? " nwc-master-review nwc-compact-workspace" : "")} data-tab={tab} data-expanded={detailsOpen || showBoard || filtersOpen || capacityOpen || !!data?.source_limited || (data?.candidate_total ?? 0) > candidates.length || !!error || !!requirement.return_reason || !!data?.classification_warning || requirement.state === "archived"} ref={shell}>
     <div className="nwc-topline">
       <div className="nwc-titleline">
         <span className="nwc-symbol"><BriefcaseBusiness size={22}/></span>
@@ -522,6 +523,7 @@ export default function RequirementWorkspace({
           <div className="nwc-list-title"><h3 aria-label={resident ? "Contactos aprobados" : "Prospectos del requerimiento"}>{resident ? "Contactos aprobados" : compactReview ? "Prospectos" : "Prospectos del requerimiento"} {compactReview && <span className="nwc-count">{filtered.length}</span>}</h3>{!compactReview && <small>{filtered.length} perfiles visibles</small>}{compactReview && <button type="button" className="nwc-ghost" aria-expanded={filtersOpen} onClick={()=>setFiltersOpen(v=>!v)}>Buscar en red</button>}</div>
           {compactReview && <div className="nwc-list-quickfilters"><button type="button" aria-pressed={reviewFilter === null} onClick={()=>{setReviewFilter(null);setQuery("");setLinkedOnly(false);}}>Todos {data?.candidate_total ?? candidates.length}</button><button type="button" aria-pressed={reviewFilter === "hold"} onClick={()=>{setReviewFilter("hold");setQuery("");setLinkedOnly(false);}}>En espera {data?.review_counts.hold ?? 0}</button></div>}
           <div className="nwc-list-filters" hidden={compactReview && !filtersOpen}>
+          {compactReview && <small>Busca entre los prospectos relacionados disponibles.</small>}
           <label className="nwc-search"><Search size={16}/><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Buscar por nombre u oficio" aria-label="Buscar candidatos"/></label>
           <label className="nwc-filter"><Filter size={15}/><select value={reviewFilter ?? "all"}
             onChange={e => setReviewFilter(e.target.value === "all" ? null : e.target.value as ReviewStage)}
@@ -550,8 +552,8 @@ export default function RequirementWorkspace({
         {!!data && data.candidate_total > candidates.length && <p className="nwc-listnote">Se muestran {candidates.length} de {data.candidate_total} prospectos encontrados.</p>}
         {data?.source_limited && <p className="nwc-listnote">La búsqueda se limita a los 1500 contactos más recientes. Refina el alcance antes de considerar completa esta lista.</p>}
         {!!data?.capacities.length && <div className="nwc-caps">
-          <h3>Contratistas disponibles en otras obras</h3>
-          {data.capacities.map(match => <div className="nwc-cap" key={match.id}>
+          {compactReview ? <button type="button" className="nwc-ghost" aria-expanded={capacityOpen} onClick={()=>setCapacityOpen(v=>!v)}>Otras obras · {data.capacities.length}</button> : <h3>Contratistas disponibles en otras obras</h3>}
+          {(!compactReview || capacityOpen) && data.capacities.map(match => <div className="nwc-cap" key={match.id}>
             <div><strong>{match.capacity.contractor}</strong><small>{match.capacity.site} · {match.capacity.workers} personas · {match.score}% afinidad</small></div>
             <button type="button" onClick={() => { if (confirmAbandon()) onCapacity(match); }}>Coordinar <ArrowRight size={14}/></button>
           </div>)}
