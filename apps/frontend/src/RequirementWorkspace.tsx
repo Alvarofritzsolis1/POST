@@ -92,6 +92,7 @@ export default function RequirementWorkspace({
     return () => { window.dispatchEvent(new CustomEvent("galant-network-chat-draft", { detail: false })); };
   }, [chatDraftDirty]);
   const [showBoard, setShowBoard] = useState(false);
+  const [hideList, setHideList] = useState(false);
   const [layout,setLayout] = useState<"all"|"profile"|"chat">("all");
   const [reviewFilter, setReviewFilter] = useState<ReviewStage | null>(null);
   const [query, setQuery] = useState("");
@@ -345,14 +346,20 @@ export default function RequirementWorkspace({
     }
   }
 
+  useEffect(() => {
+    if (canReview && !outcome && tab === "candidates" && selectedId) {
+      setChatLeadId(selectedId);
+      setLayout("all");
+    }
+  }, [canReview, outcome?.outcome, tab, selectedId]);
   const openChat = selected && chatLeadId === selected.id;
   const chat = openChat && <RequirementCandidateChat key={selected.id} userId={userId} requirementId={requirement.id}
     leadId={selected.id} name={selected.name} suggestedQuestion={chatQuestion}
     contactMissing={!selected.phone && !selected.email && !selected.phone_opt_out && !selected.email_opt_out}
-    onBack={() => { if (confirmAbandon()) { setChatLeadId(""); setChatDraftDirty(false); } }}
+    onBack={() => { if (confirmAbandon()) { setChatLeadId(""); setChatDraftDirty(false); setLayout("all"); } }}
     onDraftDirty={setChatDraftDirty}/>;
 
-  return <div className="nwc-shell" ref={shell}>
+  return <div className={"nwc-shell" + (canReview && !outcome ? " nwc-master-review" : "")} ref={shell}>
     <div className="nwc-topline">
       <div className="nwc-titleline">
         <span className="nwc-symbol"><BriefcaseBusiness size={22}/></span>
@@ -406,7 +413,7 @@ export default function RequirementWorkspace({
     {canDeleteContact && !outcome && requirement.state === "published" && <ManagementAssignment key={requirement.id} id={requirement.id}/>}
     {closing && <SearchCloseDialog confirmed={confirmed} busy={saving} cancel={() => setClosing(false)} complete={closeSearch}/>}
     {data?.classification_warning && <div className="nwc-warning" role="status"><CircleAlert size={18}/>{data.classification_warning}</div>}
-    {!outcome && <div className="nwc-kpis" aria-label="Resumen del seguimiento">
+    {!outcome && !canReview && <div className="nwc-kpis" aria-label="Resumen del seguimiento">
       <div><strong>{data?.candidate_total ?? "—"}</strong><span>{resident ? "Contactos aprobados" : "Prospectos"}</span></div>
       <div><strong>{data?.review_counts.enabled ?? "—"}</strong><span>Entregados a obra</span></div>
       <div><strong>{data?.review_counts.selected ?? "—"}</strong><span>Seleccionados</span></div>
@@ -440,14 +447,14 @@ export default function RequirementWorkspace({
         })}
       </div>}
       <div className="nwc-review-steps" role="group" aria-label="Etapas de los prospectos">
-      {REVIEW_STAGES.map(([stage, label]) => <button key={stage} type="button"
+      {REVIEW_STAGES.filter(([stage]) => stage !== "hold").map(([stage, label], index) => <button key={stage} type="button" data-stage={stage}
         aria-pressed={reviewFilter === stage} onClick={() => setReviewFilter(prev => prev === stage ? null : stage)}>
-        <strong>{data?.review_counts[stage] ?? "—"}</strong>{label}
+        <span className="nwc-stage-number">{index + 1}</span><strong>{data?.review_counts[stage] ?? "—"}</strong><span>{label}</span>
       </button>)}
       </div>
     </>}
-    {tab === "candidates" && canReview && <div className="nwc-tabs" role="group" aria-label="Espacio de trabajo"><button type="button" aria-pressed={layout==="all"} onClick={()=>setLayout("all")}>Todo</button><button type="button" aria-pressed={layout==="profile"} onClick={()=>setLayout("profile")}>Ampliar evaluación</button><button type="button" disabled={!selected} aria-pressed={layout==="chat"} onClick={()=>{if(selected && confirmAbandon()){setChatLeadId(selected.id);setLayout("chat");}}}>Chat amplio</button></div>}
-    {tab === "candidates" && <div className={"nwc-content" + (canReview && openChat ? " nwc-content--chat" : "") + (canReview && layout==="profile" ? " nwc-focus-profile" : canReview && layout==="chat" && openChat ? " nwc-focus-chat" : "")}>
+    {tab === "candidates" && canReview && <div className="nwc-tabs" role="group" aria-label="Espacio de trabajo"><button type="button" aria-pressed={layout==="all"} onClick={()=>{setLayout("all");setHideList(false);if(selected)setChatLeadId(selected.id);}}>Todo</button><button type="button" aria-pressed={hideList} onClick={()=>setHideList(value=>!value)}>{hideList?"Mostrar lista":"Ocultar lista"}</button><button type="button" aria-pressed={layout==="profile"} onClick={()=>setLayout("profile")}>Ampliar evaluación</button><button type="button" disabled={!selected} aria-pressed={layout==="chat"} onClick={()=>{if(selected && confirmAbandon()){setChatLeadId(selected.id);setLayout("chat");}}}>Chat amplio</button></div>}
+    {tab === "candidates" && <div className={"nwc-content" + (canReview && openChat ? " nwc-content--chat" : "") + (canReview && layout==="profile" ? " nwc-focus-profile" : canReview && layout==="chat" && openChat ? " nwc-focus-chat" : "") + (canReview && hideList ? " nwc-hide-list" : "")}>
       <section className="nwc-list" aria-label="Posibles candidatos" data-workflow-focus="prospects" tabIndex={-1}>
         <div className="nwc-listhead">
           <div><h3>{resident ? "Contactos aprobados" : "Prospectos del requerimiento"}</h3><small>{filtered.length} perfiles visibles</small></div>
@@ -463,13 +470,13 @@ export default function RequirementWorkspace({
         </div>
         {loading && !data ? <div className="nwc-empty"><LoaderCircle className="nwc-spin" size={23}/> Buscando perfiles relacionados…</div> :
           filtered.length ? <div className="nwc-people">
-            {filtered.map(candidate => <button type="button" key={candidate.id} className={"nwc-person" + (candidate.id === selectedId ? " selected" : "")}
+            {filtered.map(candidate => <button type="button" key={candidate.id} className={"nwc-person" + (candidate.id === selectedId ? " selected" : "")} data-stage={candidate.tracking.review_stage}
               aria-pressed={candidate.id === selectedId} onClick={() => choose(candidate.id)}>
               <PersonAvatar name={candidate.name} size="md"/>
               <span className="nwc-person-body"><strong>{candidate.name}</strong>
-                <small>{candidate.trades.slice(0,2).join(" · ") || "Oficio por confirmar"}</small>
+                <small>{canReview ? candidate.work_area || "Comuna pendiente" : candidate.trades.slice(0,2).join(" · ") || "Oficio por confirmar"}</small>
                 <span className="nwc-person-status">{candidate.linked && <em>Vinculado</em>}
-                <em className={candidate.tracking.review_stage === "incomplete" ? "muted" : "highlight"}>{candidate.tracking.review_stage === "archived" ? "Archivado" : REVIEW_STAGES.find(([value]) => value === candidate.tracking.review_stage)?.[1]}</em></span>
+                <em className={candidate.tracking.review_stage === "incomplete" ? "muted" : "highlight"}>{candidate.tracking.review_stage === "incomplete" && candidate.handoff?.missing.length ? "Faltan " + candidate.handoff.missing.length + (candidate.handoff.missing.length === 1 ? " dato" : " datos") : candidate.tracking.review_stage === "archived" ? "Archivado" : REVIEW_STAGES.find(([value]) => value === candidate.tracking.review_stage)?.[1]}</em></span>
               </span>
               <span className="nwc-fit">{candidate.fit.compatibility === null ? "—" : candidate.fit.compatibility + "%"}<small>afinidad</small></span>
             </button>)}
@@ -489,7 +496,7 @@ export default function RequirementWorkspace({
          !selected ? <div className="nwc-empty"><Users size={30}/><strong>Selecciona un perfil</strong><span>Visualiza su ficha y registra el seguimiento sin salir de la solicitud.</span></div> : <>
           <div className="nwc-profile-top">
             <PersonAvatar name={selected.name} size="lg"/>
-            <div><span className="nwc-eyebrow">FICHA DE CONTACTO · GALANCITO</span><h3>{selected.name}</h3>
+            <div><span className="nwc-eyebrow">{canReview ? "SEGUIMIENTO INTELIGENTE" : "FICHA DE CONTACTO · GALANCITO"}</span><h3>{selected.name}</h3>
               <p>{selected.company || (selected.type === "employment" ? "Busca trabajo individual" : "Ofrece servicios / modalidad por confirmar")}</p>
               <div className="nwc-chips">{selected.trades.map(t=><span key={t}>{t}</span>)}{selected.linked && <span className="is-linked"><Check size={13}/> Relacionado</span>}</div>
             </div>
@@ -499,6 +506,17 @@ export default function RequirementWorkspace({
               <MessageCircle size={17}/> Chat
             </button>
           </div>
+          {canReview && !outcome && <h4 className="nwc-evaluation-heading">Evaluación</h4>}
+          {!outcome && canReview && requirement.state === "published" &&
+            <ProfileCorrection key={selected.id + "/" + selected.profile_revision}
+              candidate={selected} specialties={specialties} communes={communes} busy={saving || formChanged} correct={correctProfile}
+              ask={question => {
+                if (confirmAbandon()) {
+                  setChatQuestion(question);
+                  setChatLeadId(selected.id);
+                  setLayout("all");
+                }
+              }}/>}
           <div className="nwc-scoreline">
             <div><strong>{selected.fit.compatibility === null ? "—" : selected.fit.compatibility + "%"}</strong><span>Compatibilidad de oficio, dotación y fecha</span></div>
             <div><strong>{selected.fit.data_coverage}%</strong><span>Criterios de comparación conocidos</span></div>
@@ -563,16 +581,6 @@ export default function RequirementWorkspace({
           {!outcome && selected.commitment_conflict && <p className="nwc-softwarn" role="status">
             La dotación o las fechas se cruzan con otro compromiso confirmado.
           </p>}
-          {!outcome && canReview && requirement.state === "published" &&
-            <ProfileCorrection key={selected.id + "/" + selected.profile_revision}
-              candidate={selected} specialties={specialties} communes={communes} busy={saving || formChanged} correct={correctProfile}
-              ask={question => {
-                if (confirmAbandon()) {
-                  setChatQuestion(question);
-                  setChatLeadId(selected.id);
-                  setLayout("chat");
-                }
-              }}/>}
           {!outcome && (resident || canDecide) && requirement.state === "published" &&
             ["enabled", "selected", "confirmed"].includes(selected.tracking.review_stage) &&
             <button type="button" className="nwc-ghost" aria-pressed={selected.my_interest} disabled={saving}
@@ -764,7 +772,7 @@ function ProfileCorrection({ candidate, specialties, communes, busy, correct, as
   return <div className="nwc-profile-extras">
     {pending.length > 0 && <ul className="nwc-pending-actions">
       {pending.map(item => <li key={item.label}>
-        <span>{item.label} pendiente</span>
+        <span>! Falta {item.label.toLocaleLowerCase("es-CL")}</span>
         <button type="button" className="nwc-ghost" onClick={() => {
           pick(item.field);
           if (details.current) details.current.open = true;
@@ -773,7 +781,7 @@ function ProfileCorrection({ candidate, specialties, communes, busy, correct, as
         <button type="button" className="nw-text-button" onClick={() => ask(item.question)}>Consultar por chat</button>
       </li>)}
     </ul>}
-    <details ref={details}>
+    <details ref={details} open={pending.length > 0 ? true : undefined}>
       <summary>Resolver datos pendientes</summary>
       <form className="nwc-track" onSubmit={event => {
         event.preventDefault();
