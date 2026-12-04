@@ -2312,3 +2312,11 @@
 .nw-settings-works input,.nw-settings-works select,.nw-settings-editor input:not([type=checkbox]) {display:block;width:100%;padding:7px;border:1px solid #d4e2df;border-radius:7px;color:inherit;background:#fff}
 .nw-settings-zone {display:flex;justify-content:space-between;align-items:center;gap:8px}
 .nw-settings-editor .nw-btn {margin-right:8px}
+.nw-analysis-kpis {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,175px),1fr));gap:10px;margin-bottom:12px}
+.nw-analysis-kpis article {background:#fff;border:1px solid #d4e2df;border-top:3px solid #d4e2df;border-radius:12px;padding:12px}
+.nw-analysis-kpis article:first-child {border-top-color:#087a70}
+.nw-analysis-kpis article:nth-child(2) {border-top-color:#b1363c}
+.nw-analysis-kpis strong {display:block;font-size:27px;margin:3px 0}
+.nw-analysis-kpis small {color:#526b68}
+.nw-analysis-attention {margin-bottom:12px}
+.nw-analysis-attention [aria-pressed=true] {background:#e0f1eb;border-color:#86b8ac}

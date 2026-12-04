@@ -803,6 +803,12 @@ def test_analysis_uses_each_candidates_own_cycle(network):
     metrics = {row["label"]: row for row in response.json()["stage_metrics"]}
     assert metrics["Selección"] == {"label": "Selección", "count": 2, "hours": 1.0}
     assert metrics["Acuerdo"] == {"label": "Acuerdo", "count": 1, "hours": 0.5}
+    analysis = response.json()
+    assert analysis["stage_compliance"] == {"on_time": 4, "measured": 4}
+    assert {row["action"] for row in analysis["completed_stages"]} == {"Primera gestión", "Contacto habilitado", "Selección", "Acuerdo"}
+    assert analysis["participation"]["used"] == 2
+    filtered = n["send"](n["admin"], "/project-analysis?site_id="+req["site_id"], method="GET").json()
+    assert filtered["participation"]["eligible"] < analysis["participation"]["eligible"]
 
 
 def test_entry_documents_and_active_samples(network):

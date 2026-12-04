@@ -2374,7 +2374,7 @@ def project_analysis(
     if specialty:
         query = query.where(NetworkRequirement.specialty_key == key(specialty))
     data = search_analysis(db, user, query, all_deadlines=export == "deadlines", days=days,
-                           include_activity=not site_id and not specialty)
+                           include_activity=not site_id and not specialty, site_id=site_id)
     if export is None:
         return data
     return Response(analysis_csv(data, export), media_type="text/csv; charset=utf-8", headers={

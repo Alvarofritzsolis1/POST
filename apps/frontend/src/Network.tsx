@@ -771,7 +771,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
           ))}
         </nav>
       )}
-      <div className="nw-filters" hidden={["home", "requirements", "contractors", "profiles", "facebook"].includes(tab) || (tab === "configuration" && configurationSection !== "Análisis de proyecto")}>
+      <div className="nw-filters" hidden={["home", "requirements", "contractors", "profiles", "facebook", "configuration"].includes(tab)}>
         <label>
           <Building2 size={16} />
           <select
@@ -1007,7 +1007,8 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
           refresh={() => refreshCatalog(true)} openUsers={onOpenUsers}
           analysis={<section>
             <h3>Análisis de proyecto</h3>
-            <ProjectWorkflowAnalysis query={query} open={id => void openReq(id)} />
+            <ProjectWorkflowAnalysis query={query} open={id => void openReq(id)}
+              sites={catalog.sites} site={site} onSite={value=>{setSite(value);setPage(0);}} />
             <a className="nw-btn" href={"/api/v1/network/report?" + query}>Descargar reporte operativo</a>
           </section>}/>
       )}
