@@ -25,7 +25,7 @@ type Analysis = {
   people: { id: string; name: string; role: string; enabled: boolean; sites: string[];
     last_action: string | null; actions: number; decisions: number; pending: number;
     recent_actions?: {requirement_id:string; title:string; action:string; at:string}[];
-    active_minutes?: number|null; active_by_section?: Record<string,number> }[];
+  }[];
   deadline_total: number;
   deadlines: { id: string; title: string; site: string; action: string; responsible: string | null; responsible_role?: string | null;
     deadline: string; days_remaining: number; days_open: number; stage_hours?:number|null; target_hours?:number; stage_overdue?:boolean|null }[];
@@ -106,16 +106,16 @@ export default function ProjectWorkflowAnalysis({ query, open }: { query: string
           <table>
             <caption>Actividad de gestión registrada por usuario</caption>
             <thead><tr><th>Usuario</th><th>Perfil</th><th>Obras asignadas</th><th>Última acción</th>
-              <th>Acciones</th><th>Decisiones</th><th>Solicitudes pendientes</th><th>Uso estimado</th><th>Detalle</th></tr></thead>
+              <th>Acciones</th><th>Decisiones</th><th>Solicitudes pendientes</th><th>Detalle</th></tr></thead>
             <tbody>{analysis.people.map(person => <tr key={person.id}>
               <th scope="row">{person.name}{!person.enabled && " · Inactivo"}</th>
               <td>{ROLES[person.role] ?? person.role}</td><td>{person.sites.join(", ") || "Sin asignación por obra"}</td>
               <td>{person.last_action ? dateTime(person.last_action) : "Sin actividad en el periodo"}</td>
-              <td>{person.actions}</td><td>{person.decisions}</td><td>{person.pending}</td><td>{person.active_minutes == null ? "Sin medición" : person.active_minutes+" min"}</td><td><button className="nw-btn" onClick={()=>setPersonId(person.id)}>Detalle</button></td>
+              <td>{person.actions}</td><td>{person.decisions}</td><td>{person.pending}</td><td><button className="nw-btn" onClick={()=>setPersonId(person.id)}>Detalle</button></td>
             </tr>)}</tbody>
           </table>
         </div>}
-        {section === "people" && person && <section className="nw-surface"><div className="nw-section-title"><h3>{person.name}</h3><button className="nw-btn" onClick={()=>setPersonId("")}>Cerrar detalle</button></div><p>{ROLES[person.role]??person.role} · {person.pending} solicitudes pendientes</p><h4>Actividad reciente</h4>{person.recent_actions?.length ? person.recent_actions.map((a,i)=><p key={i}><button className="nw-text-button" onClick={()=>open(a.requirement_id)}>{a.title}</button> · {a.action} · {dateTime(a.at)}</p>):<p>Sin registros en el periodo</p>}<h4>Minutos de uso estimado por sección</h4><MetricBars rows={Object.entries(person.active_by_section??{}).map(([label,value])=>({label,value,caption:"minutos muestreados"}))}/><p>Medición voluntaria, no equivale a tiempo trabajado ni productividad. No se atribuye a una obra.</p></section>}
+        {section === "people" && person && <section className="nw-surface"><div className="nw-section-title"><h3>{person.name}</h3><button className="nw-btn" onClick={()=>setPersonId("")}>Cerrar detalle</button></div><p>{ROLES[person.role]??person.role} · {person.pending} solicitudes pendientes</p><h4>Actividad reciente</h4>{person.recent_actions?.length ? person.recent_actions.map((a,i)=><p key={i}><button className="nw-text-button" onClick={()=>open(a.requirement_id)}>{a.title}</button> · {a.action} · {dateTime(a.at)}</p>):<p>Sin registros en el periodo</p>}</section>}
         {section === "deadlines" && <label>Mostrar <select value={deadlineFilter} onChange={e=>setDeadlineFilter(e.target.value)}><option value="all">Todas las pendientes</option><option value="late">Vencidas</option><option value="current">En plazo</option></select></label>}
         {section === "deadlines" && (analysis.deadlines.length ? <div className="nw-analysis-table">
           <table>
@@ -164,12 +164,12 @@ export function NetworkWorksiteSettings({sites, refresh}: {
   sites: Catalog["sites"];
   refresh: () => Promise<void>;
 }) {
-  return <details className="nw-surface nw-analysis-breakdown">
-    <summary>Obras y zonas públicas</summary>
+  return <section aria-label="Obras y zonas públicas">
+    <h3>Obras y zonas públicas</h3>
     <div className="nw-site-zones">
       {sites.map(site => <WorksiteZone key={site.id + ":" + (site.public_location ?? "")} site={site} refresh={refresh}/>)}
     </div>
-  </details>;
+  </section>;
 }
 
 function WorksiteZone({site, refresh}: {site: Catalog["sites"][number]; refresh: () => Promise<void>}) {
@@ -199,4 +199,25 @@ function WorksiteZone({site, refresh}: {site: Catalog["sites"][number]; refresh:
     </button>
     {error && <p className="nw-error" role="alert">{error}</p>}
   </form>;
+}
+
+
+export function NetworkConfigurationHistory() {
+  const [rows, setRows] = useState<{ id: string; action: string; actor: string; at: string }[] | null>(null);
+  const [error, setError] = useState("");
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    let active = true;
+    setError("");
+    net<NonNullable<typeof rows>>("/configuration/history").then(value => { if (active) setRows(value); })
+      .catch(reason => { if (active) setError(errorText(reason)); });
+    return () => { active = false; };
+  }, [retry]);
+  return <section aria-label="Historial de configuración">
+    <h3>Historial de configuración</h3>
+    {error ? <p role="alert">{error} <button className="nw-btn" onClick={() => setRetry(value => value + 1)}>Reintentar</button></p>
+      : rows === null ? <p role="status">Cargando historial…</p> : rows.length ? <ul className="nw-directory-activity">
+        {rows.map(row => <li key={row.id}><strong>{row.action}</strong><span>{row.actor} · {dateTime(row.at)}</span></li>)}
+      </ul> : <p>Sin cambios de configuración registrados.</p>}
+  </section>;
 }

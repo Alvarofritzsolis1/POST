@@ -12,7 +12,7 @@ const STAGES = [
   ["received", "Recibido"], ["management", "Gestión"], ["enabled", "Contactos"],
   ["selected", "Selección"], ["confirmed", "Acuerdo"], ["closed", "Cierre"],
 ] as const;
-const STAGE_INDEX = { received: 0, management: 1, enabled: 3, selected: 4, confirmed: 5, closed: 5 };
+const STAGE_INDEX = { received: 0, management: 1, enabled: 2, selected: 3, confirmed: 4, closed: 5 };
 
 function facts(req: Requirement) {
   const stage = req.search_stage ?? "received";
@@ -58,13 +58,16 @@ export default function RequirementsHub({ page, filter, onFilter, search, onSear
   open: (id: string, focus?: RequirementFocus) => void; edit: (id: string) => void; create: () => void; pagination: ReactNode;
 }) {
   const cards = [["all", "Todos", BriefcaseBusiness], ...GROUPS] as const;
-  const zones = [...new Set(sites.map(s=>s.public_location).filter((v):v is string=>!!v))].sort();
+  const scope = resident && mine ? sites.filter(work => work.editable) : sites;
+  const zones = [...new Set(scope.map(s=>s.public_location).filter((v):v is string=>!!v))].sort();
   return <section className="nwh" aria-label="Bandeja de requerimientos">
     <header className="nwh-head">
       <div><h2>{resident ? "Mis requerimientos" : "Gestión de requerimientos"}</h2>
-        <p>{resident ? "Sigue el avance de tus solicitudes" : "Supervisa las solicitudes de las obras"}</p></div>
+        <p>{resident ? (mine ? (scope.length === 1 ? scope[0].name : "Tus obras autorizadas") : "Toda la red") + " · Sigue el avance de tus solicitudes" : "Supervisa las solicitudes de las obras"}</p></div>
       {canCreate && <button className="nw-btn nw-primary" type="button" onClick={create}><Plus size={17}/> Nueva solicitud</button>}
     </header>
+    {latest && page.rows.some(r => r.id === latest && r.state === "published") &&
+      <div className="nwh-received" role="status"><Check size={18}/> Requerimiento recibido. Sigue su avance aquí.</div>}
     <div className="nwh-metrics" role="group" aria-label="Filtrar por estado">
       {cards.map(([key, label, Icon]) => <button key={key} type="button" className={"nwh-metric nwh-" + key}
         aria-pressed={filter === key} onClick={() => onFilter(key)}>
@@ -76,8 +79,8 @@ export default function RequirementsHub({ page, filter, onFilter, search, onSear
       <label className="nwh-search"><Search size={17}/><input aria-label="Buscar requerimientos"
         placeholder="Buscar especialidad, obra o contratista…" value={search} onChange={e => onSearch(e.target.value)}/></label>
       {zones.length>1 && <select aria-label="Filtrar por zona" value={zone} onChange={e=>onZone(e.target.value)}><option value="">Todas las zonas</option>{zones.map(z=><option key={z} value={z}>{z}</option>)}</select>}
-      {sites.length > 1 && <select aria-label="Filtrar por obra" value={site} onChange={e => onSite(e.target.value)}>
-        <option value="">Todas las obras</option>{sites.filter(s=>!zone||s.public_location===zone).map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+      {scope.length > 1 && <select aria-label="Filtrar por obra" value={site} onChange={e => onSite(e.target.value)}>
+        <option value="">Todas las obras</option>{scope.filter(s=>!zone||s.public_location===zone).map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
       </select>}
       {resident && <select aria-label="Alcance de requerimientos" value={mine ? "mine" : "all"} onChange={e => onMine(e.target.value === "mine")}>
         <option value="mine">Mis obras</option><option value="all">Toda la red</option>
@@ -85,8 +88,6 @@ export default function RequirementsHub({ page, filter, onFilter, search, onSear
       {(search || site || zone || extraFilters || filter !== "all") && <button className="nw-btn" type="button" onClick={onClear}>Limpiar filtros</button>}
       <small>{loading ? "Actualizando…" : page.total + " solicitudes"}</small>
     </div>
-    {latest && page.rows.some(r => r.id === latest && r.state === "published") &&
-      <div className="nwh-received" role="status"><Check size={18}/> Requerimiento recibido. Sigue su avance aquí.</div>}
     {!page.rows.length && <div className="nwh-empty" role="status">{loading ? "Cargando solicitudes…" : "No hay solicitudes para estos filtros."}</div>}
     {GROUPS.map(([key, label, Icon]) => {
       const rows = page.rows.filter(r => r.hub_group === key);

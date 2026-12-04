@@ -350,11 +350,18 @@ def test_supervisor_can_control_chat_without_granting_messenger_consent(network)
     assert n["send"](supervisor, f"/requirements/{req['id']}", method="GET").json()["can_review_candidates"]
     external = n["send"](n["b"], "/requirements", {**request_body(n), "site_id": n["sites"][1]}).json()
     assert n["send"](supervisor, f"/requirements/{external['id']}/candidates", method="GET").status_code == 403
+    overview = n["send"](supervisor, "/requirements?hub=true", method="GET").json()
+    assert overview["management_counts"]["active"] == 1
+    assert [row["id"] for row in overview["rows"]] == [req["id"]]
+    assert "management_counts" not in n["send"](n["a"], "/requirements?hub=true", method="GET").json()
     root = f"/requirements/{req['id']}/candidates/{lead_id}"
     evaluated = n["send"](supervisor, root + "/decision", {
         "action": "evaluate", "version": 0, "evaluation": EVALUATION,
     }, method="PUT")
     assert evaluated.status_code == 200, evaluated.text
+    ready = n["send"](supervisor, "/requirements?hub=true&management_group=ready", method="GET").json()
+    assert ready["management_counts"]["ready"] == 1
+    assert [row["management_review"]["ready"] for row in ready["rows"]] == [1]
     approved = n["send"](supervisor, root + "/decision", {"action": "approve", "version": 1}, method="PUT")
     assert approved.status_code == 200, approved.text
     ctl = root + "/chat/control"
@@ -381,6 +388,12 @@ def test_only_admin_changes_worksite_public_location(network):
     assert n["send"](n["admin"], path, private, method="PATCH").status_code == 422
     sites = n["send"](n["a"], "/catalog", method="GET").json()["sites"]
     assert next(site for site in sites if site["id"] == n["sites"][0])["public_location"] == "Concepción"
+
+    history_path = "/configuration/history"
+    assert n["send"](n["a"], history_path, method="GET").status_code == 403
+    history = n["send"](n["admin"], history_path, method="GET")
+    assert history.status_code == 200, history.text
+    assert [row["action"] for row in history.json()].count("Zona pública actualizada") == 1
 
 
 def test_scoped_candidate_workspace_and_follow_up(network):

@@ -630,7 +630,8 @@ export default function FacebookCenter({ catalog, onReviewPublication, initialTa
       <button type="button" className={tab === "overview" ? "selected" : ""} aria-pressed={tab === "overview"} onClick={() => setTab("overview")}>
         Resumen
       </button>
-      <button className={tab === "publications" || tab === "pending" ? "selected" : ""} onClick={() => setTab("publications")}>
+      <button type="button" aria-pressed={tab === "pending"} className={tab === "pending" ? "selected" : ""} onClick={() => setTab("pending")}>Central de publicaciones</button>
+      <button className={tab === "publications" ? "selected" : ""} onClick={() => setTab("publications")}>
         <Facebook size={16} /> Publicaciones
       </button>
       <button className={tab === "interactions" ? "selected" : ""} onClick={() => setTab("interactions")}>

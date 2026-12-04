@@ -2291,3 +2291,7 @@
 .nw-site-zones form { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
 .nw-site-zones label { display: grid; gap: 5px; min-width: min(240px, 100%); }
 .nw-site-zones input { border: 1px solid #cbdedb; border-radius: 8px; padding: 8px; }
+
+.nw-master-settings { display: grid; gap: 12px; }
+.nw-master-settings > h2 { margin: 0; font-size: clamp(19px, 2.5vw, 26px); }
+.nw-master-settings .nwc-tabs { flex-wrap: wrap; }

@@ -259,10 +259,10 @@ def analysis_csv(data, section):
         ])
 
     if section == "people":
-        write(["Usuario", "Perfil", "Obras asignadas", "Última acción", "Acciones", "Decisiones", "Solicitudes pendientes", "Minutos activos estimados"])
+        write(["Usuario", "Perfil", "Obras asignadas", "Última acción", "Acciones", "Decisiones", "Solicitudes pendientes"])
         for person in data["people"]:
             write([person["name"], person["role"], ", ".join(person["sites"]), person["last_action"],
-                   person["actions"], person["decisions"], person["pending"], person["active_minutes"]])
+                   person["actions"], person["decisions"], person["pending"]])
     elif section == "deadlines":
         write(["Solicitud", "Obra", "Próxima acción", "Cargo responsable", "Responsable asignado", "Plazo", "Días abierta", "Días restantes", "Horas etapa", "Meta horas", "Meta vencida"])
         for row in data["deadlines"]:

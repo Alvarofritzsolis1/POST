@@ -134,6 +134,7 @@ def catalog(user: User = Depends(authorized_user), db: Session = Depends(get_db)
     )
     return {
         "communes": commune_catalog(),
+        "can_review_requirements": can_review_network(db, user),
         "sites": [
             {"id": s.id, "name": s.name, "editable": manages(db, user, s.id), "public_location": s.public_area}
             for s in sites
@@ -203,6 +204,7 @@ def requirements(
     hub_group: Literal["all", "action", "wait", "done"] = "all",
     limit: int = Query(30, ge=1, le=100),
     offset: int = Query(0, ge=0),
+    management_group: Literal["all", "active", "ready", "incomplete", "contacts", "done"] = "all",
     user: User = Depends(authorized_user),
     db: Session = Depends(get_db),
 ):
@@ -210,9 +212,10 @@ def requirements(
     if site_id:
         require_site(db, user, site_id)
         query = query.where(NetworkRequirement.site_id == site_id)
-    if mine and user.role == "resident":
+    reviewer = hub and can_review_network(db, user)
+    if user.role == "resident" and (mine or reviewer):
         query = query.where(NetworkRequirement.site_id.in_(assigned_sites(db, user)))
-    if hub and user.role == "resident" and not can_review_network(db, user):
+    if hub and user.role == "resident" and not reviewer:
         query = query.where((NetworkRequirement.state != "draft") | (NetworkRequirement.created_by == user.id))
     if specialty:
         query = query.where(NetworkRequirement.specialty_key == key(specialty))
@@ -283,6 +286,35 @@ def requirements(
         if hub_group != "all":
             query = query.where(group == hub_group)
         order.insert(0, case((group == "action", 0), (group == "wait", 1), else_=2))
+    management_counts = None
+    management_view = hub and (reviewer or user.role == "supervisor")
+    if management_view:
+        def tracked_count(stages):
+            return select(func.count(NetworkCandidateFollowUp.lead_id)).where(
+                NetworkCandidateFollowUp.org_id == user.org_id,
+                NetworkCandidateFollowUp.requirement_id == NetworkRequirement.id,
+                NetworkCandidateFollowUp.review_stage.in_(stages),
+            ).scalar_subquery()
+
+        done = (NetworkRequirement.search_outcome.is_not(None)) | NetworkRequirement.state.in_(["archived", "cancelled"])
+        ready = tracked_count(["ready"])
+        incomplete = tracked_count(["incomplete"])
+        contacts = tracked_count(["enabled", "selected", "confirmed"])
+        metrics = {
+            "active": (~done, case((~done, 1), else_=0)),
+            "ready": (~done & (ready > 0), case((~done, ready), else_=0)),
+            "incomplete": (~done & (incomplete > 0), case((~done, incomplete), else_=0)),
+            "contacts": (~done & (contacts > 0), case((~done, contacts), else_=0)),
+            "done": (done, case((done, 1), else_=0)),
+        }
+        totals = db.execute(query.with_only_columns(
+            *(func.coalesce(func.sum(value), 0) for _, value in metrics.values()),
+            maintain_column_froms=True,
+        )).one()
+        management_counts = dict(zip(metrics, totals))
+        if management_group != "all":
+            query = query.where(metrics[management_group][0])
+            matched_counts = count_groups(query)
     if hub:
         total = matched_counts[hub_group]
         grouped_rows = list(db.execute(query.add_columns(group.label("hub_group")).order_by(*order).limit(limit).offset(offset)))
@@ -308,8 +340,13 @@ def requirements(
             view["completed_stages"] = row.search_outcome.get("completed_stages") if row.search_outcome and own else None
             view["hub_names"] = ([item["name"] for item in row.search_outcome.get("confirmed", []) if item.get("name")] if row.search_outcome and own else candidate_names.get(row.id, {}).get(view["search_stage"], []))
             view["hub_zone"] = db.get(Worksite, row.site_id).public_area or ""
+        if management_view:
+            workflow = progress.get(row.id, {})
+            view["management_review"] = {"ready": workflow.get("ready", 0), "incomplete": workflow.get("incomplete", 0)}
         views.append(view)
     result = {"rows": views, "total": total}
+    if management_counts is not None:
+        result["management_counts"] = management_counts
     if counts is not None:
         result["counts"] = counts
         result["matched_counts"] = matched_counts
@@ -2098,6 +2135,24 @@ def put_management_assignment(record_id: str, body: ManagementAssignmentInput, u
                "Responsabilidad de gestión asignada: " + row.title, "requirement", row.id, include_actor=True)
     db.commit()
     return get_management_assignment(record_id, user, db)
+
+
+@router.get("/configuration/history")
+def configuration_history(
+    user: User = Depends(administrator),
+    db: Session = Depends(get_db),
+):
+    labels = {
+        "network_account": "Cuenta o permisos actualizados",
+        "network_worksite_public_area": "Zona pública actualizada",
+        "network_management_assignment": "Responsable o plazo actualizado",
+    }
+    rows = db.scalars(select(OpsChange).where(
+        OpsChange.org_id == user.org_id,
+        OpsChange.entity_type.in_(labels),
+    ).order_by(OpsChange.created_at.desc(), OpsChange.id).limit(50))
+    return [{"id": row.id, "action": labels[row.entity_type],
+             "actor": actor_name(db, row.user_id), "at": row.created_at} for row in rows]
 
 
 @router.get("/project-analysis")
