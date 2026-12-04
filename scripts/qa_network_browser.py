@@ -16,6 +16,13 @@ from zoneinfo import ZoneInfo
 from playwright.sync_api import expect, sync_playwright
 
 
+def reveal_requirement_details(drawer):
+    toggle = drawer.locator(".nwc-header-actions button[aria-controls=nwc-requirement-details]")
+    if toggle.count() and toggle.get_attribute("aria-expanded") == "false":
+        toggle.click()
+        expect(toggle).to_have_attribute("aria-expanded", "true")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--url", default="http://127.0.0.1:18745")
@@ -131,6 +138,7 @@ def main():
             expect(admin.get_by_role("dialog").get_by_role("heading", name="Prospectos del requerimiento")).to_be_visible()
             drawer = admin.get_by_role("dialog")
             assert drawer.locator(".nwc-header-actions .nw-request-delete").count() == 0
+            reveal_requirement_details(drawer)
             expect(drawer.locator(".nw-delete-section").get_by_role("button", name="Eliminar solicitud", exact=True)).to_be_visible()
             admin.get_by_role("dialog").get_by_role("button", name="Partidas y documentos", exact=True).click()
             expect(admin.get_by_role("dialog").get_by_text("ADJUDICADO A: " + req["items"][0]["awards"][0]["contractor"], exact=True)).to_be_visible()
@@ -512,6 +520,7 @@ def main():
         admin.get_by_role("button", name="Gestionar " + title, exact=True).click()
         for qty, company in [("60", companies[0]), ("40", companies[1])]:
             drawer = admin.get_by_role("dialog")
+            reveal_requirement_details(drawer)
             drawer.get_by_role("button", name="Partidas y documentos", exact=True).click()
             drawer.locator(".nw-detail-item").first.get_by_role(
                 "button", name="Adjudicar partida", exact=True
@@ -530,6 +539,7 @@ def main():
             expect(
                 drawer.get_by_role("heading", name=title, exact=True)
             ).to_be_visible()
+            reveal_requirement_details(drawer)
             drawer.get_by_role("button", name="Partidas y documentos", exact=True).click()
             expect(
                 drawer.get_by_text("ADJUDICADO A: " + company["name"], exact=True)
@@ -794,7 +804,11 @@ def main():
         ).click()
         admin.get_by_role("button", name="Gestionar " + workflow_title, exact=True).click()
         review = admin.get_by_role("dialog")
+        # Search remains reachable even if the selected prospect is outside page one.
+        review.get_by_role("button", name="Buscar en red", exact=True).click()
+        review.get_by_role("textbox", name="Buscar candidatos").fill("Prospecto sintético de Red de Obras")
         review.locator(".nwc-person").filter(has_text="Prospecto sintético de Red de Obras").click()
+        review.get_by_role("button", name="Buscar en red", exact=True).click()
         stages = review.get_by_role("group", name="Etapas de los prospectos")
         expect(stages.get_by_role("button")).to_have_count(5)
         expect(stages.locator('[data-stage="ready"]')).to_be_visible()
@@ -809,7 +823,20 @@ def main():
         expect(review.get_by_role("region", name="Ficha del candidato")).not_to_be_visible()
         workspace_controls.get_by_role("button", name="Todo", exact=True).click()
         expect(review.get_by_role("region", name="Ficha del candidato")).to_be_visible()
+        original_size = admin.viewport_size
+        admin.set_viewport_size({"width": 1334, "height": 646})
+        expect(review.locator("#nwc-requirement-details")).not_to_be_visible()
+        assert review.locator(".nwc-content").evaluate("(el) => el.getBoundingClientRect().top - el.closest('dialog').getBoundingClientRect().top <= 240"), "Cabecera ocupa demasiado espacio"
+        assert review.locator(".nwc-people").evaluate("(el) => getComputedStyle(el).overflowY === 'visible'"), "Lista de prospectos con scroll anidado"
+        assert review.locator("aside.nwc-profile").evaluate("(el) => getComputedStyle(el).overflowY === 'visible'"), "Chat con scroll anidado"
+        if review.locator(".nwc-compact-workspace").get_attribute("data-expanded") == "false":
+            assert review.locator(".nwc-chat-compose-row textarea").evaluate("(el) => el.getBoundingClientRect().bottom <= window.innerHeight + 2"), "Compositor fuera de la pantalla"
         admin.screenshot(path=str(args.output / "seguimiento-inteligente-maestro.png"), full_page=True)
+        admin.set_viewport_size({"width": 390, "height": 844})
+        assert review.evaluate("(el) => el.scrollWidth <= el.clientWidth + 2"), "Desbordamiento horizontal en móvil"
+        admin.screenshot(path=str(args.output / "seguimiento-inteligente-movil.png"), full_page=True)
+        if original_size:
+            admin.set_viewport_size(original_size)
         for label, evidence in [
             ("Dominio del oficio", "Se revisó un ejemplo de instalación"),
             ("Experiencia comprobada", "Se revisaron dos trabajos declarados"),
@@ -823,7 +850,7 @@ def main():
         admin.screenshot(path=str(args.output / "supervisor-evaluacion.png"), full_page=True)
         review.get_by_role("button", name="Aprobar y entregar a obra").click()
         expect(review.get_by_text("Contacto entregado a obra", exact=True)).to_be_visible()
-        review.get_by_role("button", name="Ver tablero de selección").click()
+        review.get_by_role("button", name="Tablero", exact=True).click()
         board = review.get_by_label("Tablero de selección")
         expect(board.get_by_role("region", name="Entregados a obra").get_by_text(
             "Prospecto sintético de Red de Obras", exact=True
