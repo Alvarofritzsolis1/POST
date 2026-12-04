@@ -78,6 +78,7 @@ import RequirementWorkspace from "./RequirementWorkspace";
 import RequirementsHub from "./RequirementsHub";
 import ProjectWorkflowAnalysis from "./ProjectWorkflowAnalysis";
 import ContractorDirectory from "./ContractorDirectory";
+import ContractorCommuneMap from "./ContractorCommuneMap";
 import {
   Badge,
   dateText,
@@ -162,8 +163,35 @@ export function ResidentNetwork({
   );
 }
 
+function NetworkHomeMap({select}: {select: (area: string) => void}) {
+  const [data, setData] = useState<{communes?: Record<string, number>; without_commune?: number; total: number} | null>(null);
+  const [error, setError] = useState("");
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    let active = true, sequence = 0;
+    const refresh = () => {
+      const current = ++sequence;
+      net<{communes?: Record<string, number>; without_commune?: number; total: number}>("/contractors-directory?smart=true&limit=1&offset=0&sort=recent")
+        .then(value => {if (active && current === sequence) {setData(value);setError("");}})
+        .catch(err => {if (active && current === sequence) {setData(null);setError(errorText(err));}});
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 30000);
+    window.addEventListener("galant-network-changed", refresh);
+    window.addEventListener("galant-contractor-removed", refresh);
+    return () => {active = false;window.clearInterval(timer);window.removeEventListener("galant-network-changed", refresh);window.removeEventListener("galant-contractor-removed", refresh);};
+  }, [retry]);
+  return <div className="nw-home-map">
+    {error ? <div role="alert" className="nw-error">No se pudo cargar el mapa. <button type="button" className="nw-btn" onClick={()=>{setError("");setRetry(n=>n+1);}}>Reintentar</button></div>
+      : !data ? <p role="status" className="nw-muted">Cargando mapa de contratistas…</p>
+      : <><ContractorCommuneMap communes={data.communes ?? {}} selected="" select={select} withoutCommune={data.without_commune ?? 0}/>
+        <button type="button" className="nw-btn nw-home-map-total" onClick={()=>select("")}><ContactRound size={16}/> {data.total} fichas en la red <ArrowRight size={15}/></button></>}
+  </div>;
+}
+
 export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpenUsers?: () => void }) {
   const [contractorQuery, setContractorQuery] = useState("");
+  const [contractorCommune, setContractorCommune] = useState("");
   const [tab, setTab] = useState("home"),
     [catalog, setCatalog] = useState<Catalog>(emptyCatalog);
   const [overview, setOverview] = useState<Overview | null>(null),
@@ -445,6 +473,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
     };
   }, [panel, selectedReq?.id, selectedReq?.editable, selectedReq?.state, catalog]);
   function go(next: string) {
+    setContractorCommune("");
     setTab(next);
     setPage(0);
     setError("");
@@ -746,7 +775,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
         ))}
       </nav>
       {(tab === "contractors" || tab === "profiles") && <ContractorDirectory key={tab} userId={user.id}
-        specialties={catalog.specialties} initialQuery={contractorQuery.trim()}
+        specialties={catalog.specialties} initialQuery={contractorQuery.trim()} initialCommune={contractorCommune}
         openMap={query=>{setContractorQuery(query);go("contractors");}}
         openCards={query=>{setContractorQuery(query);go("profiles");}}
         smart={tab === "profiles"} works={catalog.sites.filter(item => item.editable)}
@@ -967,6 +996,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
                 {["admin", "resident"].includes(user.role) && <button type="button" className="nw-text-button"
                   onClick={() => {setContractorQuery("");go("contractors");}}><MapIcon size={16}/> Ver mapa</button>}
               </div>
+              {["admin", "resident"].includes(user.role) && <NetworkHomeMap key={user.id} select={area=>{setContractorQuery("");go("contractors");setContractorCommune(area);}} />}
               <nav className="nw-home-summary" aria-label="Resumen operativo">
             <button type="button" onClick={() => { setPriority(""); go("requirements"); }}><Building2 size={17}/><strong>{number(overview.requirements)}</strong> necesidades activas</button>
             {!!overview.urgent && <button type="button" className="nw-home-urgent" onClick={() => { setPriority("attention"); go("requirements"); }}><strong>{number(overview.urgent)}</strong> alta prioridad o urgentes <ArrowRight size={14}/></button>}
