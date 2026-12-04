@@ -699,7 +699,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
   return (
     <section className={"nw nw-portal nw-master" + (tab === "facebook"
       ? " nw-facebook-workspace" : tab === "home" ? " nw-home" : tab === "requirements" || tab === "publications" ? " nw-compact-management" : "")}>
-      {tab !== "facebook" && tab !== "requirements" && tab !== "publications" && <div className="nw-heading">
+      {tab !== "facebook" && tab !== "publications" && (tab !== "requirements" || !managementHub) && <div className="nw-heading">
         <div className="nw-master-brand"><span aria-hidden="true"><LayoutDashboard size={21}/></span>
           <div><b>GALANT</b><h1>Red de Obras<span>.</span></h1></div>
         </div>
