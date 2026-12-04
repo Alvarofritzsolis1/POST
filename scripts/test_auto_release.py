@@ -57,10 +57,23 @@ class AutoDeployGateTest(unittest.TestCase):
         self.assertIn("deploy=true", self.output.read_text())
         self.assertIn("15.0.4-rc1 -> 15.0.5-rc1", result.stdout)
 
-    def test_other_main_pushes_do_not_deploy(self):
+    def test_new_main_commit_without_version_increment_deploys(self):
         (self.root / "README.md").write_text("Only documentation\n")
         head = self.commit()
         result = self.gate(head)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("deploy=true", self.output.read_text())
+        self.assertIn("requiere CI completa", result.stdout)
+
+    def test_same_version_dependency_update_deploys(self):
+        package = self.root / "apps/frontend/package.json"
+        package.write_text(json.dumps({"version": "15.0.4-rc1", "dependencies": {"example": "1.0.0"}}))
+        result = self.gate(self.commit())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("deploy=true", self.output.read_text())
+
+    def test_same_commit_does_not_redeploy(self):
+        result = self.gate(self.base)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("deploy=false", self.output.read_text())
 
@@ -69,7 +82,7 @@ class AutoDeployGateTest(unittest.TestCase):
         head = self.commit()
         result = self.gate(head)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Versión incompleta", result.stderr)
+        self.assertIn("no coinciden", result.stderr)
         self.assertFalse(self.output.exists())
 
     def test_mismatched_version_is_rejected(self):
