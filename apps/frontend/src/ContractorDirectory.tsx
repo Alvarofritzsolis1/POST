@@ -18,17 +18,17 @@ type Person = {id:string;name:string;company:string;trades:string[];work_area:st
 type Directory = {rows:Person[];total:number;can_delete:boolean; trade_counts?: Record<string,number>;
   communes?: Record<string,number>; without_commune?:number; available_count?:number; interested_count?:number; work_area?:string};
 const PAGE=24;
-export default function ContractorDirectory({userId, specialties, initialQuery = "", smart = false, works = [], openRequirement, openMap, openCards}: {
-  userId: string; specialties: string[]; initialQuery?: string;
+export default function ContractorDirectory({userId, specialties, initialQuery = "", initialCommune = "", smart = false, works = [], openRequirement, openMap, openCards}: {
+  userId: string; specialties: string[]; initialQuery?: string; initialCommune?: string;
   smart?: boolean; works?: Catalog["sites"]; openRequirement?: (id:string) => void;
-  openMap: (query:string) => void; openCards:(query:string)=>void;
+  openMap: (query:string, commune:string) => void; openCards:(query:string, commune:string)=>void;
 }) {
   const [q,setQ]=useState(initialQuery);
   const [trade,setTrade]=useState("");
   const [site,setSite]=useState("");
   const work = works.find(item => item.id === site) ?? works[0];
   const workId = work?.id ?? "";
-  const [commune,setCommune]=useState("");
+  const [commune,setCommune]=useState(initialCommune);
   const [availability,setAvailability]=useState("all");
   const [interested,setInterested]=useState(false);
   const [sort,setSort]=useState("affinity");
@@ -87,7 +87,7 @@ export default function ContractorDirectory({userId, specialties, initialQuery =
   return <section className={"nw-directory" + (smart ? " nw-directory-smart" : "")}>
     {smart ? <>
       <div className="nw-directory-heading"><h2>Encuentra contratistas</h2>
-        <button type="button" className="nw-btn" onClick={() => openMap(q)}><Map size={16}/> Ver mapa</button>
+        <button type="button" className="nw-btn" onClick={() => openMap(q,commune)}><Map size={16}/> Ver mapa</button>
       </div>
       <section className="nw-smart-filters" aria-label="Buscar contratistas">
         <form className="nw-directory-filters" onSubmit={event => {event.preventDefault(); void load();}}>
@@ -108,6 +108,7 @@ export default function ContractorDirectory({userId, specialties, initialQuery =
             onClick={() => {setAvailability(availability === "available" ? "all" : "available");setPage(0);}}>Disponibles</button>
           {data?.work_area && <button className="nw-btn" type="button" aria-pressed={commune === data.work_area}
             onClick={() => {setCommune(commune === data.work_area ? "" : data.work_area ?? "");setPage(0);}}><MapPin size={15}/> En {data.work_area}</button>}
+          {commune && commune !== data?.work_area && <button type="button" className="nw-btn" aria-pressed={true} aria-label={"Quitar filtro de comuna: " + commune} onClick={() => {setCommune("");setPage(0);}}><MapPin size={15}/> {commune} · Quitar filtro</button>}
           <details><summary>Más filtros</summary><div className="nw-smart-chips">
             <label>Comuna <select aria-label="Comuna de contratistas" value={commune}
               onChange={event => {setCommune(event.target.value);setPage(0);}}>
@@ -136,7 +137,7 @@ export default function ContractorDirectory({userId, specialties, initialQuery =
       {interestError && <p role="alert" className="nw-error">{interestError}</p>}
     </> : <>
       <div className="nw-directory-heading"><h2>Contratistas</h2>
-        <button type="button" className="nw-btn" onClick={()=>openCards(q)}>Fichas <ArrowRight size={16}/></button>
+        <button type="button" className="nw-btn" onClick={()=>openCards(q,commune)}>Fichas <ArrowRight size={16}/></button>
       </div>
       <div className="nw-directory-filters nw-map-filters">
         <label><Search size={16}/><input aria-label="Buscar contratistas" placeholder="Buscar por oficio o nombre"
