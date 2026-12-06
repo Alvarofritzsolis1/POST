@@ -19,7 +19,9 @@ from .galancito_evidence import (REPORTED, QUALIFIED_CREW, crew_mentions, declar
                                  explicit_channel_mentions, location_mentions, personal_statements)
 from .galancito_semantic import consume_confirmation
 from .galancito_communes import find_communes
-from .galancito_contact_email import redact_email_for_intake, remember_shared_email, email_shared_by_sender, REFUSAL
+from .galancito_contact_email import (
+    email_declined, email_shared_by_sender, redact_email_for_intake, remember_shared_email,
+)
 from .galancito_phone import (
     labeled_whatsapp_phone, phone_declined, phone_shared_by_sender, redact_mobile_for_intake, remember_shared_phone,
 )
@@ -184,7 +186,7 @@ def recover_missing_contact(db, lead, *, full_history=False):
         prior = prior_delivered_prompt(db, lead, at=at)
         if phone_pending and phone_declined(body, prior):
             phone_pending = False
-        if email_pending and REFUSAL.search(body):
+        if email_pending and email_declined(body):
             email_pending = False
         states = {}
         if phone_pending and phone_shared_by_sender(body, prior):

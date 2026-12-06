@@ -71,7 +71,7 @@ from .galancito_links import (record_manual_trade,
                               suggest_requirements, link_requirement,
                               unlink_requirement, audit_event, canonical_trade, trade_terms)
 from .galancito_escalation import flag_for_human
-from .facebook_lead_insights import active_trades, ranked_needs, suggestions_for_lead, trace_unique_requirement
+from .facebook_lead_insights import active_trades, distinct_trades, ranked_needs, suggestions_for_lead, trace_unique_requirement
 from .ops_models import Worksite
 from .galancito_knowledge import retrieve, exact_answer
 from .galancito_runtime import infer
@@ -1083,8 +1083,8 @@ def get_lead(lead_id: str, user: User = Depends(administrator),
         FacebookLeadTrade.lead_id == lead.id,
         FacebookLeadTrade.active.is_(True),
     ).order_by(FacebookLeadTrade.first_seen_at, FacebookLeadTrade.id)))
-    view["trades"] = list(dict.fromkeys([*(row.trade for row in trade_rows), *(
-        [lead.specialty] if lead.specialty and not trade_rows else [])]))
+    view["trades"] = distinct_trades(
+        [row.trade for row in trade_rows] or ([lead.specialty] if lead.specialty else []))
     view["trade_sources"] = [
         {"trade": row.trade, "source": row.source, "message_id": row.source_remote_id,
          "at": row.updated_at.isoformat()} for row in trade_rows

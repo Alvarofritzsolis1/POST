@@ -189,10 +189,20 @@ function NetworkHomeMap({select}: {select: (area: string) => void}) {
   </div>;
 }
 
+function linkedNetworkView() {
+  const [prefix, kind, id] = window.location.hash.slice(1).split("/");
+  if (prefix !== "red" || !id) return null;
+  const tab = kind === "requirement" ? "requirements" :
+    kind === "capacity" ? "capacities" :
+    kind === "conversation" ? "messages" :
+    kind === "facebook" ? "facebook" : "matches";
+  return {tab,id};
+}
+
 export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpenUsers?: () => void }) {
   const [contractorQuery, setContractorQuery] = useState("");
   const [contractorCommune, setContractorCommune] = useState("");
-  const [tab, setTab] = useState("home"),
+  const [tab, setTab] = useState(() => linkedNetworkView()?.tab || "home"),
     [catalog, setCatalog] = useState<Catalog>(emptyCatalog);
   const [overview, setOverview] = useState<Overview | null>(null),
     [reqs, setReqs] = useState<RequirementHubPage>({ rows: [], total: 0 });
@@ -419,21 +429,16 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
   }
   useEffect(() => {
     const handle = () => {
-      const [prefix, kind, id] = window.location.hash.slice(1).split("/");
-      if (prefix !== "red" || !id) return;
-      if (kind === "requirement") {
-        setTab("requirements");
+      const target = linkedNetworkView();
+      if (!target) return;
+      const {tab: linkedTab, id} = target;
+      setTab(linkedTab);
+      if (linkedTab === "requirements") {
         void openReq(id);
-      } else if (kind === "capacity") {
-        setTab("capacities");
+      } else if (linkedTab === "capacities") {
         void openCap(id);
-      } else if (kind === "conversation") {
-        setTab("messages");
+      } else if (linkedTab === "messages") {
         setConversationId(id);
-      } else if (kind === "facebook") {
-        setTab("facebook");
-      } else {
-        setTab("matches");
       }
     };
     handle();

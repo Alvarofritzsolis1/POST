@@ -151,6 +151,11 @@ const dateText = (v: string) => {
   catch { return v; }
 };
 
+function linkedContact() {
+  const [prefix, kind, id] = window.location.hash.slice(1).split("/");
+  return prefix === "red" && kind === "facebook" && id ? id : "";
+}
+
 export default function FacebookCenter({ catalog, onReviewPublication, onOpenRequirement, initialTab = "overview" }: {
   catalog: Catalog;
   onOpenRequirement: (id: string) => void;
@@ -158,8 +163,8 @@ export default function FacebookCenter({ catalog, onReviewPublication, onOpenReq
   onReviewPublication: (id: string) => void;
 }) {
   const [center, setCenter] = useState<Center | null>(null);
-  const [tab, setTab] = useState<"overview" | "summary" | "tracking" | "inbox" | "pending" | "publications" | "interactions" | "testing" | "guides" | "knowledge" | "performance">(initialTab);
-  const [selectedId, setSelectedId] = useState("");
+  const [tab, setTab] = useState<"overview" | "summary" | "tracking" | "inbox" | "pending" | "publications" | "interactions" | "testing" | "guides" | "knowledge" | "performance">(() => linkedContact() ? "inbox" : initialTab);
+  const [selectedId, setSelectedId] = useState(linkedContact);
   const [detail, setDetail] = useState<Detail | null>(null);
   const [requirements, setRequirements] = useState<Requirement[]>([]);
   const [reply, setReply] = useState("");
@@ -274,23 +279,19 @@ export default function FacebookCenter({ catalog, onReviewPublication, onOpenReq
   }, []);
   const refreshDetail = useCallback(async (id: string) => {
     if (!id) { setDetail(null); return; }
-    let result = await net<Detail>("/facebook/leads/" + id);
+    const result = await net<Detail>("/facebook/leads/" + id);
+    if (selectedIdRef.current !== id) return;
+    latestInboundRef.current[id] = [...result.messages].reverse().find(msg => msg.direction === "inbound")?.id || "";
+    savedLeadRef.current = result.lead;
+    setDetail(result);
     // Re-evaluate older names declared in chat without an operator copying text.
     if (result.lead.name === "Interesado de Facebook" &&
         result.messages.some((msg) => msg.direction === "inbound") &&
         !recheckedProfilesRef.current.has(id)) {
       recheckedProfilesRef.current.add(id);
-      try {
-        const updated = await change<Lead>("/facebook/leads/" + id + "/refresh-profile", {});
-        result = {...result, lead: {...result.lead, ...updated}};
-      } catch {
-        // Keep the inbox readable even when optional profile reconciliation fails.
-      }
-    }
-    latestInboundRef.current[id] = [...result.messages].reverse().find((m) => m.direction === "inbound")?.id || "";
-    if (selectedIdRef.current === id) {
-      savedLeadRef.current = result.lead;
-      setDetail(result);
+      void change("/facebook/leads/" + id + "/refresh-profile", {}).then(() => {
+        if (selectedIdRef.current === id) void wakeInboxRef.current?.();
+      }).catch(() => {});
     }
   }, []);
   useEffect(() => {
@@ -332,8 +333,8 @@ export default function FacebookCenter({ catalog, onReviewPublication, onOpenReq
   // Desde la campana de GALANT: abrir directamente el contacto que pidió ayuda.
   useEffect(() => {
     const openLinked = () => {
-      const [prefix, kind, leadId] = window.location.hash.slice(1).split("/");
-      if (prefix === "red" && kind === "facebook" && leadId) {
+      const leadId = linkedContact();
+      if (leadId) {
         setSelectedId(leadId);
         setTab("inbox");
       }

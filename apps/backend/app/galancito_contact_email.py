@@ -39,8 +39,12 @@ def email_shared_by_sender(message: str, last_question: str = "") -> str | None:
     return candidate
 
 
+def email_declined(message: str) -> bool:
+    return bool(REFUSAL.search(message) and not EMAIL.search(message))
+
+
 def remember_shared_email(lead, message: str, last_question: str, *, at: datetime) -> bool:
-    if REFUSAL.search(message) and not EMAIL.search(message):
+    if email_declined(message):
         lead.email_opt_out = True
         return False
     value = email_shared_by_sender(message, last_question)

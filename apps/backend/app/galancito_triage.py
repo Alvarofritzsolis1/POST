@@ -95,7 +95,7 @@ class Intake:
 
 
 _APPLICATION = re.compile(
-    r"\b(?:vi|lei|encontre|me aparecio|me interesa|escribo por|hablo por|vengo por) "
+    r"\b(?:vi|lei|encontre|me aparecio|me interesa|escribo por|h?ablo por|vengo por) "
     r"(?:\w+ ){0,3}(?:aviso|publicacion|postulacion|oferta|vacante|anuncio|pega|trabajo)\b|"
     r"\b(?:(?:como|quiero|puedo) (?:puedo )?postul(?:o|ar)(?:me)?|me quiero postular)\b|"
     r"\b(?:informacion|info|detalles|consultar|consulta) (?:\w+ ){0,5}(?:publicacion|aviso|anuncio|oferta|vacante)\b"

@@ -147,7 +147,7 @@ _DATE = r"(?:\d{1,2}/\d{1,2}/20\d{2}|20\d{2}-\d{2}-\d{2})"
 _DAY = (r"(?:hoy|manana|lunes|martes|miercoles|jueves|viernes|sabado|domingo|"
         r"(?:la )?proxima semana|en dos semanas|fin de mes|cuando me necesiten|inmediat[oa])")
 WORK_AREA_CUE = re.compile(
-    r"\b(?:(?:me muevo|nos movemos|me puedo mover|nos podemos mover|puedo ir|puedo trabajar|"
+    r"\b(?:(?:me muevo|nos movemos|me puedo mover|nos podemos mover|puedo ir|puedo trabajar|podemos trabajar|"
     r"trabajo|trabajamos|atiendo|atendemos|busco (?:pega|trabajo|empleo)) (?:solo )?(?:en|por|a)|"
     r"puedo hacer (?:la pega )?en|(?:las )?obras que tomo son en|"
     r"(?:hago|hacemos|instalo|reparo) (?:\w+ ){1,4}en|(?:tambien|solo) en|comunas? de trabajo)\b"
@@ -293,7 +293,9 @@ def _team_update(lead, value: str, previous: str) -> None:
                                  "contamos con equipo", "tenemos equipo de trabajo", "tenemos un equipo",
                                  "puedo traer gente", "puedo llevar gente", "tengo cuadrilla",
                                  "tengo una cuadrilla", "somos un equipo",
-                                 "tengo ayudantes", "trabajamos varios", "puedo ir con gente"))
+                                 "tengo ayudantes", "trabajamos varios", "puedo ir con gente",
+                                 "puedo venir con otras personas", "puedo ir con otras personas",
+                                 "tengo bastante personal", "cuento con todo tipo de personal"))
     # In “trabajo solo en Ñuñoa”, solo limits the work area.
     team_statement = re.sub(r"\b(trabajo|trabajamos) solo en\b", r"\1 en", value)
     solo = _affirmed(team_statement, ("trabajo solo", "trabajo sola", "voy solo", "voy sola",
@@ -302,7 +304,7 @@ def _team_update(lead, value: str, previous: str) -> None:
         solo = True
     if "team_available" in intake_question_fields(previous + "?") or _TEAM_QUESTION in previous or "puedes venir con" in previous:
         solo |= value in {"1", "uno", "solito", "solo", "sola", "sin gente", "sin equipo"}
-        capacity |= value in {"2", "dos", "con gente", "con equipo", "con personas"}
+        capacity |= value in {"2", "dos", "con gente", "con equipo", "con personas", "con mas personas", "con otras personas"}
     if any(p in previous for p in ("vas solo", "irias solo", "trabajas solo")) and value in {"si", "si po", "sipo", "si claro"}:
         solo = True
     if solo and not capacity:
@@ -317,7 +319,8 @@ def _team_update(lead, value: str, previous: str) -> None:
                       r"(?= (?:" + CREW_PERSON_UNIT + r"|en total|"
                       r"que (?:necesitan?|hay que) hacer|y (?:podemos|pueden|puedo|el resto))\b|\s*(?:\||$))", value)
     if not total:
-        total = re.search(r"\btengo " + count + r" (?:ayudantes?|personas?|maestros?|trabajadores?) disponibles\b", value)
+        total = re.search(r"\b(?:tengo|tenemos|cuento con|contamos con) " + count +
+                          r" (?:" + CREW_PERSON_UNIT + r") disponibles\b", value)
     helpers = re.search(
         r"\b(?:puedo ir con|voy con|llevo|puedo llevar) " + count
         + r" (?:ayudantes?|personas?|maestros?|trabajadores?|cabros?|compas?|companeros?)\b", value)

@@ -39,6 +39,23 @@ type Lead = {
   };
 };
 type Detail = { lead: Lead };
+type RecoveryPreview = {
+  changes: Record<string, {before: unknown; after: unknown}>;
+  evidence: Record<string, unknown>;
+};
+const recoveryLabels: Record<string, string> = {
+  display_name: "Nombre", specialty: "Oficio principal", entity_type: "Tipo de contratista",
+  interest_type: "Tipo de interés", team_available: "Equipo de trabajo", workers: "Dotación",
+  has_employees: "Personal contratado", employee_count: "Cantidad de empleados",
+  experience: "Experiencia", work_area: "Cobertura de trabajo", work_communes: "Comunas",
+  availability: "Disponibilidad", trades: "Oficios", phone_recorded: "Teléfono", email_recorded: "Correo",
+  "declared_context.crew_size": "Dotación aproximada", "declared_context.declared_origin": "Procedencia",
+  "declared_context.preferred_contact": "Canal preferido", "declared_context.crew_expandable": "Ampliación de cuadrilla",
+  "declared_context.worked_at_galilea": "Experiencia en Galilea",
+  "declared_context.galilea_experience_detail": "Detalle de experiencia en Galilea",
+  "declared_context.notice_trade": "Oficio del aviso",
+  "declared_context.additional_services_pending": "Otros servicios",
+};
 type BriefFact = { key:string; label:string; value:string; source:"chat"|"manual"|"registrado";
   at:string|null; source_message_id:string|null };
 type Brief = { summary:string; facts:BriefFact[]; missing:string[];
@@ -94,12 +111,15 @@ export default function FacebookPersonSheet({person,onClose,onChanged,onOpenChat
   const [notice,setNotice]=useState("");
   const [saving,setSaving]=useState(false);
   const [editing,setEditing]=useState(false);
+  const [recovery,setRecovery]=useState<RecoveryPreview|null>(null);
   const [phone,setPhone]=useState("");
   const [email,setEmail]=useState("");
   const [date,setDate]=useState("");
   const [notes,setNotes]=useState("");
   const dialog=useRef<HTMLDivElement>(null);
   const closeButton=useRef<HTMLButtonElement>(null);
+  const onCloseRef=useRef(onClose);
+  onCloseRef.current=onClose;
   // Evitar que un clic externo o un cambio al chat descarte datos pendientes.
   const unsavedRef=useRef(false);
   const editingRef=useRef(false);
@@ -114,7 +134,7 @@ export default function FacebookPersonSheet({person,onClose,onChanged,onOpenChat
     if (unsavedRef.current && !window.confirm("Hay cambios sin guardar. ¿Salir sin guardarlos?")) return false;
     return true;
   };
-  const exitSheet=()=>{if(confirmExit())onClose();};
+  const exitSheet=()=>{if(confirmExit())onCloseRef.current();};
   useEffect(()=>{
     const oldFocus=document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const scroll=document.body.style.overflow;
@@ -135,7 +155,7 @@ export default function FacebookPersonSheet({person,onClose,onChanged,onOpenChat
     }
     document.addEventListener("keydown",keydown);
     return()=>{document.removeEventListener("keydown",keydown);document.body.style.overflow=scroll;oldFocus?.focus();};
-  },[onClose]);
+  },[]);
   async function reload(){
     const [detail,insight,history,snapshot]=await Promise.all([
       net<Detail>("/facebook/leads/"+person.id+"?include_messages=false"),
@@ -151,17 +171,21 @@ export default function FacebookPersonSheet({person,onClose,onChanged,onOpenChat
   }
   useEffect(()=>{
     let enabled=true;
-    Promise.all([
-      net<Detail>("/facebook/leads/"+person.id+"?include_messages=false"),
-      net<Insights>("/facebook/leads/"+person.id+"/insights").catch(()=>null),
-      net<Trace[]>("/facebook/leads/"+person.id+"/trace").catch(()=>[]),
-    ]).then(([detail,insight,history])=>{
+    setData(null);setInsights(null);setTrace([]);setEditing(false);setRecovery(null);setError("");setNotice("");
+    const path="/facebook/leads/"+person.id;
+    let refreshing=true;
+    void net<Detail>(path+"?include_messages=false").then(detail=>{
       if(!enabled)return;
-      setData(detail);setInsights(insight);setTrace(history);
-      setPhone(detail.lead.contact_phone||"");setEmail(detail.lead.contact_email||"");setDate(detail.lead.follow_up_on||"");
-      setNotes(detail.lead.follow_up_note||"");
-    }).catch(e=>{if(enabled)setError(errorText(e));});
-    let refreshing=false;
+      setData(detail);
+      setPhone(detail.lead.contact_phone||"");setEmail(detail.lead.contact_email||"");
+      setDate(detail.lead.follow_up_on||"");setNotes(detail.lead.follow_up_note||"");
+    }).catch(e=>{if(enabled)setError(errorText(e));}).finally(()=>{refreshing=false;});
+    void net<Insights>(path+"/insights").then(insight=>{
+      if(enabled)setInsights(insight);
+    }).catch(()=>{});
+    void net<Trace[]>(path+"/trace").then(history=>{
+      if(enabled)setTrace(history);
+    }).catch(()=>{});
     let recoveryAttempted=false;
     const refreshFacts=async()=>{
       if(!enabled||document.hidden||editingRef.current||refreshing)return;
@@ -169,7 +193,8 @@ export default function FacebookPersonSheet({person,onClose,onChanged,onOpenChat
       try{
         let detail=await net<Detail>("/facebook/leads/"+person.id+"?include_messages=false");
         if(!enabled||editingRef.current)return;
-        if(!recoveryAttempted&&(!detail.lead.contact_phone||!detail.lead.contact_email)){
+        if(!recoveryAttempted&&((!detail.lead.contact_phone&&!detail.lead.phone_opt_out)||
+                                  (!detail.lead.contact_email&&!detail.lead.email_opt_out))){
           recoveryAttempted=true;
           await change("/facebook/leads/"+person.id+"/recover-contact",{});
           detail=await net<Detail>("/facebook/leads/"+person.id+"?include_messages=false");
@@ -253,6 +278,32 @@ export default function FacebookPersonSheet({person,onClose,onChanged,onOpenChat
       setNotice("Solicitud de número puesta en cola de Messenger.");onChanged();
     }catch(e){setError(errorText(e));}finally{setSaving(false);}
   }
+  async function recoverProfile(apply: boolean){
+    if(saving||editing)return;
+    setSaving(true);setError("");setNotice("");
+    const route="/facebook/leads/"+person.id+"/refresh-profile";
+    try{
+      if(apply){
+        await change(route,{});
+        setRecovery(null);
+        await reload();
+        setNotice("Recuperación aplicada a la ficha.");
+        onChanged();
+      }else{
+        setRecovery(await change<RecoveryPreview>(route+"?dry_run=true",{}));
+      }
+    }catch(e){setError(errorText(e));}
+    finally{setSaving(false);}
+  }
+  const recoveryFields = recovery ? Object.entries(recoveryLabels).flatMap(([field,label]) => {
+    const [parent,child]=field.split(".");
+    const change=recovery.changes[parent];
+    if(!change)return [];
+    if(!child)return [label];
+    const before=(change.before as Record<string,unknown>|null)?.[child];
+    const after=(change.after as Record<string,unknown>|null)?.[child];
+    return before!==after && recovery.evidence[field] ? [label] : [];
+  }) : [];
   const lead=data?.lead;
   const linked=new Set(lead?.linked_needs || (lead?.requirement_id?[lead.requirement_id]:[]));
   const matches=insights?.matches||person.matches||[];
@@ -397,6 +448,20 @@ export default function FacebookPersonSheet({person,onClose,onChanged,onOpenChat
                 <div className="fbps-missing">{lead.profile.missing.map(t=><div key={t}>
                   <AlertCircle size={15}/>{t}</div>)}</div>:
                 <p className="fbps-muted">Sin campos básicos pendientes. Los antecedentes requieren validación.</p>}
+              <button type="button" className="fbps-inline-action" disabled={saving||editing}
+                onClick={()=>void recoverProfile(false)}><ClipboardList size={15}/> Revisar datos del chat</button>
+              {recovery&&<div role="status">
+                <p>{recoveryFields.length
+                  ? "Se encontraron declaraciones para actualizar estos campos."
+                  : "El historial revisado no aporta datos nuevos para la ficha."}</p>
+                {!!recoveryFields.length&&<>
+                  <ul>{recoveryFields.map(label=><li key={label}>{label}</li>)}</ul>
+                  <button type="button" className="fbps-button main" disabled={saving||editing}
+                    onClick={()=>void recoverProfile(true)}>Aplicar recuperación</button>
+                </>}
+                <button type="button" className="fbps-button" disabled={saving}
+                  onClick={()=>setRecovery(null)}>Cerrar revisión</button>
+              </div>}
             </section>
             <section className="fbps-card"><h3><Link2 size={18}/> Necesidades relacionadas</h3>
               {!matches.length&&!(person.links||[]).length&&
