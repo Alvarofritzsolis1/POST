@@ -244,6 +244,49 @@ def test_rejects_repeated_generic_and_unconfirmed_replies(reply):
                            prior="¿En qué comuna puedes trabajar?") is None
 
 
+def test_model_cannot_repeat_an_intake_field_by_rewording_it():
+    fragment = Fragment("team-answer", utcnow(), "Tenemos cuadrillas disponibles")
+    draft = Turn(i="intake", q="area", r="¿Dónde puedes trabajar?", d=[])
+    reasons = []
+    assert validated_reply(draft, {}, [], fragment.text, (fragment,),
+                           prior="¿En qué comuna puedes trabajar?", rejections=reasons) is None
+    assert reasons == ["generic_or_repeated_question"]
+
+
+def test_intake_persists_both_roles_and_availability_with_separate_evidence(network, monkeypatch):
+    sessions = configure(network, monkeypatch)
+    monkeypatch.setenv("FACEBOOK_AI_ENABLED", "false")
+    settings.cache_clear()
+    with sessions.begin() as db:
+        lead = db.scalar(select(FacebookLead))
+        lead.specialty, lead.specialty_source = "Pintura", "manual"
+        lead.profile_sources = {"specialty": {"source": "manual"}}
+        lead_id = lead.id
+        at = utcnow() - timedelta(seconds=2)
+        db.add(FacebookChatMessage(org_id=lead.org_id, page_id=lead.page_id, lead_id=lead_id,
+            direction="outbound", state="sent", created_at=at, updated_at=at,
+            body="¿Ofreces trabajos por tu cuenta, buscas empleo o haces las dos cosas?"))
+    assert incoming(network, "Gracias, las dos cosas hago las dos cosas particulares",
+                    mid="synthetic-both").status_code == 200
+    assert incoming(network, "Tenemos cuadrillas según el avance que necesiten",
+                    mid="synthetic-team").status_code == 200
+    assert incoming(network, "Disponibilidad inmediata", mid="synthetic-available").status_code == 200
+    with sessions() as db:
+        saved = db.get(FacebookLead, lead_id)
+        assert saved.interest_type == "both"
+        assert saved.team_available is True and saved.workers is None
+        assert saved.availability == "Disponibilidad inmediata"
+        assert saved.specialty == "Pintura" and saved.profile_sources["specialty"]["source"] == "manual"
+        assert saved.profile_sources["interest_type"]["message_id"] == "synthetic-both"
+        assert saved.profile_sources["team_available"]["message_id"] == "synthetic-team"
+        assert saved.profile_sources["availability"]["message_id"] == "synthetic-available"
+    directory = network["send"](network["admin"], "/contractors-directory?smart=true&available=true", method="GET")
+    assert directory.status_code == 200, directory.text
+    row = next(row for row in directory.json()["rows"] if row["id"] == lead_id)
+    assert row["interest"] == "both" and row["availability"] == "Disponibilidad inmediata"
+    assert "Disponibilidad" not in row["essential_missing"]
+
+
 def test_tries_a_contextual_clarification_before_handing_off(network, monkeypatch):
     sessions = configure(network, monkeypatch)
     assert incoming(network, "No cacho bien lo de los papeles", mid="documents-doubt").status_code == 200
@@ -601,7 +644,8 @@ def test_compound_payment_question_is_answered_without_guessing_terms(network, m
         lead = db.scalar(select(FacebookLead))
         assert lead.needs_support is False and lead.ai_paused is False
 
-def test_cuento_con_equipo_burst_does_not_force_human(network, monkeypatch):
+@pytest.mark.parametrize("declared_trade", [False, True])
+def test_cuento_con_equipo_burst_does_not_force_human(network, monkeypatch, declared_trade):
     """The production-style presentation cannot be lost to a drafting outage."""
     from app.galancito_links import trade_terms
     from app.galancito_triage import is_pure_greeting
@@ -615,11 +659,12 @@ def test_cuento_con_equipo_burst_does_not_force_human(network, monkeypatch):
     )
 
     sessions = configure(network, monkeypatch)
-    for i, line in enumerate((
-        "Hola", "Buenas trades",
-        "Le. Ablo por trabajo de pintura yeso eifs textura completo",
-        "Cuento con equipo de trabajo en ambas partidas",
-    ), start=1):
+    fragments = ["Hola", "Buenas trades"]
+    if declared_trade:
+        fragments.append("Soy pintor y hago yeso")
+    fragments.extend(("Le. Ablo por trabajo de pintura yeso eifs textura completo",
+                      "Cuento con equipo de trabajo en ambas partidas"))
+    for i, line in enumerate(fragments, start=1):
         assert incoming(network, line, mid=f"contractor-burst-{i}").status_code == 200
     with sessions.begin() as db:
         job = db.scalar(select(FacebookChatMessage).where(
@@ -643,18 +688,20 @@ def test_cuento_con_equipo_burst_does_not_force_human(network, monkeypatch):
     ))
     assert process_chat_next(sessions)
     assert len(delivered) == 1
-    # The model may ask about service-offer intent before the work commune.
-    # Both are legitimate missing fields. Neither should re-ask the known
-    # specialties/team or transfer the conversation to human attention.
+    # A reference to the advert does not answer the question about their own trade.
     from app.galancito_intake import intake_question_fields
     asked = intake_question_fields(delivered[0])
-    assert asked & {"interest_type", "work_communes", "workers", "experience"}
-    assert not asked & {"specialty", "team_available"}
+    if declared_trade:
+        assert asked & {"interest_type", "work_communes", "workers", "experience"}
+        assert not asked & {"specialty", "team_available"}
+    else:
+        assert asked == {"specialty"}
     assert "atención humana" not in delivered[0].lower()
     with sessions() as db:
         lead = db.scalar(select(FacebookLead))
         assert not lead.needs_support and not lead.ai_paused
         assert lead.team_available is True and lead.workers is None
+        assert bool(lead.specialty) is declared_trade
 
 
 def test_non_model_professional_presentation_does_not_auto_handoff(network, monkeypatch):

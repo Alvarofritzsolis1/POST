@@ -557,7 +557,8 @@ def validated_reply(decision, facts, declarations, context, fragments, *, prior=
     if "?" in reply:
         asked_text = plain(reply.rsplit("¿", 1)[-1])
         prior_text = plain(prior.rsplit("¿", 1)[-1]) if "?" in prior else ""
-        if (prior_text and asked_text == prior_text) or GENERIC_QUESTION.fullmatch(asked_text):
+        repeats_field = decision.i in {"intake", "contact"} and bool(asked & intake_question_fields(prior))
+        if repeats_field or (prior_text and asked_text == prior_text) or GENERIC_QUESTION.fullmatch(asked_text):
             return reject("generic_or_repeated_question")
     if "?" in reply and question == "none":
         return reject("unlabeled_question")

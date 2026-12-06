@@ -107,3 +107,11 @@ def test_smart_directory_affinity_and_shortlist_are_scoped_to_work(network):
     assert n["send"](n["admin"], path + "&interested=true", method="GET").json()["total"] == 0
     assert n["send"](n["admin"], "/contractors-directory/" + lead_id, method="DELETE").status_code == 200
     assert n["send"](n["a"], path + "&interested=true", method="GET").json()["interested_count"] == 0
+
+
+def test_smart_directory_recognizes_legacy_immediate_availability(network):
+    lead_id = _lead(network, availability="Desde inmediata")
+    response = network["send"](network["admin"], "/contractors-directory?smart=true&available=true", method="GET")
+    assert response.status_code == 200, response.text
+    row = next(row for row in response.json()["rows"] if row["id"] == lead_id)
+    assert "Disponibilidad" not in row["essential_missing"]

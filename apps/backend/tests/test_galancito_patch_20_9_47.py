@@ -39,9 +39,17 @@ def test_volunteered_trade_from_professional_experience():
     assert lead.experience == "20 años"
 
 
-def test_notice_with_typo_is_not_the_contacts_trade():
-    from app.galancito_triage import asks_about_application
-    assert asks_about_application("Le ablo por trabajo de pintura")
+def test_notice_with_typo_is_not_the_contacts_trade(network, monkeypatch):
+    from app.galancito_memory import apply_messenger_message
+    org_id = enable_messaging(network, monkeypatch)
+    with network["Session"].begin() as db:
+        lead = FacebookLead(org_id=org_id, page_id=settings().facebook_page_id,
+                            psid="123456789012345")
+        db.add(lead)
+        db.flush()
+        apply_messenger_message(db, lead, "Le ablo por trabajo de pintura", "",
+                                remote_id="synthetic-advert-reference", at=utcnow())
+        assert not lead.specialty
 
 
 def test_crew_answer_records_team_without_inventing_size():

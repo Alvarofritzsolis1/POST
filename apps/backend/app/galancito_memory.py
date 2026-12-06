@@ -475,7 +475,10 @@ def apply_messenger_message(db, lead, message, prior, *, remote_id, at, historic
             message, prior = "busco trabajo y ofrezco servicios", ""
     # A role confirmation is not a request for an advert. Do not discard
     # professional corrections and additional declarations in that context.
-    if asking_about_notice := (REPORTED.search(plain(message)) or asks_about_application(message) or (
+    # Recognize this colloquial spelling only for attribution. An introductory
+    # advert reference should not take precedence over later answers in a burst.
+    notice_text = re.sub(r"\bablo por\b", "hablo por", message, flags=re.I)
+    if asking_about_notice := (REPORTED.search(plain(message)) or asks_about_application(notice_text) or (
             referring_to_application(prior) and not application_role_question(prior))):
         # An oficio or comuna quoted from an advert belongs to that advert.
         # Preserve separate first-person declarations in the same message.
