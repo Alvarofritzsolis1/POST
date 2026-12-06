@@ -147,7 +147,7 @@ _DATE = r"(?:\d{1,2}/\d{1,2}/20\d{2}|20\d{2}-\d{2}-\d{2})"
 _DAY = (r"(?:hoy|manana|lunes|martes|miercoles|jueves|viernes|sabado|domingo|"
         r"(?:la )?proxima semana|en dos semanas|fin de mes|cuando me necesiten|inmediat[oa])")
 WORK_AREA_CUE = re.compile(
-    r"\b(?:(?:me muevo|nos movemos|me puedo mover|nos podemos mover|puedo ir|puedo trabajar|"
+    r"\b(?:(?:me muevo|nos movemos|me puedo mover|nos podemos mover|puedo ir|puedo trabajar|podemos trabajar|"
     r"trabajo|trabajamos|atiendo|atendemos|busco (?:pega|trabajo|empleo)) (?:solo )?(?:en|por|a)|"
     r"puedo hacer (?:la pega )?en|(?:las )?obras que tomo son en|"
     r"(?:hago|hacemos|instalo|reparo) (?:\w+ ){1,4}en|(?:tambien|solo) en|comunas? de trabajo)\b"
@@ -196,7 +196,8 @@ def _role_update(lead, value: str, previous: str) -> None:
     if "interest_type" in intake_question_fields(previous + "?") or _INTEREST_QUESTION in previous:
         service |= value in {"1", "uno", "servicios", "contratista", "independiente", "ofrezco trabajo", "por mi cuenta"}
         worker |= value in {"2", "dos", "empleo", "pega", "trabajador", "trabajadora"}
-        if value in {"ambos", "ambas", "las dos", "los dos", "las dos cosas", "ambos roles"}:
+        if (value in {"ambos", "ambas", "las dos", "los dos", "las dos cosas", "ambos roles"}
+                or re.fullmatch(r"(?:gracias )?(?:hago )?las dos cosas(?: hago las dos cosas)?(?: particulares)?", plain(value))):
             service = worker = True
     current = getattr(lead, "interest_type", "unknown")
     if service and worker:
@@ -293,7 +294,11 @@ def _team_update(lead, value: str, previous: str) -> None:
                                  "contamos con equipo", "tenemos equipo de trabajo", "tenemos un equipo",
                                  "puedo traer gente", "puedo llevar gente", "tengo cuadrilla",
                                  "tengo una cuadrilla", "somos un equipo",
-                                 "tengo ayudantes", "trabajamos varios", "puedo ir con gente"))
+                                 "tengo ayudantes", "trabajamos varios", "puedo ir con gente",
+                                 "puedo venir con otras personas", "puedo ir con otras personas",
+                                 "tengo bastante personal", "cuento con todo tipo de personal",
+                                 "tengo cuadrillas", "tenemos cuadrillas", "cuento con cuadrillas",
+                                 "contamos con cuadrillas"))
     # In “trabajo solo en Ñuñoa”, solo limits the work area.
     team_statement = re.sub(r"\b(trabajo|trabajamos) solo en\b", r"\1 en", value)
     solo = _affirmed(team_statement, ("trabajo solo", "trabajo sola", "voy solo", "voy sola",
@@ -302,7 +307,7 @@ def _team_update(lead, value: str, previous: str) -> None:
         solo = True
     if "team_available" in intake_question_fields(previous + "?") or _TEAM_QUESTION in previous or "puedes venir con" in previous:
         solo |= value in {"1", "uno", "solito", "solo", "sola", "sin gente", "sin equipo"}
-        capacity |= value in {"2", "dos", "con gente", "con equipo", "con personas"}
+        capacity |= value in {"2", "dos", "con gente", "con equipo", "con personas", "con mas personas", "con otras personas"}
     if any(p in previous for p in ("vas solo", "irias solo", "trabajas solo")) and value in {"si", "si po", "sipo", "si claro"}:
         solo = True
     if solo and not capacity:
@@ -317,7 +322,8 @@ def _team_update(lead, value: str, previous: str) -> None:
                       r"(?= (?:" + CREW_PERSON_UNIT + r"|en total|"
                       r"que (?:necesitan?|hay que) hacer|y (?:podemos|pueden|puedo|el resto))\b|\s*(?:\||$))", value)
     if not total:
-        total = re.search(r"\btengo " + count + r" (?:ayudantes?|personas?|maestros?|trabajadores?) disponibles\b", value)
+        total = re.search(r"\b(?:tengo|tenemos|cuento con|contamos con) " + count +
+                          r" (?:" + CREW_PERSON_UNIT + r") disponibles\b", value)
     helpers = re.search(
         r"\b(?:puedo ir con|voy con|llevo|puedo llevar) " + count
         + r" (?:ayudantes?|personas?|maestros?|trabajadores?|cabros?|compas?|companeros?)\b", value)
@@ -404,6 +410,10 @@ def _availability_update(lead, message: str, previous: str, *, on_date=None) -> 
         return
     if any(phrase in value for phrase in ("sin disponibilidad", "no puedo empezar aun")):
         lead.availability = "Sin disponibilidad"
+        return
+    if (re.fullmatch(r"(?:(?:tengo )?disponibilidad inmediata|(?:estoy )?disponible ahora)", value)
+            or (asked and value in {"inmediata", "inmediato", "de inmediato"})):
+        lead.availability = "Disponibilidad inmediata"
         return
     cue = re.search(r"\b(?:disponibl[ea]s?|puedo (?:empezar|comenzar|partir|desde)|arranco|parto|"
                     r"comienzo|empiezo|puedo ir)\b|\bdesde (?:el )?(?=" + _DAY + r"\b)", value)
@@ -704,7 +714,8 @@ def next_intake_reply(message: str, facts: dict, prior_prompt: str = "") -> str 
     )
     if not engaged:
         return None
-    question = next(iter(pending_professional_questions(facts).values()), None)
+    pending = pending_professional_questions(facts)
+    question = next(iter(pending.values()), None)
     intent = facts.get("interest_type", "unknown")
     if not question and (intent in {"service_offer", "employment", "both"}
           and (facts.get("specialty") or facts.get("trades"))
@@ -715,10 +726,11 @@ def next_intake_reply(message: str, facts: dict, prior_prompt: str = "") -> str 
         return "Para coordinar, ¿me dejas tu celular? Si prefieres, seguimos por aquí."
     if not question:
         return "Podemos seguir por aquí si tienes dudas sobre el trabajo."
-    if plain(question) in plain(prior_prompt):
-        if facts.get("turn_changed"):
-            return "Podemos seguir por aquí si quieres agregar algo."
-        return "Está bien. Podemos seguir con esto cuando tengas el dato o conversar sobre otra duda."
+    prior_fields = intake_question_fields(prior_prompt)
+    if plain(question) in plain(prior_prompt) or prior_fields.intersection(intake_question_fields(question)):
+        question = next((prompt for field, prompt in pending.items() if field not in prior_fields), None)
+        if not question:
+            return "Podemos dejar ese dato pendiente y seguir por aquí si tienes otra consulta."
     if question == GALILEA_QUESTION:
         return question
     return (_friendly_ack(message, facts, question, prior_prompt) + " " + question).strip()[:540]

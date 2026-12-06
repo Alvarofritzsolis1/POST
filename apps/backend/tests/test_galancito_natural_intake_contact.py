@@ -47,6 +47,12 @@ def test_reject_repeat_of_known_information():
     assert not acceptable_intake_draft("Gracias, quedó anotado.", complete())
 
 
+def test_local_reply_moves_to_a_different_pending_field():
+    facts = complete(experience="", work_area="", turn_changed=True)
+    assert next_intake_reply("Hago pintura interior y exterior", facts,
+                             "¿Cuánta experiencia tienes?") == "¿En qué comuna puedes trabajar?"
+
+
 def test_job_advert_first():
     assert quick_reply("hola vi un trabajo") == "¡Hola! ¿Qué trabajo viste?"
 

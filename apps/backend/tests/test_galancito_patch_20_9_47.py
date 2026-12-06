@@ -32,6 +32,41 @@ def test_equipment_negation_and_other_people_do_not_become_crew(text):
     assert lead.workers is None
 
 
+def test_volunteered_trade_from_professional_experience():
+    lead = blank_lead()
+    apply_intake(lead, "Tengo 20 años de experiencia en el rubro de la pintura.")
+    assert lead.specialty == "Pintura"
+    assert lead.experience == "20 años"
+
+
+def test_notice_with_typo_is_not_the_contacts_trade(network, monkeypatch):
+    from app.galancito_memory import apply_messenger_message
+    org_id = enable_messaging(network, monkeypatch)
+    with network["Session"].begin() as db:
+        lead = FacebookLead(org_id=org_id, page_id=settings().facebook_page_id,
+                            psid="123456789012345")
+        db.add(lead)
+        db.flush()
+        apply_messenger_message(db, lead, "Le ablo por trabajo de pintura", "",
+                                remote_id="synthetic-advert-reference", at=utcnow())
+        assert not lead.specialty
+
+
+def test_crew_answer_records_team_without_inventing_size():
+    lead = blank_lead()
+    apply_intake(lead, "Con más personas", "¿Trabajas solo o puedes venir con otras personas?")
+    assert lead.team_available is True
+    assert lead.workers is None
+    assert lead.has_employees is None
+
+
+def test_professional_count_keeps_available_workers_separate_from_employment():
+    lead = blank_lead()
+    apply_intake(lead, "Tengo 6 pintores disponibles.")
+    assert lead.team_available is True and lead.workers == 6
+    assert lead.has_employees is None
+
+
 def remember(lead, message, prior="", *, at=None, remote_id="synthetic-evidence"):
     remember_declared_context(lead, message, prior, remote_id=remote_id, at=at or utcnow())
     return lead.profile_sources.get("_declared_context", {})

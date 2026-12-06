@@ -60,6 +60,10 @@ def _date(value: str | None):
         return None
 
 
+def _declares_immediate_availability(value: str | None) -> bool:
+    return plain(value or "") in {"inmediata", "disponibilidad inmediata", "disponible ahora", "desde inmediata"}
+
+
 def _fit(lead, trades: list[str], requirement):
     """Fixed weights: missing evidence never becomes a perfect 100% match."""
     required = trade_terms(requirement.specialty) or [requirement.specialty]
@@ -107,7 +111,7 @@ def _handoff_fields(lead, trades):
         "Oficio": bool(trades),
         "Comuna": bool((lead.work_area or "").strip()),
         "Experiencia": bool((lead.experience or "").strip() and lead.experience != "No informado por el interesado"),
-        "Disponibilidad": bool(_date(lead.availability) or plain(lead.availability or "") in {"inmediata", "disponibilidad inmediata", "disponible ahora"}),
+        "Disponibilidad": bool(_date(lead.availability) or _declares_immediate_availability(lead.availability)),
         "Contacto": bool((lead.contact_phone and not lead.phone_opt_out) or
                          (lead.contact_email and not lead.email_opt_out) or lead.phone_opt_out or lead.email_opt_out),
     }
@@ -1236,9 +1240,8 @@ def contractors_directory(
         if (trade == "__unclassified" and trades) or (trade and trade != "__unclassified" and wanted not in keys):
             continue
         declared = _date(lead.availability)
-        is_available = bool((declared and declared <= today()) or plain(lead.availability or "") in {
-            "inmediata", "disponibilidad inmediata", "disponible ahora",
-        }) if smart else False
+        is_available = smart and bool((declared and declared <= today())
+                                      or _declares_immediate_availability(lead.availability))
         declared_state = "available" if is_available else "future" if declared else "unknown"
         if smart and ((available and not is_available) or (interested and lead.id not in saved)
                       or (availability_state != "all" and availability_state != declared_state)):

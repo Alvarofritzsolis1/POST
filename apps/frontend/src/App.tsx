@@ -80,9 +80,13 @@ const navGroups = [
   { title: "CUMPLIMIENTO", ids: ["documents", "contributions", "evaluations"] },
   { title: "ADMINISTRACIÓN", ids: ["administration", "imports", "reports", "settings", "ai_admin"] },
 ] as const;
+const isNetworkLink = () => /^#red\/[^/]+\/[^/]+/.test(window.location.hash);
+const platformDataSections = new Set(["home", "contributions", "reports", "documents"]);
+
 // La URL y el estado del historial deben determinar la ruta desde el primer render.
 function sectionFromLocation(): string {
   const pathname = window.location.pathname;
+  if (isNetworkLink()) return "network";
   if (pathname.startsWith("/configuracion/automatizacion")) return "javiera_config";
   if (pathname.startsWith("/proyecto-javiera")) return "javiera";
   if (pathname.startsWith("/admin/ia") || pathname.startsWith("/admin/configuracion/ia")) return "ai_admin";
@@ -235,7 +239,10 @@ function App() {
   const refreshGeneration = useRef(0);
   const lastActivity = useRef<string | null>(null);
   useEffect(() => {
-    const update = () => setHash(window.location.hash);
+    const update = () => {
+      setHash(window.location.hash);
+      if (isNetworkLink()) setSection("network");
+    };
     window.addEventListener("hashchange", update);
     return () => window.removeEventListener("hashchange", update);
   }, []);
@@ -317,41 +324,39 @@ function App() {
       .catch((e) => setError(errorText(e)));
   }, [user, applyPreferences]);
   const refresh = useCallback(async () => {
-    if (!user || user.role !== "admin" || section === "network" || section === "configuration") return;
+    if (!user || user.role !== "admin" || !platformDataSections.has(section)) return;
     const generation = ++refreshGeneration.current;
     try {
       const [o, c, m, a] = await Promise.all([
-        read<Overview>("/ops/overview?" + params),
-        read<{ rows: Contribution[]; total: number; summary: Summary }>(
-          "/ops/contributions?" +
-            params +
-            "&include_sporadic=" +
-            sporadic +
-            "&limit=50&offset=" +
-            page * 50 +
-            "&q=" +
-            encodeURIComponent(debouncedSearch) +
-            "&state=" +
-            encodeURIComponent(filter) +
-            "&kind=" +
-            encodeURIComponent(classification),
-        ),
-        read<MatrixRow[]>("/ops/document-reviews?" + params),
-        section === "home" ? read<LaborAlerts>("/labor/alerts?" + params) : Promise.resolve(null),
+        section === "home" ? read<Overview>("/ops/overview?" + params) : null,
+        section === "contributions" || section === "reports"
+          ? read<{ rows: Contribution[]; total: number; summary: Summary }>(
+              "/ops/contributions?" +
+                params +
+                "&include_sporadic=" +
+                sporadic +
+                "&limit=50&offset=" +
+                page * 50 +
+                "&q=" +
+                encodeURIComponent(debouncedSearch) +
+                "&state=" +
+                encodeURIComponent(filter) +
+                "&kind=" +
+                encodeURIComponent(classification),
+          ) : null,
+        section === "documents" ? read<MatrixRow[]>("/ops/document-reviews?" + params) : null,
+        section === "home" ? read<LaborAlerts>("/labor/alerts?" + params) : null,
       ]);
       if (generation === refreshGeneration.current) {
-        if (
-          lastActivity.current &&
-          o.activity[0]?.id !== lastActivity.current &&
-          profile?.preferences.notifications
-        )
-          setNotice(
-            "Hay nueva actividad en tu organización. Los datos se actualizaron.",
-          );
-        lastActivity.current = o.activity[0]?.id || null;
-        setOverview(previous => JSON.stringify(previous) === JSON.stringify(o) ? previous : o);
-        setContributions(previous => JSON.stringify(previous) === JSON.stringify(c) ? previous : c);
-        setMatrix(previous => JSON.stringify(previous) === JSON.stringify(m) ? previous : m);
+        if (o) {
+          if (lastActivity.current && o.activity[0]?.id !== lastActivity.current && profile?.preferences.notifications) {
+            setNotice("Hay nueva actividad en tu organización. Los datos se actualizaron.");
+          }
+          lastActivity.current = o.activity[0]?.id || null;
+          setOverview(previous => JSON.stringify(previous) === JSON.stringify(o) ? previous : o);
+        }
+        if (c) setContributions(previous => JSON.stringify(previous) === JSON.stringify(c) ? previous : c);
+        if (m) setMatrix(previous => JSON.stringify(previous) === JSON.stringify(m) ? previous : m);
         if (a) setLaborAlerts(previous => JSON.stringify(previous) === JSON.stringify(a) ? previous : a);
         setError("");
       }
@@ -370,7 +375,10 @@ function App() {
     section,
   ]);
   useEffect(() => {
-    if (!user || user.role !== "admin" || section === "network" || section === "configuration") return;
+    if (!user || user.role !== "admin" || !platformDataSections.has(section)) {
+      setLoading(false);
+      return;
+    }
     let active = true;
     const update = () => {
       // Al volver a una pestaña no forzamos una nueva carga: el sondeo visible conserva los datos.
@@ -382,20 +390,28 @@ function App() {
     });
     const timer = setInterval(update, 30000);
     window.addEventListener("galant-changed", update);
+    return () => {
+      active = false;
+      refreshGeneration.current++;
+      clearInterval(timer);
+      window.removeEventListener("galant-changed", update);
+    };
+  }, [refresh, section, user]);
+  useEffect(() => {
+    if (!user || user.role !== "admin") return;
+    let active = true;
     const sitesUpdate = () => {
       void opsApi
         .sites()
-        .then(setSites)
-        .catch((e) => setError(errorText(e)));
+        .then(value => { if (active) setSites(value); })
+        .catch(e => { if (active) setError(errorText(e)); });
     };
     window.addEventListener("galant-changed", sitesUpdate);
     return () => {
       active = false;
-      clearInterval(timer);
-      window.removeEventListener("galant-changed", update);
       window.removeEventListener("galant-changed", sitesUpdate);
     };
-  }, [refresh, user]);
+  }, [user]);
   useEffect(() => {
     setPage(0);
   }, [site, period, search, filter, classification, section]);
@@ -430,6 +446,12 @@ function App() {
     setSidebarHovered(false);
     if(s === "settings" && section !== "settings" && section !== "configuration" && section !== "javiera_config") settingsReturnRef.current = section;
     if(s!==section&&!window.dispatchEvent(new Event("galant-before-navigate",{cancelable:true})))return;
+    if (s !== "network" && isNetworkLink()) {
+      const url = new URL(window.location.href);
+      url.hash = "";
+      window.history.replaceState(window.history.state, "", url);
+      setHash("");
+    }
     // Antes del cambio de componentes, evitar que el módulo nuevo herede el scroll viejo.
     if (s !== section || (s === "contractors" && /^\/contratistas\/[^/]+/.test(window.location.pathname))) {
       window.scrollTo({top: 0, left: 0, behavior: "instant"});

@@ -188,6 +188,41 @@ def test_recovery_preview_rolls_back_and_preserves_manual_fields(network, monkey
     assert repeated.json()["changes"] == {}
 
 
+@pytest.mark.parametrize("body,expected", [
+    ("Prefiero seguir por Messenger. Mi correo es taller@example.invalid", True),
+    ("Prefiero seguir por Messenger", False),
+])
+def test_recovery_respects_messenger_preference_and_explicit_email(network, monkeypatch, body, expected):
+    from app.models import utcnow
+    org_id = enable_messaging(network, monkeypatch)
+    at = utcnow()
+    with network["Session"].begin() as db:
+        lead = FacebookLead(org_id=org_id, page_id=settings().facebook_page_id,
+                            psid="123456789012345")
+        db.add(lead)
+        db.flush()
+        ident = lead.id
+        db.add_all([
+            FacebookChatMessage(org_id=org_id, lead_id=ident, page_id=lead.page_id,
+                                remote_id="synthetic-old-email", direction="inbound",
+                                state="received", body="Mi correo antiguo es viejo@example.invalid",
+                                created_at=at - timedelta(minutes=1), updated_at=at - timedelta(minutes=1)),
+            FacebookChatMessage(org_id=org_id, lead_id=ident, page_id=lead.page_id,
+                                remote_id="synthetic-contact-preference", direction="inbound",
+                                state="received", body=body, created_at=at, updated_at=at),
+        ])
+    route = f"/facebook/leads/{ident}/refresh-profile"
+    preview = network["send"](network["admin"], route + "?dry_run=true", {})
+    assert preview.status_code == 200, preview.text
+    changes = preview.json()
+    assert ("email_recorded" in changes["changes"]) is expected
+    if expected:
+        assert changes["evidence"]["email_recorded"] == "synthetic-contact-preference"
+    applied = network["send"](network["admin"], route, {})
+    assert applied.status_code == 200, applied.text
+    assert (applied.json()["contact_email"] or "") == ("taller@example.invalid" if expected else "")
+
+
 @pytest.mark.parametrize("known_name,opt_out,expected", [
     ("Interesado de Facebook", False, "Nombre Ejemplo"),
     ("Nombre Manual", False, "Nombre Manual"),

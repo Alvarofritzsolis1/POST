@@ -65,7 +65,7 @@ def advertised_trade(message: str) -> str | None:
 
 _OWN_TRADE = re.compile(
     r"\b(?:soy|soi|trabajo|trabajamos|hago|hacemos|realizo|realizamos|ofrezco|ofresco|instalo|reparo|"
-    r"me dedico|me manejo|le pego|tengo experiencia|trabajar en|quiero ofrecer|"
+    r"me dedico|me manejo|le pego|tengo experiencia|(?:anos?|meses?) de experiencia en el rubro|trabajar en|quiero ofrecer|"
     r"mi (?:oficio|especialidad) (?:principal )?es|busco (?:pega|empleo|trabajo) (?:de|en|como))\b"
 )
 _TRADE_NEGATIVE = re.compile(r"\b(?:no|dej[eé] de) (?:soy|hago|trabajo|trabajamos|ofrezco|me dedico)?")

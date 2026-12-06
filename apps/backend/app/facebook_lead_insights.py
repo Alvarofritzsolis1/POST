@@ -77,7 +77,14 @@ def active_trades(db, lead) -> list[str]:
         FacebookLeadTrade.org_id == lead.org_id, FacebookLeadTrade.lead_id == lead.id,
         FacebookLeadTrade.active.is_(True),
     ).order_by(FacebookLeadTrade.first_seen_at, FacebookLeadTrade.id)).all()
-    return list(dict.fromkeys([*rows, *([lead.specialty] if lead.specialty else [])]))
+    return distinct_trades([*rows, *([lead.specialty] if lead.specialty else [])])
+
+
+def distinct_trades(trades) -> list[str]:
+    grouped = {}
+    for trade in trades:
+        grouped.setdefault(_trade_group(trade), trade)
+    return list(grouped.values())
 
 
 def ranked_needs(lead, requirements, site_names: dict, limit: int = 3, *,
