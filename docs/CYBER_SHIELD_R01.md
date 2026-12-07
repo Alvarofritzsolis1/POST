@@ -39,3 +39,10 @@ No se modifica la numeración centralizada ni se autoriza despliegue.
 - Script de inventario local sin cambios ni secretos, todavía no ejecutado en VPS.
 - PostgreSQL: revisión de configuración declarada y rol inicial; separación real de propietario/migración/aplicación y privilegios efectivos pendientes de ensayo en copia aislada.
 - Cinco nuevas pruebas unitarias propuestas; CI completa, integraciones y auditoría remota pendientes.
+
+## R08 — dependencias, respuestas IA y protección de registros
+- Nuevo control de dependencias separado y bloqueante: npm alta/crítica y pip cualquier aviso conocido. Fallos de herramienta no se tratan como éxito. No publica informes detallados en el nuevo workflow.
+- Las respuestas JSON de proveedores se limitan estrictamente y se rechazan formatos incompletos; el buscador valida estructura y enlaces antes de devolver resultados.
+- SQLAlchemy oculta parámetros de consultas en excepciones. No sustituye auditoría de logs ni separación de roles DB.
+- Cinco pruebas nuevas propuestas; comprobación CI pendiente. El workflow debe configurarse como requisito de rama y del proceso de publicación después de validar compatibilidad.
+- La visibilidad, reglas de rama, credenciales, estado de firewall y privilegios productivos no se modificaron.

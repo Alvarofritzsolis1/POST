@@ -1,0 +1,52 @@
+name: GALANT - Cyber Shield dependency gate
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  security-dependencies:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Frontend dependency gate
+        working-directory: apps/frontend
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          # No lifecycle scripts. No raw advisory report in public logs.
+          if ! npm audit --audit-level=high --json > "$RUNNER_TEMP/cyber-npm.json" 2>/dev/null; then
+            echo "::error::Dependency audit blocked or unavailable. Review privately."
+            exit 1
+          fi
+          node -e 'const fs=require("fs");const r=JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP+"/cyber-npm.json","utf8"));const v=r.metadata?.vulnerabilities;if(!v||r.error||!Number.isInteger(v.high)||!Number.isInteger(v.critical)||v.high+v.critical>0)process.exit(1);console.log("Frontend dependency gate passed");'
+      - name: Backend dependency gate
+        working-directory: apps/backend
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          python -m pip install 'pip-audit==2.9.0' > "$RUNNER_TEMP/cyber-pip-install.log" 2>&1
+          if ! python -m pip_audit -r requirements.txt -f json -o "$RUNNER_TEMP/cyber-pip.json" > "$RUNNER_TEMP/cyber-pip.log" 2>&1; then
+            echo "::error::Backend dependency audit blocked or unavailable. Review privately."
+            exit 1
+          fi
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          report = json.loads((Path(os.environ["RUNNER_TEMP"]) / "cyber-pip.json").read_text())
+          deps = report.get("dependencies") if isinstance(report, dict) else report
+          if not isinstance(deps, list) or not deps:
+              raise SystemExit("Missing audit results")
+          if any("skip_reason" in d or not isinstance(d.get("vulns"), list) or d["vulns"] for d in deps):
+              raise SystemExit("Backend dependency audit incomplete or blocked")
+          print("Backend dependency gate passed")
+          PY

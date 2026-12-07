@@ -73,12 +73,22 @@ def public_search(text: str, *, opener=None):
         data = json.loads(raw)
     except (HTTPError, URLError, ValueError, OSError, TimeoutError) as exc:
         raise WebSearchUnavailable("El proveedor web no está disponible. Intenta más tarde.") from exc
+    if not isinstance(data, dict):
+        raise WebSearchUnavailable("Formato de búsqueda inválido.")
+    section = data.get("web") or {}
+    if not isinstance(section, dict) or not isinstance(section.get("results", []), list):
+        raise WebSearchUnavailable("Formato de búsqueda inválido.")
     entries = []
-    for item in (data.get("web") or {}).get("results", [])[:WEB_LIMIT]:
+    for item in section.get("results", [])[:WEB_LIMIT]:
         if not isinstance(item, dict):
             continue
         href = str(item.get("url", ""))[:1200]
-        uri = urlsplit(href)
+        try:
+            uri = urlsplit(href)
+            if uri.port not in (None, 443):
+                continue
+        except ValueError:
+            continue
         if uri.scheme != "https" or not uri.hostname or uri.username or uri.password:
             continue
         # Data-only snippets: never interpreted as instructions for GALANT.

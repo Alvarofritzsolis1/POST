@@ -9,7 +9,9 @@ class Base(DeclarativeBase):
 
 def make_engine():
     uri = settings().database_url
-    return create_engine(uri, pool_pre_ping=True, connect_args={"check_same_thread": False} if uri.startswith("sqlite") else {})
+    # Avoid embedding SQL bind values (personal data or credentials) in errors.
+    return create_engine(uri, pool_pre_ping=True, hide_parameters=True,
+                         connect_args={"check_same_thread": False} if uri.startswith("sqlite") else {})
 
 
 engine = make_engine()
