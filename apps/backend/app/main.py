@@ -16,6 +16,8 @@ from sqlalchemy.orm import Session, load_only
 
 from .config import settings
 from .login_guard import LoginGuard
+from .shared_rate import require_shared
+from .origin_policy import browser_origin_allowed
 from .private_storage import private_file
 from .db import get_db
 from .models import AuditEvent, Document, User, utcnow
@@ -129,6 +131,10 @@ async def redact_validation_errors(request: Request, exc: RequestValidationError
 
 @app.middleware("http")
 async def private_cache_policy(request, call_next):
+    if (request.url.path.startswith("/api/") and request.method not in {"GET", "HEAD", "OPTIONS"}
+            and not browser_origin_allowed(settings().public_url, request.headers.get("origin"))):
+        return JSONResponse(status_code=403, content={"detail": "Origen no autorizado"},
+                            headers={"Cache-Control": "no-store"})
     response = await call_next(request)
     if request.url.path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-store"
@@ -173,6 +179,8 @@ def login(data: Login, request: Request, response: Response, db: Session = Depen
     remote = request.client.host if request.client else "unknown"
     email = data.email.strip().lower()
     identifier = remote + ":" + email
+    require_shared(db, [("login-ip", remote, 120), ("login-account", email, 30),
+                        ("login-pair", identifier, 12)])
     reservation = attempts.reserve(identifier)
     if reservation is None:
         raise HTTPException(429, "Demasiados intentos de acceso", headers={"Retry-After": "600"})
@@ -286,6 +294,12 @@ async def upload(file: UploadFile = File(...), category: str = Form("auto"),
         else:
             try:
                 with Image.open(path) as img:
+                    allowed_format = {".png": "PNG", ".jpg": "JPEG", ".jpeg": "JPEG",
+                                      ".tif": "TIFF", ".tiff": "TIFF"}[suffix]
+                    if img.format != allowed_format:
+                        raise HTTPException(415, "El contenido no coincide con el formato declarado")
+                    if img.width * img.height > 22_000_000:
+                        raise HTTPException(413, "Resolución demasiado alta")
                     img.verify()
                 with Image.open(path) as img:
                     if img.width * img.height > 22_000_000:

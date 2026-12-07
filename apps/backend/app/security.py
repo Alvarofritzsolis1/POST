@@ -57,7 +57,9 @@ def authorized_user(request: Request, db: Session = Depends(get_db)) -> User:
             raw, secret, algorithms=["HS256"],
             options={"require": ["sub", "org", "jti", "iat", "exp"]},
         )
-        if any(not isinstance(payload[key], str) or not payload[key] for key in ("sub", "org", "jti")):
+        if (any(not isinstance(payload[key], str) or not payload[key] or len(payload[key]) > 128
+                for key in ("sub", "org", "jti"))
+                or type(payload.get("ver", 0)) is not int or payload.get("ver", 0) < 0):
             raise HTTPException(401, "Sesión inválida")
         user = db.get(User, payload["sub"])
     except (jwt.PyJWTError, KeyError):

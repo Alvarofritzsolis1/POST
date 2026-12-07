@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 from .account_permissions import OPERATIONAL_ROLES, ROLE_PERMISSIONS, effective_permissions, validate_permissions
 from .config import settings
 from .login_guard import LoginGuard
+from .shared_rate import require_shared
 from .db import get_db
 from .models import User, utcnow
 from .network_models import NetworkMember, NetworkMembership, NetworkToken
@@ -44,9 +45,14 @@ router = APIRouter(prefix="/api/v1", tags=["Cuentas Red de Obras"])
 attempts = LoginGuard(max_keys=5000)
 
 
-def throttle(request, label):
+def throttle(request, label, db=None, identity=None):
     # Same bounded, synchronized admission control as login, isolated by purpose.
     remote = request.client.host if request.client else "unknown"
+    if db is not None:
+        dimensions = [(label + "-ip", remote, 40)]
+        if identity:
+            dimensions.append((label + "-identity", identity, 12))
+        require_shared(db, dimensions)
     if attempts.reserve(f"{remote}:{label}") is None:
         raise HTTPException(429, "Demasiados intentos. Intenta más tarde",
                             headers={"Retry-After": "600"})
@@ -371,7 +377,7 @@ def access_link(
 
 @router.post("/auth/forgot-password")
 def forgot(body: ForgotPassword, request: Request, db: Session = Depends(get_db)):
-    throttle(request, "forgot")
+    throttle(request, "forgot", db, str(body.email).lower())
     target = db.scalar(
         select(User).where(
             User.email == str(body.email).lower(), User.enabled.is_(True)
@@ -392,7 +398,7 @@ def forgot(body: ForgotPassword, request: Request, db: Session = Depends(get_db)
 
 @router.post("/auth/network-password")
 def set_password(body: SetPassword, request: Request, db: Session = Depends(get_db)):
-    throttle(request, "password")
+    throttle(request, "password", db)
     digest = hashlib.sha256(body.token.encode()).hexdigest()
     token = db.scalar(select(NetworkToken).where(NetworkToken.digest == digest))
     if token is None:

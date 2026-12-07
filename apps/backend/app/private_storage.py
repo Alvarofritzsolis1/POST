@@ -21,6 +21,7 @@ def private_file(root, org_id, location, *, subdirectory=None):
         resolved = path.resolve(strict=True)
         if resolved != path or not resolved.is_relative_to(scope):
             return None
-        return resolved if resolved.is_file() else None
+        # Reject hard-linked files as well; no legitimate upload creates one.
+        return resolved if resolved.is_file() and resolved.stat().st_nlink == 1 else None
     except (OSError, RuntimeError, ValueError, TypeError):
         return None

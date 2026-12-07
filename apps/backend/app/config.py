@@ -19,7 +19,7 @@ class Settings(BaseSettings):
     ocr_language: str = "spa+eng"
     ocr_secondary: str = "disabled"
     secure_cookies: bool = False
-    session_hours: int = 8
+    session_hours: int = Field(default=8, ge=1, le=24)
     worker_poll_seconds: float = 2.0
     public_url: str = ""
     smtp_host: str = ""

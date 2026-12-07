@@ -5,7 +5,7 @@ from getpass import getpass
 from sqlalchemy import func, select
 
 from .db import Base, SessionLocal, engine
-from .models import AuditEvent, Document, Organization, User
+from .models import AuditEvent, Document, Organization, User, SecurityRateBucket
 from . import platform_models
 from . import ops_models, control_models, network_models, ine_models  # registrar tablas antes de crear esquema
 from .ops_models import AuditPeriod, Contractor, ContractorWorksite, MonthlyDocument, OpsChange, Worker, WorkerAssignment, Worksite
@@ -43,6 +43,8 @@ def record_verified_backup(db, sha256: str):
 def migrate(db):
     """Versioned, additive 0.6 migration; leaves all historical tables intact."""
     SchemaVersion.__table__.create(bind=db.connection(), checkfirst=True)
+    # Additive table, independent of official version numbering.
+    SecurityRateBucket.__table__.create(bind=db.connection(), checkfirst=True)
     if not db.get(SchemaVersion, v0_6_0.MIGRATION_ID):
         v0_6_0.upgrade(db.connection())
         db.add(SchemaVersion(version=v0_6_0.MIGRATION_ID))

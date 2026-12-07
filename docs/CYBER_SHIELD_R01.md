@@ -53,3 +53,6 @@ No se modifica la numeración centralizada ni se autoriza despliegue.
 - Se diferencia el fallo del escáner de un informe válido con avisos sin publicar detalles sensibles.
 - Dos pruebas de compatibilidad con cifrado y firma de datos sintéticos. Pendientes de ejecución.
 - No se modifican ramas protegidas, credenciales ni VPS. No fusionar hasta completar la revisión y pruebas.
+
+## MASTER — candidate
+See docs/CYBER_SHIELD_MASTER.md for implemented controls and explicit release blockers.

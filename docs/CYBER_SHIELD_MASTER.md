@@ -1,0 +1,37 @@
+# CYBER SHIELD MASTER — candidate, not authorized for deployment
+
+Consolidates R01–R09 and additional controls. Scope is source changes, not a certification.
+References: https://asvs.owasp.org/ ; https://owasp.org/projects/api-security-project ;
+https://docs.docker.com/engine/network/packet-filtering-firewalls/ ;
+https://www.postgresql.org/docs/16/user-manag.html ;
+https://genai.owasp.org/top-10-for-llm-applications-2026/
+
+## Implemented in this candidate
+- PostgreSQL shared admission control for login/recovery using existing database, additive table,
+  independent transaction, bounded storage, HMAC keys, fixed-window quotas and fail-closed on DB errors.
+  Local development uses existing local limiter. Valid login requests count in shared quota.
+  Test proxy identity and shared-IP capacity before activation; fixed windows are not sliding windows.
+- Additional same-origin browser validation for configured HTTPS public URL (existing CSRF retained).
+  No Origin header is accepted for nonbrowser clients, subject to existing endpoint security.
+- Reject mismatched image content and hard links in private file reads; JWT version type validation.
+- Restrict session configuration and remove proxy server header; browser feature policy.
+- Read-only DB privilege assessment; no privilege changes applied.
+
+## Release checklist — not satisfied yet
+| Domain | Gate |
+|---|---|
+| Auth | shared PostgreSQL concurrency and negative auth suite pass; admin MFA and session lifecycle reviewed |
+| Tenant/works | every route inventoried; cross-org and cross-worksite tests pass |
+| DB | separate migration/runtime credentials; grants and RLS validated on isolated restore |
+| Files | all file readers and OCR paths reviewed; malware/sandbox plan validated |
+| Meta | signed webhook and idempotency tests, actual page integration verified |
+| AI | local Qwen and negative tool/egress tests; no access to privileged actions |
+| Supply chain | dependencies, history secrets, SBOM, image scan and branch settings verified |
+| VPS | authorized audit of SSH/firewalls/IPv4/IPv6/ports and effective container privileges |
+| Recovery | encrypted off-host copy, measured restore and rollback |
+| Operations | redacted event logs, alert delivery, independent review and exact SHA approved |
+
+No merge, official version increment, or deployment. Review actual results, not number of files changed.
+If upgrading a running installation, use existing verified-backup migration process. A previous
+application version ignores the additive rate table; do not drop it during rollback.
+Do not rotate credentials or change live SSH/firewall without console and recovery access.

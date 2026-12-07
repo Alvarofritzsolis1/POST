@@ -58,3 +58,10 @@ class AuditEvent(Base):
     action: Mapped[str] = mapped_column(String(80))
     resource_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class SecurityRateBucket(Base):
+    __tablename__ = "security_rate_buckets"
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    count: Mapped[int] = mapped_column(Integer, nullable=False)
