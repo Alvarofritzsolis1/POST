@@ -19,6 +19,11 @@ concurrency:
 permissions:
   contents: read
 jobs:
+  cyber_shield_dependencies:
+    name: Cyber Shield — control obligatorio de dependencias
+    uses: ./.github/workflows/cyber-shield-dependencies.yml
+    permissions:
+      contents: read
   max_power:
     name: MAX POWER — estado, aprendizaje y exportación privados
     runs-on: ubuntu-24.04

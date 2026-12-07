@@ -46,3 +46,10 @@ No se modifica la numeración centralizada ni se autoriza despliegue.
 - SQLAlchemy oculta parámetros de consultas en excepciones. No sustituye auditoría de logs ni separación de roles DB.
 - Cinco pruebas nuevas propuestas; comprobación CI pendiente. El workflow debe configurarse como requisito de rama y del proceso de publicación después de validar compatibilidad.
 - La visibilidad, reglas de rama, credenciales, estado de firewall y privilegios productivos no se modificaron.
+
+## R09 — corrección de dependencia y puerta de publicación
+- Se actualizan los tres manifiestos de cryptography (API, entrenamiento CPU y GPU) a 51.0.1; la compatibilidad debe comprobarse con CI y entornos opcionales.
+- La puerta estricta se integra en CI reutilizable, que ya es requisito de despliegue automático/manual. El workflow puede ejecutarse manualmente y no despliega.
+- Se diferencia el fallo del escáner de un informe válido con avisos sin publicar detalles sensibles.
+- Dos pruebas de compatibilidad con cifrado y firma de datos sintéticos. Pendientes de ejecución.
+- No se modifican ramas protegidas, credenciales ni VPS. No fusionar hasta completar la revisión y pruebas.
