@@ -108,6 +108,9 @@ jobs:
               command -v libreoffice
               tesseract --list-langs | grep -Eq "(^|[[:space:]])spa([[:space:]]|$)"
               python -m compileall -q app
+              # Rapid targeted regression before the full suite; never replaces it.
+              python -m pytest -q tests/test_cyber_shield_validation_errors.py tests/test_cyber_shield_master.py
+              python -m pytest -q tests/test_configuration.py -k transcribed_gate_movements_detect_reviewable_differences_only_with_evidence
               python -m pytest -q
             '
       - name: QA de los diez PDF A4 nativos (sin datos reales)

@@ -15,6 +15,8 @@ jobs:
           persist-credentials: false
       - name: Scan reachable Git history without disclosing findings
         shell: bash
+        env:
+          GALANT_REVIEWED_HISTORY_SHA256: ${{ vars.GALANT_REVIEWED_HISTORY_SHA256 }}
         run: |
           set -Eeuo pipefail
           umask 077
@@ -46,29 +48,5 @@ jobs:
             python3 "$GITHUB_WORKSPACE/scripts/test_cyber_shield_history_summary.py"
             python3 "$GITHUB_WORKSPACE/scripts/cyber_shield_history_summary.py" "$tmp/report.json" "$tmp/repo.git" "$main_sha" "$candidate_sha"
           fi
-          python3 - "$status" "$tmp/report.json" "$tmp/scan.log" <<'PY'
-          import json, re, sys
-          from pathlib import Path
-          status = int(sys.argv[1])
-          try:
-              log = Path(sys.argv[3]).read_text(encoding="utf-8", errors="replace")
-              log = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", log)
-              findings = json.loads(Path(sys.argv[2]).read_text())
-              if findings is None:
-                  findings = []
-              if not isinstance(findings, list):
-                  raise ValueError()
-              # Require real progress; never accept empty/partial scans as clean.
-              counts = re.findall(r"([0-9]+) commits? scanned", log)
-              scanned = max((int(c) for c in counts), default=0)
-              if scanned < 1 or "partial scan" in log.lower() or "failed to scan" in log.lower():
-                  raise ValueError()
-          except (OSError, ValueError):
-              raise SystemExit("::error::Scanner failed or did not demonstrate complete execution; no report disclosed.") from None
-          if status == 42 and findings:
-              print(f"Potential secret findings: {len(findings)} (not necessarily valid credentials)")
-              raise SystemExit("::error::Private review and remediation required.")
-          if status != 0 or findings:
-              raise SystemExit("::error::Unexpected scanner result; review privately.")
-          print(f"History scan passed; {scanned} commits reported.")
-          PY
+          python3 "$GITHUB_WORKSPACE/scripts/test_cyber_shield_history_policy.py"
+          python3 "$GITHUB_WORKSPACE/scripts/cyber_shield_history_policy.py" "$status" "$tmp/report.json" "$tmp/scan.log" "$GITHUB_WORKSPACE/security/history-reviewed.json"
