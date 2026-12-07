@@ -158,7 +158,8 @@ def catalog(user: User = Depends(authorized_user), db: Session = Depends(get_db)
         "communes": commune_catalog(),
         "can_review_requirements": can_review_network(db, user),
         "sites": [
-            {"id": s.id, "name": s.name, "editable": manages(db, user, s.id), "public_location": s.public_area, "network_zone": zone, "network_active": active}
+            {"id": s.id, "name": s.name, "editable": manages(db, user, s.id), "public_location": s.public_area, "network_zone": zone, "network_active": active,
+             "management_recipients": [{"id": manager.id, "role": manager.role, "name": actor_name(db, manager.id)} for manager in eligible_management(db, user, s.id)] if manages(db, user, s.id) else []}
             for s, zone, active in sites
         ],
         "contractors": [
@@ -600,13 +601,19 @@ def create_requirement(
     save_items(db, user, row, body)
     event(db, user, "requirement", row.id, None, body.model_dump(mode="json", exclude={"poster_data"}))
     if row.state == "published":
-        residents = db.scalars(
-            select(User.id).where(User.org_id == user.org_id, User.role == "resident")
-        )
+        management_ids = {manager.id for manager in eligible_management(db, user, row.site_id)}
+        # Solicitud para gestión: notificar solo a gestores autorizados de la obra.
+        # La difusión colaborativa de solicitudes no sujetas a revisión se conserva.
+        if row.review_requested and not row.publish_to_facebook:
+            recipients = management_ids
+        else:
+            recipients = management_ids | set(db.scalars(
+                select(User.id).where(User.org_id == user.org_id, User.role == "resident")
+            ))
         notify(
             db,
             user,
-            residents,
+            recipients,
             "requirement:" + row.id,
             "Nueva necesidad: " + row.title,
             "requirement",

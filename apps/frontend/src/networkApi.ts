@@ -8,7 +8,7 @@ export const change = <T>(path: string, body?: unknown, method = "POST") =>
 export type Page<T> = { rows: T[]; total: number };
 export type Catalog = {
   can_review_requirements?: boolean;
-  sites: { id: string; name: string; editable: boolean; public_location?: string; network_zone?: string; network_active?: boolean }[];
+  sites: { id: string; name: string; editable: boolean; public_location?: string; network_zone?: string; network_active?: boolean; management_recipients?: {id: string; role: string; name: string}[] }[];
   contractors: {
     id: string;
     name: string;

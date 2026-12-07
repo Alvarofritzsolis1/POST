@@ -377,10 +377,12 @@ def main():
             datetime.now(ZoneInfo("America/Santiago")).date() + timedelta(days=12)
         ).isoformat()
         end = (datetime.fromisoformat(start).date() + timedelta(days=10)).isoformat()
-        title = "Carpintería para terminaciones · " + run
+        title = "Contratistas de Carpintería"
+        expect(a.locator(".nw-resident-header")).to_have_count(0)
+        expect(a.locator(".nw-master-brand")).to_have_count(1)
         a.locator(".nw-publish-need").click()
         drawer = a.get_by_role("dialog")
-        expect(drawer.get_by_role("heading", name="Nueva necesidad")).to_be_visible()
+        expect(drawer.get_by_role("heading", name="Nuevo requerimiento")).to_be_visible()
         # La ventana amplia debe ocupar gran parte de la pantalla.
         assert drawer.evaluate("(el) => el.getBoundingClientRect().width") >= 1000
         # Una sola obra asignada: se muestra la obra sin permitir cambiar el origen.
@@ -393,24 +395,29 @@ def main():
         specialty_input.fill("gasfiter")
         expect(drawer.locator(".nq-visual-option").filter(has_text="Gasfitería")).to_be_visible()
         specialty_input.fill("Carpintería")
-        expect(drawer.get_by_label("Resumen para Facebook", exact=False)).to_have_value("Trabajos de carpintería.")
-        drawer.locator(".nq-extra summary").click()
-        drawer.get_by_label("Título interno personalizado", exact=True).fill(title)
+        expect(drawer.get_by_label("Resumen para Facebook", exact=False)).to_have_count(0)
+        expect(drawer.get_by_role("button", name="Editar fotografía")).to_have_count(0)
         expect(drawer.get_by_label("Personas aprox.", exact=True)).to_have_count(0)
         drawer.get_by_label("Inicio estimado", exact=True).fill(start)
-        drawer.get_by_label("¿Qué trabajos se realizarán?", exact=True).fill(
+        drawer.get_by_label("Comentarios del trabajo", exact=True).fill(
             "Instalación de puertas, guardapolvos y terminaciones interiores."
         )
         expect(drawer.get_by_role("checkbox", name="Publicar también en Facebook")).to_have_count(0)
         # Un clic fuera del panel no debe cerrar ni perder el formulario.
         a.mouse.click(3, 3)
-        expect(drawer.get_by_label("Título interno personalizado", exact=True)).to_have_value(title)
+        expect(drawer.get_by_label("Oficio o especialidad", exact=True)).to_have_value("Carpintería")
         # Cerrar con cambios requiere confirmación; rechazarla mantiene lo escrito.
         a.once("dialog", lambda prompt: prompt.dismiss())
         drawer.get_by_role("button", name="Cerrar panel").click()
         expect(drawer).to_be_visible()
-        expect(drawer.get_by_label("Título interno personalizado", exact=True)).to_have_value(title)
+        expect(drawer.get_by_label("Oficio o especialidad", exact=True)).to_have_value("Carpintería")
+        a.screenshot(path=str(args.output / "resident-request-maestro.png"), full_page=True)
         drawer.get_by_role("button", name="Enviar a gestión", exact=True).click()
+        receipt = a.get_by_role("dialog", name="Solicitud enviada")
+        expect(receipt.get_by_role("status")).to_contain_text("¡Requerimiento recibido!")
+        expect(receipt.get_by_text("Folio", exact=False)).to_be_visible()
+        a.screenshot(path=str(args.output / "resident-request-receipt.png"), full_page=True)
+        receipt.get_by_role("button", name="Ir a seguimiento").click()
         expect(drawer).to_have_count(0)
         expect(a.locator(".nw-success")).to_contain_text("Necesidad enviada a gestión.")
         card = a.locator(".nw-feed-card").filter(has_text=title)

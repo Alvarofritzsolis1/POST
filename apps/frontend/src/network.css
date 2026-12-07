@@ -2320,3 +2320,9 @@
 .nw-analysis-kpis small {color:#526b68}
 .nw-analysis-attention {margin-bottom:12px}
 .nw-analysis-attention [aria-pressed=true] {background:#e0f1eb;border-color:#86b8ac}
+
+/* Resident shell: a single GALANT / Red de Obras title. Account controls remain beside navigation. */
+.nw-resident-shell .nw-resident-navrow{display:flex;align-items:center;gap:12px;position:relative;min-width:0}
+.nw-resident-shell .nw-resident-navrow>.nw-tabs{flex:1;min-width:0}
+.nw-resident-shell .nw-resident-navrow>.nw-resident-extra{flex:none;justify-content:flex-end}
+@media(max-width:760px){.nw-resident-shell .nw-resident-navrow{flex-wrap:wrap;gap:6px}.nw-resident-shell .nw-resident-navrow>.nw-tabs{flex-basis:100%}.nw-resident-shell .nw-resident-navrow>.nw-resident-extra{margin-left:auto}}
