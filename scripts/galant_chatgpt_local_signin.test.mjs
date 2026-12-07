@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash,generateKeyPairSync,sign} from 'node:crypto';
-import {authorization,callback,validateIdToken} from './galant_chatgpt_local_signin.mjs';
+import {authorization,callback,validateIdToken,browserCommand} from './galant_chatgpt_local_signin.mjs';
 const client='oaiapp_test',state='state-test',nonce='nonce-test',redirect='http://127.0.0.1:1455/auth/callback';
 test('dynamic registration uses official endpoint and PKCE',()=>{
  const u=new URL(authorization({host:'urn:uuid:test',state,nonce,verifier:'test-verifier',redirect}));
@@ -36,4 +36,12 @@ test('reject invalid issuer, audience, expiry, nonce and keys',()=>{
   assert.throws(()=>validateIdToken(token(extra),[jwk],client,nonce));
  assert.throws(()=>validateIdToken(token(),[],client,nonce));
  assert.throws(()=>validateIdToken(token(),[jwk,jwk],client,nonce));
+});
+
+test('browser launcher permits only the official HTTPS authorization endpoint',()=>{
+ const url=authorization({host:'urn:uuid:test',state,nonce,verifier:'test-verifier',redirect});
+ assert.deepEqual(browserCommand(url,'win32'),['rundll32.exe',['url.dll,FileProtocolHandler',url]]);
+ assert.deepEqual(browserCommand(url,'darwin'),['/usr/bin/open',[url]]);
+ assert.deepEqual(browserCommand(url,'linux'),['xdg-open',[url]]);
+ for(const invalid of ['http://auth.openai.com/api/accounts/authorize','https://auth.openai.com.evil.invalid/api/accounts/authorize','https://auth.openai.com/other','https://user@auth.openai.com/api/accounts/authorize'])assert.throws(()=>browserCommand(invalid,'win32'));
 });
