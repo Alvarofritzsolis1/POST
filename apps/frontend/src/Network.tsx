@@ -72,6 +72,7 @@ import {
 import { NetworkAccountMenu } from "./NetworkAccounts";
 import { NetworkPublicationForm } from "./NetworkPublicationForm";
 import { NetworkQuickForm } from "./NetworkQuickForm";
+import { ResidentQuickRequest, ResidentRequestReceipt } from "./ResidentQuickRequest";
 const FacebookCenter = lazy(() => import("./FacebookCenter"));
 import GalancitoWidget from "./GalancitoWidget";
 import RequirementWorkspace from "./RequirementWorkspace";
@@ -230,6 +231,9 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
   const [hubMine, setHubMine] = useState(true);
   const [hubZone,setHubZone] = useState("");
   const [latestRequest, setLatestRequest] = useState("");
+  const [receipt, setReceipt] = useState<{req: Requirement; audio: AudioContext | null} | null>(null);
+  const [quickBusy, setQuickBusy] = useState(false);
+  const simpleResident = user.role === "resident" && !catalog.can_review_requirements;
   const [caps, setCaps] = useState<Page<Capacity>>({ rows: [], total: 0 }),
     [matches, setMatches] = useState<Page<Match>>({ rows: [], total: 0 });
   const [awards, setAwards] = useState<Page<Award>>({ rows: [], total: 0 }),
@@ -1322,8 +1326,9 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
           <option value={u} key={u} />
         ))}
       </datalist>
+      {receipt && !panel && <Drawer key="resident-receipt" title="Solicitud enviada" wide quick onClose={() => setReceipt(null)}><ResidentRequestReceipt req={receipt.req} audio={receipt.audio} close={() => setReceipt(null)}/></Drawer>}
       {panel && (
-        <Drawer
+        <Drawer key="network-panel"
           title={
             panel === "detail"
               ? "Detalle del requerimiento"
@@ -1332,7 +1337,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
               : panel === "request-form"
                 ? selectedReq
                   ? "Editar requerimiento"
-                  : "Nueva necesidad"
+                  : simpleResident ? "Nuevo requerimiento" : "Nueva necesidad"
                 : panel === "capacity-form"
                   ? "Publicar contratista con capacidad"
                   : panel === "capacity-detail"
@@ -1345,7 +1350,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
                           ? "Ampliación formal de partida"
                           : "Coordinación entre obras"
           }
-          onClose={() => setPanel("")}
+          onClose={() => { if (!quickBusy) setPanel(""); }}
           wide={panel === "request-form" || panel === "publication"}
           quick={panel === "publication" || (panel === "request-form" && !selectedReq)}
           workspace={panel === "detail"}
@@ -1357,7 +1362,9 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
           {panel === "request-form" && (
             selectedReq
               ? <RequirementForm catalog={catalog} canPublishFacebook={user.role === "admin"} current={selectedReq} done={saved} />
-              : <NetworkQuickForm catalog={catalog} done={saved} />
+              : simpleResident ? <ResidentQuickRequest catalog={catalog} email={user.email} activeSite={site}
+                  cancel={() => setPanel("")} onBusy={setQuickBusy} done={(req, audio) => { saved("Necesidad enviada a gestión.", req); setReceipt({req, audio}); }}/>
+                : <NetworkQuickForm catalog={catalog} done={saved} />
           )}
           {panel === "capacity-form" && (
             <CapacityForm

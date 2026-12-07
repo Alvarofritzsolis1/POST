@@ -158,7 +158,8 @@ def catalog(user: User = Depends(authorized_user), db: Session = Depends(get_db)
         "communes": commune_catalog(),
         "can_review_requirements": can_review_network(db, user),
         "sites": [
-            {"id": s.id, "name": s.name, "editable": manages(db, user, s.id), "public_location": s.public_area, "network_zone": zone, "network_active": active}
+            {"id": s.id, "name": s.name, "editable": manages(db, user, s.id), "public_location": s.public_area, "network_zone": zone, "network_active": active,
+             "management_recipients": [{"id": manager.id, "role": manager.role, "name": actor_name(db, manager.id)} for manager in eligible_management(db, user, s.id)] if manages(db, user, s.id) else []}
             for s, zone, active in sites
         ],
         "contractors": [
@@ -606,7 +607,7 @@ def create_requirement(
         notify(
             db,
             user,
-            residents,
+            set(residents) | {manager.id for manager in eligible_management(db, user, row.site_id)},
             "requirement:" + row.id,
             "Nueva necesidad: " + row.title,
             "requirement",

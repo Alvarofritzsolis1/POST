@@ -1048,3 +1048,35 @@ def test_remove_linked_publications_preserves_awards_and_conversations(network):
     assert n["send"](n["admin"], "/awards/" + award["id"],
                      {"state": "revoked", "executed": 0, "version": award["version"],
                       "reason": "Cierre autorizado"}, "PATCH").status_code == 200
+
+
+def test_quick_resident_request_notifies_management_once(network):
+    n = network
+    invitation = n["send"](n["admin"], "/users", {
+        "name": "Supervisor QA", "email": "quick-supervisor@network.example.cl",
+        "role": "resident", "site_ids": [n["sites"][0]], "can_review_network": True,
+    })
+    assert invitation.status_code == 201, invitation.text
+    token = invitation.json()["activation_path"].split("=", 1)[1]
+    assert n["admin"].post("/api/v1/auth/network-password",
+                           json={"token": token, "password": PASSWORD}).status_code == 200
+    supervisor = n["login"]("quick-supervisor@network.example.cl")
+    catalog = n["a"].get(ROOT + "/catalog").json()
+    site = next(s for s in catalog["sites"] if s["id"] == n["sites"][0])
+    assert {p["role"] for p in site["management_recipients"]} == {"admin", "resident"}
+    assert all(not s["management_recipients"] for s in catalog["sites"] if not s["editable"])
+    body = request_body(n, items=1)
+    body.update(publish_to_facebook=False, review_requested=True, start_date_pending=True)
+    response = n["send"](n["a"], "/requirements", body)
+    assert response.status_code == 201, response.text
+    req = response.json()
+    retry = n["send"](n["a"], "/requirements", body)
+    assert retry.status_code == 201 and retry.json()["id"] == req["id"]
+    assert req["start_date_pending"] and not req["publish_to_facebook"]
+    for manager in (n["admin"], supervisor):
+        queue = manager.get(ROOT + "/publication-queue?state=review")
+        assert queue.status_code == 200, queue.text
+        assert sum(row["id"] == req["id"] for row in queue.json()["rows"]) == 1
+        notices = manager.get(ROOT + "/notifications").json()["rows"]
+        assert sum(row["resource_id"] == req["id"] for row in notices) == 1
+    assert n["a"].get(ROOT + "/publication-queue").status_code == 403
