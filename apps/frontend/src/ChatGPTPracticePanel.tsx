@@ -41,10 +41,12 @@ export default function ChatGPTPracticePanel() {
     </header>
     <section className="chatgpt-practice-card" aria-label="Conexión personal de ChatGPT">
       <h3><ShieldCheck size={19}/> Conectar mi cuenta Plus · prueba local</h3>
-      <p>El cliente OAuth de diagnóstico se ejecuta únicamente en tu propio computador, no en Contabo. Necesitas Node.js 22 y una copia de la rama de prueba. El inicio de sesión se hace en OpenAI; GALANT no recibe tu contraseña ni tus tokens.</p>
-      <label htmlFor="chatgpt-local-command">Comando desde la carpeta del repositorio</label>
-      <input id="chatgpt-local-command" readOnly value="node scripts/galant_chatgpt_local_signin.mjs" onFocus={e=>e.currentTarget.select()}/>
-      <div className="chatgpt-practice-actions"><a href="https://github.com/Alvarofritzsolis1/POST/blob/feat/galant-chatgpt-plan-diagnostic/docs/GALANT_CHATGPT_OAUTH_LOCAL.md" target="_blank" rel="noopener noreferrer"><ExternalLink size={16}/> Instrucciones de prueba local</a></div>
+      <p>El cliente personal para Windows abre automáticamente el inicio de sesión oficial. Descarga el paquete de la compilación aprobada, extrae el ZIP y abre galant-chatgpt-windows.cmd. No necesitas instalar Node.js ni utilizar comandos. GALANT no recibe tu contraseña ni tus tokens.</p>
+      <div className="chatgpt-practice-actions">
+        <a href="https://github.com/Alvarofritzsolis1/POST/actions/workflows/chatgpt-personal-lab.yml" target="_blank" rel="noopener noreferrer"><ExternalLink size={16}/> Ver compilaciones del cliente personal</a>
+        <a href="https://github.com/Alvarofritzsolis1/POST/blob/feat/galant-chatgpt-plan-diagnostic/docs/GALANT_CHATGPT_OAUTH_LOCAL.md" target="_blank" rel="noopener noreferrer"><ExternalLink size={16}/> Instrucciones</a>
+      </div>
+      <p>Descarga solo el artefacto Windows-x64 de una ejecución aprobada que corresponda al código revisado. La disponibilidad del paquete depende de GitHub Actions.</p>
       <p>Estado: pendiente de autorización personal y prueba real. El diagnóstico local no establece una sesión en este panel. No introduzcas credenciales ni tokens aquí.</p>
     </section>
     <div className="chatgpt-practice-grid">
