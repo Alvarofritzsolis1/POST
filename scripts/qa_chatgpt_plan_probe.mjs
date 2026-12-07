@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 
 const endpoint = 'https://api.openai.com/v1';
-const known = new Set(['subscription_sharing_user_not_eligible','subscription_sharing_usage_limit_exceeded','subscription_sharing_usage_unavailable']);
+const known = new Set(['subscription_sharing_user_not_eligible','subscription_sharing_usage_limit_exceeded','subscription_sharing_usage_unavailable','subscription_sharing_unsupported_capability','subscription_sharing_route_not_supported','subscription_sharing_invalid_user']);
 const failure = (code, extra = {}) => ({status:'not_verified',provider:'chatgpt_plan',code,...extra});
 const safeCode = (code) => known.has(code) ? code : 'provider_error';
 
