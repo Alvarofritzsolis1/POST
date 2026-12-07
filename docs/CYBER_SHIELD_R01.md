@@ -30,3 +30,12 @@ No se modifica la numeración centralizada ni se autoriza despliegue.
 - Recuperación y establecimiento de contraseña reutilizan el limitador sincronizado con capacidad acotada y separación por propósito.
 - Cuatro pruebas adicionales propuestas; CI y prueba integral de autorización por obra pendientes.
 - No se considera terminada la revisión de APIs ni se autoriza producción.
+
+## R03–R07 — protección transversal (candidata)
+- Rutas privadas: verificación de pertenencia a directorio de organización; descargas de adjuntos y OCR revisadas. Requiere comprobar compatibilidad con rutas históricas y montajes.
+- Validación HTTP: errores con estructura sin valores originales; límites de campos de acceso. Validar compatibilidad de mensajes de frontend.
+- Webhooks: límite aplicado durante recepción antes de acumular el cuerpo; se conserva la comprobación de firma.
+- Contexto Docker: excluir material privado local adicional. Restauración: rechazar miembros duplicados y archivos especiales.
+- Script de inventario local sin cambios ni secretos, todavía no ejecutado en VPS.
+- PostgreSQL: revisión de configuración declarada y rol inicial; separación real de propietario/migración/aplicación y privilegios efectivos pendientes de ensayo en copia aislada.
+- Cinco nuevas pruebas unitarias propuestas; CI completa, integraciones y auditoría remota pendientes.

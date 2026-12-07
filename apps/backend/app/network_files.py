@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .config import settings
+from .private_storage import private_file
 from .db import get_db
 from .models import User
 from .network_models import NetworkAttachment
@@ -196,10 +197,11 @@ def download_attachment(
         requirement_for(db, user, row.requirement_id, detail=True)
     else:
         participant_for(db, user, row.conversation_id)
-    if not Path(row.path).is_file():
+    path = private_file(settings().document_dir, user.org_id, row.path, subdirectory="network")
+    if path is None:
         raise HTTPException(404, "Archivo no disponible")
     return FileResponse(
-        row.path,
+        path,
         media_type=row.mime,
         filename=row.filename,
         content_disposition_type="attachment",

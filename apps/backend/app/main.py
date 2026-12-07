@@ -9,12 +9,14 @@ from uuid import uuid4
 import fitz
 from PIL import Image, UnidentifiedImageError
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.exceptions import RequestValidationError
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session, load_only
 
 from .config import settings
 from .login_guard import LoginGuard
+from .private_storage import private_file
 from .db import get_db
 from .models import AuditEvent, Document, User, utcnow
 from .ops_api import router as ops_router
@@ -117,6 +119,14 @@ app.include_router(galancito_knowledge_router)
 app.include_router(galancito_training_router)
 app.include_router(network_files_router)
 app.include_router(ine_router)
+@app.exception_handler(RequestValidationError)
+async def redact_validation_errors(request: Request, exc: RequestValidationError):
+    # Never return invalid submitted credentials, documents, or tokens in errors.
+    detail = [{"loc": list(error["loc"]), "msg": "Valor inválido",
+               "type": error["type"]} for error in exc.errors()]
+    return JSONResponse(status_code=422, content={"detail": detail})
+
+
 @app.middleware("http")
 async def private_cache_policy(request, call_next):
     response = await call_next(request)
@@ -319,13 +329,14 @@ def read_document(doc_id: str, user: User = Depends(authorized_user), db: Sessio
 @app.get(API + "/documents/{doc_id}/file")
 def document_file(doc_id: str, user: User = Depends(authorized_user), db: Session = Depends(get_db)):
     doc = document_for(db, user, doc_id)
-    path = Path(doc.storage_path)
-    if not path.is_file():
+    path = private_file(settings().document_dir, user.org_id, doc.storage_path)
+    if path is None:
         raise HTTPException(404, "Archivo no encontrado en disco")
     mime = "application/pdf" if path.suffix.lower() == ".pdf" else "image/" + path.suffix.lstrip(".")
     return FileResponse(path, media_type=mime, filename=doc.original_name,
                         content_disposition_type="inline",
-                        headers={"Cache-Control": "no-store", "Content-Security-Policy": "sandbox"})
+                        headers={"Cache-Control": "no-store", "Content-Security-Policy": "sandbox",
+                                 "X-Content-Type-Options": "nosniff"})
 
 
 @app.get(API + "/documents/{doc_id}/extraction")
@@ -333,8 +344,8 @@ def document_extraction(doc_id: str, user: User = Depends(authorized_user), db: 
     doc = document_for(db, user, doc_id)
     if doc.status != "complete":
         raise HTTPException(409, "La extracción aún no está disponible")
-    path = extraction_path(doc.storage_path)
-    if not path.is_file():
+    path = private_file(settings().document_dir, user.org_id, extraction_path(doc.storage_path))
+    if path is None:
         raise HTTPException(404, "Extracción no disponible para este documento")
     return FileResponse(path, media_type="application/json", filename=f"galant-{doc_id}-ocr.json",
                         headers={"Cache-Control": "no-store"})

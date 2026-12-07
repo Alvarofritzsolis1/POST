@@ -291,9 +291,11 @@ async def webhook(request: Request, db: Session = Depends(get_db)):
     if not (cfg.facebook_messaging_enabled and cfg.facebook_org_id and
             cfg.facebook_page_id and cfg.facebook_app_secret):
         raise HTTPException(503, "Mensajería no configurada")
-    data = await request.body()
-    if len(data) > 131072:
-        raise HTTPException(413, "Evento demasiado grande")
+    from .bounded_body import BodyTooLarge, read_bounded_body
+    try:
+        data = await read_bounded_body(request.stream(), 131072)
+    except BodyTooLarge:
+        raise HTTPException(413, "Evento demasiado grande") from None
     supplied = request.headers.get("X-Hub-Signature-256", "")
     expected = "sha256=" + hmac.new(
         cfg.facebook_app_secret.encode("utf-8"), data, hashlib.sha256).hexdigest()
