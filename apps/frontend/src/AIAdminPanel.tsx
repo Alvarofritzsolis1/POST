@@ -1,19 +1,21 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import { ArrowLeft, Bot, LayoutDashboard, MessageCircle, Zap, FileJson } from "lucide-react";
+import { ArrowLeft, Bot, LayoutDashboard, MessageCircle, Zap, FileJson, FlaskConical } from "lucide-react";
 import AIQualityOverview from "./AIQualityOverview";
 import MaxPowerPanel from "./MaxPowerPanel";
 import AIFeedbackPanel from "./AIFeedbackPanel";
 import "./ai-admin-panel.css";
 
+const ChatGPTPracticePanel = lazy(() => import("./ChatGPTPracticePanel"));
 const MessengerSimulator = lazy(() => import("./MessengerSimulator"));
 const AIConfiguration = lazy(() => import("./AIConfiguration"));
 const AIHumanAudit = lazy(() => import("./AIHumanAudit"));
 const GalancitoTraining = lazy(() => import("./GalancitoTraining"));
 
-type Section = "resumen" | "max-power" | "simulador" | "sobrealimentacion";
+type Section = "chatgpt" | "resumen" | "max-power" | "simulador" | "sobrealimentacion";
 type Channel = "messenger" | "general";
 type Detail = "config" | "history" | "audit" | "learning" | null;
 const route: Record<Section, string> = {
+  chatgpt: "/admin/ia/chatgpt",
   resumen: "/admin/ia",
   sobrealimentacion: "/admin/ia/sobrealimentacion",
   "max-power": "/admin/ia/max-power",
@@ -22,6 +24,7 @@ const route: Record<Section, string> = {
 
 export function resolveAIAdminPath(path: string): { section: Section; detail: Detail } {
   const clean = path.replace(/\/+$/, "");
+  if (clean.endsWith("/chatgpt")) return {section:"chatgpt", detail:null};
   if (clean.endsWith("/sobrealimentacion")) return {section:"sobrealimentacion", detail:null};
   if (clean.endsWith("/simulador-messenger")) return {section:"simulador", detail:null};
   if (clean.endsWith("/entrenamiento")) return {section:"max-power", detail:"history"};
@@ -62,6 +65,7 @@ export default function AIAdminPanel({ onBack }: { onBack: () => void }) {
     ...current, detail:current.detail === next ? null : next
   }));
   const tabs: Array<{id:Section; label:string; icon:typeof Bot}> = [
+    {id:"chatgpt", label:"ChatGPT", icon:FlaskConical},
     {id:"resumen", label:"Resumen", icon:LayoutDashboard},
     {id:"simulador", label:"Simulador Messenger", icon:MessageCircle},
     {id:"max-power", label:"MAX POWER", icon:Zap},
@@ -79,6 +83,7 @@ export default function AIAdminPanel({ onBack }: { onBack: () => void }) {
         onClick={() => navigate(id)}><Icon size={16} aria-hidden="true"/> {label}</button>)}
     </nav>
     <div className="ai-admin-content" key={section}>
+      {section === "chatgpt" && <Suspense fallback={<p role="status">Cargando laboratorio ChatGPT…</p>}><ChatGPTPracticePanel/></Suspense>}
       {section === "resumen" && <>
         <AIQualityOverview onPractice={openPractice} onConnections={() => toggleDetail("config")}
           onLearning={() => navigate("max-power")}/>
