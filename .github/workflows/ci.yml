@@ -36,7 +36,7 @@ jobs:
     timeout-minutes: 12
     defaults: {run: {working-directory: apps/backend}}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with: {python-version: "3.12"}
       - name: Instalar dependencias backend
@@ -84,7 +84,7 @@ jobs:
       TEST_DATABASE_URL: postgresql+psycopg://galant:galant_test@127.0.0.1:5432/galant_test
     defaults: {run: {working-directory: apps/backend}}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with: {python-version: "3.12"}
       - name: Construir imagen REAL del backend con OCR y LibreOffice
@@ -162,7 +162,7 @@ jobs:
     timeout-minutes: 10
     defaults: {run: {working-directory: apps/backend}}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with: {python-version: "3.12"}
       - name: Instalar dependencias del backend
@@ -194,7 +194,7 @@ jobs:
     timeout-minutes: 12
     defaults: {run: {working-directory: apps/backend}}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with: {python-version: "3.12"}
       # Pruebas sintéticas que no requieren OCR, LibreOffice ni datos reales.
@@ -207,7 +207,7 @@ jobs:
     timeout-minutes: 12
     defaults: {run: {working-directory: apps/backend}}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with: {python-version: "3.12"}
       - run: python -m pip install -r requirements-dev.txt
@@ -229,7 +229,7 @@ jobs:
     timeout-minutes: 15
     defaults: {run: {working-directory: apps/frontend}}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with: {node-version: "22"}
       - run: npm ci --no-audit --no-fund
@@ -258,7 +258,7 @@ jobs:
   compose:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - run: bash -n scripts/install-preview.sh scripts/diagnose.sh scripts/backup-preview.sh scripts/verify-restore-preview.sh scripts/update-preview.sh scripts/start-qa-preview.sh scripts/wait-for-final-postgres.sh
       - run: python3 -m py_compile scripts/soak_24h.py scripts/qa_stack_smoke.py scripts/qa_operational_smoke.py scripts/qa_network_browser.py scripts/qa_v1010_browser.py scripts/qa_ux_2026_browser.py scripts/qa_galant_premium_motion_browser.py scripts/qa_v1501_focus_browser.py scripts/qa_v1502_scroll_browser.py scripts/qa_v1504_creator_browser.py scripts/qa_javiera_v16_browser.py scripts/qa_javiera_v165_workflow_browser.py scripts/qa_javiera_ux_bot.py scripts/qa_javiera_v196_simple_browser.py scripts/qa_javiera_v201_browser.py scripts/qa_javiera_documentary_irl_browser.py scripts/qa_configuration_browser.py scripts/qa_max_power_button_browser.py
       - name: Validate manual/automatic VPS deployment security contracts
@@ -351,7 +351,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Create a temporary private PDF and minimal relational schema
         shell: bash
         run: |
@@ -398,7 +398,7 @@ jobs:
     env:
       QA_SMOKE_PASSWORD: "qa-synthetic-only-2026-unique-no-real-users"
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Configure isolated QA
         run: |
           set -Eeuo pipefail
