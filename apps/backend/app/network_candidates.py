@@ -24,7 +24,9 @@ from .ops_models import OpsChange, Worksite
 from .security import authorized_user, administrator
 from .facebook_contact_removal import remove_contact
 from .network_service import requirement_for, capacity_view, event, today, lock_org, actor_name, notify, can_review_network, assigned_sites, require_site
+from .account_permissions import effective_permissions
 from .network_models import (
+    NetworkMember,
     NetworkCandidateFollowUp, NetworkCandidateChatNote, NetworkMatch, NetworkCapacity,
     NetworkFacebookPost, NetworkMember, NetworkMembership, NetworkRequirement,
 )
@@ -1021,10 +1023,13 @@ def _read_chat(db, user, lead, known_revision, requirement_id=None):
         return stamp, message["id"]
     history.sort(key=sort_key)
     revision = sha256(json.dumps(history, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
-    can_write = user.role in {"admin", "resident"}
+    can_write = user.role == "admin" or (
+        "candidates_write" in effective_permissions(user.role, db.get(NetworkMember, user.id))
+    )
     if requirement_id and requirement_for(db, user, requirement_id, detail=True).search_outcome:
         can_write = False
-    manage_automation = bool(requirement_id and can_write and can_review_network(db, user))
+    manage_automation = bool(requirement_id and can_review_network(db, user)
+                             and not requirement_for(db, user, requirement_id, detail=True).search_outcome)
     reply_mode = _reply_mode(lead) if can_write else "unavailable"
     can_reply = reply_mode != "unavailable"
     return {

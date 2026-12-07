@@ -472,6 +472,111 @@ def test_session_revocation_suspend_reenable_and_permission_changes(network):
     assert reauth.get(ROOT + "/profile").status_code == 401
 
 
+def test_account_permissions_are_independent_and_preserve_scope(network):
+    n = network
+    admin = n["admin"]
+    target = n["a"].get(ROOT + "/profile").json()
+    path = "/users/" + target["id"]
+    body = {key: target[key] for key in ("name", "title", "role", "enabled", "site_ids", "can_award")}
+    body["expected_revision"] = target["revision"]
+    options = admin.get(ROOT + "/users/options").json()
+    assert {site["id"] for site in options["sites"]} == set(n["sites"])
+    assert n["a"].get(ROOT + "/users/options").status_code == 403
+    assert n["send"](admin, path, {**body, "permissions": ["ine_write"]}, "PATCH").status_code == 422
+
+    edited = n["send"](admin, path, {**body, "permissions": ["requirements_write"]}, "PATCH")
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["permissions"] == ["requirements_write"]
+    assert n["a"].get(ROOT + "/overview").status_code == 401
+    resident = n["login"](target["email"])
+    assert resident.get("/api/v1/auth/me").json()["permissions"] == ["requirements_write"]
+    assert resident.get(ROOT + "/requirements").status_code == 200
+    assert n["send"](resident, "/requirements", request_body(n)).status_code == 201
+    assert n["send"](resident, "/requirements", {
+        **request_body(n), "site_id": n["sites"][1],
+    }).status_code == 403
+    assert n["send"](resident, "/capacities", {}).status_code == 403
+    assert resident.get(ROOT + "/galancito/status").status_code == 403
+    assert n["send"](admin, path, {**body, "permissions": []}, "PATCH").status_code == 409
+    assert n["send"](n["login"]("outside@network.example.cl"), path, body, "PATCH").status_code == 404
+    legacy_edit = admin.patch("/api/v1/admin" + path, json={"role": "resident", "enabled": True},
+                              headers={"X-CSRF-Token": admin.cookies["galant_post_csrf"]})
+    assert legacy_edit.status_code == 200
+    assert resident.get("/api/v1/auth/me").json()["permissions"] == ["requirements_write"]
+
+
+@pytest.mark.parametrize(("role", "read_url", "blocked_url", "method"), [
+    ("administrative", "/network/profile", "/attendance-v81/weeks", "PUT"),
+    ("doc_reviewer", "/javiera/v17/review/queue", "/javiera/admin/reviews/signoff", "POST"),
+    ("ine_supervisor", "/ine/config", "/ine/rows", "POST"),
+])
+def test_customized_operational_roles_keep_read_access(network, role, read_url, blocked_url, method):
+    n = network
+    email = role.replace("_", "-") + "@network.example.cl"
+    account = n["send"](n["admin"], "/users", {
+        "email": email, "name": "Titular de prueba", "role": role, "permissions": [],
+        "site_ids": [] if role == "doc_reviewer" else [n["sites"][0]],
+    })
+    assert account.status_code == 201, account.text
+    token = account.json()["activation_path"].split("=", 1)[1]
+    assert n["admin"].post("/api/v1/auth/network-password", json={
+        "token": token, "password": PASSWORD,
+    }).status_code == 200
+    client = n["login"](email)
+    assert client.get("/api/v1" + read_url).status_code == 200
+    denied = client.request(method, "/api/v1" + blocked_url, json={},
+                            headers={"X-CSRF-Token": client.cookies["galant_post_csrf"]})
+    assert denied.status_code == 403, denied.text
+    assert denied.json()["detail"] == "Esta cuenta no tiene permiso para realizar esta acción"
+
+
+def test_account_baja_and_email_change_revoke_access_without_erasing_history(network):
+    n = network
+    admin = n["admin"]
+    resident = n["a"]
+    record = requirement(n)
+    target = resident.get(ROOT + "/profile").json()
+    path = "/users/" + target["id"]
+    invite = n["send"](admin, path + "/access-link").json()
+    token = invite["activation_path"].split("=", 1)[1]
+
+    actor = admin.get(ROOT + "/profile").json()
+    own = n["send"](admin, "/users/" + actor["id"] + "/status", {
+        "enabled": False, "expected_revision": actor["revision"],
+    }, "PATCH")
+    assert own.status_code == 409
+    suspended = n["send"](admin, path + "/status", {
+        "enabled": False, "expected_revision": target["revision"],
+    }, "PATCH")
+    assert suspended.status_code == 200, suspended.text
+    assert resident.get(ROOT + "/profile").status_code == 401
+    assert n["send"](admin, path + "/access-link").status_code == 404
+    restored = n["send"](admin, path + "/status", {
+        "enabled": True, "expected_revision": suspended.json()["revision"],
+    }, "PATCH")
+    assert restored.status_code == 200, restored.text
+    assert resident.get(ROOT + "/profile").status_code == 401
+    assert admin.post("/api/v1/auth/network-password", json={"token": token, "password": PASSWORD}).status_code == 400
+    assert admin.get(ROOT + "/requirements/" + record["id"]).json()["created_by"] == target["id"]
+
+    signed_in_again = n["login"](target["email"])
+    replacement = "renamed@network.example.cl"
+    payload = {key: target[key] for key in ("name", "title", "role", "enabled", "site_ids", "can_award")}
+    payload["expected_revision"] = restored.json()["revision"]
+    duplicate = n["send"](admin, path, {**payload, "email": n["b_user"]["email"]}, "PATCH")
+    assert duplicate.status_code == 409
+    updated = n["send"](admin, path, {**payload, "email": replacement}, "PATCH")
+    assert updated.status_code == 200, updated.text
+    assert (updated.json()["email"], updated.json()["id"]) == (replacement, target["id"])
+    assert signed_in_again.get(ROOT + "/profile").status_code == 401
+    for email in (target["email"], replacement):
+        assert admin.post("/api/v1/auth/login", json={"email": email, "password": PASSWORD}).status_code == 401
+    invite = n["send"](admin, path + "/access-link").json()
+    token = invite["activation_path"].split("=", 1)[1]
+    assert admin.post("/api/v1/auth/network-password", json={"token": token, "password": PASSWORD}).status_code == 200
+    assert n["login"](replacement).get(ROOT + "/profile").status_code == 200
+
+
 def test_draft_edit_versions_and_formal_amendment(network):
     n = network
     body = request_body(n, items=4)
@@ -730,6 +835,30 @@ def test_reset_token_expiry_csrf_and_preferences(network):
     )
 
 
+def test_permission_upgrade_keeps_existing_member_and_access(network):
+    from app.migrations.account_permissions import upgrade
+    from app.network_models import NetworkMember
+
+    n = network
+    user_id = n["a_user"]["id"]
+    with n["Session"].begin() as db:
+        member = db.get(NetworkMember, user_id)
+        member.can_award = True
+        original = (member.name, member.session_version)
+
+    with n["engine"].begin() as connection:
+        connection.execute(text("ALTER TABLE network_members DROP COLUMN permissions"))
+        upgrade(connection)
+        upgrade(connection)
+
+    with n["Session"]() as db:
+        member = db.get(NetworkMember, user_id)
+        assert (member.name, member.session_version) == original
+        assert member.can_award and member.permissions is None
+    profile = n["a"].get(ROOT + "/profile").json()
+    assert profile["can_award"] and "requirements_write" in profile["permissions"]
+
+
 def test_migration_from_existing_schema_is_additive_and_reopen_preserves_data(network):
     from app.cli import migrate
     from app.platform_models import SchemaVersion
@@ -756,7 +885,7 @@ def test_migration_from_existing_schema_is_additive_and_reopen_preserves_data(ne
             (u.id, u.email, u.password_hash, u.role) for u in db.scalars(select(User))
         } == original_users
         assert {(s.id, s.name) for s in db.scalars(select(Worksite))} == original_sites
-        assert set(db.scalars(select(SchemaVersion.version))) == {"0.6.0-rc1", "0.7.0", "8.1.0", "13.1.0_documentary_configuration", "16.0.0", "16.0.1_excel_pdf_reviews", "16.6.0_independent_documental", "20.0.0_excel_master_workspace", "20.1.0_network_facebook", "20.2.0_network_facebook_tests", "20.3.0_network_facebook_optin", "20.5.0-ine", "20.7.0_facebook_crm", "20.7.1_galancito_consent", "20.7.4_galancito_followup", "20.7.5_galancito_learning", "20.8.0_ai_control_center", "20.8.1_ai_collaboration", "20.8.7_global_lightning", "20.8.8_galancito_intake", "20.9.0_galancito_links", "20.9.1_galancito_memory", "20.9.4_facebook_contact_sheet", "20.9.7_facebook_publications", "20.9.8_facebook_interactions", "20.9.10_galancito_training", "20.9.9_network_candidates", "20.9.14_galancito_internal_conversation", "20.9.19_ai_quality_review", "20.9.21_real_defect_learning", "20.9.23_max_power_master", "20.9.27_social_posters", "20.9.31_network_quick_copy", "20.9.32_employee_count", "javiera_quality_checks_20261129", "resident_chat_notes", "contractor_directory", "network_publication_review", "network_candidate_review", "directory_interests", "network_zones"}
+        assert set(db.scalars(select(SchemaVersion.version))) == {"0.6.0-rc1", "0.7.0", "8.1.0", "13.1.0_documentary_configuration", "16.0.0", "16.0.1_excel_pdf_reviews", "16.6.0_independent_documental", "20.0.0_excel_master_workspace", "20.1.0_network_facebook", "20.2.0_network_facebook_tests", "20.3.0_network_facebook_optin", "20.5.0-ine", "20.7.0_facebook_crm", "20.7.1_galancito_consent", "20.7.4_galancito_followup", "20.7.5_galancito_learning", "20.8.0_ai_control_center", "20.8.1_ai_collaboration", "20.8.7_global_lightning", "20.8.8_galancito_intake", "20.9.0_galancito_links", "20.9.1_galancito_memory", "20.9.4_facebook_contact_sheet", "20.9.7_facebook_publications", "20.9.8_facebook_interactions", "20.9.10_galancito_training", "20.9.9_network_candidates", "20.9.14_galancito_internal_conversation", "20.9.19_ai_quality_review", "20.9.21_real_defect_learning", "20.9.23_max_power_master", "20.9.27_social_posters", "20.9.31_network_quick_copy", "20.9.32_employee_count", "javiera_quality_checks_20261129", "resident_chat_notes", "contractor_directory", "network_publication_review", "network_candidate_review", "directory_interests", "network_zones", "account_permissions"}
     assert inspect(n["engine"]).has_table("network_candidate_followups")
     assert inspect(n["engine"]).has_table("network_candidate_chat_notes")
     assert inspect(n["engine"]).has_table("facebook_removed_contacts")

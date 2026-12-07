@@ -6,6 +6,7 @@ import jwt
 from argon2 import PasswordHasher
 from fastapi import Depends, HTTPException, Request
 from sqlalchemy.orm import Session
+from .account_permissions import ROLE_PERMISSIONS, effective_permissions, request_permission
 from .config import settings
 from .db import get_db
 from .models import User
@@ -60,8 +61,8 @@ def authorized_user(request: Request, db: Session = Depends(get_db)) -> User:
     if payload.get("ver", 0) != (member.session_version if member else 0):
         raise HTTPException(401, "La sesión fue revocada. Inicia sesión nuevamente")
     db.info["network_auth"] = (user.id, payload.get("ver", 0))
-    if user.role not in {"admin", "administrative", "resident", "doc_reviewer", "ine_supervisor"}:
-        raise HTTPException(403, "Perfil anterior: un administrador debe asignarte uno de los tres perfiles vigentes")
+    if user.role not in ROLE_PERMISSIONS:
+        raise HTTPException(403, "Perfil anterior: un administrador debe asignarte un perfil vigente")
     if user.role == "doc_reviewer":
         # Restrict reviewers to the explicitly-scoped document review API.
         path = request.url.path
@@ -106,6 +107,9 @@ def authorized_user(request: Request, db: Session = Depends(get_db)) -> User:
                    }))
         if not allowed:
             raise HTTPException(403, "El administrativo solo tiene acceso a Control de Asistencia")
+    permission = request_permission(user.role, request.url.path, request.method)
+    if permission is not None and permission not in effective_permissions(user.role, member):
+        raise HTTPException(403, "Esta cuenta no tiene permiso para realizar esta acción")
     if request.method not in {"GET", "HEAD", "OPTIONS"}:
         expected = hmac.new(settings().app_secret.encode(), payload["jti"].encode(), hashlib.sha256).hexdigest()
         header = request.headers.get("X-CSRF-Token", "")

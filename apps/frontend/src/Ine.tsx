@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Profile } from "./api";
-import { request } from "./api";
+import { hasAccountPermission, request } from "./api";
 import {
   ArrowLeft, BarChart3, BookOpenText, Check, CheckCircle2, ChevronRight, Clock3,
   Download, FileSpreadsheet, History, Info, LockKeyhole, Pencil, Plus,
@@ -103,7 +103,7 @@ export default function Ine({ user, version, onBack, logout }: {
 }) {
   const admin = user.role === "admin";
   const supervisor = user.role === "ine_supervisor";
-  const canWrite = admin || supervisor;
+  const canWrite = admin || (supervisor && hasAccountPermission(user, "ine_write"));
   const [tab, setTab] = useState<Tab>(canWrite ? "registro" : "historico");
   const [config, setConfig] = useState<Configuration | null>(null);
   const [period, setPeriod] = useState("");
@@ -452,7 +452,7 @@ export default function Ine({ user, version, onBack, logout }: {
         <button type="button" disabled={hasUnsaved} aria-pressed={rowFilter==="pending"} onClick={()=>setRowFilter("pending")}>Por rellenar <b>{tally.pending}</b></button>
         <div>Campos informados · {filledCount}/{rows.length*5} <b>{rows.length?fieldProgress+"%":"—"}</b><div className="ine-compact-track"><i style={{width:fieldProgress+"%"}}/></div></div>
       </section>}
-      <details className="ine-compact-help"><summary><Info size={14}/> Ayuda y permisos</summary><p>{admin ? "Puedes editar cualquier mes y obra." : supervisor ? "Puedes revisar todos los meses, pero editar solo tus obras del mes actual y anterior." : "Consulta de solo lectura para tu perfil."} Las casillas vacías no se cuentan como cero.</p></details>
+      <details className="ine-compact-help"><summary><Info size={14}/> Ayuda y permisos</summary><p>{admin ? "Puedes editar cualquier mes y obra." : canWrite ? "Puedes revisar todos los meses, pero editar solo tus obras del mes actual y anterior." : "Consulta de solo lectura para tu perfil."} Las casillas vacías no se cuentan como cero.</p></details>
 
       {chosen && chosen.editable && editingDetails && <section id="ine-quick-editor" className="ine-simple-editor">
         <div className="ine-section-head">

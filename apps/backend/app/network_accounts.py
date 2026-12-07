@@ -1,6 +1,7 @@
 """Single-use invitations and account scopes. Tokens are never stored in plaintext."""
 
 import hashlib
+import json
 import logging
 import secrets
 import smtplib
@@ -12,8 +13,10 @@ from email.message import EmailMessage
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from .account_permissions import OPERATIONAL_ROLES, ROLE_PERMISSIONS, effective_permissions, validate_permissions
 from .config import settings
 from .db import get_db
 from .models import User, utcnow
@@ -21,6 +24,7 @@ from .network_models import NetworkMember, NetworkMembership, NetworkToken
 from .network_schemas import (
     AccountEdit,
     AccountInput,
+    AccountStatus,
     ForgotPassword,
     NetworkProfile,
     SetPassword,
@@ -33,6 +37,7 @@ from .network_service import (
     member_for,
     require_site,
 )
+from .ops_models import Worksite
 from .platform_models import UserPreferences
 from .security import administrator, authorized_user, hash_password
 
@@ -61,13 +66,17 @@ def revoke_sessions(db, user):
     member.session_version += 1
 
 
-def issue_token(db, target, purpose):
+def revoke_links(db, target):
     for old in db.scalars(
         select(NetworkToken)
         .where(NetworkToken.user_id == target.id, NetworkToken.used_at.is_(None))
         .with_for_update()
     ):
         old.used_at = utcnow()
+
+
+def issue_token(db, target, purpose):
+    revoke_links(db, target)
     raw = secrets.token_urlsafe(48)
     expiry = utcnow() + timedelta(hours=48 if purpose == "invite" else 1)
     db.add(
@@ -110,7 +119,7 @@ def deliver_link(email, path):
 
 def account_view(db, target):
     member = db.get(NetworkMember, target.id)
-    return {
+    account = {
         "id": target.id,
         "email": target.email,
         "name": actor_name(db, target.id),
@@ -118,23 +127,75 @@ def account_view(db, target):
         "role": target.role,
         "enabled": target.enabled,
         "site_ids": sorted(assigned_sites(db, target)),
-        "can_award": bool(member and member.can_award),
-        "can_review_network": bool(member and member.can_review_network),
+        "can_award": target.role == "resident" and bool(member and member.can_award),
+        "can_review_network": target.role == "resident" and bool(member and member.can_review_network),
+        "permissions": effective_permissions(target.role, member),
     }
+    account["revision"] = hashlib.sha256(json.dumps(account, sort_keys=True).encode()).hexdigest()
+    return account
+
+
+def managed_account(db, actor, target_id):
+    target = db.scalar(
+        select(User)
+        .where(User.id == target_id, User.org_id == actor.org_id)
+        .with_for_update()
+    )
+    if target is None:
+        raise HTTPException(404, "Cuenta no encontrada")
+    return target
+
+
+def check_revision(before, expected):
+    if expected is not None and before["revision"] != expected:
+        raise HTTPException(409, "La cuenta cambió mientras la editabas. Vuelve a abrirla para revisar los datos actualizados")
+
+
+def protect_admin(db, actor, target, role, enabled):
+    if role == "admin" and enabled:
+        return
+    if target.id == actor.id:
+        raise HTTPException(409, "No puedes dar de baja ni cambiar el rol de tu propia cuenta")
+    if target.role == "admin" and target.enabled:
+        count = db.scalar(select(func.count(User.id)).where(
+            User.org_id == actor.org_id, User.enabled.is_(True), User.role == "admin"
+        ))
+        if count <= 1:
+            raise HTTPException(409, "Debe quedar al menos un administrador activo")
+
+
+def finish_account_edit(db, actor, target, before):
+    after = account_view(db, target)
+    access_fields = ("role", "enabled", "site_ids", "can_award", "can_review_network", "permissions", "email")
+    if any(before[key] != after[key] for key in access_fields):
+        revoke_sessions(db, target)
+        revoke_links(db, target)
+    if before != after:
+        event(db, actor, "account", target.id, before, after)
+    return after
 
 
 def assign(db, actor, target, body):
-    if body.role in {"resident", "administrative", "ine_supervisor"} and not body.site_ids:
-        raise HTTPException(422, "Asigna al menos una obra al residente o administrativo")
-    if len(body.site_ids) != len(set(body.site_ids)):
-        raise HTTPException(422, "Obras repetidas")
+    if body.permissions is not None:
+        validate_permissions(body.role, body.permissions)
+    if body.can_award and body.role != "resident":
+        raise HTTPException(422, "La autorización de adjudicaciones se configura para residentes")
     for site_id in body.site_ids:
         require_site(db, actor, site_id)
-    db.execute(delete(NetworkMembership).where(NetworkMembership.user_id == target.id))
-    for site_id in body.site_ids:
-        db.add(
-            NetworkMembership(user_id=target.id, site_id=site_id, assigned_by=actor.id)
-        )
+    existing = set(db.scalars(
+        select(NetworkMembership.site_id).where(NetworkMembership.user_id == target.id)
+    ))
+    desired = set(body.site_ids)
+    added, removed = desired - existing, existing - desired
+    if removed:
+        db.execute(delete(NetworkMembership).where(
+            NetworkMembership.user_id == target.id,
+            NetworkMembership.site_id.in_(removed),
+        ))
+    db.add_all([
+        NetworkMembership(user_id=target.id, site_id=site_id, assigned_by=actor.id)
+        for site_id in added
+    ])
     member = member_for(db, target)
     member.name, member.title, member.can_award = (
         body.name, body.title, body.can_award if body.role == "resident" else False
@@ -143,6 +204,10 @@ def assign(db, actor, target, body):
         member.can_review_network = False
     elif body.can_review_network is not None:
         member.can_review_network = body.can_review_network
+    if body.permissions is not None:
+        member.permissions = sorted(body.permissions)
+    elif target.role != body.role and member.permissions is not None:
+        member.permissions = effective_permissions(body.role, member)
     preferences = db.get(UserPreferences, target.id)
     if preferences is None:
         preferences = UserPreferences(user_id=target.id, values={})
@@ -186,6 +251,19 @@ def edit_profile(
     return profile(user, db)
 
 
+@router.get("/network/users/options")
+def account_options(user: User = Depends(administrator), db: Session = Depends(get_db)):
+    sites = db.scalars(select(Worksite).where(Worksite.org_id == user.org_id).order_by(Worksite.name))
+    return {
+        "sites": [{"id": site.id, "name": site.name} for site in sites],
+        "permissions": {
+            role: [{"id": key, "label": label, "description": description}
+                   for key, (label, description) in permissions.items()]
+            for role, permissions in ROLE_PERMISSIONS.items()
+        },
+    }
+
+
 @router.get("/network/users")
 def accounts(user: User = Depends(administrator), db: Session = Depends(get_db)):
     return [
@@ -202,8 +280,6 @@ def invite(
     user: User = Depends(administrator),
     db: Session = Depends(get_db),
 ):
-    from sqlalchemy.exc import IntegrityError
-
     lock_org(db, user)
     if db.scalar(
         select(User.id).where(func.lower(User.email) == str(body.email).lower())
@@ -238,35 +314,47 @@ def edit_account(
     db: Session = Depends(get_db),
 ):
     lock_org(db, user)
-    target = db.scalar(
-        select(User)
-        .where(User.id == target_id, User.org_id == user.org_id)
-        .with_for_update()
-    )
-    if target is None:
-        raise HTTPException(404, "Cuenta no encontrada")
-    if target.id == user.id and (not body.enabled or body.role != "admin"):
-        raise HTTPException(409, "No puedes suspender o degradar tu propia cuenta")
-    if (
-        target.role == "admin"
-        and target.enabled
-        and (not body.enabled or body.role != "admin")
-    ):
-        count = db.scalar(
-            select(func.count(User.id)).where(
-                User.org_id == user.org_id, User.enabled.is_(True), User.role == "admin"
-            )
-        )
-        if count <= 1:
-            raise HTTPException(
-                409, "No se puede suspender al último administrador activo"
-            )
+    target = managed_account(db, user, target_id)
     before = account_view(db, target)
-    assign(db, user, target, body)
-    after = account_view(db, target)
-    if any(before[k] != after[k] for k in ("role", "enabled", "site_ids", "can_award", "can_review_network")):
-        revoke_sessions(db, target)
-    event(db, user, "account", target.id, before, after)
+    check_revision(before, body.expected_revision)
+    protect_admin(db, user, target, body.role, body.enabled)
+    email = str(body.email).lower() if body.email is not None else target.email
+    if email != target.email:
+        if target.id == user.id:
+            raise HTTPException(409, "Otro administrador debe cambiar tu correo")
+        if db.scalar(select(User.id).where(func.lower(User.email) == email, User.id != target.id)):
+            raise HTTPException(409, "Ya existe una cuenta con ese correo")
+        target.email = email
+        target.password_hash = hash_password(secrets.token_urlsafe(48))
+    try:
+        assign(db, user, target, body)
+        after = finish_account_edit(db, user, target, before)
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Ya existe una cuenta con ese correo") from None
+    return after
+
+
+@router.patch("/network/users/{target_id}/status")
+def change_account_status(
+    target_id: str,
+    body: AccountStatus,
+    user: User = Depends(administrator),
+    db: Session = Depends(get_db),
+):
+    lock_org(db, user)
+    target = managed_account(db, user, target_id)
+    before = account_view(db, target)
+    check_revision(before, body.expected_revision)
+    protect_admin(db, user, target, target.role, body.enabled)
+    if body.enabled and not target.enabled:
+        if target.role not in ROLE_PERMISSIONS:
+            raise HTTPException(422, "Edita la cuenta y selecciona un rol vigente antes de reactivarla")
+        if target.role in OPERATIONAL_ROLES and not before["site_ids"]:
+            raise HTTPException(422, "Asigna al menos una obra antes de reactivar la cuenta")
+    target.enabled = body.enabled
+    after = finish_account_edit(db, user, target, before)
     db.commit()
     return after
 
@@ -279,8 +367,8 @@ def access_link(
     target = db.scalar(
         select(User).where(User.id == target_id, User.org_id == user.org_id)
     )
-    if target is None or not target.enabled:
-        raise HTTPException(404, "Cuenta activa no encontrada")
+    if target is None or not target.enabled or target.role not in ROLE_PERMISSIONS:
+        raise HTTPException(404, "Cuenta activa con rol vigente no encontrada")
     link = issue_token(db, target, "reset")
     event(db, user, "account_access", target.id, None, {"reset_link_issued": True})
     db.commit()
@@ -301,9 +389,11 @@ def forgot(body: ForgotPassword, request: Request, db: Session = Depends(get_db)
     cfg = settings()
     if target and cfg.smtp_host and cfg.public_url and cfg.smtp_from:
         lock_org(db, target)
-        link = issue_token(db, target, "reset")
-        db.commit()
-        deliver_link(target.email, link["activation_path"])
+        db.refresh(target)
+        if target.enabled and target.email == str(body.email).lower():
+            link = issue_token(db, target, "reset")
+            db.commit()
+            deliver_link(target.email, link["activation_path"])
     return {
         "message": "Si la cuenta existe y el correo está configurado, recibirás un enlace. También puedes pedirlo a tu administrador."
     }
@@ -319,6 +409,7 @@ def set_password(body: SetPassword, request: Request, db: Session = Depends(get_
     target = db.get(User, token.user_id)
     lock_org(db, target)
     db.refresh(token, with_for_update=True)
+    db.refresh(target)
     expiry = (
         token.expires_at.replace(tzinfo=utcnow().tzinfo)
         if token.expires_at.tzinfo is None

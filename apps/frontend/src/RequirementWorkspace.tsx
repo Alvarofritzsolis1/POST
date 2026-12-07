@@ -64,12 +64,13 @@ const init = (candidate: Candidate | undefined) => ({
 const easyDate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) ? dateText(value) : value || "Por confirmar";
 
 export default function RequirementWorkspace({
-  requirement, children, onCapacity, onEdit, onReviewPublication, onDelete, deleting, deleteError, canDeleteContact = false, canReview, canDecide, resident, userId, initialFocus, specialties, communes,
+  requirement, children, onCapacity, onEdit, onReviewPublication, onDelete, deleting, deleteError, canDeleteContact = false, canTrack = true, canReview, canDecide, resident, userId, initialFocus, specialties, communes,
 }: {
   requirement: Requirement;
   children: ReactNode;
-  onCapacity: (candidate: CapacityMatch) => void;
-  onEdit: () => void;
+  onCapacity?: (candidate: CapacityMatch) => void;
+  onEdit?: () => void;
+  canTrack?: boolean;
   onReviewPublication?: () => void;
   onDelete?: () => void;
   deleting?: boolean;
@@ -413,7 +414,7 @@ export default function RequirementWorkspace({
         {compactReview ? <button type="button" className="nwc-ghost" aria-expanded={detailsOpen} aria-controls="nwc-requirement-details" onClick={()=>setDetailsOpen(v=>!v)}>Detalles {detailsOpen ? "▴" : "▾"}</button> : <>{onReviewPublication && <button className="nwc-ghost" type="button"
           onClick={() => { if (confirmAbandon()) onReviewPublication(); }}>
           <Facebook size={16} aria-hidden="true"/> Gestionar aviso
-        </button>}{requirement.editable && <button className="nwc-ghost" type="button" onClick={() => { if (confirmAbandon()) onEdit(); }}><FileText size={16}/> Editar solicitud</button>}</>}
+        </button>}{onEdit && requirement.editable && <button className="nwc-ghost" type="button" onClick={() => { if (confirmAbandon()) onEdit(); }}><FileText size={16}/> Editar solicitud</button>}</>}
 
       </div>
     </div>
@@ -458,7 +459,7 @@ export default function RequirementWorkspace({
     </div>}
     {compactReview && <div id="nwc-requirement-details" className="nwc-details-panel" hidden={!detailsOpen && tab === "candidates"}>
       {!outcome && !requirement.return_reason && <div className="nwc-warning" role="status"><strong>{activeStep === "confirmed" ? "Finalizar requerimiento" : activeStep === "selected" ? "Confirmar acuerdo" : activeStep === "enabled" ? "Revisar prospectos aprobados" : requirement.state === "draft" ? "Completar y enviar solicitud" : "Gestión revisa y busca prospectos"}</strong><p>Próxima acción · {activeStep === "confirmed" || activeStep === "selected" || activeStep === "enabled" || requirement.state === "draft" ? requirement.resident : requirement.workflow_task?.owner_name || "Supervisor / Administración"}</p></div>}
-      <div className="nwc-detail-actions">{tab !== "candidates" && onReviewPublication && <button type="button" className="nwc-ghost" onClick={() => { if (confirmAbandon()) onReviewPublication(); }}><Facebook size={16}/> Gestionar aviso</button>}{requirement.editable && <button className="nwc-ghost" type="button" onClick={() => { if (confirmAbandon()) onEdit(); }}><FileText size={16}/> Editar solicitud</button>}{canDecide && data && requirement.state === "published" &&
+      <div className="nwc-detail-actions">{tab !== "candidates" && onReviewPublication && <button type="button" className="nwc-ghost" onClick={() => { if (confirmAbandon()) onReviewPublication(); }}><Facebook size={16}/> Gestionar aviso</button>}{onEdit && requirement.editable && <button className="nwc-ghost" type="button" onClick={() => { if (confirmAbandon()) onEdit(); }}><FileText size={16}/> Editar solicitud</button>}{canDecide && data && requirement.state === "published" &&
       <button type="button" className="nwc-ghost nwc-finish" data-workflow-focus="close" onClick={() => { if (confirmAbandon()) setClosing(true); }}>Finalizar búsqueda</button>}</div>
       {canDeleteContact && !outcome && requirement.state === "published" && <ManagementAssignment key={requirement.id} id={requirement.id}/>}
       <nav className="nwc-tabs" aria-label="Secciones del requerimiento">
@@ -556,7 +557,7 @@ export default function RequirementWorkspace({
           {compactReview ? <button type="button" className="nwc-ghost" aria-expanded={capacityOpen} onClick={()=>setCapacityOpen(v=>!v)}>Otras obras · {data.capacities.length}</button> : <h3>Contratistas disponibles en otras obras</h3>}
           {(!compactReview || capacityOpen) && data.capacities.map(match => <div className="nwc-cap" key={match.id}>
             <div><strong>{match.capacity.contractor}</strong><small>{match.capacity.site} · {match.capacity.workers} personas · {match.score}% afinidad</small></div>
-            <button type="button" onClick={() => { if (confirmAbandon()) onCapacity(match); }}>Coordinar <ArrowRight size={14}/></button>
+            {onCapacity && <button type="button" onClick={() => { if (confirmAbandon()) onCapacity(match); }}>Coordinar <ArrowRight size={14}/></button>}
           </div>)}
         </div>}
       </section>
@@ -660,7 +661,7 @@ export default function RequirementWorkspace({
           {!outcome && (canReview || canDecide) && requirement.state === "published" &&
             <CandidateReview key={selected.id + "/" + selected.tracking.version} tracking={selected.tracking}
               canReview={canReview} canDecide={canDecide} missing={selected.handoff_blockers??selected.handoff?.missing??[]} conflict={!!selected.commitment_conflict} busy={saving || formChanged} decide={decide}/>}
-          {!outcome && <form className="nwc-track nwc-followup-form" onSubmit={e => { e.preventDefault(); void save(); }}>
+          {canTrack && !outcome && <form className="nwc-track nwc-followup-form" onSubmit={e => { e.preventDefault(); void save(); }}>
             <div className="nwc-trackhead"><h4><Clock3 size={17}/> Notas y próxima gestión</h4><span>Solo para esta solicitud</span></div>
             <div className="nwc-trackfields">
               <label>Próxima gestión<input type="date" value={form.follow_up_on} onChange={e => setForm(old => ({...old,follow_up_on:e.target.value}))}/></label>

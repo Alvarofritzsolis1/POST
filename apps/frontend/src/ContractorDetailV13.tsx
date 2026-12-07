@@ -23,11 +23,12 @@ const todayChile = () => new Intl.DateTimeFormat("sv-SE", {
 }).format(new Date());
 
 export default function ContractorDetailV13({
-  contractor, period, siteId, sites, initialWeek, role, onBack, onSaved, onDirtyChange, loading,
+  contractor, period, siteId, sites, initialWeek, role, onBack, onSaved, onDirtyChange, loading, canEditAttendance, canCreateContracts,
 }: {
   contractor: Contractor; period: string; siteId: string; sites: Site[]; initialWeek: number | null;
   role: "admin" | "administrative"; onBack: () => void; onSaved: () => void;
   onDirtyChange: (dirty: boolean) => void; loading: boolean;
+  canEditAttendance: boolean; canCreateContracts: boolean;
 }) {
   const [tab, setTab] = useState<DetailTab>("attendance");
   const [dirty, setDirty] = useState(false);
@@ -83,7 +84,7 @@ export default function ContractorDetailV13({
           className={tab === key ? "current" : ""} onClick={() => switchTab(key)}>{label}</button>)}
     </nav>
     {tab === "attendance" && <WeeklyAttendanceV81
-      siteId={siteId} sites={sites} period={period} canEdit={true}
+      siteId={siteId} sites={sites} period={period} canEdit={canEditAttendance}
       canReview={role === "admin"} selectedAssociationId={contractor.association_id}
       preferredWeekNumber={initialWeek} onSaved={() => { changeDirty(false); onSaved(); }}
       onDirtyChange={changeDirty} />}
@@ -103,7 +104,7 @@ export default function ContractorDetailV13({
             {labels[person.finiquito_state] || "Por revisar"}</span></td>
         </tr>)}</tbody>
       </table>{!people.length && <p className="av92-empty">No existen registros para esta sección del contratista.</p>}</div>
-      {tab === "contracts" && <details className="av92-register">
+      {tab === "contracts" && canCreateContracts && <details className="av92-register">
         <summary>Registrar nuevo contrato de trabajo</summary>
         <ContractEntry siteId={siteId} period={period} associationId={contractor.association_id}
           contractorName={contractor.contractor} onSaved={onSaved} />

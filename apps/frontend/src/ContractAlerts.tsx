@@ -35,8 +35,9 @@ const label = (row: ContractRow) => row.state === "indefinite" ? "Sin vencimient
   row.days_remaining === null ? "—" : row.days_remaining < 0
     ? `Venció hace ${Math.abs(row.days_remaining)} días` : `${row.days_remaining} días`;
 
-export default function ContractAlerts({siteId = "", onOpenWorker}: {
+export default function ContractAlerts({siteId = "", onOpenWorker, canEditCode = true}: {
   siteId?: string;
+  canEditCode?: boolean;
   onOpenWorker?: (assignmentId: string) => void;
 }) {
   const [data, setData] = useState<Payload | null>(null);
@@ -142,19 +143,19 @@ export default function ContractAlerts({siteId = "", onOpenWorker}: {
     <div className="ca-table-scroll">
       <table className="ca-table">
         <thead><tr>
-          <th>Obra</th><th>Contratista</th><th>Trabajador</th><th>COD editable</th>
+          <th>Obra</th><th>Contratista</th><th>Trabajador</th><th>{canEditCode ? "COD editable" : "COD"}</th>
           <th>Vencimiento</th><th>Días</th><th>Estado</th><th>Acción</th>
         </tr></thead>
         <tbody>{rows.map(row => <tr key={row.assignment_id}>
           <td>{row.site}</td><td>{row.contractor}</td>
           <td><strong>{row.worker}</strong><small>{row.rut || "RUT pendiente"}</small></td>
-          <td><select aria-label={`COD de ${row.worker}`} value={row.worker_code || ""}
+          <td>{canEditCode ? <select aria-label={`COD de ${row.worker}`} value={row.worker_code || ""}
               disabled={busy === row.assignment_id}
               onChange={e => void changeCode(row, e.target.value as Code)}>
               <option value="" disabled>Sin clasificar</option>
               {(Object.keys(codeNames) as Code[]).map(code =>
                 <option key={code} value={code}>{codeNames[code]}</option>)}
-            </select></td>
+            </select> : row.worker_code || "Sin clasificar"}</td>
           <td>{row.end_date ? displayDate(row.end_date) : "INDEFINIDO"}</td>
           <td>{label(row)}</td>
           <td><span className={"ca-state ca-" + row.state}>{dynamicStateNames[row.state as keyof typeof dynamicStateNames] || "Por verificar"}</span></td>

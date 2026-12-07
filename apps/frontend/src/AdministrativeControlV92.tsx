@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import ContractorDetailV13 from "./ContractorDetailV13";
 import { request } from "./api";
 import type { Site } from "./opsApi";
-import WeeklyAttendanceV81 from "./WeeklyAttendanceV81";
 import ContractEntry from "./ContractEntry";
 import "./administrative-v92.css";
 import "./administrative-v93.css";
@@ -81,11 +80,12 @@ function WeekBadge({ week }: { week?: Week }) {
   return <span className={`av92-badge ${state}`}>{label}</span>;
 }
 export default function AdministrativeControlV92({
-  siteId, sites, period, tab, role = "administrative", onChangeTab, onDetailChange,
+  siteId, sites, period, tab, role = "administrative", onChangeTab, onDetailChange, canEditAttendance = true, canCreateContracts = true,
 }: {
   siteId: string; sites: Site[]; period: string; tab: Tab;
   role?: "admin" | "administrative"; onChangeTab?: (tab: Tab) => void;
   onDetailChange?: (open: boolean) => void;
+  canEditAttendance?: boolean; canCreateContracts?: boolean;
 }) {
   const [overview, setOverview] = useState<Overview | null>(null);
   const [weekNumber, setWeekNumber] = useState<number | null>(null);
@@ -265,6 +265,7 @@ export default function AdministrativeControlV92({
     {contractor ? <ContractorDetailV13
       contractor={contractor} siteId={siteId} sites={sites} period={period}
       initialWeek={effectiveWeek} role={role} onBack={closeContractor}
+      canEditAttendance={canEditAttendance} canCreateContracts={canCreateContracts}
       onSaved={refresh} onDirtyChange={setAttendanceDirty} loading={loading} />
     : <div className="panel">
         <button type="button" className="av92-refresh" onClick={closeContractor}>← Volver a contratistas</button>
@@ -388,7 +389,7 @@ export default function AdministrativeControlV92({
           </tr>)}</tbody></table>
           {!currentTab.length && <p className="av92-empty">No hay trabajadores para mostrar con estos criterios.</p>}
         </div>}
-        {tab === "contracts" && <details className="av92-register">
+        {tab === "contracts" && canCreateContracts && <details className="av92-register">
           <summary>Registrar nuevo contrato de trabajo</summary>
           <ContractEntry siteId={siteId} period={period} />
         </details>}

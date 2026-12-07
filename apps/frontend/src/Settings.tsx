@@ -4,32 +4,28 @@ import CatalogEditor from "./CatalogEditor";
 import { read, send, type OrgProfile, type Preferences } from "./platformApi";
 import type { Site } from "./opsApi";
 import Reconciliation from "./Reconciliation";
-import PersonAvatar from "./PersonAvatar";
-type Account = { id: string; email: string; role: string; enabled: boolean };
-type SettingsView = "home" | "profile" | "users" | "sites" | "rules" | "historical";
+type SettingsView = "home" | "profile" | "sites" | "rules" | "historical";
 export default function Settings({
   admin,
   sites,
   onPreferences,
   onOpenConfiguration,
+  onOpenUsers,
   onBack,
 }: {
   admin: boolean;
   sites: Site[];
   onPreferences: (p: Preferences) => void;
   onOpenConfiguration?: (section?: string) => void;
+  onOpenUsers: () => void;
   onBack: () => void;
 }) {
   const [view, setView] = useState<SettingsView>("home");
   const [settingSearch, setSettingSearch] = useState("");
   const [profile, setProfile] = useState<OrgProfile | null>(null),
-    [users, setUsers] = useState<Account[]>([]),
     [rates, setRates] = useState<
       { effective_from: string; daily_clp: number }[]
     >([]),
-    [email, setEmail] = useState(""),
-    [password, setPassword] = useState(""),
-    [role, setRole] = useState("supervisor"),
     [oldPassword, setOldPassword] = useState(""),
     [newPassword, setNewPassword] = useState(""),
     [site, setSite] = useState(""),
@@ -70,16 +66,10 @@ export default function Settings({
         }
       })
       .catch((e) => setError(String(e)));
-    if (admin)
-      void read<Account[]>("/admin/users")
-        .then((u) => {
-          if (active) setUsers(u);
-        })
-        .catch((e) => setError(String(e)));
     return () => {
       active = false;
     };
-  }, [admin]);
+  }, []);
   const prefs = profile?.preferences;
   function open(next: SettingsView) {
     setView(next);
@@ -88,12 +78,12 @@ export default function Settings({
     window.scrollTo({ top: 0, left: 0, behavior: "instant" });
   }
   const labels: Record<SettingsView, string> = {
-    home: "Configuración", profile: "Mi cuenta", users: "Usuarios y permisos",
+    home: "Configuración", profile: "Mi cuenta",
     sites: "Obras", rules: "Reglas y alertas", historical: "Recuperación histórica",
   };
   const categories = [
     { id: "profile", title: "Mi cuenta", description: "Perfil y contraseña", keywords: "perfil preferencias contraseña seguridad", Icon: UserRound, adminOnly: false, action: () => open("profile") },
-    { id: "users", title: "Usuarios", description: "Accesos y permisos", keywords: "personas cuentas roles usuarios permisos", Icon: Users, adminOnly: true, action: () => open("users") },
+    { id: "users", title: "Usuarios", description: "Accesos y permisos", keywords: "personas cuentas roles usuarios permisos", Icon: Users, adminOnly: true, action: onOpenUsers },
     { id: "sites", title: "Obras", description: "Datos y responsables", keywords: "proyecto obra crear obra", Icon: Building2, adminOnly: true, action: () => open("sites") },
     { id: "documents", title: "Documentos", description: "Exigencias y períodos", keywords: "catálogo contratos requisitos documentos contratista excepción regla por obra períodos vencimientos", Icon: FileCheck2, adminOnly: true, action: () => onOpenConfiguration?.("documentos") },
     { id: "rules", title: "Reglas y alertas", description: "Retenciones y plazos", keywords: "retenciones alertas reglas importación cotizaciones portería vencimientos", Icon: SlidersHorizontal, adminOnly: true, action: () => open("rules") },
@@ -277,129 +267,7 @@ export default function Settings({
           <button disabled={busy}>Cambiar contraseña</button>
         </form>
       </section>}
-      {admin && view === "users" && (
-        <section className="panel">
-          <h2>Administración de usuarios</h2>
-          <p>
-            Las cuentas nuevas compartirán la organización{" "}
-            {profile?.organization}.
-          </p>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              void run(async () => {
-                await send("/admin/users", { email, password, role });
-                setUsers(await read<Account[]>("/admin/users"));
-                setEmail("");
-                setPassword("");
-              });
-            }}
-          >
-            <label>
-              Correo
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-              />
-            </label>
-            <label>
-              Contraseña inicial
-              <input
-                type="password"
-                minLength={12}
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                autoComplete="new-password"
-              />
-            </label>
-            <label>
-              Rol
-              <select value={role} onChange={(e) => setRole(e.target.value)}>
-                <option value="supervisor">Supervisor</option>
-                <option value="reviewer">Revisor documental</option>
-                <option value="administrative">Administrativa (asistencia)</option>
-                <option value="analyst">Analista (legado)</option>
-                <option value="viewer">Visualizador</option>
-                <option value="admin">Administrador</option>
-              </select>
-            </label>
-            <button disabled={busy} className="primary">
-              Crear cuenta en esta organización
-            </button>
-          </form>
-          <div className="settings-users-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Cuenta</th>
-                  <th>Permisos</th>
-                  <th>Acceso</th>
-                </tr>
-              </thead>
-              <tbody>
-                {users.map((u) => (
-                  <tr key={u.id}>
-                    <td><span className="galant-person-row"><PersonAvatar name={u.email} size="sm" /><span>{u.email}</span></span></td>
-                    <td>
-                      <select
-                        aria-label={"Rol " + u.email}
-                        value={u.role}
-                        disabled={busy}
-                        onChange={(e) =>
-                          void run(async () => {
-                            await send(
-                              "/admin/users/" + u.id,
-                              { role: e.target.value, enabled: u.enabled },
-                              "PATCH",
-                            );
-                            setUsers(await read<Account[]>("/admin/users"));
-                          })
-                        }
-                      >
-                        <option value="admin">Administrador</option>
-                        <option value="supervisor">Supervisor</option>
-                        <option value="reviewer">Revisor documental</option>
-                        <option value="administrative">Administrativa (asistencia)</option>
-                        <option value="analyst">Analista (legado)</option>
-                        <option value="viewer">Visualizador</option>
-                      </select>
-                    </td>
-                    <td>
-                      <button
-                        disabled={busy}
-                        onClick={() =>
-                          void run(async () => {
-                            await send(
-                              "/admin/users/" + u.id,
-                              { role: u.role, enabled: !u.enabled },
-                              "PATCH",
-                            );
-                            setUsers(await read<Account[]>("/admin/users"));
-                          })
-                        }
-                      >
-                        {u.enabled ? "Deshabilitar" : "Habilitar"}
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <details>
-            <summary>Vincular una cuenta existente</summary>
-            <p>
-              Si su correo ya existe, el sistema bloquea una creación duplicada.
-              El administrador del VPS debe ejecutar diagnose-user y revisar
-              link-user con respaldo. No se fusionan organizaciones con
-              información laboral.
-            </p>
-          </details>
-        </section>
-      )}
+
       {admin && view === "sites" && (
         <section className="panel">
           <h2>Obras de la organización</h2>
