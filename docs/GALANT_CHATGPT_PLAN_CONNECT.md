@@ -1,0 +1,21 @@
+# GALANT · ChatGPT Plan Connect (diagnóstico experimental)
+
+Base: main, frontend 20.9.54-rc1 al iniciar. No reserva de numeración; seguir AGENTS.md y coordinador. No fusionar ni desplegar este borrador.
+
+## Bloqueo externo
+El plan personal no puede atender solicitudes de terceros ni mensajes automáticos de Messenger. Véase https://openai.com/policies/sign-in-with-chatgpt-terms/ (sección 3.1). La inferencia debe originarse en un runtime controlado únicamente por el titular; para una instalación compartida de GALANT no se presupone elegibilidad. Revisar acceso oficial y, si corresponde, solicitar client ID mediante https://developers.openai.com/siwc/request-client-id . No reutilizar cookies, contraseñas, sesiones web ni credenciales de Codex. Instant y el historial de ChatGPT no están garantizados; no activar créditos adicionales.
+
+## Diagnóstico aislado
+Node 20+, sin dependencias, sin conexión a la base ni a Messenger. Ejecutar pruebas: `node --test scripts/qa_chatgpt_plan_probe.test.mjs`. Tras aprobación y OAuth oficial, inyectar en entorno protegido el access token del usuario, scopes efectivamente otorgados y slug disponible: GALANT_SIWC_ACCESS_TOKEN, GALANT_SIWC_GRANTED_SCOPES, GALANT_SIWC_MODEL. GALANT_SIWC_APPROVED y GALANT_SIWC_NO_PAID_CREDITS deben ser true únicamente tras comprobación humana; no son evidencia de autorización por sí solos. Nunca introducir secretos en GitHub, terminal compartida, logs o navegador. Ejecutar `node scripts/qa_chatgpt_plan_probe.mjs`. La salida JSON no contiene tokens ni texto de contratistas. Prueba sintética con nonce, respuesta terminal completada, modelo devuelto, ID de respuesta, tiempo, fecha y fallback=false. Un fallo no se confunde con éxito ni con Qwen. No hay reintentos automáticos.
+
+## Integración pendiente antes de activar
+- Configuración IA existente: panel exclusivo ADMIN con estados: acceso pendiente, conectado sin permiso de inferencia, conectado sin verificar, verificado, cuota agotada, reconexión requerida, no disponible. Botón conectar/desconectar y prueba real; mostrar modelo, fecha, latencia y proveedor efectivo. Prueba separada sin fallback.
+- OAuth aprobado: PKCE, state, callback permitido, validación ID token, scopes reales, almacenamiento cifrado servidor por cuenta/organización, refresh rotatorio y revocación; nunca exponer secretos. No implementar flujo comercial suponiendo que el flujo dinámico OSS está autorizado.
+- Servicio aislado Node/TypeScript; integrar al proveedor de Galancito existente sin crear un flujo paralelo. Mantener Qwen actual. Prohibir la ruta de Messenger y de terceros a ChatGPT Plan. Limitar cualquier futura inferencia a acciones del titular, en un runtime que solo este controle. Feature flag desactivado por defecto; no modificar Javiera, INE, roles ni Messenger.
+- Contabilidad: registrar origen real por mensaje, identificador, latencia, resultado; no simular límites ni declarar costo cero a partir de una respuesta. Detener solicitudes de ChatGPT al recibir límite/revocación; Qwen puede responder como respaldo identificado en panel interno. No publicar mensajes de prueba.
+- Verificar CI, autorización real, prueba sintética real, prueba de degradación Qwen, roles, aislamiento, no cargos y prueba Messenger autorizada en QA. Solo después coordinador de publicación. No declarar producción al 100% por pasar pruebas simuladas.
+
+Referencias: https://developers.openai.com/siwc/token-sharing-open-source ; https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference ; https://developers.openai.com/siwc/token-sharing-open-source/errors-and-recovery .
+
+## Laboratorio de práctica inicial
+Primera pestaña ChatGPT en Administración IA, ruta /admin/ia/chatgpt. Se conserva Resumen como ruta de inicio para no romper enlaces. Cinco casos sintéticos; copia manual, apertura del sitio oficial en otra pestaña, revisión humana de tres criterios y limpieza. No transmite contenido al backend, no persiste resultados, no modifica Qwen ni activa una API de pago. El panel no afirma conexión directa ni verificación de proveedor. Para completar la conexión directa se requiere arquitectura personal autorizada, OAuth real, límites de créditos, y QA. No utilizar la práctica para extraer datos masivamente o entrenar pesos de modelos competidores con respuestas de ChatGPT.
