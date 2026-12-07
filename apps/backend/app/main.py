@@ -18,6 +18,7 @@ from .config import settings
 from .login_guard import LoginGuard
 from .shared_rate import require_shared, release_shared_success
 from .origin_policy import browser_origin_allowed
+from .validation_errors import public_validation_detail
 from .private_storage import private_file
 from .db import get_db
 from .models import AuditEvent, Document, User, utcnow
@@ -124,8 +125,7 @@ app.include_router(ine_router)
 @app.exception_handler(RequestValidationError)
 async def redact_validation_errors(request: Request, exc: RequestValidationError):
     # Never return invalid submitted credentials, documents, or tokens in errors.
-    detail = [{"loc": list(error["loc"]), "msg": "Valor inválido",
-               "type": error["type"]} for error in exc.errors()]
+    detail = public_validation_detail(exc.errors())
     return JSONResponse(status_code=422, content={"detail": detail})
 
 

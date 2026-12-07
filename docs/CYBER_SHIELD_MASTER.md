@@ -66,3 +66,8 @@ Do not rotate credentials or change live SSH/firewall without console and recove
 - Gitleaks confirmed 11 potential findings, not confirmed live credentials. New diagnostics report only counts by reachability in main, candidate, other refs, unknown, plus test-path indicator. No finding is exempted, and no raw report is uploaded.
 - A local Linux-only script scripts/cyber-shield-private-review.sh reproduces the pinned scan on an up-to-date clone and saves a redacted report in a private directory outside the repository. Review with the repository owner; rotate real credentials before considering coordinated history cleanup. Do not share the report publicly.
 - Added synthetic tests of the count-only classification and cleaned up the deploy contract assertion. No changes to actual VPS credentials or history; the release remains blocked on any unresolved finding.
+
+## MASTER — business validation regression
+- Full backend run 47850544159 reported 1936 passed, 4 failed, 3 skipped. All four failures were the same gate-movement future-date validation assertion: generic 422 error redaction removed the static business message. The fix preserves only explicitly allowlisted static messages through Pydantic custom codes; unknown errors stay redacted. New synthetic tests check message preservation and no input/context reflection.
+- History run 47854916786 reported 11 potential findings: 7 reachable from main, 4 other refs, 0 exclusive to the candidate; 8 test-path indicators overlap these groups. No finding was exempted or confirmed harmless. Private remediation remains a release blocker.
+- Earlier legitimate login regression: isolated QA passed at RC3 (run 47852724709). This does not certify the newer commit. No VPS deployment performed.
