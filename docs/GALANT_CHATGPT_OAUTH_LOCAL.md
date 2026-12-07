@@ -2,7 +2,10 @@
 
 Este cliente de diagnóstico es experimental, separado del servidor compartido y de Messenger. Utilizar exclusivamente en el equipo personal del titular, si el uso OSS/local es elegible conforme a los términos oficiales. No copiar ni transferir tokens a GALANT ni usar cookies del navegador. No permite atender solicitudes ajenas ni alimentar entrenamiento de modelos competidores.
 
-## Prueba
+## Windows: cliente portátil, sin instalación
+Desde [GitHub Actions](https://github.com/Alvarofritzsolis1/POST/actions/workflows/chatgpt-personal-lab.yml), elegir la ejecución aprobada del SHA revisado del PR #243 y descargar el artefacto GALANT-ChatGPT-Personal-Lab-Windows-x64. Extraer el ZIP completo en tu PC personal. Abrir galant-chatgpt-windows.cmd con doble clic; incluye el runtime Node.js 22 x64 y su licencia. El archivo BUILD-SHA.txt permite contrastar la compilación. El navegador abre automáticamente la autorización; no se requiere copiar el enlace salvo error del sistema. El titular debe confirmar uso exclusivo, autorizar la cuenta y comprobar que no se utilizarán créditos pagados antes de la única inferencia de diagnóstico. No conceder permisos de administrador. No ejecutar en Contabo o en un PC compartido. El paquete es experimental y no integra todavía una sesión en el panel web.
+
+## Prueba desde código fuente (alternativa)
 En el checkout de la rama del PR #243, con Node.js 22:
 ```
 node --test scripts/galant_chatgpt_local_signin.test.mjs scripts/qa_chatgpt_plan_probe.test.mjs
