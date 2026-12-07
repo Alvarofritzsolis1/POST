@@ -26,9 +26,43 @@ jobs:
           tar -xzf "$tmp/tool.tar.gz" -C "$tmp" gitleaks
           cd "$tmp"
           printf 'title = "GALANT history gate"\n[extend]\nuseDefault = true\n' > policy.toml
-          if ! ./gitleaks git "$GITHUB_WORKSPACE" --config policy.toml --gitleaks-ignore-path /dev/null \
-            --log-opts="--all" --redact=100 --no-banner --exit-code 1 >scan.log 2>&1; then
-            echo "::error::History scan failed or found a potential secret. Review locally; never publish findings."
-            exit 1
-          fi
-          echo "History scan passed for refs present in checkout."
+          touch "$tmp/empty.ignore"
+          # Bare mirror prevents worktree-controlled .gitleaksignore from suppressing findings.
+          git clone --quiet --mirror --no-local "$GITHUB_WORKSPACE" "$tmp/repo.git" >mirror.log 2>&1
+          git -C "$tmp/repo.git" remote set-url origin "https://github.com/$GITHUB_REPOSITORY.git"
+          expected="$(git -C "$tmp/repo.git" rev-list --all --count)"
+          [[ "$expected" =~ ^[1-9][0-9]*$ ]] || { echo "::error::Empty history"; exit 1; }
+          git -C "$tmp/repo.git" log --all --format=%H >/dev/null 2>git.log
+          [[ ! -s git.log ]] || { echo "::error::Git history preflight failed"; exit 1; }
+          set +e
+          ./gitleaks git "$tmp/repo.git" --config "$tmp/policy.toml" --gitleaks-ignore-path "$tmp/empty.ignore" \
+            --ignore-gitleaks-allow --log-opts="--all" --redact=100 --no-banner --exit-code 42 \
+            --report-format json --report-path "$tmp/report.json" >scan.log 2>&1
+          status=$?
+          set -e
+          python3 - "$status" "$tmp/report.json" "$tmp/scan.log" <<'PY'
+          import json, re, sys
+          from pathlib import Path
+          status = int(sys.argv[1])
+          try:
+              log = Path(sys.argv[3]).read_text(encoding="utf-8", errors="replace")
+              log = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", log)
+              findings = json.loads(Path(sys.argv[2]).read_text())
+              if findings is None:
+                  findings = []
+              if not isinstance(findings, list):
+                  raise ValueError()
+              # Require real progress; never accept empty/partial scans as clean.
+              counts = re.findall(r"([0-9]+) commits? scanned", log)
+              scanned = max((int(c) for c in counts), default=0)
+              if scanned < 1 or "partial scan" in log.lower() or "failed to scan" in log.lower():
+                  raise ValueError()
+          except (OSError, ValueError):
+              raise SystemExit("::error::Scanner failed or did not demonstrate complete execution; no report disclosed.") from None
+          if status == 42 and findings:
+              print(f"Potential secret findings: {len(findings)} (not necessarily valid credentials)")
+              raise SystemExit("::error::Private review and remediation required.")
+          if status != 0 or findings:
+              raise SystemExit("::error::Unexpected scanner result; review privately.")
+          print(f"History scan passed; {scanned} commits reported.")
+          PY

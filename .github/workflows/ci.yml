@@ -11,9 +11,10 @@ on:
 
 # Evitar la doble ejecución push + pull_request en ramas de desarrollo.
 # main se valida después del merge; las ramas de trabajo, vía pull_request.
-# Se conserva cancel-in-progress para PR obsoletos de la misma rama.
+# El SHA diferencia candidatos para preservar evidencia de ejecuciones previas.
+# Solo se cancela una ejecución duplicada del mismo candidato.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}-${{ github.sha }}
   cancel-in-progress: true
 
 permissions:
