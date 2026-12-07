@@ -39,6 +39,14 @@ export default function ChatGPTPracticePanel() {
       <h2>ChatGPT</h2><p>Practica con casos ficticios de Galancito y revisa las respuestas de tu propia cuenta.</p></div>
       <span className="chatgpt-practice-status">Conexión directa no verificada</span>
     </header>
+    <section className="chatgpt-practice-card" aria-label="Conexión personal de ChatGPT">
+      <h3><ShieldCheck size={19}/> Conectar mi cuenta Plus · prueba local</h3>
+      <p>El cliente OAuth de diagnóstico se ejecuta únicamente en tu propio computador, no en Contabo. Necesitas Node.js 22 y una copia de la rama de prueba. El inicio de sesión se hace en OpenAI; GALANT no recibe tu contraseña ni tus tokens.</p>
+      <label htmlFor="chatgpt-local-command">Comando desde la carpeta del repositorio</label>
+      <input id="chatgpt-local-command" readOnly value="node scripts/galant_chatgpt_local_signin.mjs" onFocus={e=>e.currentTarget.select()}/>
+      <div className="chatgpt-practice-actions"><a href="https://github.com/Alvarofritzsolis1/POST/blob/feat/galant-chatgpt-plan-diagnostic/docs/GALANT_CHATGPT_OAUTH_LOCAL.md" target="_blank" rel="noopener noreferrer"><ExternalLink size={16}/> Instrucciones de prueba local</a></div>
+      <p>Estado: pendiente de autorización personal y prueba real. El diagnóstico local no establece una sesión en este panel. No introduzcas credenciales ni tokens aquí.</p>
+    </section>
     <div className="chatgpt-practice-grid">
       <section className="chatgpt-practice-card">
         <h3>1. Preparar práctica</h3>
