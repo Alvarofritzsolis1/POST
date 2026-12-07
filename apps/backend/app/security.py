@@ -50,7 +50,15 @@ def authorized_user(request: Request, db: Session = Depends(get_db)) -> User:
     if not raw:
         raise HTTPException(401, "Inicia sesión")
     try:
-        payload = jwt.decode(raw, settings().app_secret, algorithms=["HS256"])
+        secret = settings().app_secret
+        if len(secret) < 48 or secret == "INSECURE_LOCAL_ONLY":
+            raise HTTPException(503, "Autenticación temporalmente no disponible")
+        payload = jwt.decode(
+            raw, secret, algorithms=["HS256"],
+            options={"require": ["sub", "org", "jti", "iat", "exp"]},
+        )
+        if any(not isinstance(payload[key], str) or not payload[key] for key in ("sub", "org", "jti")):
+            raise HTTPException(401, "Sesión inválida")
         user = db.get(User, payload["sub"])
     except (jwt.PyJWTError, KeyError):
         raise HTTPException(401, "Sesión inválida") from None

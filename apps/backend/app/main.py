@@ -4,7 +4,6 @@ import hashlib
 import logging
 import re
 import time
-from collections import defaultdict, deque
 from pathlib import Path
 from uuid import uuid4
 import fitz
@@ -15,6 +14,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session, load_only
 
 from .config import settings
+from .login_guard import LoginGuard
 from .db import get_db
 from .models import AuditEvent, Document, User, utcnow
 from .ops_api import router as ops_router
@@ -127,7 +127,7 @@ async def private_cache_policy(request, call_next):
 
 logger = logging.getLogger("galant.post.api")
 API = "/api/v1"
-attempts: dict[str, deque] = defaultdict(deque)
+attempts = LoginGuard()
 SUPPORTED = {".pdf", ".png", ".jpg", ".jpeg", ".tif", ".tiff"}
 TYPES = {"auto", "cotizaciones", "f30_1"}
 
@@ -163,23 +163,18 @@ def login(data: Login, request: Request, response: Response, db: Session = Depen
     remote = request.client.host if request.client else "unknown"
     email = data.email.strip().lower()
     identifier = remote + ":" + email
-    tries = attempts[identifier]
-    t = time.monotonic()
-    while tries and t - tries[0] > 600:
-        tries.popleft()
-    if len(tries) >= 8:
-        raise HTTPException(429, "Demasiados intentos de acceso")
+    reservation = attempts.reserve(identifier)
+    if reservation is None:
+        raise HTTPException(429, "Demasiados intentos de acceso", headers={"Retry-After": "600"})
     user = db.scalar(select(User).where(User.email == email))
     if not user or not user.enabled or not verify_password(data.password, user.password_hash):
-        tries.append(t)
         raise HTTPException(401, "Credenciales incorrectas")
     verified_hash, org_id = user.password_hash, user.org_id
     lock_org(db, user)
     db.refresh(user)
     if not user.enabled or (user.email, user.password_hash, user.org_id) != (email, verified_hash, org_id):
-        tries.append(t)
         raise HTTPException(401, "Credenciales incorrectas")
-    tries.clear()
+    attempts.release_success(identifier, reservation)
     token, csrf = new_session(user, db)
     profile = profile_for(db, user)
     secure = settings().secure_cookies

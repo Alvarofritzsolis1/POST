@@ -1,0 +1,26 @@
+# CYBER SHIELD — R01 (candidata funcional, no publicación)
+Base inventariada: db41e585520452086d1d5ded04ddc99821169292. Árbol: 765 archivos Git, 21 directorios. El inventario no equivale a revisión de contenido.
+Estado: NO APTO PARA PRODUCCIÓN hasta verificar CI completa y auditoría pendiente.
+No se modifica la numeración centralizada ni se autoriza despliegue.
+
+## Alcance de R01
+- Control de intentos de acceso con memoria acotada, reserva sincronizada y caducidad.
+- Validación estricta de atributos de sesión emitidos y rechazo de configuración débil.
+- Protección contra framing coherente en nginx.
+- Cinco pruebas unitarias nuevas, ejecución pendiente de CI.
+- El limitador es local al proceso, no distribuido; el límite global puede afectar disponibilidad si se alcanza. Verificar proxy confiable y diseñar protección distribuida por identidad/origen antes de producción.
+- No se incluyen evidencias detalladas de vulnerabilidades pendientes en este repositorio público.
+
+## Puertas obligatorias antes de publicación
+1. Revisar todos los archivos y endpoints con evidencia, incluidos permisos por organización y obra.
+2. Escanear secretos del historial y dependencias, imágenes, workflows; conservar resultados sensibles en canal privado.
+3. Auditar VPS por acceso autorizado, puertos efectivos, firewall, SSH, TLS, Docker, servicios IA, PostgreSQL y respaldos. No aplicar cambios remotos sin reversión.
+4. Comprobar configuración efectiva de cookies HTTPS, autorización, MFA administrativa y protección de ramas y entorno.
+5. Auditar webhooks, datos de entrenamiento, archivos y APIs de terceros.
+6. Ejecutar pruebas funcionales y de seguridad, revisar hallazgos independientemente.
+7. Confirmar procedimiento de publicación centralizado y aprobación explícita.
+
+## Seguimiento
+- Inventario de árbol: obtenido. Cobertura de revisión integral: no calculada.
+- Pruebas nuevas: escritas, no verificadas en este commit todavía.
+- VPS, datos reales y despliegues: no accedidos ni modificados.
