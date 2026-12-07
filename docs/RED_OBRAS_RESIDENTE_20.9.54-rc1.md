@@ -7,3 +7,5 @@ Se conserva POST /network/requirements, el mismo ID, catálogo, permisos, histor
 Criterios de liberación: CI completa, pruebas de red SQLite/PostgreSQL, navegador y evidencia visual escritorio/móvil, fallo de API sin falso éxito, reintento idempotente, ambos gestores reciben la misma solicitud, permisos negativos, sin publicación automática y sin regresiones. No se autoriza merge ni despliegue antes de evidencias del SHA exacto. No se declara aprobación de pruebas por el solo hecho de implementar.
 
 Se elimina el encabezado duplicado GALANT del contenedor del residente y del encabezado global al entrar a Red de Obras; se conserva el título inferior y el menú de cuenta. La generación de resumen IA queda en Gestionar aviso, a petición del gestor y con revisión previa.
+
+Numeración: 20.9.54-rc1 es objetivo provisional de publicación, no versión reservada. El PR funcional conserva la numeración actual de main. El coordinador central asignará la versión final en un PR separado después de la validación. No fusionar ni desplegar automáticamente.
