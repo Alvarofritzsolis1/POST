@@ -6,8 +6,6 @@ import logging
 import secrets
 import smtplib
 import ssl
-import time
-from collections import defaultdict, deque
 from datetime import timedelta
 from email.message import EmailMessage
 
@@ -18,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from .account_permissions import OPERATIONAL_ROLES, ROLE_PERMISSIONS, effective_permissions, validate_permissions
 from .config import settings
+from .login_guard import LoginGuard
 from .db import get_db
 from .models import User, utcnow
 from .network_models import NetworkMember, NetworkMembership, NetworkToken
@@ -42,23 +41,15 @@ from .platform_models import UserPreferences
 from .security import administrator, authorized_user, hash_password
 
 router = APIRouter(prefix="/api/v1", tags=["Cuentas Red de Obras"])
-attempts = defaultdict(deque)
+attempts = LoginGuard(max_keys=5000)
 
 
 def throttle(request, label):
-    # Bounded IP/purpose buckets; no account discovery through response differences.
-    identifier = (request.client.host if request.client else "unknown", label)
-    now = time.monotonic()
-    if len(attempts) > 5000:
-        for k in list(attempts):
-            if not attempts[k] or now - attempts[k][-1] > 600:
-                attempts.pop(k, None)
-    tries = attempts[identifier]
-    while tries and now - tries[0] > 600:
-        tries.popleft()
-    if len(tries) >= 8:
-        raise HTTPException(429, "Demasiados intentos. Intenta más tarde")
-    tries.append(now)
+    # Same bounded, synchronized admission control as login, isolated by purpose.
+    remote = request.client.host if request.client else "unknown"
+    if attempts.reserve(f"{remote}:{label}") is None:
+        raise HTTPException(429, "Demasiados intentos. Intenta más tarde",
+                            headers={"Retry-After": "600"})
 
 
 def revoke_sessions(db, user):

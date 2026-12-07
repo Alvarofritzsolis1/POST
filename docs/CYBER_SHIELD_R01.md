@@ -24,3 +24,9 @@ No se modifica la numeración centralizada ni se autoriza despliegue.
 - Inventario de árbol: obtenido. Cobertura de revisión integral: no calculada.
 - Pruebas nuevas: escritas, no verificadas en este commit todavía.
 - VPS, datos reales y despliegues: no accedidos ni modificados.
+
+## R02 — controles de autorización y recuperación de cuentas
+- Se amplía la cobertura de permisos configurables en operaciones de candidatos y directorio, preservando las políticas de cada endpoint.
+- Recuperación y establecimiento de contraseña reutilizan el limitador sincronizado con capacidad acotada y separación por propósito.
+- Cuatro pruebas adicionales propuestas; CI y prueba integral de autorización por obra pendientes.
+- No se considera terminada la revisión de APIs ni se autoriza producción.

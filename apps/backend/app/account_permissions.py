@@ -52,7 +52,7 @@ def request_permission(role, path, method):
         if resource == "requirements":
             section = parts[1:2]
             if section == ["candidates"]:
-                return "candidates_write" if parts[3:] in (["follow-up"], ["chat"]) else None
+                return "candidates_write" if parts[3:] in (["follow-up"], ["chat"], ["interest"]) else None
             if section in (["facebook"], ["return"], ["search-closure"], ["entry-documents"]):
                 return None
             return "requirements_write"
@@ -62,7 +62,9 @@ def request_permission(role, path, method):
             return "coordination_write"
         if resource == "conversations" and parts[-1:] == ["messages"]:
             return "messages_send"
-        if resource == "contractors-directory" and method == "POST":
+        if resource == "contractors-directory" and (
+            method == "POST" or (method == "PUT" and parts[-1:] == ["interest"])
+        ):
             return "candidates_write"
         if resource == "attachments":
             return "attachments_upload"
