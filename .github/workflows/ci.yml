@@ -19,6 +19,11 @@ concurrency:
 permissions:
   contents: read
 jobs:
+  cyber_shield_history:
+    name: Cyber Shield — escaneo de secretos
+    uses: ./.github/workflows/cyber-shield-history.yml
+    permissions:
+      contents: read
   cyber_shield_dependencies:
     name: Cyber Shield — control obligatorio de dependencias
     uses: ./.github/workflows/cyber-shield-dependencies.yml
@@ -30,8 +35,8 @@ jobs:
     timeout-minutes: 12
     defaults: {run: {working-directory: apps/backend}}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with: {python-version: "3.12"}
       - name: Instalar dependencias backend
         run: python -m pip install -r requirements-dev.txt
@@ -78,8 +83,8 @@ jobs:
       TEST_DATABASE_URL: postgresql+psycopg://galant:galant_test@127.0.0.1:5432/galant_test
     defaults: {run: {working-directory: apps/backend}}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with: {python-version: "3.12"}
       - name: Construir imagen REAL del backend con OCR y LibreOffice
         working-directory: .
@@ -142,7 +147,7 @@ jobs:
           docker exec galant-ci-api python -m app.deploy_verify --expected-commit "$GITHUB_SHA"
       - name: Evidencia visual de los diez formatos (PNG + PDF + informe)
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: galant-javiera-v19-print
           path: ${{ runner.temp }}/javiera-v19-print
@@ -153,8 +158,8 @@ jobs:
     timeout-minutes: 10
     defaults: {run: {working-directory: apps/backend}}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with: {python-version: "3.12"}
       - name: Instalar dependencias del backend
         run: python -m pip install -r requirements-dev.txt
@@ -185,8 +190,8 @@ jobs:
     timeout-minutes: 12
     defaults: {run: {working-directory: apps/backend}}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with: {python-version: "3.12"}
       # Pruebas sintéticas que no requieren OCR, LibreOffice ni datos reales.
       # Si falla un caso aquí, no ocultarlo bajo problemas de apt.
@@ -198,8 +203,8 @@ jobs:
     timeout-minutes: 12
     defaults: {run: {working-directory: apps/backend}}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with: {python-version: "3.12"}
       - run: python -m pip install -r requirements-dev.txt
       # El motor HTML -> PDF usa PyMuPDF, no LibreOffice. Cada PDF se
@@ -210,7 +215,7 @@ jobs:
         run: python ../../scripts/qa_javiera_v19_print_visual.py --output "$RUNNER_TEMP/javiera-pdf-independiente"
       - name: Guardar evidencias PDF y capturas de cada página
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: galant-pdf-a4-independiente
           path: ${{ runner.temp }}/javiera-pdf-independiente
@@ -220,13 +225,13 @@ jobs:
     timeout-minutes: 15
     defaults: {run: {working-directory: apps/frontend}}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with: {node-version: "22"}
       - run: npm ci --no-audit --no-fund
       - run: npm run build
       - run: npm run test:logic
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with: {python-version: "3.12"}
       - name: QA visor PDF multipágina con Chromium y datos sintéticos
         run: |
@@ -241,7 +246,7 @@ jobs:
             sleep 1
           done
           python ../../scripts/qa_javiera_pdf_viewer.py --url http://127.0.0.1:18712 --output "$RUNNER_TEMP/javiera-pdf-viewer"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: javiera-pdf-viewer
@@ -249,7 +254,7 @@ jobs:
   compose:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - run: bash -n scripts/install-preview.sh scripts/diagnose.sh scripts/backup-preview.sh scripts/verify-restore-preview.sh scripts/update-preview.sh scripts/start-qa-preview.sh scripts/wait-for-final-postgres.sh
       - run: python3 -m py_compile scripts/soak_24h.py scripts/qa_stack_smoke.py scripts/qa_operational_smoke.py scripts/qa_network_browser.py scripts/qa_v1010_browser.py scripts/qa_ux_2026_browser.py scripts/qa_galant_premium_motion_browser.py scripts/qa_v1501_focus_browser.py scripts/qa_v1502_scroll_browser.py scripts/qa_v1504_creator_browser.py scripts/qa_javiera_v16_browser.py scripts/qa_javiera_v165_workflow_browser.py scripts/qa_javiera_ux_bot.py scripts/qa_javiera_v196_simple_browser.py scripts/qa_javiera_v201_browser.py scripts/qa_javiera_documentary_irl_browser.py scripts/qa_configuration_browser.py scripts/qa_max_power_button_browser.py
       - name: Validate manual/automatic VPS deployment security contracts
@@ -342,7 +347,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - name: Create a temporary private PDF and minimal relational schema
         shell: bash
         run: |
@@ -389,7 +394,7 @@ jobs:
     env:
       QA_SMOKE_PASSWORD: "qa-synthetic-only-2026-unique-no-real-users"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - name: Configure isolated QA
         run: |
           set -Eeuo pipefail
@@ -506,7 +511,7 @@ jobs:
           PY
           docker compose -p galant-post-qa --env-file .env.qa -f docker-compose.preview.yml -f docker-compose.qa.yml restart api worker frontend proxy
           python3 scripts/qa_stack_smoke.py --verify-only
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with: {python-version: "3.12"}
       - name: Install Chromium without a second system-wide apt upgrade
         run: |
@@ -563,7 +568,7 @@ jobs:
           python3 scripts/qa_facebook_interactions_browser.py \
             --url http://127.0.0.1:18612 \
             --output "$RUNNER_TEMP/facebook-interactions-browser"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: galant-facebook-interactions-browser
@@ -577,7 +582,7 @@ jobs:
           export GALANT_QA_PASSWORD="$QA_SMOKE_PASSWORD"
           export GALANT_PREMIUM_QA_OUTPUT="$RUNNER_TEMP/galant-premium-motion-browser"
           python3 scripts/qa_galant_premium_motion_browser.py
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: galant-premium-motion-browser
@@ -622,7 +627,7 @@ jobs:
           set -Eeuo pipefail
           export GALANT_JAVIERA_QA_PASSWORD="$QA_SMOKE_PASSWORD"
           python3 scripts/qa_javiera_documentary_irl_browser.py --url http://127.0.0.1:18612 --output "$RUNNER_TEMP/javiera-v196-simple"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: galant-javiera-v196-simple
@@ -643,47 +648,47 @@ jobs:
           export GALANT_QA_PASSWORD="$QA_SMOKE_PASSWORD"
           export GALANT_CONFIG_OUTPUT="$RUNNER_TEMP/galant-config-unificada"
           python3 scripts/qa_configuration_browser.py
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: galant-config-unificada-browser
           path: ${{ runner.temp }}/galant-config-unificada
           if-no-files-found: warn
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: galant-javiera-ux-bot
           path: ${{ runner.temp }}/javiera-ux-bot
           if-no-files-found: warn
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: galant-javiera-v16-browser
           path: ${{ runner.temp }}/javiera-v16-browser
           if-no-files-found: warn
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: galant-v1504-creator-login
           path: ${{ runner.temp }}/galant-creator-qa
           if-no-files-found: warn
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: galant-v1502-scroll-browser
           path: ${{ runner.temp }}/galant-scroll-qa
           if-no-files-found: warn
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: galant-v1501-focus-browser
           path: ${{ runner.temp }}/galant-focus-qa
           if-no-files-found: warn
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: red-de-obras-browser
           path: ${{ runner.temp }}/red-de-obras-browser
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: galant-ux-2026-browser

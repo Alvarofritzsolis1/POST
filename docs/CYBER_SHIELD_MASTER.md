@@ -35,3 +35,11 @@ No merge, official version increment, or deployment. Review actual results, not 
 If upgrading a running installation, use existing verified-backup migration process. A previous
 application version ignores the additive rate table; do not drop it during rollback.
 Do not rotate credentials or change live SSH/firewall without console and recovery access.
+
+## Additional master controls
+- External actions pinned to verified commit SHAs in CI, dependency gate and both deployment workflows. Other workflows remain to be pinned.
+- Mandatory history gate in CI with checksum-verified Gitleaks, full checkout history, no reports printed or uploaded. A failure must be investigated privately; unreachable/deleted refs are not covered.
+- CodeQL workflow for Python, JS/TS and Actions; success of analysis alone does not establish zero alerts. Branch rules and alert review still require admin access.
+- Dependabot weekly checks configured; updates require review and no auto-deploy.
+- Static inventory script emits per-file unreviewed state and candidate routes, not a coverage claim.
+- Optional age encryption export of verified backup with an externally held public key; no offsite destination configured, no real copy transferred or recovered.
