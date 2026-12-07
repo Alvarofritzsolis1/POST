@@ -1,0 +1,60 @@
+name: GALANT - Cyber Shield dependency gate
+on:
+  workflow_call:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  security-dependencies:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.12"
+      - name: Frontend dependency gate
+        working-directory: apps/frontend
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          # No lifecycle scripts. No raw advisory report in public logs.
+          if ! npm audit --audit-level=high --json > "$RUNNER_TEMP/cyber-npm.json" 2>/dev/null; then
+            echo "::error::Dependency audit blocked or unavailable. Review privately."
+            exit 1
+          fi
+          node -e 'const fs=require("fs");const r=JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP+"/cyber-npm.json","utf8"));const v=r.metadata?.vulnerabilities;if(!v||r.error||!Number.isInteger(v.high)||!Number.isInteger(v.critical)||v.high+v.critical>0)process.exit(1);console.log("Frontend dependency gate passed");'
+      - name: Backend dependency gate
+        working-directory: apps/backend
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          python -m pip install 'pip-audit==2.9.0' > "$RUNNER_TEMP/cyber-pip-install.log" 2>&1
+          set +e
+          python -m pip_audit -r requirements.txt -f json -o "$RUNNER_TEMP/cyber-pip.json" > "$RUNNER_TEMP/cyber-pip.log" 2>&1
+          audit_status=$?
+          set -e
+          export AUDIT_STATUS="$audit_status"
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          try:
+              report = json.loads((Path(os.environ["RUNNER_TEMP"]) / "cyber-pip.json").read_text())
+          except (OSError, ValueError):
+              raise SystemExit("Dependency scanner unavailable or invalid report") from None
+          deps = report.get("dependencies") if isinstance(report, dict) else report
+          if not isinstance(deps, list) or not deps:
+              raise SystemExit("Missing audit results")
+          if any(not isinstance(d, dict) or "skip_reason" in d or not isinstance(d.get("vulns"), list) for d in deps):
+              raise SystemExit("Backend dependency audit incomplete")
+          count = sum(len(d["vulns"]) for d in deps)
+          print(f"Backend advisory records: {count}")
+          if count or os.environ["AUDIT_STATUS"] != "0":
+              raise SystemExit("Backend dependency audit blocked")
+          print("Backend dependency gate passed")
+          PY

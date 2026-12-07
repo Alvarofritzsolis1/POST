@@ -6,4 +6,4 @@ peft>=0.18,<1
 datasets>=4,<6
 accelerate>=1.10,<2
 bitsandbytes>=0.47,<1
-cryptography>=44,<49
+cryptography==51.0.1

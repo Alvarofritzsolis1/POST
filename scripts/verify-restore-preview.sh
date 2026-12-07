@@ -74,14 +74,18 @@ import tarfile
 
 archive_path, manifest_path = sys.argv[1:]
 with tarfile.open(archive_path, mode="r:gz") as archive:
-    entries = {m.name: m for m in archive.getmembers()}
+    entries = {}
+    for member in archive.getmembers():
+        if member.name in entries:
+            raise SystemExit("Entradas duplicadas en respaldo de documentos")
+        entries[member.name] = member
     for path, entry in entries.items():
         # No se extrae ningún archivo; se rechazan rutas peligrosas.
         parts = pathlib.PurePosixPath(path).parts
         if path.startswith("/") or ".." in parts:
             raise SystemExit("Rutas inseguras en respaldo de documentos")
-        if entry.issym() or entry.islnk():
-            raise SystemExit("No se admiten enlaces simbólicos en el respaldo")
+        if not (entry.isfile() or entry.isdir()):
+            raise SystemExit("No se admiten enlaces ni archivos especiales en el respaldo")
     count = 0
     with open(manifest_path, encoding="utf-8") as file:
         for raw in file:

@@ -186,7 +186,8 @@ def _generate(instructions, data, max_chars, cfg, *, url=None, seed=None, allow_
         with _opener.open(request, timeout=(training_timeout_seconds(cfg.galancito_num_predict, thinking=thinking)
                                             if allow_training else max(45, interactive_timeout_seconds(cfg))
                                             if response_format is not None else interactive_timeout_seconds(cfg))) as response:
-            result = json.loads(response.read(100000).decode("utf-8"))
+            from .provider_payload import bounded_json_object
+            result = bounded_json_object(response, 100000)
     except HTTPError as exc:
         if allow_training:
             raise RuntimeError(f"Ollama de práctica respondió HTTP {exc.code}") from None

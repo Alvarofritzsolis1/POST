@@ -4,17 +4,22 @@ import hashlib
 import logging
 import re
 import time
-from collections import defaultdict, deque
 from pathlib import Path
 from uuid import uuid4
 import fitz
 from PIL import Image, UnidentifiedImageError
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.exceptions import RequestValidationError
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session, load_only
 
 from .config import settings
+from .login_guard import LoginGuard
+from .shared_rate import require_shared, release_shared_success
+from .origin_policy import browser_origin_allowed
+from .validation_errors import public_validation_detail
+from .private_storage import private_file
 from .db import get_db
 from .models import AuditEvent, Document, User, utcnow
 from .ops_api import router as ops_router
@@ -117,8 +122,19 @@ app.include_router(galancito_knowledge_router)
 app.include_router(galancito_training_router)
 app.include_router(network_files_router)
 app.include_router(ine_router)
+@app.exception_handler(RequestValidationError)
+async def redact_validation_errors(request: Request, exc: RequestValidationError):
+    # Never return invalid submitted credentials, documents, or tokens in errors.
+    detail = public_validation_detail(exc.errors())
+    return JSONResponse(status_code=422, content={"detail": detail})
+
+
 @app.middleware("http")
 async def private_cache_policy(request, call_next):
+    if (request.url.path.startswith("/api/") and request.method not in {"GET", "HEAD", "OPTIONS"}
+            and not browser_origin_allowed(settings().public_url, request.headers.get("origin"))):
+        return JSONResponse(status_code=403, content={"detail": "Origen no autorizado"},
+                            headers={"Cache-Control": "no-store"})
     response = await call_next(request)
     if request.url.path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-store"
@@ -127,7 +143,7 @@ async def private_cache_policy(request, call_next):
 
 logger = logging.getLogger("galant.post.api")
 API = "/api/v1"
-attempts: dict[str, deque] = defaultdict(deque)
+attempts = LoginGuard()
 SUPPORTED = {".pdf", ".png", ".jpg", ".jpeg", ".tif", ".tiff"}
 TYPES = {"auto", "cotizaciones", "f30_1"}
 
@@ -163,23 +179,19 @@ def login(data: Login, request: Request, response: Response, db: Session = Depen
     remote = request.client.host if request.client else "unknown"
     email = data.email.strip().lower()
     identifier = remote + ":" + email
-    tries = attempts[identifier]
-    t = time.monotonic()
-    while tries and t - tries[0] > 600:
-        tries.popleft()
-    if len(tries) >= 8:
-        raise HTTPException(429, "Demasiados intentos de acceso")
+    shared_reservation = require_shared(db, [("login-ip", remote, 120), ("login-account", email, 30),
+                        ("login-pair", identifier, 12)])
+    reservation = attempts.reserve(identifier)
+    if reservation is None:
+        raise HTTPException(429, "Demasiados intentos de acceso", headers={"Retry-After": "600"})
     user = db.scalar(select(User).where(User.email == email))
     if not user or not user.enabled or not verify_password(data.password, user.password_hash):
-        tries.append(t)
         raise HTTPException(401, "Credenciales incorrectas")
     verified_hash, org_id = user.password_hash, user.org_id
     lock_org(db, user)
     db.refresh(user)
     if not user.enabled or (user.email, user.password_hash, user.org_id) != (email, verified_hash, org_id):
-        tries.append(t)
         raise HTTPException(401, "Credenciales incorrectas")
-    tries.clear()
     token, csrf = new_session(user, db)
     profile = profile_for(db, user)
     secure = settings().secure_cookies
@@ -188,6 +200,8 @@ def login(data: Login, request: Request, response: Response, db: Session = Depen
     response.set_cookie(CSRF, csrf, httponly=False, secure=secure, samesite="strict", path="/", max_age=ttl)
     audit(db, user, "login")
     db.commit()
+    attempts.release_success(identifier, reservation)
+    release_shared_success(db.get_bind(), shared_reservation)
     return profile
 
 
@@ -281,6 +295,12 @@ async def upload(file: UploadFile = File(...), category: str = Form("auto"),
         else:
             try:
                 with Image.open(path) as img:
+                    allowed_format = {".png": "PNG", ".jpg": "JPEG", ".jpeg": "JPEG",
+                                      ".tif": "TIFF", ".tiff": "TIFF"}[suffix]
+                    if img.format != allowed_format:
+                        raise HTTPException(415, "El contenido no coincide con el formato declarado")
+                    if img.width * img.height > 22_000_000:
+                        raise HTTPException(413, "Resolución demasiado alta")
                     img.verify()
                 with Image.open(path) as img:
                     if img.width * img.height > 22_000_000:
@@ -324,13 +344,14 @@ def read_document(doc_id: str, user: User = Depends(authorized_user), db: Sessio
 @app.get(API + "/documents/{doc_id}/file")
 def document_file(doc_id: str, user: User = Depends(authorized_user), db: Session = Depends(get_db)):
     doc = document_for(db, user, doc_id)
-    path = Path(doc.storage_path)
-    if not path.is_file():
+    path = private_file(settings().document_dir, user.org_id, doc.storage_path)
+    if path is None:
         raise HTTPException(404, "Archivo no encontrado en disco")
     mime = "application/pdf" if path.suffix.lower() == ".pdf" else "image/" + path.suffix.lstrip(".")
     return FileResponse(path, media_type=mime, filename=doc.original_name,
                         content_disposition_type="inline",
-                        headers={"Cache-Control": "no-store", "Content-Security-Policy": "sandbox"})
+                        headers={"Cache-Control": "no-store", "Content-Security-Policy": "sandbox",
+                                 "X-Content-Type-Options": "nosniff"})
 
 
 @app.get(API + "/documents/{doc_id}/extraction")
@@ -338,8 +359,8 @@ def document_extraction(doc_id: str, user: User = Depends(authorized_user), db: 
     doc = document_for(db, user, doc_id)
     if doc.status != "complete":
         raise HTTPException(409, "La extracción aún no está disponible")
-    path = extraction_path(doc.storage_path)
-    if not path.is_file():
+    path = private_file(settings().document_dir, user.org_id, extraction_path(doc.storage_path))
+    if path is None:
         raise HTTPException(404, "Extracción no disponible para este documento")
     return FileResponse(path, media_type="application/json", filename=f"galant-{doc_id}-ocr.json",
                         headers={"Cache-Control": "no-store"})

@@ -11,3 +11,21 @@ preview-storage
 qa-storage
 backups
 .venv
+
+# Never send local credentials or private working data into a build context.
+**/.env
+**/.env.*
+!**/.env.example
+**/*.sqlite
+**/*.sqlite3
+**/*.db
+**/*.pem
+**/*.key
+**/.ssh
+**/.venv
+**/backups
+**/preview-storage
+**/qa-storage
+work
+storage
+data

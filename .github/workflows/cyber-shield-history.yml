@@ -1,0 +1,52 @@
+name: GALANT - Cyber Shield history
+on:
+  workflow_call:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  history:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan reachable Git history without disclosing findings
+        shell: bash
+        env:
+          GALANT_REVIEWED_HISTORY_SHA256: ${{ vars.GALANT_REVIEWED_HISTORY_SHA256 }}
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          tmp="$(mktemp -d)"
+          trap 'rm -rf -- "$tmp"' EXIT
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz -o "$tmp/tool.tar.gz"
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $tmp/tool.tar.gz" | sha256sum -c -
+          tar -xzf "$tmp/tool.tar.gz" -C "$tmp" gitleaks
+          cd "$tmp"
+          printf 'title = "GALANT history gate"\n[extend]\nuseDefault = true\n' > policy.toml
+          touch "$tmp/empty.ignore"
+          # Bare mirror prevents worktree-controlled .gitleaksignore from suppressing findings.
+          git clone --quiet --mirror --no-local "$GITHUB_WORKSPACE" "$tmp/repo.git" >mirror.log 2>&1
+          git -C "$tmp/repo.git" remote set-url origin "https://github.com/$GITHUB_REPOSITORY.git"
+          expected="$(git -C "$tmp/repo.git" rev-list --all --count)"
+          [[ "$expected" =~ ^[1-9][0-9]*$ ]] || { echo "::error::Empty history"; exit 1; }
+          git -C "$tmp/repo.git" log --all --format=%H >/dev/null 2>git.log
+          [[ ! -s git.log ]] || { echo "::error::Git history preflight failed"; exit 1; }
+          set +e
+          ./gitleaks git "$tmp/repo.git" --config "$tmp/policy.toml" --gitleaks-ignore-path "$tmp/empty.ignore" \
+            --ignore-gitleaks-allow --log-opts="--all" --redact=100 --no-banner --exit-code 42 \
+            --report-format json --report-path "$tmp/report.json" >scan.log 2>&1
+          status=$?
+          set -e
+          if [[ "$status" == 42 && -s "$tmp/report.json" ]]; then
+            main_sha="$(git -C "$GITHUB_WORKSPACE" rev-parse refs/remotes/origin/main)"
+            candidate_sha="$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)"
+            python3 "$GITHUB_WORKSPACE/scripts/test_cyber_shield_history_summary.py"
+            python3 "$GITHUB_WORKSPACE/scripts/cyber_shield_history_summary.py" "$tmp/report.json" "$tmp/repo.git" "$main_sha" "$candidate_sha"
+          fi
+          python3 "$GITHUB_WORKSPACE/scripts/test_cyber_shield_history_policy.py"
+          python3 "$GITHUB_WORKSPACE/scripts/cyber_shield_history_policy.py" "$status" "$tmp/report.json" "$tmp/scan.log" "$GITHUB_WORKSPACE/security/history-reviewed.json"

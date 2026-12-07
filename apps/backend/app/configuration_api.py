@@ -9,6 +9,7 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic_core import PydanticCustomError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -192,9 +193,9 @@ class GateInput(StrictModel):
     @model_validator(mode="after")
     def matching_period(self):
         if self.movement_date.strftime("%Y-%m") != self.period:
-            raise ValueError("La fecha de movimiento debe pertenecer al período indicado")
+            raise PydanticCustomError("gate_period_mismatch", "La fecha de movimiento debe pertenecer al período indicado")
         if self.movement_date > service.today():
-            raise ValueError("No se pueden registrar accesos futuros como evidencia")
+            raise PydanticCustomError("gate_future_date", "No se pueden registrar accesos futuros como evidencia")
         return self
 
 

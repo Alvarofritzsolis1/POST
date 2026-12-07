@@ -152,7 +152,8 @@ def invoke(connection: AIConnection, *, instructions: str, prompt: str,
     record_model_attempt(external=True)
     try:
         with urlopen(request, timeout=timeout) as response:
-            result = json.loads(response.read(250000).decode("utf-8"))
+            from .provider_payload import bounded_json_object
+            result = bounded_json_object(response, 250000)
     except HTTPError as exc:
         # Never include the remote error body, headers or full exception message.
         help_text = {
