@@ -1,5 +1,6 @@
 // Local-only, interactive authentication test. Node 20+. No token persistence.
 import {createServer} from 'node:http';
+import {spawn} from 'node:child_process';
 import {randomBytes,randomUUID,createHash,createPublicKey,verify,timingSafeEqual} from 'node:crypto';
 import {mkdir,readFile,writeFile,rename} from 'node:fs/promises';
 import {homedir} from 'node:os';
@@ -21,6 +22,23 @@ export function authorization({host,client,state,nonce,verifier,redirect}){
     redirect_uri:redirect,scope:scopes,resource,state,nonce,code_challenge_method:'S256',code_challenge:hash(verifier),
     ...(!client?{agent_name_hint:'GALANT Personal Lab'}:{})}).toString();
   return url.href;
+}
+// No shell interpolation. Only open the expected official authorization URL.
+export function browserCommand(url,platform=process.platform){
+  const u=new URL(url);
+  insist(u.origin===issuer&&u.pathname==='/api/accounts/authorize'&&!u.username&&!u.password,'invalid_browser_url');
+  if(platform==='win32')return ['rundll32.exe',['url.dll,FileProtocolHandler',u.href]];
+  if(platform==='darwin')return ['/usr/bin/open',[u.href]];
+  if(platform==='linux')return ['xdg-open',[u.href]];
+  throw new Error('unsupported_platform');
+}
+async function openBrowser(url){
+  const [cmd,args]=browserCommand(url);
+  return new Promise((resolve,reject)=>{
+    const child=spawn(cmd,args,{shell:false,stdio:'ignore',windowsHide:true});
+    child.once('error',reject);
+    child.once('exit',code=>code===0?resolve():reject(new Error('browser_open_failed')));
+  });
 }
 export function callback(url,state,client){
   const q=url.searchParams;
@@ -83,7 +101,10 @@ async function main(){
     });
     await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve)});
     redirect='http://127.0.0.1:'+server.address().port+'/auth/callback';
-    console.log('Abre esta dirección en tu navegador local (no compartas el enlace):\n'+authorization({host:reg.host,client:reg.client,state,nonce,verifier,redirect}));
+    const authUrl=authorization({host:reg.host,client:reg.client,state,nonce,verifier,redirect});
+    console.log('Abriendo autorización oficial en tu navegador. No cierres esta ventana.');
+    // Do not print the authorization URL unless automatic browser launch fails.
+    void openBrowser(authUrl).catch(()=>console.log('No se abrió el navegador; abre en este PC (no compartas):\n'+authUrl));
     const timer=setTimeout(()=>rejectCode(new Error('authorization_timeout')),180000);
     let received;
     try{received=await result}finally{clearTimeout(timer);server.close();}
