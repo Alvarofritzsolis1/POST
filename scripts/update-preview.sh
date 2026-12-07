@@ -22,6 +22,12 @@ if [[ ! -d .git || ! -f .env.preview ]]; then
     echo "Se requiere un checkout de GALANT y su archivo .env.preview existente." >&2
     exit 1
 fi
+# Serialize updates on the VPS itself, including operators invoking this script directly.
+command -v flock >/dev/null || { echo "Falta flock (util-linux)" >&2; exit 1; }
+exec 9>/run/lock/galant-post-deploy.lock
+flock -n 9 || { echo "Otra actualización GALANT está activa" >&2; exit 75; }
+docker info >/dev/null
+docker compose version >/dev/null
 if ! git diff --quiet || ! git diff --cached --quiet; then
     echo "Hay cambios locales rastreados; se cancela para no sobrescribirlos." >&2
     exit 1
@@ -36,6 +42,7 @@ fi
 
 previous_ref="$(git rev-parse HEAD)"
 switched=0
+runtime_changed=0
 previous_has_calc=0
 [[ ! -f docker-compose.javiera20.yml ]] || previous_has_calc=1
 
@@ -108,6 +115,15 @@ rollback() {
     trap - EXIT ERR
     if (( status != 0 && switched )); then
         echo "La actualización falló; restaurando ${previous_ref}." >&2
+        if (( ! runtime_changed )); then
+            # A failed build/preflight has not replaced any running container.
+            if git checkout --detach "$previous_ref"; then
+                echo "Checkout anterior restaurado; no se reiniciaron servicios." >&2
+            else
+                echo "No se pudo restaurar el checkout; requiere intervención." >&2
+            fi
+            exit "$status"
+        fi
         # Detener el publicador nuevo antes de restaurar un Compose anterior.
         if (( ${#facebook_services[@]} )); then
             "${compose[@]}" stop "${facebook_services[@]}" || true
@@ -125,9 +141,9 @@ rollback() {
         if git checkout --detach "$previous_ref" \
             && configure_compose \
             && "${compose[@]}" config --quiet \
-            && COMPOSE_PARALLEL_LIMIT=1 "${compose[@]}" up -d --build db api worker "${facebook_services[@]}" frontend proxy "${previous_training[@]}" "${previous_max_power[@]}" \
+            && COMPOSE_PARALLEL_LIMIT=1 "${compose[@]}" up -d --build db "${calc_services[@]}" api worker "${facebook_services[@]}" frontend proxy "${previous_training[@]}" "${previous_max_power[@]}" \
             && "${compose[@]}" exec -T api python -m app.cli init-db \
-            && wait_for_health; then
+            && wait_for_health "$previous_ref"; then
             echo "Se restauró la versión anterior." >&2
         else
             echo "La restauración automática también falló; revisa docker compose logs." >&2
@@ -153,7 +169,51 @@ python3 scripts/ensure-finetune-metrics-key.py .env.preview
 install -d -o 10001 -g 10001 -m 0700 /opt/galant-cpu-lora-private
 configure_compose
 "${compose[@]}" config --quiet
-# Antes de sustituir contenedores, restaurar el respaldo en PostgreSQL aislado.
+export SOURCE_COMMIT="$target_ref"
+build_services=(api worker "${facebook_services[@]}" frontend "${calc_services[@]}" "${training_services[@]}")
+# Image-only services must be pulled, not passed to the build list.
+for service in "${max_power_services[@]}"; do
+    if [[ "$service" == galancito-training-ollama ]]; then
+        "${compose[@]}" pull "$service"
+    else
+        build_services+=("$service")
+    fi
+done
+COMPOSE_PARALLEL_LIMIT=1 "${compose[@]}" build "${build_services[@]}"
+local_ai_services=()
+local_ai_enabled="$("${compose[@]}" config --format json | python3 -c '
+import json, sys
+env = json.load(sys.stdin)["services"]["api"]["environment"]
+print("yes" if env.get("GALANCITO_LOCAL_AI_ENABLED", "").lower() in {"1", "true", "yes", "on", "y", "t"} else "no")
+')"
+if [[ "$local_ai_enabled" == yes ]]; then
+    model="$(python3 -c 'from apps.backend.app.galancito_model_config import QWEN_2B; print(QWEN_2B)')"
+    "${compose[@]}" pull galancito-ollama
+    # Download beside the previous tag before switching the application.
+    runtime_changed=1
+    "${compose[@]}" up -d --no-deps --no-recreate galancito-ollama
+    for attempt in {1..15}; do
+        "${compose[@]}" exec -T -e OLLAMA_HOST=http://127.0.0.1:11434 galancito-ollama ollama list && break
+        sleep 2
+    done
+    "${compose[@]}" exec -T -e OLLAMA_HOST=http://127.0.0.1:11434 galancito-ollama ollama pull "$model"
+    local_ai_services=(galancito-ollama)
+fi
+# Recheck main after the long build, before stopping writers.
+# The deployment workflow passes this flag; local maintenance remains explicit.
+if [[ "${GALANT_REQUIRE_MAIN_SHA:-no}" == yes ]]; then
+    main_ref="$(git ls-remote origin refs/heads/main | awk 'NR == 1 {print $1}')"
+    [[ "$main_ref" == "$target_ref" ]] || { echo "main avanzó durante la preparación; no migrar" >&2; exit 1; }
+fi
+runtime_changed=1
+# Freeze writers before reprojecting legacy attendance. Old rows remain intact.
+# On failure the EXIT trap restores the previous containers; no volumes are removed.
+if [[ -n "$legacy_neural_container" && ! " ${max_power_services[*]} " =~ " cpu-4b-manager " ]]; then
+    docker stop "$legacy_neural_container"
+fi
+"${compose[@]}" stop api worker "${facebook_services[@]}" "${training_services[@]}" "${max_power_services[@]}"
+# Create and verify the database/files backup while application writers are stopped.
+# Restaurar el respaldo en PostgreSQL aislado antes de modificar el esquema.
 # Un fallo de respaldo/restauración aborta la actualización; rollback restaura
 # únicamente el checkout previo (el volumen de datos no se altera).
 backup_output="$(bash scripts/backup-preview.sh)"
@@ -165,35 +225,6 @@ if [[ -z "$backup_path" || ! -d "$backup_path" ]]; then
 fi
 bash scripts/verify-restore-preview.sh "$backup_path"
 backup_sha256="$(sha256sum "$backup_path/postgres.dump" | cut -d' ' -f1)"
-export SOURCE_COMMIT="$target_ref"
-if (( ${#training_services[@]} )); then
-    "${compose[@]}" pull galancito-training-ollama
-fi
-COMPOSE_PARALLEL_LIMIT=1 "${compose[@]}" build api worker "${facebook_services[@]}" frontend "${calc_services[@]}" galancito-trainer "${max_power_services[@]}"
-local_ai_services=()
-local_ai_enabled="$("${compose[@]}" config --format json | python3 -c '
-import json, sys
-env = json.load(sys.stdin)["services"]["api"]["environment"]
-print("yes" if env.get("GALANCITO_LOCAL_AI_ENABLED", "").lower() in {"1", "true", "yes", "on", "y", "t"} else "no")
-')"
-if [[ "$local_ai_enabled" == yes ]]; then
-    model="$(python3 -c 'from apps.backend.app.galancito_model_config import QWEN_2B; print(QWEN_2B)')"
-    "${compose[@]}" pull galancito-ollama
-    # Download beside the previous tag before switching the application.
-    "${compose[@]}" up -d --no-deps --no-recreate galancito-ollama
-    for attempt in {1..15}; do
-        "${compose[@]}" exec -T -e OLLAMA_HOST=http://127.0.0.1:11434 galancito-ollama ollama list && break
-        sleep 2
-    done
-    "${compose[@]}" exec -T -e OLLAMA_HOST=http://127.0.0.1:11434 galancito-ollama ollama pull "$model"
-    local_ai_services=(galancito-ollama)
-fi
-# Freeze writers before reprojecting legacy attendance. Old rows remain intact.
-# On failure the EXIT trap restores the previous containers; no volumes are removed.
-if [[ -n "$legacy_neural_container" && ! " ${max_power_services[*]} " =~ " cpu-4b-manager " ]]; then
-    docker stop "$legacy_neural_container"
-fi
-"${compose[@]}" stop api worker "${facebook_services[@]}" "${training_services[@]}" "${max_power_services[@]}"
 "${compose[@]}" run --rm --no-deps api python -m app.cli migrate-db --verified-backup-sha256 "$backup_sha256"
 COMPOSE_PARALLEL_LIMIT=1 "${compose[@]}" up -d --no-build db "${calc_services[@]}" api worker "${facebook_services[@]}" frontend proxy "${training_services[@]}" "${max_power_services[@]}" "${local_ai_services[@]}"
 # Fail the release if the actual running API cannot encrypt stored credentials.

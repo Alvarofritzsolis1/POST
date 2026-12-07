@@ -52,7 +52,8 @@ jobs:
     needs: [comprobar_version, pruebas]
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.comprobar_version.outputs.deploy == 'true' && needs.pruebas.result == 'success' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Builds, model downloads, restore validation and rollback need time on CPU VPS.
+    timeout-minutes: 90
 
     # Configure aquí los revisores obligatorios si el plan de GitHub lo permite.
     environment:
@@ -113,6 +114,8 @@ jobs:
             -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$RUNNER_TEMP/galant_known_hosts" \
             -o ConnectTimeout=15 \
+            -o ServerAliveInterval=30 \
+            -o ServerAliveCountMax=6 \
             -p "$ssh_port" \
             "$VPS_USER@$VPS_HOST" \
             "bash -s -- '$DEPLOY_SHA'" <<'REMOTE'
@@ -127,11 +130,13 @@ jobs:
             exit 1
           }
           git fetch --no-tags --depth=1 origin "$target_ref"
-          bootstrap_script="/tmp/galant-post-update-${target_ref}.sh"
-          trap 'rm -f "$bootstrap_script"' EXIT
+          umask 077
+          bootstrap_script="$(mktemp /tmp/galant-post-update.XXXXXXXX)"
+          trap 'rm -f -- "$bootstrap_script"' EXIT
           git show "${target_ref}:scripts/update-preview.sh" > "$bootstrap_script"
           # Incluye respaldo PostgreSQL + PDF, restauración aislada, migraciones,
           # reconstrucción de contenedores, health check y rollback de código.
+          export GALANT_REQUIRE_MAIN_SHA=yes
           GALANT_DEPLOY_DIR=/opt/galant-post bash "$bootstrap_script" "$target_ref"
           REMOTE
 

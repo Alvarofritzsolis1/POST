@@ -80,3 +80,15 @@ assert installer.index('app.cli init-db') < installer.index('up -d --no-build ga
 assert '--training-worker-only' in installer
 
 print("GALANT: despliegue manual intacto y automático con commit/versiones/CI/SSH/rollback verificados.")
+
+# Deployment reliability: neither workflow may skip CI or host verification.
+for flow in (auto, manual):
+    assert "timeout-minutes: 90" in flow
+    assert "ServerAliveInterval=30" in flow
+    assert "mktemp /tmp/galant-post-update.XXXXXXXX" in flow
+    assert "GALANT_REQUIRE_MAIN_SHA=yes" in flow
+assert "flock -n 9" in updater
+assert 'wait_for_health "$previous_ref"' in updater
+assert 'build "\${build_services[@]}"'.replace("\\", "") in updater
+assert updater.index('stop api worker "') < updater.index('backup_output=') < updater.index('migrate-db --verified-backup-sha256 "$backup_sha256"')
+assert 'if (( ! runtime_changed ))' in updater

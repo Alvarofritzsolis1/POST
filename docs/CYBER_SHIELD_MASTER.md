@@ -54,3 +54,10 @@ Do not rotate credentials or change live SSH/firewall without console and recove
 - Shared login reservations are now released only after verified credentials and successful commit; one-use server-local ticket and original expiry prevent duplicate release or decrement of a later window. Failed logins and password-recovery requests retain their quota.
 - New PostgreSQL test exercises 15 successful reservations and confirms failed attempts remain counted and duplicate release does not erase them. Release errors conservatively retain quota.
 - Full QA for this exact commit still required. No security gate disabled, no deployment.
+
+## MASTER — automatic deployment reliability
+- Existing main baseline was verified by run 47837714160 (actual updater succeeded and reported expected SHA, frontend assets, isolated backup restore, Qwen 2B check).
+- Both deployment workflows allow a longer bounded deployment window, SSH keepalives, unique secure bootstrap file, and recheck exact main SHA immediately before migration.
+- VPS updater serializes itself using flock, verifies Docker availability, separates image pulls from builds, and restores only the checkout if a preflight/build fails before touching runtime. Rollback verifies the previous exact SHA and includes the private Calc service.
+- Backup now occurs after application writers stop and before migration; this increases the maintenance window but avoids inconsistent DB/file backups. Database migrations remain additive; no automatic destructive data restoration.
+- Contract assertions extended. CI, actual VPS validation and private review of 11 potential history findings remain release blockers. No production settings changed.
