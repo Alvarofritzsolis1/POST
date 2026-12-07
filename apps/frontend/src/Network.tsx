@@ -38,7 +38,7 @@ import {
   Users,
   Workflow,
 } from "lucide-react";
-import { ApiError, type Profile } from "./api";
+import { ApiError, hasAccountPermission, type Profile } from "./api";
 import PersonAvatar from "./PersonAvatar";
 import {
   attach,
@@ -157,7 +157,7 @@ export function ResidentNetwork({
       <main>
         <RedDeObras user={user} />
       </main>
-      <GalancitoWidget />
+      {hasAccountPermission(user, "galancito_access") && <GalancitoWidget />}
       <footer>GALANT POST · Red de Obras · v{version}</footer>
     </div>
   );
@@ -298,6 +298,12 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
   const canPublish =
     ["admin", "resident", "supervisor", "analyst"].includes(user.role) &&
     catalog.sites.some((s) => s.editable && s.network_active !== false);
+  const canWriteRequirements = hasAccountPermission(user, "requirements_write");
+  const canWriteCapacities = hasAccountPermission(user, "capacities_write");
+  const canCreateRequirements = canPublish && canWriteRequirements;
+  const canCreateCapacities = canPublish && canWriteCapacities;
+  const canCoordinate = hasAccountPermission(user, "coordination_write");
+  const canUpload = hasAccountPermission(user, "attachments_upload");
   const query = new URLSearchParams({
     ...(site ? { site_id: site } : {}),
     ...(specialty ? { specialty } : {}),
@@ -578,7 +584,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
     </div>
   );
   async function removeRequirement(r: Requirement) {
-    if (!r.can_delete || deletionInFlight.current) return;
+    if (!canWriteRequirements || !r.can_delete || deletionInFlight.current) return;
     const facebookNote = r.publish_to_facebook ? "\nSi existe un aviso automático vinculado en Facebook, se solicitará su retiro." : "";
     if (!window.confirm(`¿Eliminar la solicitud "${r.title}" de ${r.site}?\nSe retirará de la red; las adjudicaciones y coordinaciones vinculadas se conservan.${facebookNote}`)) return;
     deletionInFlight.current = true;
@@ -648,7 +654,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
     );
   };
   async function removeCapacity(c: Capacity) {
-    if (!c.can_delete || deletionInFlight.current) return;
+    if (!canWriteCapacities || !c.can_delete || deletionInFlight.current) return;
     if (!window.confirm(`¿Eliminar la disponibilidad de "${c.contractor}" en ${c.site}?\nSe conservarán la ficha del contratista y sus adjudicaciones o coordinaciones vinculadas.`)) return;
     deletionInFlight.current = true;
     setDeletingReq(c.id);
@@ -688,7 +694,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
       </div>
       <div className="nw-card-footer">
         <button className="nw-text-button" onClick={() => void openCap(c.id)}>Ver disponibilidad <ArrowRight size={15}/></button>
-        {!c.expired && c.state === "published" && !["discarded", "committed"].includes(c.availability) && <button className="nw-text-button" onClick={() => void contactCap(c)}>Contactar</button>}
+        {canCoordinate && !c.expired && c.state === "published" && !["discarded", "committed"].includes(c.availability) && <button className="nw-text-button" onClick={() => void contactCap(c)}>Contactar</button>}
       </div>
     </article>
   );
@@ -715,6 +721,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
         ))}
       </ul>
       <div className="nw-row nw-wrap">
+        {canCoordinate && <>
         <button className="nw-btn nw-primary" onClick={() => void interest(m)}>
           <MessageSquare size={15} />
           Contactar residente
@@ -722,6 +729,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
         <button className="nw-btn" onClick={() => void interest(m, false)}>
           Solicitar coordinación
         </button>
+        </>}
         <button className="nw-btn" onClick={() => void openCap(m.capacity.id)}>
           Ver detalles
         </button>
@@ -737,9 +745,9 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
         <div className="nw-master-brand"><span aria-hidden="true"><LayoutDashboard size={21}/></span>
           <div><b>GALANT</b><h1>Red de Obras<span>.</span></h1></div>
         </div>
-        {canPublish && tab !== "home" && (
+        {(canCreateRequirements || canCreateCapacities) && tab !== "home" && (
           <div className="nw-row nw-wrap">
-            <button
+            {canCreateCapacities && <button
               className="nw-btn"
               onClick={() => {
                 setSelectedCap(null);
@@ -748,8 +756,8 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
             >
               <Users size={16} />
               Tengo contratista disponible
-            </button>
-            {tab !== "requirements" && <button
+            </button>}
+            {canCreateRequirements && tab !== "requirements" && <button
               className="nw-btn nw-primary"
               onClick={() => {
                 setSelectedReq(null);
@@ -786,25 +794,25 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
         smart={tab === "profiles"} works={catalog.sites.filter(item => item.editable)}
         openRequirement={id => void openReq(id, "detail")} />}
       {tab === "home" && <h2 className="nw-master-question">¿Qué necesitas hoy?</h2>}
-      {tab === "home" && canPublish && (
+      {tab === "home" && (canCreateRequirements || canCreateCapacities) && (
         <section className="nw-publish-hub" aria-label="Publicación rápida">
           <div className="nw-publish-choices">
-            <button type="button" className="nw-publish-choice nw-publish-need" aria-label="Necesito contratista" onClick={() => {
+            {canCreateRequirements && <button type="button" className="nw-publish-choice nw-publish-need" aria-label="Necesito contratista" onClick={() => {
               setSelectedReq(null);
               setPanel("request-form");
             }}>
               <span className="nw-publish-choice-icon"><Plus size={22} /></span>
               <span><b>Necesito contratista</b><small>Enviar una necesidad a gestión</small></span>
               <ArrowRight size={18} />
-            </button>
-            <button type="button" className="nw-publish-choice nw-publish-available" aria-label="Tengo contratista disponible" onClick={() => {
+            </button>}
+            {canCreateCapacities && <button type="button" className="nw-publish-choice nw-publish-available" aria-label="Tengo contratista disponible" onClick={() => {
               setSelectedCap(null);
               setPanel("capacity-form");
             }}>
               <span className="nw-publish-choice-icon"><Users size={22} /></span>
               <span><b>Tengo contratista disponible</b><small>Compartir disponibilidad</small></span>
               <ArrowRight size={18} />
-            </button>
+            </button>}
           </div>
         </section>
       )}
@@ -1078,7 +1086,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
           search={search} onSearch={value => { setSearch(value); setPage(0); }}
           site={site} onSite={value => { setSite(value); setPage(0); }}
           zone={hubZone} onZone={value => { setHubZone(value); setSite(""); setPage(0); }}
-          create={canPublish ? () => { setSelectedReq(null); setPanel("request-form"); } : undefined}
+          create={canCreateRequirements ? () => { setSelectedReq(null); setPanel("request-form"); } : undefined}
           loading={loading} open={id => void openReq(id, "detail")} pagination={pageControls} />
       ) : (
         <RequirementsHub page={reqs} filter={hubFilter}
@@ -1090,7 +1098,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
           mine={hubMine} onMine={value => { setHubMine(value); setSite(""); setHubZone(""); setPage(0); }}
           onClear={() => { setSearch(""); setSite(""); setSpecialty(""); setPriority(""); setHubFilter("all"); setHubZone(""); setPage(0); }}
           extraFilters={!!(specialty || priority)}
-          canCreate={canPublish} resident={user.role === "resident"}
+          canCreate={canCreateRequirements} resident={user.role === "resident"}
           loading={loading} latest={latestRequest}
           open={(id, focus) => void openReq(id, "detail", focus)} edit={id => void openReq(id, "edit")}
           create={() => { setSelectedReq(null); setPanel("request-form"); }}
@@ -1102,7 +1110,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
             <h2>
               Contratistas con capacidad <span>{caps.total}</span>
             </h2>
-            {canPublish && (
+            {canCreateCapacities && (
               <button
                 className="nw-btn"
                 onClick={() => {
@@ -1414,18 +1422,19 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
               resident={user.role === "resident" && !selectedReq.can_review_candidates}
               userId={user.id}
               requirement={selectedReq}
-              onEdit={() => setPanel("request-form")}
+              onEdit={canWriteRequirements ? () => setPanel("request-form") : undefined}
+              canTrack={hasAccountPermission(user, "candidates_write")}
               onReviewPublication={selectedReq.can_review_candidates && (selectedReq.facebook?.can_prepare || selectedReq.facebook?.can_register) ? () => setPanel("publication") : undefined}
-              onDelete={selectedReq.can_delete ? () => void removeRequirement(selectedReq) : undefined}
+              onDelete={canWriteRequirements && selectedReq.can_delete ? () => void removeRequirement(selectedReq) : undefined}
               deleting={deletingReq !== null}
               deleteError={deleteError}
-              onCapacity={(candidate) => void interest({
+              onCapacity={canCoordinate ? (candidate) => void interest({
                 id: candidate.id,
                 score: candidate.score,
                 reasons: candidate.reasons,
                 requirement: selectedReq,
                 capacity: candidate.capacity,
-              })}
+              }) : undefined}
             >
             <div className="nw-detail">
               <details className="nwc-legacy-summary">
@@ -1498,7 +1507,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
                 {selectedReq.start_date_pending ? "Inicio por confirmar" : dateText(selectedReq.start_date) + " → " + dateText(selectedReq.end_date)} · {selectedReq.workers}{" "}
                 trabajadores
               </p>
-              {selectedReq.editable && (
+              {canWriteRequirements && selectedReq.editable && (
                 <button
                   className="nw-btn"
                   onClick={() => setPanel("request-form")}
@@ -1607,7 +1616,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
                 <>
                   <h3>Documentación complementaria</h3>
                   <AttachmentList files={files} />
-                  {selectedReq.editable && <FileUpload
+                  {canUpload && selectedReq.editable && <FileUpload
                     kind="requirement_id"
                     id={selectedReq.id}
                     done={() =>
@@ -1689,13 +1698,13 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
                 </p>
               ))}
               <div className="nw-row nw-wrap">
-                {!selectedCap.expired && selectedCap.state === "published" && !["discarded", "committed"].includes(selectedCap.availability) && <button
+                {canCoordinate && !selectedCap.expired && selectedCap.state === "published" && !["discarded", "committed"].includes(selectedCap.availability) && <button
                   className="nw-btn nw-primary"
                   onClick={() => void contactCap(selectedCap)}
                 >
                   Contactar residente
                 </button>}
-                {selectedCap.editable && (
+                {canWriteCapacities && selectedCap.editable && (
                   <>
                     <button
                       className="nw-btn"
@@ -1708,7 +1717,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
                 )}
               </div>
               {selectedCap.state === "archived" && <p className="nw-callout">Disponibilidad retirada de la red. Se conserva su historial.</p>}
-              {selectedCap.can_delete && <section className="nw-delete-section">
+              {canWriteCapacities && selectedCap.can_delete && <section className="nw-delete-section">
                 <h3>Eliminar publicación</h3>
                 <p>Retira esta disponibilidad de Red de Obras sin eliminar la ficha del contratista.</p>
                 {deleteError && <p role="alert" className="nw-error">{deleteError}</p>}
@@ -1719,6 +1728,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
           {panel === "coordination" && activeCoord && (
             <CoordinationForm
               current={activeCoord}
+              canEdit={canCoordinate}
               openCapacity={() => void openCap(activeCoord.capacity_id)}
               done={saved}
             />
@@ -1990,7 +2000,7 @@ function ConversationView({
           </Empty>
         )}
       </div>
-      <form className="nw-chat-compose" onSubmit={(e) => void send(e)}>
+      {hasAccountPermission(user, "messages_send") && <form className="nw-chat-compose" onSubmit={(e) => void send(e)}>
         <label className="nw-sr-only" htmlFor="network-message">
           Escribir mensaje
         </label>
@@ -2011,25 +2021,27 @@ function ConversationView({
           <Send size={18} />
           {busy ? "Enviando…" : "Enviar"}
         </button>
-      </form>
+      </form>}
       <details className="nw-chat-files">
         <summary>Archivos de la conversación ({files.length})</summary>
         <AttachmentList files={files} />
-        <FileUpload
+        {hasAccountPermission(user, "attachments_upload") && <FileUpload
           kind="conversation_id"
           id={id}
           done={() => void refresh().catch((err) => setError(errorText(err)))}
-        />
+        />}
       </details>
     </section>
   );
 }
 function CoordinationForm({
   current,
+  canEdit,
   openCapacity,
   done,
 }: {
   current: Coordination;
+  canEdit: boolean;
   openCapacity: () => void;
   done: (message: string) => void;
 }) {
@@ -2077,7 +2089,7 @@ function CoordinationForm({
       <button type="button" className="nw-btn" onClick={openCapacity}>
         Ver o confirmar capacidad en origen
       </button>
-      {next &&
+      {canEdit && next &&
         !["rejected", "cancelled", "finished"].includes(current.state) && (
           <>
             <label>

@@ -20,7 +20,7 @@ import {
   Bell,
   Bot,
 } from "lucide-react";
-import { api, type Profile } from "./api";
+import { api, hasAccountPermission, type Profile } from "./api";
 import { opsApi, type Site } from "./opsApi";
 import { Login } from "./DocumentAnalysis";
 import DocumentAnalysis from "./DocumentAnalysis";
@@ -507,9 +507,9 @@ function App() {
   if (hash.startsWith("#establecer-clave=") || hash === "#recuperar-clave") return <NetworkPasswordScreen hash={hash} done={() => { window.history.replaceState(null, "", window.location.pathname); setHash(""); setUser(null); }} />;
   if (!ready) return <StartupSplash />;
   if (!user) return <Login onLogin={setUser} version={version} />;
-  if (user.role === "doc_reviewer") return section === "ine"
+  if (user.role === "doc_reviewer") return section === "ine" && hasAccountPermission(user, "ine_read")
     ? <ErrorBoundary name="Histórico INE"><Suspense fallback={<div className="app-loading">Cargando histórico INE…</div>}><Ine user={user} version={version} onBack={() => setSection("home")}/></Suspense></ErrorBoundary>
-    : <div><button className="ine-reviewer-entry" type="button" onClick={() => setSection("ine")}>Consultar histórico INE · solo lectura</button><ErrorBoundary name="Revisión documental JAVIERA"><Suspense fallback={<div className="app-loading">Cargando mesa documental…</div>}><JavieraReviewerV17 onLogout={() => void logout()} /></Suspense></ErrorBoundary></div>;
+    : <div>{hasAccountPermission(user, "ine_read") && <button className="ine-reviewer-entry" type="button" onClick={() => setSection("ine")}>Consultar histórico INE · solo lectura</button>}<ErrorBoundary name="Revisión documental JAVIERA"><Suspense fallback={<div className="app-loading">Cargando mesa documental…</div>}><JavieraReviewerV17 canDecide={hasAccountPermission(user, "review_decide")} onLogout={() => void logout()} /></Suspense></ErrorBoundary></div>;
   if (section === "javiera_config" && user.role !== "admin") return <main className="panel"><h1>Acceso restringido</h1><button onClick={() => go("home")}>Volver</button></main>;
   if (section === "configuration" && user.role !== "admin") return <main className="panel" style={{ margin: "40px auto", maxWidth: 620 }}><h1>Acceso restringido</h1><p>Configuración General está disponible exclusivamente para administradores.</p><button type="button" onClick={() => { window.history.replaceState({}, "", "/"); setSection("home"); }}>← Volver</button></main>;
   if (section === "ai_admin" && user.role !== "admin") return <main className="panel" style={{ margin: "40px auto", maxWidth: 620 }}><h1>Acceso restringido</h1><p>Las herramientas de IA están disponibles solo para administradores.</p><button type="button" onClick={() => { window.history.replaceState({}, "", "/"); setSection("home"); }}>Volver al inicio</button></main>;
@@ -1325,6 +1325,7 @@ function App() {
               admin={user.role === "admin"}
               sites={sites}
               onPreferences={applyPreferences}
+              onOpenUsers={() => setNetworkUsersSignal((value) => value + 1)}
               onOpenConfiguration={(destination) => go("configuration", destination)}
               onBack={() => go(settingsReturnRef.current)}
             />

@@ -24,6 +24,7 @@ from .models import User, uid, utcnow
 from .network_models import NetworkMember, NetworkMembership
 from .ops_models import Worksite
 from .security import administrator, authorized_user
+from .account_permissions import effective_permissions
 
 router = APIRouter(prefix="/api/v1/ine", tags=["INE"])
 FIELDS = ("cct", "cesp", "ind", "th", "tm")
@@ -236,6 +237,9 @@ def rows(period: str, user: User = Depends(authorized_user), db: Session = Depen
             "version": 0, "source_sheet": "", "source_row": 0,
             "source_status": None, "source_total": None, "source_percent": None,
         })
+    if user.role == "ine_supervisor" and "ine_write" not in effective_permissions(user.role, db.get(NetworkMember, user.id)):
+        for row in result:
+            row["editable"] = False
     return {"period": period, "rows": result}
 
 

@@ -18,7 +18,7 @@ const IRL_CHECKS=[
 ];
 const IRL_BASIS="D.S. 44, artículos 7 y 15; https://www.bcn.cl/leychile/navegar?idNorma=1205298";
 const pretty=(value:string)=>value.replaceAll("_"," ").replace(/^./,x=>x.toUpperCase());
-export default function JavieraReviewerV17({onLogout}:{onLogout:()=>void}){
+export default function JavieraReviewerV17({onLogout,canDecide=true}:{onLogout:()=>void;canDecide?:boolean}){
   const [queue,setQueue]=useState<Queue|null>(null);
   const [visualQueue,setVisualQueue]=useState<VisualQueue|null>(null);
   const [visualCheck,setVisualCheck]=useState<Record<string,boolean>>({});
@@ -114,6 +114,7 @@ export default function JavieraReviewerV17({onLogout}:{onLogout:()=>void}){
             href={"/api/v1/javiera/v17/review/layouts/"+active.id+"/preview"}>
             <Eye size={17}/> Abrir vista previa PDF
           </a>
+          {canDecide && <>
           <h3>Comprobación profesional</h3>
           {active.checks.map(key=><label className="j17-review-check" key={key}>
             <input type="checkbox" checked={!!check[key]} onChange={e=>setCheck(old=>({...old,[key]:e.target.checked}))}/>
@@ -133,6 +134,7 @@ export default function JavieraReviewerV17({onLogout}:{onLogout:()=>void}){
             <ShieldCheck size={17}/> {busy?"Registrando revisión…":
              verdict==="approved"?"Registrar revisión y publicar":"Registrar observaciones"}
           </button>
+          </>}
           <p className="j17-review-source">Publicar una plantilla no acredita que una persona haya firmado, recibido EPP o participado en una inducción.</p>
         </section>}
       </div>:null}
@@ -160,6 +162,7 @@ export default function JavieraReviewerV17({onLogout}:{onLogout:()=>void}){
             </div>
           </section>;
         })}
+        {canDecide && <>
         <h3>Acta independiente de prevención</h3>
         {IRL_CHECKS.map(key=><label className="j17-review-check" key={key}>
           <input type="checkbox" checked={!!visualCheck[key]}
@@ -184,6 +187,7 @@ export default function JavieraReviewerV17({onLogout}:{onLogout:()=>void}){
           <ShieldCheck size={17}/> {busy?"Registrando...":
             visualVerdict==="approved"?"Registrar aprobación preventiva":"Registrar rechazo y observaciones"}
         </button>
+        </>}
       </section>)}
     </>}
   </main>;

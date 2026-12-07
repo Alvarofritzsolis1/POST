@@ -3,6 +3,8 @@ from decimal import Decimal
 from typing import Literal
 from uuid import uuid4
 
+from .account_permissions import OPERATIONAL_ROLES
+
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -26,6 +28,7 @@ class AccountInput(Input):
     site_ids: list[str] = Field(default_factory=list, max_length=100)
     can_award: bool = False
     can_review_network: bool = False
+    permissions: list[str] | None = Field(default=None, max_length=30)
 
     @field_validator("email")
     @classmethod
@@ -34,7 +37,7 @@ class AccountInput(Input):
 
     @model_validator(mode="after")
     def assigned(self):
-        if self.role in {"resident", "administrative", "ine_supervisor"} and not self.site_ids:
+        if self.role in OPERATIONAL_ROLES and not self.site_ids:
             raise ValueError("Asigna al menos una obra al usuario operativo")
         if len(self.site_ids) != len(set(self.site_ids)):
             raise ValueError("Las obras no se pueden repetir")
@@ -42,6 +45,8 @@ class AccountInput(Input):
 
 
 class AccountEdit(Input):
+    email: EmailStr | None = None
+    expected_revision: str | None = Field(default=None, max_length=64)
     name: str = Field(min_length=2, max_length=180)
     title: str = Field(default="", max_length=180)
     role: Literal["admin", "administrative", "resident", "doc_reviewer", "ine_supervisor"]
@@ -49,14 +54,20 @@ class AccountEdit(Input):
     site_ids: list[str] = Field(default_factory=list, max_length=100)
     can_award: bool = False
     can_review_network: bool | None = None
+    permissions: list[str] | None = Field(default=None, max_length=30)
 
     @model_validator(mode="after")
     def assigned(self):
-        if self.role in {"resident", "administrative", "ine_supervisor"} and not self.site_ids:
+        if self.role in OPERATIONAL_ROLES and not self.site_ids:
             raise ValueError("Asigna al menos una obra al usuario operativo")
         if len(self.site_ids) != len(set(self.site_ids)):
             raise ValueError("Las obras no se pueden repetir")
         return self
+
+
+class AccountStatus(Input):
+    enabled: bool
+    expected_revision: str = Field(min_length=64, max_length=64)
 
 
 class SetPassword(Input):
