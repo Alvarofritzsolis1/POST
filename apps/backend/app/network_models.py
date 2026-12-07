@@ -40,6 +40,7 @@ class NetworkMember(Base):
     session_version: Mapped[int] = mapped_column(Integer, default=0)
     can_award: Mapped[bool] = mapped_column(Boolean, default=False)
     can_review_network: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    permissions: Mapped[list[str] | None] = mapped_column(JSON(none_as_null=True), nullable=True)
 
 
 class NetworkMembership(Base):

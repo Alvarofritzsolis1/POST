@@ -29,6 +29,9 @@ from .pipeline import extraction_path
 from .reports import build_workbook
 from .schemas import Dashboard, DocumentSummary, DocumentView, Login, Profile
 from .security import CSRF, SESSION, authorized_user, editor, document_uploader, new_session, verify_password
+from .account_permissions import effective_permissions
+from .network_models import NetworkMember
+from .network_service import lock_org
 from .version import VERSION, SOURCE_COMMIT
 from .admin_api import router as admin_router
 from .reconciliation import router as reconciliation_router
@@ -158,36 +161,51 @@ def version():
 @app.post(API + "/auth/login", response_model=Profile)
 def login(data: Login, request: Request, response: Response, db: Session = Depends(get_db)):
     remote = request.client.host if request.client else "unknown"
-    identifier = remote + ":" + data.email.strip().lower()
+    email = data.email.strip().lower()
+    identifier = remote + ":" + email
     tries = attempts[identifier]
     t = time.monotonic()
     while tries and t - tries[0] > 600:
         tries.popleft()
     if len(tries) >= 8:
         raise HTTPException(429, "Demasiados intentos de acceso")
-    user = db.scalar(select(User).where(User.email == data.email.strip().lower()))
+    user = db.scalar(select(User).where(User.email == email))
     if not user or not user.enabled or not verify_password(data.password, user.password_hash):
+        tries.append(t)
+        raise HTTPException(401, "Credenciales incorrectas")
+    verified_hash, org_id = user.password_hash, user.org_id
+    lock_org(db, user)
+    db.refresh(user)
+    if not user.enabled or (user.email, user.password_hash, user.org_id) != (email, verified_hash, org_id):
         tries.append(t)
         raise HTTPException(401, "Credenciales incorrectas")
     tries.clear()
     token, csrf = new_session(user, db)
+    profile = profile_for(db, user)
     secure = settings().secure_cookies
     ttl = settings().session_hours * 3600
     response.set_cookie(SESSION, token, httponly=True, secure=secure, samesite="strict", path="/", max_age=ttl)
     response.set_cookie(CSRF, csrf, httponly=False, secure=secure, samesite="strict", path="/", max_age=ttl)
     audit(db, user, "login")
     db.commit()
-    return user
+    return profile
+
+
+def profile_for(db: Session, user: User) -> Profile:
+    profile = Profile.model_validate(user)
+    profile.permissions = effective_permissions(user.role, db.get(NetworkMember, user.id))
+    return profile
 
 
 @app.get(API + "/auth/me", response_model=Profile)
-def me(user: User = Depends(authorized_user)):
-    return user
+def me(user: User = Depends(authorized_user), db: Session = Depends(get_db)):
+    return profile_for(db, user)
 
 
 @app.post(API + "/auth/logout")
 def logout(response: Response, user: User = Depends(authorized_user), db: Session = Depends(get_db)):
     from .network_accounts import revoke_sessions
+    lock_org(db, user)
     revoke_sessions(db, user)
     audit(db, user, "logout")
     db.commit()

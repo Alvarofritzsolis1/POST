@@ -28,6 +28,8 @@ export type Account = {
   site_ids: string[];
   can_award: boolean;
   can_review_network?: boolean;
+  permissions: string[];
+  revision: string;
   notifications?: boolean;
 };
 export type Award = {

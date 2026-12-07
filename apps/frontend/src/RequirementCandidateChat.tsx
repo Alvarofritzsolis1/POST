@@ -230,7 +230,7 @@ export default function RequirementCandidateChat({
         {thread.automation.paused ? "Devolver a Galancito" : "Tomar control humano"}
       </button>
     </div>}
-    <form className="nwc-chat-compose" onSubmit={(e:FormEvent)=>{e.preventDefault();void send();}}>
+    {(!thread || thread.can_write) ? <form className="nwc-chat-compose" onSubmit={(e:FormEvent)=>{e.preventDefault();void send();}}>
       {(!thread?.can_reply || (channel === "messenger" && thread?.reply_mode === "human_agent")) && <div className="nwc-chat-blocked"><Clock3 size={16}/>
         {thread?.reply_notice || "Cargando autorización para responder…"}</div>}
       {thread?.can_write && <div className="nwc-chat-modes" role="group" aria-label="Destino del mensaje">
@@ -258,6 +258,6 @@ export default function RequirementCandidateChat({
       </div>
       {notice && <small className="nwc-chat-notice" role="status">{notice}</small>}
       <small>Enter {channel === "internal" ? "guarda" : "envía"} · Shift+Enter agrega una línea.</small>
-    </form>
+    </form> : <p className="nwc-chat-blocked">{thread.reply_notice}</p>}
   </div>;
 }

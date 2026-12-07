@@ -141,6 +141,8 @@ def preferences(
     user: User = Depends(authorized_user),
     db: Session = Depends(get_db),
 ):
+    from .network_service import lock_org
+    lock_org(db, user)
     if body.default_site:
         site_for(db, user.org_id, body.default_site)
     row = db.get(UserPreferences, user.id)
@@ -162,11 +164,14 @@ def password(
     user: User = Depends(authorized_user),
     db: Session = Depends(get_db),
 ):
+    from .network_accounts import revoke_links, revoke_sessions
+    from .network_service import lock_org
+    lock_org(db, user)
     if not verify_password(body.current_password, user.password_hash):
         raise HTTPException(403, "Contraseña actual incorrecta")
     user.password_hash = hash_password(body.new_password)
-    from .network_accounts import revoke_sessions
     revoke_sessions(db, user)
+    revoke_links(db, user)
     audit_change(db, user, "user", user.id, {"password_changed": True})
     db.commit()
     return {"ok": True}
@@ -240,16 +245,16 @@ def update_user(
     user: User = Depends(administrator),
     db: Session = Depends(get_db),
 ):
+    from .account_permissions import effective_permissions
+    from .network_accounts import account_view as scoped_account, finish_account_edit, managed_account, protect_admin
     from .network_service import lock_org, assigned_sites
-    from .network_models import NetworkMembership
+    from .network_models import NetworkMember, NetworkMembership
     from sqlalchemy import delete
     lock_org(db, user)
-    row = db.scalar(select(User).where(User.id == user_id, User.org_id == user.org_id))
-    if row is None:
-        raise HTTPException(404, "Usuario no encontrado")
-    if row.id == user.id and (not body.enabled or body.role != "admin"):
-        raise HTTPException(409, "No puedes deshabilitar o degradar tu propia cuenta")
-    before = account_view(row)
+    row = managed_account(db, user, user_id)
+    protect_admin(db, user, row, body.role, body.enabled)
+    before = scoped_account(db, row)
+    legacy_before = account_view(row)
     existing_sites = assigned_sites(db, row)
     site_ids = existing_sites if body.site_ids is None else set(body.site_ids)
     if body.site_ids is not None and len(site_ids) != len(body.site_ids):
@@ -262,11 +267,15 @@ def update_user(
         db.execute(delete(NetworkMembership).where(NetworkMembership.user_id == row.id))
         for site_id in site_ids:
             db.add(NetworkMembership(user_id=row.id, site_id=site_id, assigned_by=user.id))
+    member = db.get(NetworkMember, row.id)
+    if member is not None and row.role != body.role:
+        member.can_award = False
+        member.can_review_network = False
+        if member.permissions is not None:
+            member.permissions = effective_permissions(body.role, member)
     row.role, row.enabled = body.role, body.enabled
-    if before["role"] != row.role or before["enabled"] != row.enabled or site_ids != existing_sites:
-        from .network_accounts import revoke_sessions
-        revoke_sessions(db, row)
-    audit_change(db, user, "user", row.id, {"from": before, "to": account_view(row)})
+    finish_account_edit(db, user, row, before)
+    audit_change(db, user, "user", row.id, {"from": legacy_before, "to": account_view(row)})
     db.commit()
     return account_view(row)
 

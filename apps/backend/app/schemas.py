@@ -13,6 +13,7 @@ class Profile(BaseModel):
     org_id: str
     email: str
     role: str
+    permissions: list[str] = Field(default_factory=list)
 
 
 class DocumentView(BaseModel):

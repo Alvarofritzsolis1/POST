@@ -9,10 +9,14 @@ import {
   Bell,
   Check,
   ChevronDown,
+  ChevronRight,
   Copy,
   LogOut,
+  Mail,
   Network,
   Plus,
+  Search,
+  ShieldCheck,
   Settings,
   UserCircle,
   Users,
@@ -22,11 +26,11 @@ import {
   change,
   net,
   type Account,
-  type Catalog,
   type Notices,
 } from "./networkApi";
 import { Badge, dateTime, Drawer, errorText, labels } from "./NetworkUI";
 import "./network.css";
+import "./network-accounts.css";
 import PersonAvatar from "./PersonAvatar";
 
 type AccessLink = {
@@ -50,19 +54,14 @@ export function NetworkAccountMenu({
   const [profile, setProfile] = useState<Account | null>(null),
     [menu, setMenu] = useState(false),
     [bell, setBell] = useState(false);
-  const [panel, setPanel] = useState(""),
-    [catalog, setCatalog] = useState<Catalog | null>(null),
-    [accounts, setAccounts] = useState<Account[]>([]);
+  const [panel, setPanel] = useState<"profile" | "users" | "create" | "">("");
   const [notices, setNotices] = useState<Notices>({
     rows: [],
     unread: 0,
     total: 0,
   });
-  const [error, setError] = useState(""),
-    [notice, setNotice] = useState(""),
-    [target, setTarget] = useState<Account | null>(null);
-  const [link, setLink] = useState<AccessLink | null>(null),
-    [busy, setBusy] = useState(false);
+  const [error, setError] = useState(""), [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const load = useCallback(async () => {
     try {
@@ -108,40 +107,20 @@ export function NetworkAccountMenu({
       document.removeEventListener("keydown", escape);
     };
   }, []);
-  async function open(kind: string, account?: Account) {
+  function open(kind: "profile" | "users" | "create") {
     setMenu(false);
     setBell(false);
     setPanel(kind);
     setError("");
     setNotice("");
-    setLink(null);
-    setTarget(account || null);
-    try {
-      if (kind !== "profile") {
-        setCatalog(await net<Catalog>("/catalog"));
-        if (kind === "users") setAccounts(await net<Account[]>("/users"));
-      }
-    } catch (err) {
-      setError(errorText(err));
-    }
   }
   useEffect(() => {
-    if (openUsersSignal && user.role === "admin") void open("users");
+    if (!openUsersSignal || user.role !== "admin") return;
+    setMenu(false);
+    setBell(false);
+    setPanel("users");
   }, [openUsersSignal, user.role]);
-  async function reset(account: Account) {
-    setError("");
-    setBusy(true);
-    try {
-      setLink(
-        await change<AccessLink>("/users/" + account.id + "/access-link"),
-      );
-      setNotice("Enlace para " + account.email);
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setBusy(false);
-    }
-  }
+
   async function saveProfile(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const d = new FormData(e.currentTarget);
@@ -166,7 +145,6 @@ export function NetworkAccountMenu({
       setBusy(false);
     }
   }
-  const fullLink = link ? window.location.origin + link.activation_path : "";
   return (
     <div className="nw nw-account-tools" ref={ref}>
       <div className="nw-notification-anchor">
@@ -289,58 +267,19 @@ export function NetworkAccountMenu({
           </button>
         </div>
       )}
-      {panel && (
-        <Drawer
-          title={
-            panel === "profile"
-              ? "Mi perfil"
-              : panel === "users"
-                ? "Administrar usuarios"
-                : target
-                  ? "Editar cuenta"
-                  : "Crear cuenta"
-          }
+      {user.role === "admin" && (panel === "users" || panel === "create") && (
+        <AccountWorkspace
+          actorId={user.id}
+          startCreating={panel === "create"}
           onClose={() => setPanel("")}
-        >
-          {error && (
-            <p role="alert" className="nw-error">
-              {error}
-            </p>
-          )}
-          {notice && (
-            <p role="status" className="nw-success">
-              {notice}
-            </p>
-          )}
-          {link && (
-            <div className="nw-callout">
-              <b>
-                {link.email_delivered
-                  ? "Enlace enviado por correo"
-                  : "Comparte este enlace con la persona invitada"}
-              </b>
-              <p>Es de un solo uso. Vence el {dateTime(link.expires_at)}.</p>
-              <input
-                aria-label="Enlace de acceso"
-                value={fullLink}
-                readOnly
-                onFocus={(e) => e.target.select()}
-              />
-              <button
-                className="nw-btn"
-                onClick={() =>
-                  void navigator.clipboard
-                    .writeText(fullLink)
-                    .then(() => setNotice("Enlace copiado."))
-                    .catch(() => setNotice("Selecciona el enlace y cópialo."))
-                }
-              >
-                <Copy size={15} />
-                Copiar enlace
-              </button>
-            </div>
-          )}
-          {panel === "profile" && profile && (
+          onAccountSaved={() => void load()}
+        />
+      )}
+      {panel === "profile" && (
+        <Drawer title="Mi perfil" onClose={() => setPanel("")}>
+          {error && <p role="alert" className="nw-error">{error}</p>}
+          {notice && <p role="status" className="nw-success">{notice}</p>}
+          {profile && (
             <form className="nw-form" onSubmit={(e) => void saveProfile(e)}>
               <label>
                 Nombre completo
@@ -379,226 +318,423 @@ export function NetworkAccountMenu({
               </a>
             </form>
           )}
-          {panel === "users" && (
-            <>
-              <button
-                className="nw-btn nw-primary"
-                onClick={() => void open("create")}
-              >
-                <Plus size={16} />
-                Crear cuenta
-              </button>
-              {accounts.map((a) => (
-                <div className="nw-user-card" key={a.id}>
-                  <div className="galant-person-row galant-account-card-id">
-                    <PersonAvatar name={a.name || a.email} size="md" />
-                    <div>
-                      <b>{a.name}</b>
-                      <p>{a.email}</p>
-                      <Badge value={a.role} />{" "}
-                      <span className="nw-muted">
-                        {a.enabled ? "Activa" : "Suspendida"}
-                      </span>
-                    </div>
-                  </div>
-                  <div className="nw-row">
-                    <button
-                      className="nw-btn"
-                      onClick={() => void open("create", a)}
-                    >
-                      Editar cuenta
-                    </button>
-                    <button
-                      className="nw-btn"
-                      disabled={busy || !a.enabled}
-                      onClick={() => void reset(a)}
-                    >
-                      Enlace de acceso
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </>
-          )}
-          {panel === "create" && catalog && (
-            <AccountForm
-              key={target?.id || "new"}
-              catalog={catalog}
-              target={target || undefined}
-              onSave={async (body) => {
-                setError("");
-                setBusy(true);
-                try {
-                  if (target) {
-                    await change("/users/" + target.id, body, "PATCH");
-                    setNotice(
-                      "Cuenta actualizada. Los cambios de permisos revocan sus sesiones.",
-                    );
-                  } else {
-                    const result = await change<AccessLink & { user: Account }>(
-                      "/users",
-                      body,
-                    );
-                    setLink(result);
-                    setNotice("Cuenta creada para " + result.user.email);
-                  }
-                  await load();
-                } catch (err) {
-                  setError(errorText(err));
-                } finally {
-                  setBusy(false);
-                }
-              }}
-              busy={busy}
-            />
-          )}
         </Drawer>
       )}
     </div>
   );
 }
 
-function AccountForm({
-  catalog,
-  target,
-  onSave,
-  busy,
-}: {
-  catalog: Catalog;
+const roleDescriptions: Record<string, string> = {
+  admin: "Acceso completo a GALANT y a la gestión de usuarios.",
+  resident: "Consulta de la Red de Obras. Las operaciones se limitan a las obras y registros autorizados.",
+  administrative: "Consulta de asistencia y gestión laboral en las obras asignadas.",
+  ine_supervisor: "Consulta INE. Puede registrar cifras solo en sus obras para el mes actual y el anterior, si está autorizado.",
+  doc_reviewer: "Consulta de plantillas delegadas. Las decisiones requieren una designación vigente.",
+};
+
+type AccountOptions = {
+  sites: { id: string; name: string }[];
+  permissions: Record<string, { id: string; label: string; description: string }[]>;
+};
+
+type AccountChanges = {
+  name: string;
+  title: string;
+  role: string;
+  enabled: boolean;
+  email?: string;
+  site_ids: string[];
+  permissions: string[];
+  can_award: boolean;
+  can_review_network: boolean;
+  expected_revision?: string;
+};
+
+function AccountWorkspace({ actorId, startCreating, onClose, onAccountSaved }: {
+  actorId: string;
+  startCreating: boolean;
+  onClose: () => void;
+  onAccountSaved: () => void;
+}) {
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [options, setOptions] = useState<AccountOptions | null>(null);
+  const [selectedId, setSelectedId] = useState(startCreating ? "new" : "");
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState("all");
+  const [busy, setBusy] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const [confirmStatus, setConfirmStatus] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [link, setLink] = useState<AccessLink | null>(null);
+  const [showDirectory, setShowDirectory] = useState(!startCreating);
+  const listRequest = useRef(0);
+  const formHeading = useRef<HTMLHeadingElement>(null);
+  const feedback = useRef<HTMLDivElement>(null);
+
+  const refresh = useCallback(async () => {
+    const requestId = ++listRequest.current;
+    try {
+      const [rows, catalog] = await Promise.all([
+        net<Account[]>("/users"),
+        net<AccountOptions>("/users/options"),
+      ]);
+      if (requestId !== listRequest.current) return;
+      setAccounts(rows);
+      setOptions(catalog);
+      setSelectedId((current) => current || rows[0]?.id || "new");
+    } catch (cause) {
+      if (requestId === listRequest.current) setError(errorText(cause));
+    }
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+    return () => { listRequest.current++; };
+  }, [refresh]);
+
+  useEffect(() => {
+    if (error || notice || confirmStatus || link) feedback.current?.scrollIntoView({ block: "nearest" });
+  }, [error, notice, link]);
+
+  const target = accounts.find((account) => account.id === selectedId);
+  const creating = selectedId === "new";
+  const ownAccount = target?.id === actorId;
+  const roleIsCurrent = !!target && !!options && Object.hasOwn(options.permissions, target.role);
+  const visible = accounts.filter((account) => (
+    (filter === "all" || account.enabled === (filter === "active")) &&
+    [account.name, account.email, account.title, labels[account.role] || account.role]
+      .some((value) => value.toLocaleLowerCase("es-CL").includes(query.trim().toLocaleLowerCase("es-CL")))
+  ));
+
+  function canLeave() {
+    return !busy && (!dirty || window.confirm("Hay cambios sin guardar. ¿Quieres descartarlos?"));
+  }
+  function select(id: string) {
+    if (id !== selectedId && !canLeave()) return;
+    if (id !== selectedId) {
+      setSelectedId(id);
+      setDirty(false);
+      setConfirmStatus(false);
+      setError("");
+      setNotice("");
+      setLink(null);
+    }
+    setShowDirectory(false);
+    requestAnimationFrame(() => formHeading.current?.focus());
+  }
+  function updateAccount(account: Account) {
+    setAccounts((rows) => [...rows.filter((row) => row.id !== account.id), account]
+      .sort((a, b) => a.email.localeCompare(b.email, "es-CL")));
+    setSelectedId(account.id);
+    setDirty(false);
+    onAccountSaved();
+  }
+  async function save(body: AccountChanges) {
+    if (target && body.email &&
+      !window.confirm("El cambio de correo revocará las sesiones, enlaces y contraseña actuales. ¿Quieres guardar el nuevo correo?")) return;
+    if (body.role === "admin" && target?.role !== "admin" &&
+      !window.confirm("El rol Administrador da acceso completo a GALANT y a la gestión de otras cuentas. ¿Confirmas el rol?")) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    setLink(null);
+    try {
+      if (target) {
+        const updated = await change<Account>("/users/" + target.id, body, "PATCH");
+        updateAccount(updated);
+        setNotice(updated.email !== target.email
+          ? "Correo actualizado. Genera un enlace de acceso para que la persona establezca su contraseña."
+          : "Cuenta guardada.");
+      } else {
+        const created = await change<AccessLink & { user: Account }>("/users", body);
+        updateAccount(created.user);
+        setLink(created);
+        setNotice("Cuenta creada para " + created.user.email + ".");
+        setQuery("");
+        setFilter("all");
+      }
+    } catch (cause) {
+      setError(errorText(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function changeStatus(account: Account) {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    setLink(null);
+    try {
+      const updated = await change<Account>("/users/" + account.id + "/status", {
+        enabled: !account.enabled, expected_revision: account.revision,
+      }, "PATCH");
+      updateAccount(updated);
+      setConfirmStatus(false);
+      setNotice(updated.enabled
+        ? "Cuenta reactivada. La persona puede volver a iniciar sesión."
+        : "Cuenta dada de baja. Se revocaron sus sesiones y enlaces de acceso.");
+    } catch (cause) {
+      setError(errorText(cause));
+      setConfirmStatus(false);
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function issueLink(account: Account) {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    setLink(null);
+    try {
+      setLink(await change<AccessLink>("/users/" + account.id + "/access-link"));
+    } catch (cause) {
+      setError(errorText(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const fullLink = link ? window.location.origin + link.activation_path : "";
+  return (
+    <Drawer title="Administrar usuarios" eyebrow="GALANT POST · CONFIGURACIÓN" wide
+      className="nw-accounts-drawer" onClose={() => { if (canLeave()) onClose(); }}>
+      {!options ? (
+        error ? <>
+          <p role="alert" className="nw-error">{error}</p>
+          <button type="button" className="nw-btn" onClick={() => { setError(""); void refresh(); }}>Reintentar</button>
+        </> : <p role="status">Cargando usuarios y obras…</p>
+      ) : (
+        <div className={"nw-accounts-layout " + (showDirectory ? "nw-accounts-show-list" : "nw-accounts-show-editor")}>
+          <aside className="nw-accounts-directory" aria-label="Directorio de usuarios">
+            <div className="nw-accounts-directory-top">
+              <div className="nw-accounts-directory-heading">
+                <h3>Usuarios <span>{accounts.length}</span></h3>
+                <button type="button" className="nw-btn nw-primary" disabled={busy} onClick={() => select("new")}>
+                  <Plus size={16} /> Crear cuenta
+                </button>
+              </div>
+              <label className="nw-accounts-search">
+                <Search size={16} aria-hidden="true" />
+                <input type="search" aria-label="Buscar usuarios" placeholder="Nombre, correo o rol"
+                  value={query} onChange={(event) => setQuery(event.target.value)} />
+              </label>
+              <label className="nw-accounts-filter">
+                Estado
+                <select value={filter} onChange={(event) => setFilter(event.target.value)}>
+                  <option value="all">Todas las cuentas</option>
+                  <option value="active">Activas</option>
+                  <option value="inactive">Dadas de baja</option>
+                </select>
+              </label>
+            </div>
+            <ul className="nw-accounts-list">
+              {visible.map((account) => (
+                <li key={account.id}>
+                  <button type="button" disabled={busy} className="nw-account-entry" aria-current={selectedId === account.id || undefined}
+                    onClick={() => select(account.id)}>
+                    <PersonAvatar name={account.name || account.email} size="md" />
+                    <span className="nw-account-entry-text">
+                      <strong>{account.name || account.email}{account.id === actorId && <small> · Tú</small>}</strong>
+                      <span>{account.email}</span>
+                      <span>{labels[account.role] || account.role} · {account.enabled ? "Activa" : "Dada de baja"}</span>
+                    </span>
+                    <ChevronRight size={16} aria-hidden="true" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+            {!visible.length && <p className="nw-accounts-empty">No hay cuentas que coincidan con la búsqueda.</p>}
+          </aside>
+          <section className="nw-accounts-editor" aria-label="Edición de cuenta">
+            <button type="button" className="nw-btn nw-accounts-back" disabled={busy}
+              onClick={() => setShowDirectory(true)}>Volver a usuarios</button>
+            <div className="nw-accounts-editor-heading">
+              <div>
+                <h3 ref={formHeading} tabIndex={-1}>{creating ? "Crear cuenta" : target?.name || target?.email}</h3>
+                {target && <p>{target.email} {ownAccount && <span>· Tu cuenta</span>}</p>}
+              </div>
+              {target && <span className={"nw-account-state" + (target.enabled ? " is-active" : "")}>
+                {target.enabled ? "Activa" : "Dada de baja"}
+              </span>}
+            </div>
+            <div ref={feedback} className="nw-accounts-feedback">
+            {error && <div role="alert" className="nw-error">{error}
+              <button type="button" className="nw-btn" disabled={busy} onClick={() => {
+                if (!canLeave()) return;
+                setDirty(false);
+                setSelectedId("");
+                setError("");
+                void refresh();
+              }}>Recargar cuentas</button>
+            </div>}
+            {notice && <p role="status" className="nw-success">{notice}</p>}
+            {link && (
+              <div className="nw-callout nw-accounts-link">
+                <b>{link.email_delivered ? "Enlace enviado por correo" : "Enlace de acceso listo para compartir"}</b>
+                <p>Es de un solo uso. Vence el {dateTime(link.expires_at)}.</p>
+                <div>
+                  <input aria-label="Enlace de acceso" value={fullLink} readOnly onFocus={(event) => event.target.select()} />
+                  <button type="button" className="nw-btn" onClick={() => void navigator.clipboard.writeText(fullLink)
+                    .then(() => setNotice("Enlace copiado."))
+                    .catch(() => setNotice("Selecciona el enlace y cópialo."))}>
+                    <Copy size={15} /> Copiar enlace
+                  </button>
+                </div>
+              </div>
+            )}
+            </div>
+            {target && (
+              <div className="nw-accounts-access">
+                <button type="button" className="nw-btn" disabled={busy || !target.enabled || !roleIsCurrent}
+                  onClick={() => void issueLink(target)}><Mail size={16} /> Generar enlace de acceso</button>
+                {!ownAccount && (
+                  <button type="button" className={"nw-btn" + (target.enabled ? " nw-account-danger" : "")}
+                    disabled={busy || (!target.enabled && !roleIsCurrent)}
+                    onClick={() => { if (canLeave()) setConfirmStatus(true); }}>
+                    {target.enabled ? "Dar de baja" : "Reactivar cuenta"}
+                  </button>
+                )}
+              </div>
+            )}
+            {confirmStatus && target && (
+              <div className="nw-callout nw-account-confirm">
+                <b>{target.enabled ? "¿Dar de baja esta cuenta?" : "¿Reactivar esta cuenta?"}</b>
+                <p>{target.enabled
+                  ? "Se cerrarán sus sesiones y se invalidarán sus enlaces. La cuenta y su historial quedarán disponibles para una futura reactivación."
+                  : "La cuenta recuperará el acceso con el rol, los permisos y las obras guardados."}</p>
+                <div className="nw-row">
+                  <button type="button" className="nw-btn" disabled={busy} onClick={() => setConfirmStatus(false)}>Cancelar</button>
+                  <button type="button" className={"nw-btn " + (target.enabled ? "nw-account-danger" : "nw-primary")}
+                    disabled={busy} onClick={() => void changeStatus(target)}>
+                    {target.enabled ? "Confirmar baja" : "Confirmar reactivación"}
+                  </button>
+                </div>
+              </div>
+            )}
+            {(target || creating) && <AccountForm key={target ? target.id + target.revision : "new"}
+              options={options} target={target} ownAccount={ownAccount} onSave={save}
+              onChange={() => setDirty(true)} busy={busy || confirmStatus} />}
+          </section>
+        </div>
+      )}
+    </Drawer>
+  );
+}
+
+function AccountForm({ options, target, ownAccount, onSave, onChange, busy }: {
+  options: AccountOptions;
   target?: Account;
-  onSave: (body: unknown) => Promise<void>;
+  ownAccount: boolean;
+  onSave: (body: AccountChanges) => Promise<void>;
+  onChange: () => void;
   busy: boolean;
 }) {
-  const [role, setRole] = useState(target?.role || "resident"),
-    [sites, setSites] = useState(target?.site_ids || []);
+  const roleOptions = options.permissions;
+  const [role, setRole] = useState(target?.role ?? "resident");
+  const [sites, setSites] = useState(target?.site_ids || []);
+  const [permissions, setPermissions] = useState(
+    target?.permissions ?? roleOptions.resident.map(({ id }) => id),
+  );
+  const [canReviewNetwork, setCanReviewNetwork] = useState(target?.can_review_network || false);
+  const [canAward, setCanAward] = useState(target?.can_award || false);
+  const siteScoped = ["resident", "administrative", "ine_supervisor"].includes(role);
+  const validRole = Object.hasOwn(roleOptions, role);
+
   return (
-    <form
-      className="nw-form"
-      onSubmit={(e) => {
-        e.preventDefault();
-        const d = new FormData(e.currentTarget);
-        void onSave({
-          name: d.get("name"),
-          title: d.get("title"),
-          role,
-          site_ids: ["admin","doc_reviewer"].includes(role) ? [] : sites,
-          enabled: d.get("enabled") === "on",
-          can_award: d.get("can_award") === "on",
-          can_review_network: d.get("can_review_network") === "on",
-          ...(!target ? { email: d.get("email") } : {}),
-        });
-      }}
-    >
+    <form className="nw-form nw-account-form" onChangeCapture={onChange} onSubmit={(event) => {
+      event.preventDefault();
+      const data = new FormData(event.currentTarget);
+      const email = String(data.get("email")).trim().toLowerCase();
+      void onSave({
+        name: String(data.get("name")), title: String(data.get("title")), role,
+        enabled: target?.enabled ?? true,
+        site_ids: siteScoped ? sites : target?.role === role ? target.site_ids : [],
+        permissions, can_award: role === "resident" && canAward,
+        can_review_network: role === "resident" && canReviewNetwork,
+        ...(email !== target?.email.toLowerCase() ? { email } : {}),
+        expected_revision: target?.revision,
+      });
+    }}>
       <fieldset disabled={busy}>
-        <legend>Datos personales</legend>
-        <label>
-          Nombre completo
-          <input
-            name="name"
-            defaultValue={target?.name}
-            required
-            minLength={2}
-            maxLength={180}
-          />
-        </label>
-        <label>
-          Correo electrónico
-          <input
-            name="email"
-            type="email"
-            defaultValue={target?.email}
-            required
-            readOnly={!!target}
-            maxLength={255}
-          />
-        </label>
-        <label>
-          Cargo (opcional)
-          <input name="title" defaultValue={target?.title} maxLength={180} />
-        </label>
-        <label className="nw-check">
-          <input
-            type="checkbox"
-            name="enabled"
-            defaultChecked={target?.enabled ?? true}
-          />
-          Cuenta activa
-        </label>
-        <div className="nw-role-options">
-          {["admin", "doc_reviewer", "administrative", "resident", "ine_supervisor"].map((r) => (
-            <button
-              type="button"
-              className={"nw-role-card " + (role === r ? "selected" : "")}
-              aria-pressed={role === r}
-              key={r}
-              onClick={() => setRole(r)}
-            >
-              {r === "resident" ? <Network /> : r === "administrative" ? <Users /> : r === "doc_reviewer" ? <Check /> : <Settings />}
-              <b>{labels[r]}</b>
-              <small>
-                {r === "ine_supervisor" ? "Solo control INE: mes actual y anterior en obras asignadas" : r === "resident" ? "Solo Red de Obras"
-                  : r === "administrative" ? "Asistencia semanal y contratos de trabajo"
-                  : r === "doc_reviewer" ? "Solo revisión de plantillas autorizadas, sin acceso a trabajadores ni contratistas"
-                  : "Acceso completo de Administrador"}
-              </small>
-            </button>
-          ))}
+        <legend>Datos de la cuenta</legend>
+        <div className="nw-account-fields">
+          <label>Nombre completo<input name="name" defaultValue={target?.name} required minLength={2} maxLength={180} /></label>
+          <label>Correo electrónico<input name="email" type="email" defaultValue={target?.email} required readOnly={ownAccount} maxLength={255} /></label>
+          <label>Cargo (opcional)<input name="title" defaultValue={target?.title} maxLength={180} /></label>
         </div>
-        {target && !["admin", "administrative", "resident", "doc_reviewer", "ine_supervisor"].includes(target.role) && (
-          <p className="nw-callout">
-            Esta cuenta tiene un perfil antiguo. Selecciona uno de los perfiles vigentes
-            para habilitar nuevamente su acceso.
-          </p>
-        )}
-        {["resident","administrative","ine_supervisor"].includes(role) ? (
-          <>
-            <b>Obras asignadas</b>
-            {catalog.sites.map((s) => (
-              <label className="nw-check" key={s.id}>
-                <input
-                  type="checkbox"
-                  checked={sites.includes(s.id)}
-                  onChange={(e) =>
-                    setSites((old) =>
-                      e.target.checked
-                        ? [...old, s.id]
-                        : old.filter((id) => id !== s.id),
-                    )
-                  }
-                />
-                {s.name}
-              </label>
-            ))}
-            {!sites.length && (
-              <p className="nw-muted">Selecciona al menos una obra.</p>
-            )}
-            {role === "resident" && <label className="nw-check">
-              <input type="checkbox" name="can_award"
-                defaultChecked={target?.can_award ?? false} />
-              Autorización específica para confirmar adjudicaciones en sus obras
-            </label>}
-            {role === "resident" && <label className="nw-check">
-              <input type="checkbox" name="can_review_network"
-                defaultChecked={target?.can_review_network ?? false} />
-              Supervisar prospectos de Red de Obras en sus obras asignadas
-            </label>}
-          </>
-        ) : (
-          <p className="nw-callout">
-            {role === "doc_reviewer" ? "El revisor documental solo puede revisar y aprobar las plantillas que le deleguen, sin acceder a datos operativos." : "El administrador puede gestionar cuentas y confirmar adjudicaciones."}
-          </p>
-        )}
-        <button
-          className="nw-btn nw-primary"
-          disabled={busy || (["resident","administrative","ine_supervisor"].includes(role) && !sites.length)}
-        >
-          {busy
-            ? "Guardando…"
-            : target
-              ? "Guardar cuenta"
-              : "Crear cuenta e invitación"}
-        </button>
       </fieldset>
+      <div className="nw-account-policy">
+        <fieldset disabled={busy}>
+          <legend>Rol y alcance</legend>
+          <label>Rol base
+            <select value={role} disabled={ownAccount} onChange={(event) => {
+              const next = event.target.value;
+              setRole(next);
+              const available = roleOptions[next].map(({ id }) => id);
+              setPermissions(target ? available.filter((id) => target.permissions.includes(id)) : available);
+              setCanAward(next === target?.role && target.can_award);
+              setCanReviewNetwork(next === target?.role && !!target.can_review_network);
+            }}>
+              {!validRole && <option value={role}>Perfil anterior ({role})</option>}
+              {Object.keys(roleOptions).map((key) => <option value={key} key={key}>{labels[key] || key}</option>)}
+            </select>
+          </label>
+          <p className="nw-muted">{roleDescriptions[role] || "Selecciona un rol vigente para guardar los cambios de esta cuenta."}</p>
+          {siteScoped && (
+            <>
+              <b>Obras asignadas <span className="nw-muted">({sites.length})</span></b>
+              <div className="nw-account-sites" aria-label="Obras asignadas" role="group">
+                {options.sites.map((site) => (
+                  <label className="nw-check nw-account-check" key={site.id}>
+                    <input type="checkbox" checked={sites.includes(site.id)} onChange={(event) => {
+                      const checked = event.target.checked;
+                      setSites((old) => checked ? [...old, site.id] : old.filter((id) => id !== site.id));
+                    }} />
+                    {site.name}
+                  </label>
+                ))}
+                {!options.sites.length && <p className="nw-muted">Todavía no hay obras en la organización.</p>}
+              </div>
+              {!sites.length && <p className="nw-muted">Selecciona al menos una obra.</p>}
+            </>
+          )}
+        </fieldset>
+        <fieldset disabled={busy}>
+          <legend>Permisos individuales</legend>
+          {role === "admin" ? <div className="nw-account-fixed-permissions"><ShieldCheck size={21} />
+            <p>Los permisos de administración están incluidos en este rol.</p></div>
+            : validRole && <>
+              <p className="nw-muted">Marca las acciones que puede realizar esta cuenta dentro de su rol.</p>
+              <div className="nw-account-permissions">
+                {roleOptions[role].map((permission) => (
+                  <label className="nw-check nw-account-check" key={permission.id}>
+                    <input type="checkbox" checked={permissions.includes(permission.id)} onChange={(event) => {
+                      const checked = event.target.checked;
+                      setPermissions((old) => checked ? [...old, permission.id] : old.filter((id) => id !== permission.id));
+                    }} />
+                    <span><strong>{permission.label}</strong><small>{permission.description}</small></span>
+                  </label>
+                ))}
+                {role === "resident" && (<>
+                  <label className="nw-check nw-account-check">
+                    <input type="checkbox" checked={canReviewNetwork} onChange={(event) => setCanReviewNetwork(event.target.checked)} />
+                    <span><strong>Supervisar prospectos</strong><small>Habilita la supervisión de Red de Obras dentro de sus obras asignadas.</small></span>
+                  </label>
+                  <label className="nw-check nw-account-check">
+                    <input type="checkbox" checked={canAward} onChange={(event) => setCanAward(event.target.checked)} />
+                    <span><strong>Confirmar adjudicaciones</strong><small>Autoriza adjudicaciones en sus obras asignadas.</small></span>
+                  </label>
+                </>)}
+              </div>
+            </>}
+        </fieldset>
+      </div>
+      <div className="nw-account-save">
+        {target && <small>Los cambios de acceso revocan las sesiones y los enlaces vigentes.</small>}
+        <button className="nw-btn nw-primary" disabled={busy || !validRole || (siteScoped && !sites.length)}>
+          {target ? "Guardar cuenta" : "Crear cuenta e invitación"}
+        </button>
+      </div>
     </form>
   );
 }

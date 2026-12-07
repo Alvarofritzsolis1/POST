@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import type { Profile } from "./api";
-import { request } from "./api";
+import { hasAccountPermission, request } from "./api";
 import { opsApi, type Site } from "./opsApi";
 import AdministrativeControlV92 from "./AdministrativeControlV92";
 import ContractAlerts from "./ContractAlerts";
@@ -46,7 +46,7 @@ export default function AdministrativeWorkspace({ user, version, logout }: {
   return <main className="administrative-app">
     <header className="administrative-topbar">
       <div><strong>GALANT POST</strong><span>Control de Asistencia · v{version || "—"}</span></div>
-      <div className="administrative-user"><button type="button" onClick={() => setViewIne(true)}>Histórico INE</button><span>{name || user.email}</span><button type="button" onClick={logout}>Cerrar sesión</button></div>
+      <div className="administrative-user">{hasAccountPermission(user, "ine_read") && <button type="button" onClick={() => setViewIne(true)}>Histórico INE</button>}<span>{name || user.email}</span><button type="button" onClick={logout}>Cerrar sesión</button></div>
     </header>
     <div className="administrative-content">
       {!detailOpen && <div className="administrative-heading">
@@ -69,8 +69,10 @@ export default function AdministrativeWorkspace({ user, version, logout }: {
             <button type="button" aria-current={tab === "staff" ? "page" : undefined} onClick={() => setTab("staff")}>Dotación vigente</button>
             <button type="button" aria-current={tab === "performance" ? "page" : undefined} onClick={() => setTab("performance")}>Mi rendimiento</button>
           </nav>}
-          {tab === "alerts" ? <ContractAlerts siteId={siteId} /> :
-             <AdministrativeControlV92 siteId={siteId} sites={sites} period={period} tab={tab} role="administrative" onChangeTab={setTab} onDetailChange={setDetailOpen} />}
+          {tab === "alerts" ? <ContractAlerts siteId={siteId} canEditCode={hasAccountPermission(user, "worker_codes_write")} /> :
+             <AdministrativeControlV92 siteId={siteId} sites={sites} period={period} tab={tab} role="administrative"
+               canEditAttendance={hasAccountPermission(user, "attendance_write")}
+               canCreateContracts={hasAccountPermission(user, "contracts_create")} onChangeTab={setTab} onDetailChange={setDetailOpen} />}
         </>}
     </div>
   </main>;

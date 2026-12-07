@@ -97,6 +97,8 @@ export function Drawer({
   workspace = false,
   quick = false,
   protectUnsaved = false,
+  eyebrow = "GALANT POST · RED DE OBRAS",
+  className = "",
 }: {
   title: string;
   onClose: () => void;
@@ -105,6 +107,8 @@ export function Drawer({
   workspace?: boolean;
   quick?: boolean;
   protectUnsaved?: boolean;
+  eyebrow?: string;
+  className?: string;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const dirty = useRef(false);
@@ -160,7 +164,7 @@ export function Drawer({
   }, []);
   return (
     <dialog
-      className={"nw nw-drawer" + (wide ? " nw-drawer--wide" : "") + (quick ? " nw-drawer--quick" : "") + (workspace ? " nw-drawer--workspace" : "")}
+      className={"nw nw-drawer" + (wide ? " nw-drawer--wide" : "") + (quick ? " nw-drawer--quick" : "") + (workspace ? " nw-drawer--workspace" : "") + (className ? " " + className : "")}
       ref={ref}
       aria-label={title}
       onInputCapture={(event) => markDirty(event.target as HTMLElement)}
@@ -177,7 +181,7 @@ export function Drawer({
     >
       <div className="nw-drawer-heading">
         <div>
-          <span className="nw-eyebrow">GALANT POST · RED DE OBRAS</span>
+          <span className="nw-eyebrow">{eyebrow}</span>
           <h2>{title}</h2>
         </div>
         <button

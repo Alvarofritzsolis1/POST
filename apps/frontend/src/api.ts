@@ -1,4 +1,7 @@
-export type Profile = {id:string;org_id:string;email:string;role:string}
+export type Profile = {id:string;org_id:string;email:string;role:string;permissions?:string[]}
+export const hasAccountPermission = (user: Profile, permission: string) =>
+  user.role === "admin" || (user.permissions?.includes(permission) ?? true);
+
 export type Dashboard = {total:number;finished:number;queued:number;accredited:number;review:number;errors:number}
 export type PaymentControl = {page:number;period:string|null;negative:boolean;receipt:boolean;paid_state:boolean;transaction:boolean;evidence_sufficient:boolean;reasons:string[]}
 export type Evidence = {pagina:number;motor:string;confianza_ocr:number|null;extracto:string;palabras:Array<{texto:string;bbox:number[];confianza:number|null}>;control_pago:PaymentControl}
