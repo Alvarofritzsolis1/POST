@@ -61,3 +61,8 @@ Do not rotate credentials or change live SSH/firewall without console and recove
 - VPS updater serializes itself using flock, verifies Docker availability, separates image pulls from builds, and restores only the checkout if a preflight/build fails before touching runtime. Rollback verifies the previous exact SHA and includes the private Calc service.
 - Backup now occurs after application writers stop and before migration; this increases the maintenance window but avoids inconsistent DB/file backups. Database migrations remain additive; no automatic destructive data restoration.
 - Contract assertions extended. CI, actual VPS validation and private review of 11 potential history findings remain release blockers. No production settings changed.
+
+## MASTER — private history remediation diagnostics
+- Gitleaks confirmed 11 potential findings, not confirmed live credentials. New diagnostics report only counts by reachability in main, candidate, other refs, unknown, plus test-path indicator. No finding is exempted, and no raw report is uploaded.
+- A local Linux-only script scripts/cyber-shield-private-review.sh reproduces the pinned scan on an up-to-date clone and saves a redacted report in a private directory outside the repository. Review with the repository owner; rotate real credentials before considering coordinated history cleanup. Do not share the report publicly.
+- Added synthetic tests of the count-only classification and cleaned up the deploy contract assertion. No changes to actual VPS credentials or history; the release remains blocked on any unresolved finding.

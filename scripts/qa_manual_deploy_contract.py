@@ -89,6 +89,6 @@ for flow in (auto, manual):
     assert "GALANT_REQUIRE_MAIN_SHA=yes" in flow
 assert "flock -n 9" in updater
 assert 'wait_for_health "$previous_ref"' in updater
-assert 'build "\${build_services[@]}"'.replace("\\", "") in updater
+assert 'build "${build_services[@]}"' in updater
 assert updater.index('stop api worker "') < updater.index('backup_output=') < updater.index('migrate-db --verified-backup-sha256 "$backup_sha256"')
 assert 'if (( ! runtime_changed ))' in updater

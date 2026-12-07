@@ -40,6 +40,12 @@ jobs:
             --report-format json --report-path "$tmp/report.json" >scan.log 2>&1
           status=$?
           set -e
+          if [[ "$status" == 42 && -s "$tmp/report.json" ]]; then
+            main_sha="$(git -C "$GITHUB_WORKSPACE" rev-parse refs/remotes/origin/main)"
+            candidate_sha="$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)"
+            python3 "$GITHUB_WORKSPACE/scripts/test_cyber_shield_history_summary.py"
+            python3 "$GITHUB_WORKSPACE/scripts/cyber_shield_history_summary.py" "$tmp/report.json" "$tmp/repo.git" "$main_sha" "$candidate_sha"
+          fi
           python3 - "$status" "$tmp/report.json" "$tmp/scan.log" <<'PY'
           import json, re, sys
           from pathlib import Path
