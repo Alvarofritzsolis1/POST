@@ -1,4 +1,60 @@
 {
   "schema": 1,
-  "reviews": []
+  "reviews": [
+    {
+      "fingerprint_sha256": "df4c1aa6d098ee3065478608a03f0b1ff1b132224dc395ef595d889de4d5911f",
+      "decision": "verified_synthetic",
+      "review_id": "RC4-H01-fixture-redaccion"
+    },
+    {
+      "fingerprint_sha256": "1debdc4d9a70e59b1645dda95388fb0ac9f67127bca874c2cd88a1126abcf73d",
+      "decision": "verified_synthetic",
+      "review_id": "RC4-H02-import-qwen"
+    },
+    {
+      "fingerprint_sha256": "b7ae9f8fecacf70670c59714736e37128083843ebcb6f6b3dd72f273522240e5",
+      "decision": "verified_synthetic",
+      "review_id": "RC4-H03-cache-crm-original"
+    },
+    {
+      "fingerprint_sha256": "f3e1e8d3e0cb4fc7c84f8d2c35162171a60819cd84c5c156853591b38ef8dec5",
+      "decision": "verified_synthetic",
+      "review_id": "RC4-H04-cache-crm-repetida"
+    },
+    {
+      "fingerprint_sha256": "a95333db0f0462f8ee9581505fc5f50114d27a2058bfb4fb062a7b2040241240",
+      "decision": "verified_synthetic",
+      "review_id": "RC4-H05-fixture-ops-api"
+    },
+    {
+      "fingerprint_sha256": "d1808d6ec17af729bf7ab69a032ef9f9bcee73e2e54d4f21ebf20b73bf5ecea0",
+      "decision": "verified_synthetic",
+      "review_id": "RC4-H06-fixture-ops-import"
+    },
+    {
+      "fingerprint_sha256": "649be3a46d4f3758af5843d82ab21390cfb3bf9bd2513a5f77be9a5a90bf9026",
+      "decision": "verified_synthetic",
+      "review_id": "RC4-H07-fixture-api-excel"
+    },
+    {
+      "fingerprint_sha256": "b8c42fd891b753c0f3bdbfd3c81f12ab810f8cb11d23e4ee7d5e30442768b6c0",
+      "decision": "verified_synthetic",
+      "review_id": "RC4-H08-fixture-api-upload-a"
+    },
+    {
+      "fingerprint_sha256": "75f2499c2b75dc81e0b2e400b61fcfaf6c53ea7bb4a10f3bb320e680d4de05d5",
+      "decision": "verified_synthetic",
+      "review_id": "RC4-H09-fixture-api-pdf-a"
+    },
+    {
+      "fingerprint_sha256": "bc9838a8ea27d8be9d374009abbe29c4f03b7b11f3b60edf14b92c7106348d24",
+      "decision": "verified_synthetic",
+      "review_id": "RC4-H10-fixture-api-upload-b"
+    },
+    {
+      "fingerprint_sha256": "480c013f44b360ce7f4b18529d88eac7ba198dc1a4880e9935b85110693799e0",
+      "decision": "verified_synthetic",
+      "review_id": "RC4-H11-fixture-api-pdf-b"
+    }
+  ]
 }
