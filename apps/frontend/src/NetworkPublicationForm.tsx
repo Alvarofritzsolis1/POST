@@ -1,5 +1,5 @@
 import { useRef, useState, type FormEvent } from "react";
-import { Send } from "lucide-react";
+import { Send, Sparkles } from "lucide-react";
 import { change, type Requirement } from "./networkApi";
 import SocialPoster, { type SocialPosterHandle } from "./NetworkSocialPoster";
 import { errorText } from "./NetworkUI";
@@ -18,6 +18,8 @@ export function NetworkPublicationForm({ requirement, done }: {
   const [reason, setReason] = useState("");
   const [url, setUrl] = useState("");
   const [summary, setSummary] = useState(requirement.public_summary);
+  const [suggesting, setSuggesting] = useState(false);
+  const [suggestionInfo, setSuggestionInfo] = useState("");
   const [pane, setPane] = useState<"fields" | "preview">("fields");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -26,6 +28,20 @@ export function NetworkPublicationForm({ requirement, done }: {
   const storedImage = requirement.poster_available && location.trim() === requirement.public_location
     ? "/api/v1/network/requirements/" + requirement.id + "/poster?v=" + requirement.version
     : undefined;
+
+  async function suggestSummary() {
+    if (suggesting || busy) return;
+    setSuggesting(true); setSuggestionInfo(""); setError("");
+    try {
+      const result = await change<{suggestion: string; source: string; needs_detail?: boolean; detail_question?: string}>("/requirements/summary-suggestion", {
+        site_id: requirement.site_id, specialty: requirement.specialty, description: requirement.description,
+      });
+      setSummary(result.suggestion);
+      setSuggestionInfo(result.needs_detail ? result.detail_question || "Revisa si faltan detalles antes de publicar."
+        : result.source === "ia" ? "Propuesta IA · revisar antes de publicar." : "Redacción automática · revisar antes de publicar.");
+    } catch (cause) { setError(errorText(cause)); }
+    finally { setSuggesting(false); }
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -107,9 +123,10 @@ export function NetworkPublicationForm({ requirement, done }: {
         </div>
         <div className="nq-field nq-description">
           <label htmlFor="nq-review-summary">Resumen público</label>
-          <textarea id="nq-review-summary" value={summary} required minLength={8} maxLength={400} disabled={busy}
+          <button type="button" className="nw-btn" disabled={busy || suggesting} onClick={() => void suggestSummary()}><Sparkles size={15}/> {suggesting ? "Generando…" : "Generar resumen con IA"}</button>
+          <textarea id="nq-review-summary" value={summary} required minLength={8} maxLength={400} disabled={busy || suggesting}
             onChange={(event) => setSummary(event.target.value)} />
-          <small className="nq-soft">Incluye únicamente las labores que se pueden difundir.</small>
+          <small className="nq-soft">{suggestionInfo || "Incluye únicamente las labores que se pueden difundir."}</small>
         </div>
       </>}
     </section>
@@ -129,7 +146,7 @@ export function NetworkPublicationForm({ requirement, done }: {
             : "La conexión de publicación con Facebook está desactivada."}</small>}
       </div>
       <div className="nq-actions">
-        <button className="nw-btn nw-primary" type="submit" disabled={busy || (mode === "publish"
+        <button className="nw-btn nw-primary" type="submit" disabled={busy || suggesting || (mode === "publish"
           ? !requirement.facebook?.enabled || location.trim().length < 3 || summary.trim().length < 8
           : mode === "return" ? reason.trim().length < 3 : !url.trim())}>
           <Send size={16} aria-hidden="true" /> {busy ? "Guardando…" : mode === "return" ? "Confirmar devolución"

@@ -143,20 +143,8 @@ export function ResidentNetwork({
 }) {
   return (
     <div className="nw nw-resident-shell">
-      <header className="nw-resident-header">
-        <div className="nw-brand">
-          <span>
-            <Network size={23} />
-          </span>
-          <div>
-            <b>GALANT POST</b>
-            <small>Red de Obras</small>
-          </div>
-        </div>
-        <div className="nw-resident-extra"><NetworkAccountMenu user={user} logout={logout} /></div>
-      </header>
       <main>
-        <RedDeObras user={user} />
+        <RedDeObras user={user} residentLogout={logout} />
       </main>
       <GalancitoWidget />
       <footer>GALANT POST · Red de Obras · v{version}</footer>
@@ -200,7 +188,7 @@ function linkedNetworkView() {
   return {tab,id};
 }
 
-export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpenUsers?: () => void }) {
+export default function RedDeObras({ user, onOpenUsers, residentLogout }: { user: Profile; onOpenUsers?: () => void; residentLogout?: () => void }) {
   const [contractorQuery, setContractorQuery] = useState("");
   const [contractorCommune, setContractorCommune] = useState("");
   const [tab, setTab] = useState(() => linkedNetworkView()?.tab || "home"),
@@ -766,6 +754,7 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
           </div>
         )}
       </div>}
+      <div className="nw-resident-navrow">
       <nav className="nw-tabs" aria-label="Red de Obras">
         {tabs.filter(([id]) => (id !== "configuration" || user.role === "admin") &&
           (id !== "facebook" || user.role === "admin") &&
@@ -783,6 +772,8 @@ export default function RedDeObras({ user, onOpenUsers }: { user: Profile; onOpe
           </button>
         ))}
       </nav>
+      {residentLogout && <div className="nw-resident-extra"><NetworkAccountMenu user={user} logout={residentLogout}/></div>}
+      </div>
       {(tab === "contractors" || tab === "profiles") && <ContractorDirectory key={tab} userId={user.id}
         specialties={catalog.specialties} initialQuery={contractorQuery.trim()} initialCommune={contractorCommune}
         openMap={(query,area)=>{setContractorQuery(query);go("contractors");setContractorCommune(area);}}

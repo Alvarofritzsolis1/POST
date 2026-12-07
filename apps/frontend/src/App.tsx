@@ -589,7 +589,7 @@ function App() {
           >
             {mobileOpen || (!touchNavigation && sidebarHovered) ? <PanelLeftClose /> : touchNavigation ? <Menu /> : <PanelLeftOpen />}
           </button>
-          <strong>GALANT POST</strong>
+          {section !== "network" && <strong>GALANT POST</strong>}
           <div className="v15-quicknav" role="search">
             <input
               type="search"

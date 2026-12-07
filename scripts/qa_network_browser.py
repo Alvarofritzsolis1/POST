@@ -378,6 +378,8 @@ def main():
         ).isoformat()
         end = (datetime.fromisoformat(start).date() + timedelta(days=10)).isoformat()
         title = "Contratistas de Carpintería"
+        expect(a.locator(".nw-resident-header")).to_have_count(0)
+        expect(a.locator(".nw-master-brand")).to_have_count(1)
         a.locator(".nw-publish-need").click()
         drawer = a.get_by_role("dialog")
         expect(drawer.get_by_role("heading", name="Nuevo requerimiento")).to_be_visible()
