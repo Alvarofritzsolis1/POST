@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session, load_only
 
 from .config import settings
 from .login_guard import LoginGuard
-from .shared_rate import require_shared
+from .shared_rate import require_shared, release_shared_success
 from .origin_policy import browser_origin_allowed
 from .private_storage import private_file
 from .db import get_db
@@ -179,7 +179,7 @@ def login(data: Login, request: Request, response: Response, db: Session = Depen
     remote = request.client.host if request.client else "unknown"
     email = data.email.strip().lower()
     identifier = remote + ":" + email
-    require_shared(db, [("login-ip", remote, 120), ("login-account", email, 30),
+    shared_reservation = require_shared(db, [("login-ip", remote, 120), ("login-account", email, 30),
                         ("login-pair", identifier, 12)])
     reservation = attempts.reserve(identifier)
     if reservation is None:
@@ -192,7 +192,6 @@ def login(data: Login, request: Request, response: Response, db: Session = Depen
     db.refresh(user)
     if not user.enabled or (user.email, user.password_hash, user.org_id) != (email, verified_hash, org_id):
         raise HTTPException(401, "Credenciales incorrectas")
-    attempts.release_success(identifier, reservation)
     token, csrf = new_session(user, db)
     profile = profile_for(db, user)
     secure = settings().secure_cookies
@@ -201,6 +200,8 @@ def login(data: Login, request: Request, response: Response, db: Session = Depen
     response.set_cookie(CSRF, csrf, httponly=False, secure=secure, samesite="strict", path="/", max_age=ttl)
     audit(db, user, "login")
     db.commit()
+    attempts.release_success(identifier, reservation)
+    release_shared_success(db.get_bind(), shared_reservation)
     return profile
 
 

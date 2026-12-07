@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy import create_engine, delete
 from app.models import SecurityRateBucket
-from app.shared_rate import reserve_shared, _digest
+from app.shared_rate import reserve_shared, _digest, _reserve, release_shared_success
 from app.origin_policy import browser_origin_allowed
 from app.private_storage import private_file
 
@@ -50,4 +50,31 @@ def test_shared_postgres_quota():
     finally:
         with engine.begin() as conn:
             conn.execute(delete(SecurityRateBucket).where(SecurityRateBucket.key == _digest("test", label)))
+        engine.dispose()
+
+
+def test_shared_success_does_not_consume_quota_or_erase_failures():
+    uri = os.environ.get("TEST_DATABASE_URL")
+    if not uri:
+        pytest.skip("Requires isolated PostgreSQL CI")
+    engine = create_engine(uri)
+    label = "synthetic-" + uuid.uuid4().hex
+    dimensions = [("test-release", label, 2)]
+    SecurityRateBucket.__table__.create(engine, checkfirst=True)
+    try:
+        for _ in range(15):
+            ticket = _reserve(engine, dimensions)
+            assert ticket is not None
+            release_shared_success(engine, ticket)
+        failure = _reserve(engine, dimensions)
+        success = _reserve(engine, dimensions)
+        assert failure is not None and success is not None
+        assert _reserve(engine, dimensions) is None
+        release_shared_success(engine, success)
+        release_shared_success(engine, success)
+        assert _reserve(engine, dimensions) is not None
+        assert _reserve(engine, dimensions) is None
+    finally:
+        with engine.begin() as conn:
+            conn.execute(delete(SecurityRateBucket).where(SecurityRateBucket.key == _digest("test-release", label)))
         engine.dispose()

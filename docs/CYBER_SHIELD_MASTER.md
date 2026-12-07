@@ -48,3 +48,9 @@ Do not rotate credentials or change live SSH/firewall without console and recove
 - History gate distinguishes exit status 42 (potential findings) from scanner error/incomplete execution, and requires nonzero scanned commits. Uses a private temporary bare mirror, explicit empty ignore and disabled inline ignore markers. No finding data is published; aggregate counts only. Findings still block release.
 - CI and Qwen concurrency groups include candidate SHA; an in-progress run for a different SHA is not intentionally cancelled by these groups. Do not treat prior SHA results as validation of the new SHA. Deployment concurrency is unchanged.
 - The exact cause of the previous history failure was not visible; no claim of confirmed leaked credentials. The new scanner configuration itself requires real validation.
+
+## MASTER STABILITY RC3 — legitimate authentication regression
+- Prior isolated browser QA failed in JAVIERA after a legitimate login returned HTTP 429. Shared quota previously counted successful authentications until expiry.
+- Shared login reservations are now released only after verified credentials and successful commit; one-use server-local ticket and original expiry prevent duplicate release or decrement of a later window. Failed logins and password-recovery requests retain their quota.
+- New PostgreSQL test exercises 15 successful reservations and confirms failed attempts remain counted and duplicate release does not erase them. Release errors conservatively retain quota.
+- Full QA for this exact commit still required. No security gate disabled, no deployment.
