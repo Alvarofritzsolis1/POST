@@ -1,3 +1,7 @@
+## 20.9.54-rc1 — Publicación coordinada
+
+- Panel ampliado de gestión de usuarios con permisos individuales, asignación de obras, baja y reactivación auditadas. Incluye las mejoras de Red de Obras ya integradas en main.
+
 ## 20.9.53-rc1 — Publicación coordinada
 
 - Red de Obras: bandejas por perfil, publicaciones, Fichas Inteligentes, mapa, gestión de obras y zonas, e indicadores de proyecto.
