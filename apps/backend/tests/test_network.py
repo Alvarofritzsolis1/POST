@@ -1080,3 +1080,4 @@ def test_quick_resident_request_notifies_management_once(network):
         notices = manager.get(ROOT + "/notifications").json()["rows"]
         assert sum(row["resource_id"] == req["id"] for row in notices) == 1
     assert n["a"].get(ROOT + "/publication-queue").status_code == 403
+    assert all(note["resource_id"] != req["id"] for note in n["b"].get(ROOT + "/notifications").json()["rows"])

@@ -601,13 +601,19 @@ def create_requirement(
     save_items(db, user, row, body)
     event(db, user, "requirement", row.id, None, body.model_dump(mode="json", exclude={"poster_data"}))
     if row.state == "published":
-        residents = db.scalars(
-            select(User.id).where(User.org_id == user.org_id, User.role == "resident")
-        )
+        management_ids = {manager.id for manager in eligible_management(db, user, row.site_id)}
+        # Solicitud para gestión: notificar solo a gestores autorizados de la obra.
+        # La difusión colaborativa de solicitudes no sujetas a revisión se conserva.
+        if row.review_requested and not row.publish_to_facebook:
+            recipients = management_ids
+        else:
+            recipients = management_ids | set(db.scalars(
+                select(User.id).where(User.org_id == user.org_id, User.role == "resident")
+            ))
         notify(
             db,
             user,
-            set(residents) | {manager.id for manager in eligible_management(db, user, row.site_id)},
+            recipients,
             "requirement:" + row.id,
             "Nueva necesidad: " + row.title,
             "requirement",

@@ -74,6 +74,7 @@ export function ResidentQuickRequest({ catalog, email, activeSite, done, cancel,
       });
       if (!req.id || req.state !== "published" || req.publish_to_facebook) throw new Error("No se pudo confirmar el envío. Reintenta.");
       succeeded = true;
+      chime(audio);
       done(req, audio);
     } catch (cause) { setError(errorText(cause)); }
     finally {
@@ -119,16 +120,17 @@ export function ResidentRequestReceipt({ req, audio, close }: { req: Requirement
   const action = useRef<HTMLButtonElement>(null);
   const closeRef = useRef(close); closeRef.current = close;
   const audioRef = useRef(audio);
+  const audioCleanup = useRef<number | null>(null);
   useEffect(() => {
+    if (audioCleanup.current !== null) window.clearTimeout(audioCleanup.current);
     action.current?.focus();
-    if (soundEnabled()) chime(audioRef.current);
     const started = Date.now();
     const timer = window.setInterval(() => {
       const remaining = Math.max(0, 5 - Math.floor((Date.now() - started) / 1000));
       setSeconds(remaining);
       if (!remaining) { window.clearInterval(timer); closeRef.current(); }
     }, 100);
-    return () => { window.clearInterval(timer); stopAudio(audioRef.current); };
+    return () => { window.clearInterval(timer); audioCleanup.current = window.setTimeout(() => stopAudio(audioRef.current), 0); };
   }, []);
   function toggleSound() {
     const next = !sound; setSound(next);

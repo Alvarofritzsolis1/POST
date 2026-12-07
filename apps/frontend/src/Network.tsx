@@ -27,7 +27,6 @@ import {
   List,
   MessageSquare,
   Map as MapIcon,
-  Network,
   Plus,
   ContactRound,
   Search,
