@@ -186,3 +186,16 @@ def test_rc2_no_persistence_from_truncated_batch_or_invented_quote():
     assert not supported_declarations([proposal], (complete, partial), model_led=True)
     assert not supported_declarations([Declaration(f="trade", v="gasfiter", e="soy gasfiter")],
                                       (complete,), model_led=True)
+
+
+def test_exclusive_omitted_messages_mark_whole_batch_incomplete():
+    from types import SimpleNamespace
+    from app.galancito_contextual import current_fragments
+    rows = [SimpleNamespace(direction="inbound", consent_decision=None,
+                            remote_id=str(i), body="Soy gasfiter", created_at=utcnow())
+            for i in range(8)]
+    fragments = current_fragments(rows, model_led=True)
+    assert len(fragments) == 6
+    assert any(not part.complete for part in fragments)
+    assert not supported_declarations([Declaration(f="trade", v="gasfiter", e="gasfiter")],
+                                      fragments, model_led=True)

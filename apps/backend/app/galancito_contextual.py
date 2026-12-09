@@ -1,5 +1,5 @@
 """Structured, locally inferred Messenger turns and evidence-bound updates."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 import json
 import re
@@ -135,7 +135,7 @@ class Fragment:
     complete: bool = True
 
 
-def current_fragments(turns, *, max_chars=780, model_led=False):
+def current_fragments(turns, *, max_chars=780, model_led=False, window_limited=False):
     """Only unanswered inbound messages may supply new profile evidence."""
     selected = []
     for item in turns:
@@ -153,11 +153,16 @@ def current_fragments(turns, *, max_chars=780, model_led=False):
             continue
         reserve = min(max_chars, 300) if selected else min(max_chars, 780 if model_led else 500)
         if reserve < 12 or len(selected) == 6:
+            if model_led and selected:
+                selected[-1] = replace(selected[-1], complete=False)
             break
         text = body[:reserve]
         selected.append(Fragment(item.remote_id, aware(item.created_at), text,
                                  complete=not model_led or len(body) <= reserve))
         max_chars -= len(text) + 7
+    else:
+        if model_led and window_limited and selected:
+            selected[-1] = replace(selected[-1], complete=False)
     return tuple(reversed(selected))
 
 
@@ -201,7 +206,12 @@ def memory_text(facts, turns, fragments, prior, evidence, guide, *, model_led=Fa
     add("Ficha acumulada: " + json.dumps(packed, ensure_ascii=False))
     current_ids = {item.message_id for item in fragments}
     recent = []
+    historical = not model_led
     for item in turns:
+        if not historical:
+            if item.direction != "outbound" or retired_permission_prompt(item.body):
+                continue
+            historical = True
         if item.remote_id in current_ids or item.consent_decision is not None:
             continue
         text = messenger_prompt_text(item.body)
@@ -285,7 +295,8 @@ def _pending_reply_topics(facts, accepted):
             if field not in declared and (pending is None or profile_keys[field] in pending)}
 
 
-def request_turn(context, fragments, *, revision="", policy="", accepted=(), facts=None, model_led=False):
+def request_turn(context, fragments, *, revision="", policy="", accepted=(), facts=None, model_led=False,
+                 expanded_budget=False):
     prefix = "Mensajes nuevos (única fuente para datos nuevos):\n"
     if model_led and any(not item.complete for item in fragments):
         prefix = "Turno incompleto por límite de contexto. d debe ser vacío; pide aclaración si hace falta.\n" + prefix
@@ -379,7 +390,8 @@ def request_turn(context, fragments, *, revision="", policy="", accepted=(), fac
         if remaining_policy > 0:
             instructions += "\nOrientación aprobada: " + policy[:min(500, remaining_policy)]
     if model_led:
-        raw = generate_local_text(instructions, prompt, 2400, response_format=response_format, seed=42, structured_extended=True)
+        raw = generate_local_text(instructions, prompt, 2400, response_format=response_format, seed=42,
+                                  structured_extended=True, structured_retry=expanded_budget)
     else:
         raw = generate_local_text(instructions, prompt, 1200, response_format=response_format, seed=42)
     try:
@@ -621,7 +633,9 @@ def apply_declarations(db, lead, declarations, *, model_led=False):
         sources = lead.profile_sources or {}
         at = fragment.at
         mid = fragment.message_id
-        correction = bool(CORRECTION.search(evidence_cues(fragment.text) if model_led else plain(fragment.text)))
+        # "ahora" alone is not proof of a correction of every field.
+        correction = bool(re.search(r"\b(?:corrijo|me equivoque|quise decir|en realidad|correccion)\b",
+                                    evidence_cues(fragment.text))) if model_led else bool(CORRECTION.search(plain(fragment.text)))
         context = dict(sources.get("_declared_context") or {})
 
         def may_write(origin, known):
