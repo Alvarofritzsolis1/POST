@@ -885,8 +885,9 @@ def test_migration_from_existing_schema_is_additive_and_reopen_preserves_data(ne
             (u.id, u.email, u.password_hash, u.role) for u in db.scalars(select(User))
         } == original_users
         assert {(s.id, s.name) for s in db.scalars(select(Worksite))} == original_sites
-        assert set(db.scalars(select(SchemaVersion.version))) == {"0.6.0-rc1", "0.7.0", "8.1.0", "13.1.0_documentary_configuration", "16.0.0", "16.0.1_excel_pdf_reviews", "16.6.0_independent_documental", "20.0.0_excel_master_workspace", "20.1.0_network_facebook", "20.2.0_network_facebook_tests", "20.3.0_network_facebook_optin", "20.5.0-ine", "20.7.0_facebook_crm", "20.7.1_galancito_consent", "20.7.4_galancito_followup", "20.7.5_galancito_learning", "20.8.0_ai_control_center", "20.8.1_ai_collaboration", "20.8.7_global_lightning", "20.8.8_galancito_intake", "20.9.0_galancito_links", "20.9.1_galancito_memory", "20.9.4_facebook_contact_sheet", "20.9.7_facebook_publications", "20.9.8_facebook_interactions", "20.9.10_galancito_training", "20.9.9_network_candidates", "20.9.14_galancito_internal_conversation", "20.9.19_ai_quality_review", "20.9.21_real_defect_learning", "20.9.23_max_power_master", "20.9.27_social_posters", "20.9.31_network_quick_copy", "20.9.32_employee_count", "javiera_quality_checks_20261129", "resident_chat_notes", "contractor_directory", "network_publication_review", "network_bne_publications", "network_bne_drafts", "network_bne_connections", "network_candidate_review", "directory_interests", "network_zones", "account_permissions"}
+        assert set(db.scalars(select(SchemaVersion.version))) == {"0.6.0-rc1", "0.7.0", "8.1.0", "13.1.0_documentary_configuration", "16.0.0", "16.0.1_excel_pdf_reviews", "16.6.0_independent_documental", "20.0.0_excel_master_workspace", "20.1.0_network_facebook", "20.2.0_network_facebook_tests", "20.3.0_network_facebook_optin", "20.5.0-ine", "20.7.0_facebook_crm", "20.7.1_galancito_consent", "20.7.4_galancito_followup", "20.7.5_galancito_learning", "20.8.0_ai_control_center", "20.8.1_ai_collaboration", "20.8.7_global_lightning", "20.8.8_galancito_intake", "20.9.0_galancito_links", "20.9.1_galancito_memory", "20.9.4_facebook_contact_sheet", "20.9.7_facebook_publications", "20.9.8_facebook_interactions", "20.9.10_galancito_training", "20.9.9_network_candidates", "20.9.14_galancito_internal_conversation", "20.9.19_ai_quality_review", "20.9.21_real_defect_learning", "20.9.23_max_power_master", "20.9.27_social_posters", "20.9.31_network_quick_copy", "20.9.32_employee_count", "javiera_quality_checks_20261129", "resident_chat_notes", "contractor_directory", "network_publication_review", "network_bne_publications", "network_bne_drafts", "network_bne_connections", "network_bne_worksite_defaults", "network_candidate_review", "directory_interests", "network_zones", "account_permissions"}
     assert inspect(n["engine"]).has_table("network_bne_connections")
+    assert inspect(n["engine"]).has_table("network_bne_worksite_defaults")
     assert inspect(n["engine"]).has_table("network_bne_publications")
     assert {"draft_data","draft_revision","draft_requirement_version"}.issubset({c["name"] for c in inspect(n["engine"]).get_columns("network_bne_publications")})
     assert inspect(n["engine"]).has_table("network_candidate_followups")
@@ -1280,3 +1281,22 @@ def test_bne_web_credentials_admin_only_encrypted_and_separate(network,monkeypat
     outsider=n["login"]("outside@network.example.cl")
     assert outsider.get(ROOT+"/bne/connections").json()["connections"]==[]
     assert "synthetic" not in n["admin"].get(ROOT+"/bne/connections").text
+
+
+def test_bne_preparation_reuses_public_area_of_worksite(network):
+    from app.network_models import NetworkRequirement
+    from app.ops_models import Worksite
+    n=network
+    req=requirement(n)
+    with n["Session"].begin() as db:
+        row=db.get(NetworkRequirement,req["id"])
+        row.public_location=""
+        db.get(Worksite,row.site_id).public_area="San Pedro de la Paz"
+    path=ROOT+"/bne/requirements/"+req["id"]+"/preparation"
+    result=n["admin"].get(path)
+    assert result.status_code==200,result.text
+    assert result.json()["location"]=={"commune":"San Pedro de la Paz","region":"Biobío"}
+    assert result.json()["location_source"]=="zona pública de obra"
+    assert n["a"].get(path).status_code==403
+    outsider=n["login"]("outside@network.example.cl")
+    assert outsider.get(path).status_code in {403,404}

@@ -10,7 +10,9 @@ from sqlalchemy.orm import Session
 from .config import settings
 from .db import get_db
 from .models import User, utcnow
-from .network_models import NetworkBnePublication
+from .network_models import NetworkBnePublication, NetworkBneWorksiteDefaults
+from .ops_models import Worksite
+from .bne_worksite import location_hint
 from .network_service import can_review_network, requirement_for, lock_org, event
 from .security import authorized_user, administrator
 from . import network_bne as bne
@@ -51,6 +53,7 @@ def status(user: User = Depends(authorized_user), db: Session = Depends(get_db))
     prod=connections.find_connection(db,user.org_id,"PRODUCTION")
     return {"configured":bool(test and encryption_ready()) or (not test and bne.configured(user.org_id)),"environment":"TEST",
             "production_verified_at":prod.verified_at if prod and encryption_ready() else None,
+            "test_verified_at":test.verified_at if test and encryption_ready() else None,
             "production_publication_allowed":False}
 
 class ConnectionInput(BaseModel):
@@ -117,15 +120,101 @@ def verify(user: User = Depends(administrator), db: Session = Depends(get_db)):
         raise HTTPException(502,"No se pudo verificar la empresa BNE")
     return {"verified":True,"environment":"TEST","correlation_id":correlation}
 
+def catalog_client(db,user,environment):
+    reviewer(db,user)
+    if environment=="TEST":
+        return ready(db,user)[0]
+    row=connections.find_connection(db,user.org_id,"PRODUCTION")
+    if not row:
+        raise HTTPException(409,"Configura BNE antes de consultar catálogos oficiales")
+    return connections.stored_client(row)
+
+def site_defaults(db,user,req):
+    return db.scalar(select(NetworkBneWorksiteDefaults).where(
+        NetworkBneWorksiteDefaults.org_id==user.org_id, NetworkBneWorksiteDefaults.site_id==req.site_id))
+
+@router.get("/requirements/{rid}/preparation")
+def preparation(rid: str,user: User=Depends(authorized_user),db: Session=Depends(get_db)):
+    req=scoped(db,user,rid)
+    site=db.get(Worksite,req.site_id)
+    saved=site_defaults(db,user,req)
+    public=req.public_location.strip()
+    area=(site.public_area or "").strip() if site and site.org_id==user.org_id else ""
+    location=location_hint(public) if public else ((saved.location if saved else None) or location_hint(area))
+    if not public and not location and area:
+        location=location_hint(area)
+    # A private site name is not proof of a commune; never include it in the public copy.
+    hint=location_hint(site.name) if site and site.org_id==user.org_id and not location and not public and not area else None
+    return {"public_location":public or area,"location":location,"site_hint":hint,
+            "location_source":"solicitud" if public else "obra guardada" if saved and saved.location else "zona pública de obra" if area else "",
+            "defaults":(saved.specialties or {}).get(req.specialty_key,{}) if saved else {},
+            "revision":saved.revision if saved else 0,"can_remember":user.role=="admin"}
+
+class WorksiteDefaultsInput(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    environment: Literal["TEST","PRODUCTION"]
+    revision: int=Field(ge=0)
+    region_id: int=Field(gt=0)
+    commune_id: int=Field(gt=0)
+    occupation_id: int=Field(gt=0)
+    level_id: int=Field(gt=0)
+    contract_id: int=Field(gt=0)
+    salary: int=Field(gt=0,le=100000000)
+    experience: int=Field(ge=0,le=80)
+
+@router.put("/requirements/{rid}/worksite-defaults")
+def remember_worksite(rid: str,body: WorksiteDefaultsInput,user: User=Depends(administrator),db: Session=Depends(get_db)):
+    req=scoped(db,user,rid)
+    req_version=req.version
+    req_site=req.site_id
+    req_specialty=req.specialty_key
+    client=catalog_client(db,user,body.environment)
+    def label(name,value,region=None):
+        try: options=client.catalog(name,region)
+        except bne.BneError as exc: raise connections.safe_error(exc) from None
+        matches=[o["nombre"] for o in options if o.get("id")==value]
+        if len(matches)!=1:
+            raise HTTPException(422,"Selecciona un valor oficial para "+name)
+        return matches[0]
+    location={"region":label("regions",body.region_id),"commune":label("communes",body.commune_id,body.region_id)}
+    values={"occupation":label("occupations",body.occupation_id),"level":label("levels",body.level_id),
+            "contract":label("contracts",body.contract_id),"salary":body.salary,"experience":body.experience}
+    if body.salary<settings().bne_minimum_salary:
+        raise HTTPException(422,"Remuneración inferior al mínimo configurado")
+    lock_org(db,user)
+    if user.role!="admin":
+        raise HTTPException(403,"Solo administración puede guardar valores de obra")
+    req=scoped(db,user,rid)
+    if (req.version,req.site_id,req.specialty_key)!=(req_version,req_site,req_specialty):
+        raise HTTPException(409,"La solicitud cambió. Actualiza antes de guardar preferencias.")
+    row=site_defaults(db,user,req)
+    if (row.revision if row else 0)!=body.revision:
+        raise HTTPException(409,"La configuración de la obra cambió. Actualiza antes de guardar.")
+    if row is None:
+        row=NetworkBneWorksiteDefaults(org_id=user.org_id,site_id=req.site_id,revision=0,location={},specialties={})
+        db.add(row)
+    profiles=dict(row.specialties or {})
+    if len(profiles)>=100 and req.specialty_key not in profiles:
+        raise HTTPException(409,"Límite de especialidades configuradas para esta obra")
+    profiles[req.specialty_key]=values
+    row.specialties=profiles
+    row.location=location
+    row.revision+=1
+    row.updated_at=utcnow()
+    row.actor_id=user.id
+    event(db,user,"bne_worksite_defaults",req.site_id,None,{"specialty":req.specialty_key,"revision":row.revision},"Preferencias BNE de obra confirmadas")
+    db.commit()
+    return {"revision":row.revision,"location":location,"defaults":values}
+
 @router.get("/catalog/{name}")
 def catalog(name: Literal["regions","communes","occupations","levels","days","contracts","schedules","salary","reasons"],
-            region: int | None = Query(None, ge=1),
+            region: int | None = Query(None, ge=1), environment: Literal["TEST","PRODUCTION"]="TEST",
             user: User = Depends(authorized_user), db: Session = Depends(get_db)):
-    client,_company_id=ready(db,user)
+    client=catalog_client(db,user,environment)
     try:
         return client.catalog(name,region)
     except bne.BneError as exc:
-        raise external_error(exc) from None
+        raise connections.safe_error(exc) from None
 
 @router.get("/requirements")
 def records(user: User = Depends(authorized_user), db: Session = Depends(get_db)):
@@ -157,6 +246,7 @@ class Offer(BaseModel):
     model_config = ConfigDict(extra="forbid")
     version: int = Field(ge=1)
     draft_revision: int = Field(ge=0)
+    catalog_environment: Literal["TEST"] = "TEST"
     salary_clp: int = Field(gt=0,le=100000000)
     weekly_hours: int = Field(gt=0,le=45)
     confirmed: Literal[True]
@@ -178,13 +268,13 @@ class Offer(BaseModel):
 DRAFT_FIELDS = {"tituloOferta","descripcionOferta","idOcupacion","idNivelCargo","experienciaRequerida",
                 "fechaInicioPublicacion","idDiasPublicacion","idTipoContrato","idTipoJornada",
                 "codigoRangoSalarial","fechaIncorporacion","idRegion","idComuna","numeroPuestos",
-                "salary_clp","weekly_hours"}
+                "salary_clp","weekly_hours","catalog_environment"}
 
 class DraftInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     version: int = Field(ge=1)
     draft_revision: int = Field(ge=0)
-    fields: dict[str, str] = Field(max_length=16)
+    fields: dict[str, str] = Field(max_length=17)
 
 @router.put("/requirements/{rid}/draft")
 def save_draft(rid: str, body: DraftInput, user: User = Depends(authorized_user), db: Session = Depends(get_db)):
@@ -197,6 +287,8 @@ def save_draft(rid: str, body: DraftInput, user: User = Depends(authorized_user)
         raise HTTPException(409,"La solicitud o el borrador cambió. Recarga los datos.")
     if any(k not in DRAFT_FIELDS or len(v)>(1800 if k=="descripcionOferta" else 100) for k,v in body.fields.items()):
         raise HTTPException(422,"Campos de borrador inválidos")
+    if body.fields.get("catalog_environment","TEST") not in {"TEST","PRODUCTION","NONE"}:
+        raise HTTPException(422,"Ambiente de catálogo inválido")
     if has_contact(body.fields.get("tituloOferta","")+" "+body.fields.get("descripcionOferta","")):
         raise HTTPException(422,"No guardes información de contacto en el aviso público")
     row.draft_data=body.fields
@@ -262,7 +354,7 @@ def publish(rid: str, body: Offer, user: User = Depends(authorized_user), db: Se
     row.state, row.actor_id, row.updated_at = "sending", user.id, utcnow()
     event(db,user,"requirement",rid,None,{"bne_state":"sending"},"Envío BNE TEST confirmado")
     db.commit() # Durable reservation before the external POST. Never blindly retry.
-    payload = body.model_dump(mode="json",exclude={"version","confirmed","salary_clp","weekly_hours","draft_revision"})
+    payload = body.model_dump(mode="json",exclude={"version","confirmed","salary_clp","weekly_hours","draft_revision","catalog_environment"})
     payload["descripcionOferta"] = body.descripcionOferta.strip() + f"\nJornada ordinaria: {body.weekly_hours} horas semanales. Remuneración bruta mensual: ${body.salary_clp} CLP."
     payload.update(idEmpresario=company_id,practicaProfesional=False,numeroInvitaciones=min(100,body.numeroPuestos*10))
     try:

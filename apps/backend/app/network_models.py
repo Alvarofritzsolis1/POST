@@ -114,6 +114,18 @@ class NetworkBneConnection(Record, Base):
     actor_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
 
 
+class NetworkBneWorksiteDefaults(Record, Base):
+    """Explicitly confirmed public location and reusable employment suggestions."""
+    __tablename__ = "network_bne_worksite_defaults"
+    __table_args__ = (UniqueConstraint("org_id","site_id",name="uq_network_bne_worksite_defaults"),)
+    site_id: Mapped[str] = mapped_column(ForeignKey("worksites.id"),index=True)
+    location: Mapped[dict] = mapped_column(JSON,default=dict,nullable=False)
+    specialties: Mapped[dict] = mapped_column(JSON,default=dict,nullable=False)
+    revision: Mapped[int] = mapped_column(Integer,default=1)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),default=utcnow)
+    actor_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+
+
 class NetworkBnePublication(Record, Base):
     """One BNE offer per requirement; TEST state never implies production."""
     __tablename__ = "network_bne_publications"

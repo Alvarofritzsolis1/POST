@@ -1,4 +1,4 @@
-"""BNE integration manual v1.1, TEST only. No secrets or candidate data in logs."""
+"""BNE integration manual v1.1. Offer operations TEST only; no secret or candidate data in logs."""
 from __future__ import annotations
 import json
 import time
@@ -62,7 +62,8 @@ def _request(method, path, body=None, bearer="", timeout=30, binary=False, envir
     if environment == "PRODUCTION":
         lookup = re.fullmatch(r"/empresa-microservice/empresarios/busqueda-rut\?rut=[0-9]{7,8}-[0-9K]", path)
         summary = re.fullmatch(r"/empresa-microservice/empresarios/[0-9]{1,10}/resumen", path)
-        if not ((method == "POST" and path == TOKEN) or (method == "GET" and (lookup or summary))):
+        catalog_read = path in {value for key,value in CATALOGS.items() if key!="reasons"} or re.fullmatch(r"/localizacion-maestra-microservice/regiones/[0-9]{1,10}/comunas",path)
+        if not ((method == "POST" and path == TOKEN) or (method == "GET" and (lookup or summary or catalog_read))):
             raise BneError(403, correlation)
         conn = HTTPSConnection("api.bne.cl", timeout=timeout, context=_tls)
     elif environment == "TEST":

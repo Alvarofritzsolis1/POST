@@ -1,4 +1,4 @@
-"""Encrypted web configuration. Production is restricted to identity verification."""
+"""Encrypted web configuration. Production allows identity and public catalog reads only."""
 from collections import OrderedDict
 import time
 import re
@@ -94,7 +94,7 @@ class Client:
     def catalog(self,name,region=None):
         path=(f"/localizacion-maestra-microservice/regiones/{region}/comunas"
               if name=="communes" and type(region) is int and region>0 else bne.CATALOGS.get(name))
-        if not path or self.environment!="TEST":
+        if not path or (self.environment!="TEST" and name=="reasons"):
             raise bne.BneError(400)
         key=(self.cache_key,path)
         with bne._lock:
