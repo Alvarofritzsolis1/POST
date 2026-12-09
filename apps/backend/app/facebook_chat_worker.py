@@ -48,6 +48,7 @@ from .galancito_escalation import flag_for_human
 from .ai_defect_learning import approved_coaching
 from .galancito_qwen_only import verified_qwen_reply
 from .galancito_reasoning_policy import can_repair
+from .galancito_historical_recall import recall_older
 
 DRAFT_LEASE = timedelta(seconds=150)
 QWEN_BUSY = "qwen_temporarily_busy"
@@ -401,8 +402,9 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                 guide = next((g for g in db.scalars(select(FacebookTradeGuide).where(
                     FacebookTradeGuide.org_id == lead.org_id, FacebookTradeGuide.approved.is_(True)))
                     if key(g.trade) in {key(t) for t in facts["trades"]}), None)
+                older_recall = recall_older(db, lead, turns, structured_fragments)
                 context, count = contextual.memory_text(facts, turns, structured_fragments,
-                    prior_question, evidence, guide, model_led=True)
+                    prior_question, evidence, guide, model_led=True, older_recall=older_recall)
                 # Only public, tenant-scoped references already permitted by the
                 # worksite service; never send arbitrary DB records to Qwen.
                 if focus and worksite_details_question(latest):
@@ -415,7 +417,7 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                 trace.update(model_requested=model_needed, contextual_turn=model_needed,
                     fragment_count=len(structured_fragments), context_turns=count,
                     semantic_owner="qwen", knowledge_count=len(evidence),
-                    history_rows_examined=len(turns),
+                    history_rows_examined=len(turns), older_recall_candidates=len(older_recall),
                     context_truncated=any(not part.complete for part in structured_fragments),
                     inbound_message_id=focus.id if focus else None)
             else:

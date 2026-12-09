@@ -63,7 +63,7 @@ def metrics(values):
             "p95_ms": round(ordered[math.ceil(.95 * len(ordered)) - 1], 3)}
 
 
-def run(dataset, source_root, *, real_local=False, contextual=False, loopback=False, limit=None, offset=0, fresh_local=False, qwen_only=False):
+def run(dataset, source_root, *, real_local=False, contextual=False, loopback=False, limit=None, offset=0, fresh_local=False, qwen_only=False, coaching_trial=None):
     sys.path.insert(0, str(source_root / "apps/backend"))
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
@@ -83,6 +83,8 @@ def run(dataset, source_root, *, real_local=False, contextual=False, loopback=Fa
     from app.models import Organization
     from app.facebook_chat_worker import process_chat_next
 
+    if coaching_trial is not None and not (real_local and contextual and fresh_local and qwen_only and loopback):
+        raise ValueError("Ensayo de coaching exclusivamente en evaluación sintética local aislada")
     cases = load_cases(dataset)[offset:offset + limit if limit is not None else None]
     if not cases:
         raise ValueError("El intervalo no contiene casos")
@@ -147,6 +149,8 @@ def run(dataset, source_root, *, real_local=False, contextual=False, loopback=Fa
               patch("app.facebook_chat_worker.graph_send", graph_send),
               patch("app.facebook_chat_worker.graph_sender_action", graph_action),
               patch("app.facebook_chat_worker.orchestrated_text", unexpected_ai),
+              (patch("app.facebook_chat_worker.approved_coaching", return_value=coaching_trial)
+               if coaching_trial is not None else nullcontext()),
               (nullcontext() if real_local else patch("app.facebook_chat_worker.generate_text", unexpected_ai)),
               TestClient(application) as client):
             settings.cache_clear()
@@ -360,6 +364,7 @@ def run(dataset, source_root, *, real_local=False, contextual=False, loopback=Fa
                                                     "local_policy", "human_handoff", "recovery", None)},
                       production_verified=False)
     if qwen_only:
+        report["coaching_trial"] = coaching_trial is not None
         delivered = [item for result in results for turn in result["turns"] for item in turn["runs"]
                      if item["delivery_error"] is False]
         report["qwen_only"] = True

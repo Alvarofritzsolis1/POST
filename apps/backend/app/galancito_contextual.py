@@ -176,7 +176,7 @@ def current_fragments(turns, *, max_chars=780, model_led=False, window_limited=F
     return tuple(reversed(selected))
 
 
-def memory_text(facts, turns, fragments, prior, evidence, guide, *, model_led=False):
+def memory_text(facts, turns, fragments, prior, evidence, guide, *, model_led=False, older_recall=()):
     fields = {key: val for key, val in facts.items()
               if key not in {"display_name", "turn_changed", "manual_fields", "contact_phone", "contact_email"}
               and val not in (None, "", [], {}, "unknown")}
@@ -228,7 +228,8 @@ def memory_text(facts, turns, fragments, prior, evidence, guide, *, model_led=Fa
             add("Referencia de GALANT: " + text[:450])
         if guide and guide.explanation and (text := messenger_prompt_text(guide.explanation)):
             add("Orientación aprobada: " + text[:300])
-        for old in relevant_history(turns, fragments):
+        recalled = list(dict.fromkeys([*relevant_history(turns, fragments), *older_recall]))[:2]
+        for old in recalled:
             add("Recuerdo anterior del autor (no dato vigente ni evidencia nueva): " + json.dumps(old, ensure_ascii=False))
     current_ids = {item.message_id for item in fragments}
     recent = []
@@ -336,7 +337,16 @@ def request_turn(context, fragments, *, revision="", policy="", accepted=(), fac
         focus = "Consulta que debes resolver primero: " + json.dumps(question[:220], ensure_ascii=False) + "\n"
         history = focus + history
     remaining = MAX_CONTEXT_CHARS - len(known + prefix + batch) - 1
-    prompt = known + history[:max(0, remaining)] + "\n" + prefix + batch
+    if model_led:
+        if remaining < 0:
+            raise ValueError("El turno estructurado excede el contexto disponible")
+        complete_lines = []
+        for line in history.splitlines():
+            if len("\n".join([*complete_lines, line])) <= remaining:
+                complete_lines.append(line)
+        prompt = known + "\n".join(complete_lines) + "\n" + prefix + batch
+    else:
+        prompt = known + history[:max(0, remaining)] + "\n" + prefix + batch
     instructions = INSTRUCTIONS
     response_format = FORMAT
     if model_led:

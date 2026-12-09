@@ -422,3 +422,16 @@ def test_hyper_unpunctuated_trade_correction_keeps_two_literal_declarations():
         ("trade_remove", "pintura"), ("trade", "carpinteria")}
     assert not supported_declarations([Declaration(f="trade", v="pintura", e="pintura")],
                                       (fragment,), model_led=True)
+
+
+def test_older_recall_does_not_query_without_boundary_or_specific_terms():
+    from types import SimpleNamespace
+    from app.galancito_historical_recall import recall_older
+    class NoDB:
+        def scalars(self, *args): raise AssertionError("No debe consultar")
+    fragment = Fragment("x", utcnow(), "hola maestro")
+    assert recall_older(NoDB(), None, [], (fragment,)) == []
+    inbound = SimpleNamespace(direction="inbound", body="hola")
+    assert recall_older(NoDB(), None, [inbound]*180, (fragment,)) == []
+    outbound = SimpleNamespace(direction="outbound", body="¿En qué comuna puedes trabajar?")
+    assert recall_older(NoDB(), None, [outbound]+[inbound]*179, (fragment,)) == []
