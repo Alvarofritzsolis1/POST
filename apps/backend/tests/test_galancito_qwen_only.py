@@ -361,3 +361,53 @@ def test_historical_recall_never_includes_current_or_assistant_messages():
              msg("inbound", "Mi nombre pintura exterior")]
     fragments = (Fragment("m", utcnow(), rows[0].body),)
     assert relevant_history(rows, fragments) == ["Pintura exterior requiere andamios"]
+
+
+@pytest.mark.parametrize("message,topic,evidence,accepted", [
+    ("Ya no estoy disponible", "availability", "Ya no estoy disponible", True),
+    ("Mi hermano ya no está disponible", "availability", "ya no estoy disponible", False),
+    ("¿Ya no estoy disponible?", "availability", "Ya no estoy disponible", False),
+    ("Quizás ya no estoy disponible", "availability", "ya no estoy disponible", False),
+    ("Ya no sé cuántos somos", "crew", "Ya no sé cuántos somos", True),
+    ("Retiro mis comunas de trabajo", "area", "Retiro mis comunas de trabajo", True),
+    ("Retiro mi preferencia de contacto", "channel", "Retiro mi preferencia de contacto", True),
+    ("Ya no estoy disponible", "crew", "Ya no estoy disponible", False),
+])
+def test_hyper_explicit_withdrawal_evidence(message, topic, evidence, accepted):
+    proposal = Declaration(f="withdraw", v=topic, e=evidence)
+    assert bool(supported_declarations([proposal], (Fragment("withdraw", utcnow(), message),),
+                                      model_led=True)) is accepted
+
+def test_hyper_withdrawal_respects_manual_and_newer_data(network, monkeypatch):
+    from app.galancito_contextual import apply_declarations
+    from app.galancito_memory import note_profile_sources
+    enable_messaging(network, monkeypatch)
+    assert incoming(network, text="Hola", mid="withdraw-test").status_code == 200
+    now = utcnow()
+    with network["Session"].begin() as db:
+        lead = db.scalar(select(FacebookLead))
+        lead.availability = "lunes"
+        note_profile_sources(lead, ["availability"], source="manual", at=now)
+        fragment = Fragment("w", now + timedelta(seconds=2), "Ya no estoy disponible")
+        assert apply_declarations(db, lead, [("withdraw", "availability", fragment)], model_led=True) == 0
+        assert lead.availability == "lunes"
+        note_profile_sources(lead, ["availability"], source="message", at=now + timedelta(seconds=3))
+        assert apply_declarations(db, lead, [("withdraw", "availability", fragment)], model_led=True) == 0
+        note_profile_sources(lead, ["availability"], source="message", at=now)
+        assert apply_declarations(db, lead, [("withdraw", "availability", fragment)], model_led=True) == 1
+        assert lead.availability == ""
+        assert lead.profile_sources["availability"]["state"] == "retirado_por_usuario"
+
+
+def test_strict_learning_diagnostics_are_not_quality_grades():
+    from types import SimpleNamespace
+    from app.galancito_supervised_diagnostics import summarize_strict_runs
+    runs = [SimpleNamespace(timings={"semantic_owner":"qwen", "deferred":True, "validation_codes":["unknown_reference_area"]}),
+            SimpleNamespace(timings={"semantic_owner":"qwen", "qwen_only_verified":True, "delivery_error":False}),
+            SimpleNamespace(timings={"semantic_owner":"qwen", "human_review":True, "validation_codes":["unknown_reference_area"]}),
+            SimpleNamespace(timings={"semantic_owner":"legacy", "delivery_error":False})]
+    result = summarize_strict_runs(runs)
+    assert result["observed_runs"] == 3
+    assert result["verified_deliveries"] == 1
+    assert result["validation_rejections"] == {"unknown_reference_area":2}
+    assert result["quality_grade"] is None

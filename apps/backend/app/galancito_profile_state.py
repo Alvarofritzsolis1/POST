@@ -26,6 +26,8 @@ def profile_state(facts, *, today=None):
         if topic == "contact":
             known = bool(facts.get("contact_available"))
         status = "known" if known else "unknown"
+        if any(states.get(key) == "retirado_por_usuario" for key in keys) and not known:
+            status = "unknown"
         if any(states.get(key) == "ambiguo" for key in keys):
             status = "uncertain"
         if topic == "availability" and known and status == "known":
