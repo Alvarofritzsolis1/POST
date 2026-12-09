@@ -19,6 +19,7 @@ from .models import User, utcnow
 from .facebook_crm_models import FacebookLead
 from .network_models import (
     NetworkAward,
+    NetworkBnePublication,
     NetworkCapacity,
     NetworkCandidateFollowUp,
     NetworkConversation,
@@ -2201,17 +2202,22 @@ def publication_queue(
     post_state = select(post.state).where(
         post.org_id == user.org_id, post.requirement_id == req.id,
     ).order_by(*order).limit(1).scalar_subquery()
+    bne_state = select(NetworkBnePublication.state).where(
+        NetworkBnePublication.org_id == user.org_id,
+        NetworkBnePublication.requirement_id == req.id,
+    ).scalar_subquery()
     publication_state = case(
         ((req.state == "draft") & (req.return_reason != ""), "returned"),
+        (bne_state.in_(["draft", "rejected", "uncertain", "sending", "review_text"]), "preparing"),
         (post_state.in_(["published", "registered"]), "published"),
-        ((post_state.is_not(None)) | req.publish_to_facebook.is_(True), "preparing"),
+        ((post_state.is_not(None)) | req.publish_to_facebook.is_(True) | bne_state.is_not(None), "preparing"),
         else_="review",
     )
     query = select(req).join(Worksite, Worksite.id == req.site_id).where(
         req.org_id == user.org_id, req.state != "deleted", Worksite.org_id == user.org_id,
         ((req.state == "published") & req.search_outcome.is_(None))
         | ((req.state == "draft") & (req.return_reason != ""))
-        | post_state.is_not(None),
+        | post_state.is_not(None) | bne_state.is_not(None),
     )
     if user.role == "resident":
         query = query.where(req.site_id.in_(assigned_sites(db, user)))
@@ -2233,12 +2239,17 @@ def publication_queue(
     rows = []
     for row, site, area, bucket in records:
         facebook = status_view(db, row)
+        bne_post = db.scalar(select(NetworkBnePublication).where(NetworkBnePublication.org_id == user.org_id, NetworkBnePublication.requirement_id == row.id))
         rows.append({
             "id": row.id, "title": row.title, "specialty": row.specialty, "site": site,
             "zone": area, "priority": row.priority, "created_at": row.created_at,
             "start_date": None if row.start_date_pending else row.start_date, "state": bucket,
             "can_manage": facebook["can_prepare"] or facebook["can_register"],
             "post_url": facebook["post_url"], "facebook_state": facebook["state"],
+            "bne_state": bne_post.state if bne_post else None,
+            "last_interaction": bne_post.updated_at if bne_post else (row.updated_at if row.publish_to_facebook or row.return_reason else row.created_at),
+            "can_bne": row.state == "published" and row.search_outcome is None,
+            "facebook_selected": row.publish_to_facebook or bool(facebook["post_url"]),
         })
     return {"rows": rows, "counts": counts, "total": sum(counts.values()) if state == "all" else counts.get(state, 0)}
 

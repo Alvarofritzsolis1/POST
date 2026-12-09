@@ -1,5 +1,6 @@
 import NetworkConfiguration, {type ConfigurationSection} from "./NetworkConfiguration";
 import NetworkPublicationQueue from "./NetworkPublicationQueue";
+import NetworkBne from "./NetworkBne";
 import ManagementRequirements from "./ManagementRequirements";
 import {
   lazy,
@@ -100,6 +101,7 @@ const tabs = [
   ["profiles", "Fichas", ContactRound],
   ["publications", "Central de publicaciones", BriefcaseBusiness],
   ["facebook", "Facebook", Facebook],
+  ["bne", "BNE", BriefcaseBusiness],
   ["configuration", "Configuración", Settings],
 ] as const;
 const trackingTabs = [
@@ -196,6 +198,7 @@ export default function RedDeObras({ user, onOpenUsers, residentLogout }: { user
     [reqs, setReqs] = useState<RequirementHubPage>({ rows: [], total: 0 });
   const managementHub = !!catalog.can_review_requirements || user.role === "admin" || user.role === "supervisor";
   const canReviewPublications = user.role === "admin" || !!catalog.can_review_requirements;
+  const [bneRequirement, setBneRequirement] = useState("");
   const [publicationPending, setPublicationPending] = useState<number | null>(null);
   useEffect(() => {
     if (!canReviewPublications) { setPublicationPending(null); return; }
@@ -302,7 +305,7 @@ export default function RedDeObras({ user, onOpenUsers, residentLogout }: { user
   const refresh = useCallback(async () => {
     // Facebook has its own loading and polling. Never fetch unrelated Network
     // feeds, contractor lists and matching requests behind the Facebook UI.
-    if (tab === "facebook" || tab === "publications") return;
+    if (tab === "facebook" || tab === "publications" || tab === "bne") return;
     const id = ++generation.current;
     const size = tab==="requirements" ? 10 : 24;
     const suffix = "?" + query + (query ? "&" : "") + "limit="+size+"&offset=" + page * size;
@@ -373,7 +376,7 @@ export default function RedDeObras({ user, onOpenUsers, residentLogout }: { user
     };
   }, []);
   useEffect(() => {
-    if (tab === "facebook" || tab === "publications") {
+    if (tab === "facebook" || tab === "publications" || tab === "bne") {
       generation.current++;
       setLoading(false);
       return;
@@ -732,7 +735,7 @@ export default function RedDeObras({ user, onOpenUsers, residentLogout }: { user
   return (
     <section className={"nw nw-portal nw-master" + (tab === "facebook"
       ? " nw-facebook-workspace" : tab === "home" ? " nw-home" : tab === "requirements" || tab === "publications" ? " nw-compact-management" : "")}>
-      {tab !== "facebook" && tab !== "publications" && (tab !== "requirements" || !managementHub) && <div className="nw-heading">
+      {tab !== "facebook" && tab !== "publications" && tab !== "bne" && (tab !== "requirements" || !managementHub) && <div className="nw-heading">
         <div className="nw-master-brand"><span aria-hidden="true"><LayoutDashboard size={21}/></span>
           <div><b>GALANT</b><h1>Red de Obras<span>.</span></h1></div>
         </div>
@@ -765,7 +768,7 @@ export default function RedDeObras({ user, onOpenUsers, residentLogout }: { user
       <nav className="nw-tabs" aria-label="Red de Obras">
         {tabs.filter(([id]) => (id !== "configuration" || user.role === "admin") &&
           (id !== "facebook" || user.role === "admin") &&
-          (id !== "publications" || canReviewPublications) &&
+          ((id !== "publications" && id !== "bne") || canReviewPublications) &&
           (!["contractors", "profiles"].includes(id) || ["admin", "resident"].includes(user.role))).map(([id, label, Icon]) => (
           <button
             key={id}
@@ -832,7 +835,7 @@ export default function RedDeObras({ user, onOpenUsers, residentLogout }: { user
           ))}
         </nav>
       )}
-      <div className="nw-filters" hidden={["home", "requirements", "contractors", "profiles", "facebook", "publications", "configuration"].includes(tab)}>
+      <div className="nw-filters" hidden={["home", "requirements", "contractors", "profiles", "facebook", "publications", "bne", "configuration"].includes(tab)}>
         <label>
           <Building2 size={16} />
           <select
@@ -955,8 +958,9 @@ export default function RedDeObras({ user, onOpenUsers, residentLogout }: { user
       </div>
       {tab === "publications" && canReviewPublications && (
         <NetworkPublicationQueue sites={catalog.sites.filter(work => work.editable)}
-          open={id => void openReq(id, "detail")} review={id => void openReq(id, "publication")} />
+          open={id => void openReq(id, "detail")} review={id => void openReq(id, "publication")} openBne={id => {setBneRequirement(id);go("bne");}} />
       )}
+      {tab === "bne" && canReviewPublications && <NetworkBne requirementId={bneRequirement} admin={user.role === "admin"} />}
       {tab === "facebook" && user.role === "admin" && (
         <Suspense fallback={<div className="nw-loading" role="status">Abriendo Facebook…</div>}>
           <FacebookCenter key={tab} initialTab="overview" catalog={catalog} onOpenRequirement={(id) => void openReq(id, "detail")} onReviewPublication={(id) => void openReq(id, "publication")} />

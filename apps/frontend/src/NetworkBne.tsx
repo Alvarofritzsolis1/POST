@@ -1,0 +1,63 @@
+import {useEffect,useState} from "react";
+import {BriefcaseBusiness,ShieldCheck,Clock3,Users,RefreshCw,Phone,Mail} from "lucide-react";
+import {change,net,type Requirement} from "./networkApi";
+import "./network-bne.css";
+
+type Row={id:string;title:string;specialty:string;state:string;offer_id:string|null;offer_code:string|null;updated_at:string;http_status:number|null};
+type Choice={id:number;codigo?:string;nombre:string};
+type Person={id:number;name:string;phone:string|null;email:string|null;fit:number|null};
+const labels:Record<string,string>={draft:"Borrador",sending:"Enviando / revisar si se interrumpe",pending_validation:"Pendiente de validación BNE",review_text:"Revisar texto con incumplimientos",rejected:"Rechazado por API",uncertain:"Resultado incierto · no repetir"};
+const cats=[["occupations","idOcupacion","Ocupación"],["levels","idNivelCargo","Nivel de cargo"],["days","idDiasPublicacion","Vigencia"],["contracts","idTipoContrato","Contrato"],["schedules","idTipoJornada","Jornada"],["salary","codigoRangoSalarial","Rango salarial"],["regions","idRegion","Región"],["communes","idComuna","Comuna"]] as const;
+export default function NetworkBne({requirementId,admin}:{requirementId:string;admin:boolean}){
+ const [status,setStatus]=useState<boolean|null>(null),[rows,setRows]=useState<Row[]>([]),[selected,setSelected]=useState(requirementId);
+ const [req,setReq]=useState<Requirement|null>(null),[options,setOptions]=useState<Record<string,Choice[]>>({});
+ const [form,setForm]=useState<Record<string,string>>({}),[confirmed,setConfirmed]=useState(false);
+ const [error,setError]=useState(""),[note,setNote]=useState(""),[busy,setBusy]=useState(false);
+ const [people,setPeople]=useState<Person[]>([]),[page,setPage]=useState(0),[last,setLast]=useState(true);
+ const [candidateLoaded,setCandidateLoaded]=useState(false);
+ const current=rows.find(r=>r.id===selected);
+ function fail(err:unknown){setError(err instanceof Error?err.message:"Error al consultar BNE");}
+ async function refresh(){const [s,r]=await Promise.all([net<{configured:boolean}>("/bne/status"),net<Row[]>("/bne/requirements")]);setStatus(s.configured);setRows(r);}
+ useEffect(()=>{void refresh().catch(fail);},[]);
+ useEffect(()=>{setSelected(requirementId);},[requirementId]);
+ useEffect(()=>{
+   let active=true;setReq(null);setPeople([]);setCandidateLoaded(false);setConfirmed(false);setPage(0);setLast(true);setForm({});setError("");
+   if(selected) net<Requirement>("/requirements/"+encodeURIComponent(selected)).then(r=>{if(active){setReq(r);setForm({tituloOferta:r.title.slice(0,100),descripcionOferta:"",numeroPuestos:String(r.workers),experienciaRequerida:"0",fechaIncorporacion:"",fechaInicioPublicacion:""});}}).catch(e=>{if(active)fail(e);});
+   return()=>{active=false;};
+ },[selected]);
+ useEffect(()=>{if(!status)return;let active=true;
+  async function load(){for(const [key] of cats){if(key==="communes")continue;try{const data=await net<Choice[]>("/bne/catalog/"+key);if(active)setOptions(old=>({...old,[key]:data}));}catch(e){if(active)fail(e);}}}
+  void load();return()=>{active=false;};
+ },[status]);
+ useEffect(()=>{let active=true;setOptions(old=>({...old,communes:[]}));if(status&&form.idRegion)net<Choice[]>("/bne/catalog/communes?region="+encodeURIComponent(form.idRegion)).then(data=>{if(active)setOptions(old=>({...old,communes:data}));}).catch(e=>{if(active)fail(e);});return()=>{active=false;};},[status,form.idRegion]);
+ const update=(key:string,value:string)=>{setConfirmed(false);setForm(old=>({...old,[key]:value,...(key==="idRegion"?{idComuna:""}:{})}));};
+ async function verify(){setBusy(true);setError("");setNote("");try{await change("/bne/verify");setNote("Identidad empresarial verificada en TEST.");}catch(e){fail(e);}finally{setBusy(false);}}
+ async function publish(e:React.FormEvent){e.preventDefault();if(!req||!confirmed||busy)return;setBusy(true);setError("");setNote("");try{
+  const payload:Record<string,unknown>={...form,version:req.version,confirmed:true};
+  for(const k of ["idOcupacion","idNivelCargo","experienciaRequerida","idDiasPublicacion","idTipoContrato","idTipoJornada","numeroPuestos","idRegion","idComuna"])payload[k]=Number(form[k]);
+  const result=await change<Row>("/bne/requirements/"+encodeURIComponent(req.id)+"/publish",payload);setNote(labels[result.state]||result.state);setConfirmed(false);await refresh();window.dispatchEvent(new Event("galant-network-changed"));
+ }catch(e){fail(e);}finally{setBusy(false);}}
+ async function candidates(p:number){if(!selected||busy)return;setBusy(true);setError("");setPeople([]);setCandidateLoaded(false);try{const data=await net<{rows:Person[];last:boolean;page:number}>("/bne/requirements/"+encodeURIComponent(selected)+"/candidates?page="+p);setPeople(data.rows);setLast(data.last);setPage(data.page);setCandidateLoaded(true);}catch(e){fail(e);}finally{setBusy(false);}}
+ return <section className="bne-center">
+  <header className="bne-hero"><div><span className="bne-kicker"><BriefcaseBusiness size={16}/> RED DE OBRAS · BNE</span><h2>Centro de empleo</h2><p>Publicaciones, candidatos y contacto desde un solo lugar.</p></div><div className="bne-status"><ShieldCheck size={18}/>{status===null?"Comprobando configuración":status?"Credenciales configuradas":"Sin configurar"} · TEST{admin&&<button className="nw-btn" disabled={!status||busy} onClick={()=>void verify()}>Probar conexión</button>}</div></header>
+  <div className="bne-metrics">{[{name:"Borradores",n:rows.filter(r=>r.state==="draft").length},{name:"En validación",n:rows.filter(r=>r.state==="pending_validation").length},{name:"Requieren atención",n:rows.filter(r=>["rejected","uncertain","review_text","sending"].includes(r.state)).length}].map(v=><article key={v.name}><Clock3 size={18}/><span>{v.name}</span><strong>{v.n}</strong></article>)}</div>
+  {status===false&&<div className="bne-info">Solicita consumerKey y consumerSecret de TEST en BNE. El administrador técnico debe configurar las variables privadas del servidor. Puedes seleccionar BNE y preparar borradores sin credenciales; no se enviará nada.</div>}
+  {error&&<div role="alert" className="nw-error">{error}</div>}{note&&<div role="status" className="nw-success">{note}</div>}
+  <div className="bne-workspace"><aside><div className="bne-list-head"><h3>Requerimientos BNE</h3><button className="nw-btn" aria-label="Actualizar" onClick={()=>void refresh().catch(fail)}><RefreshCw size={15}/></button></div>{!rows.length&&<p>No hay solicitudes BNE. Selecciona el canal desde Central de publicaciones.</p>}{rows.map(row=><button type="button" disabled={busy} key={row.id} aria-pressed={selected===row.id} className={"bne-list-item "+(selected===row.id?"selected":"")} onClick={()=>setSelected(row.id)}><strong>{row.title}</strong><small>{row.specialty}</small><span>{labels[row.state]||row.state}</span></button>)}</aside>
+  <main>{!current?<div className="bne-info">Selecciona un requerimiento para gestionarlo.</div>:<><h3>{current.title}</h3><p>{labels[current.state]||current.state} {current.offer_code&&" · Código "+current.offer_code}</p>{current.http_status&&<p>Último HTTP: {current.http_status}</p>}
+  {["draft","rejected"].includes(current.state)&&req&&<form className="bne-form" onSubmit={publish}>
+    <h4>Preparar oferta de empleo TEST</h4><p>Solo empleo dependiente real del empleador configurado, no licitaciones ni servicios de subcontratación. Completa datos reales, sin teléfonos, correos ni enlaces.</p>
+    <label>Título<input required maxLength={100} value={form.tituloOferta||""} onChange={e=>update("tituloOferta",e.target.value)}/></label>
+    <label>Descripción pública<textarea required minLength={10} maxLength={2000} rows={4} value={form.descripcionOferta||""} onChange={e=>update("descripcionOferta",e.target.value)}/></label>
+    <div className="bne-fields">{cats.map(([key,field,label])=><label key={key}>{label}<select required disabled={!status||!(options[key]?.length)} value={form[field]||""} onChange={e=>update(field,e.target.value)}><option value="">Seleccionar</option>{(options[key]||[]).map(opt=><option key={opt.id} value={field==="codigoRangoSalarial"?opt.codigo:opt.id}>{opt.nombre}</option>)}</select></label>)}
+    {([["numeroPuestos","Vacantes",1],["experienciaRequerida","Años de experiencia",0]] as const).map(([key,label,min])=><label key={key}>{label}<input type="number" required min={min} value={form[key]||""} onChange={e=>update(key,e.target.value)}/></label>)}
+    {([["fechaInicioPublicacion","Inicio de publicación"],["fechaIncorporacion","Incorporación"]] as const).map(([key,label])=><label key={key}>{label}<input required type="date" value={form[key]||""} onChange={e=>update(key,e.target.value)}/></label>)}</div>
+    <label className="bne-confirm"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/> Confirmo que es una oferta real del empleador autorizado y que se enviará exclusivamente a TEST.</label>
+    <button className="nw-btn nw-primary" disabled={!status||!confirmed||busy}>Enviar oferta a TEST</button>
+  </form>}
+  {current.offer_id&&<div className="bne-candidates"><h4><Users size={18}/> Postulantes de esta oferta</h4><p>Consulta de TEST bajo demanda. No se incorporan a la base permanente.</p><button className="nw-btn" disabled={!status||busy} onClick={()=>void candidates(0)}>Consultar candidatos</button>
+  {candidateLoaded&&!people.length&&<p>No hay postulantes en esta página.</p>}{people.map(person=>{const digits=(person.phone||"").replace(/\D/g,"");const phone=digits.length===9?"56"+digits:digits;return <article key={person.id}><strong>{person.name}</strong><span>{typeof person.fit==="number"?person.fit+"% ajuste BNE":"Sin ajuste informado"}</span><div className="nw-row">{/^569\d{8}$/.test(phone)&&<><a className="nw-btn" href={"tel:+"+phone}><Phone size={14}/> Llamar</a><a className="nw-btn" href={"https://wa.me/"+phone} target="_blank" rel="noreferrer">WhatsApp</a></>}{person.email&&/^[^\s@?&]+@[^\s@?&]+\.[^\s@?&]+$/.test(person.email)&&<a className="nw-btn" href={"mailto:"+person.email}><Mail size={14}/> Correo</a>}</div></article>;})}
+  {candidateLoaded&&<div className="nw-row"><button className="nw-btn" disabled={busy||page===0} onClick={()=>void candidates(page-1)}>Anterior</button><button className="nw-btn" disabled={busy||last} onClick={()=>void candidates(page+1)}>Siguiente</button></div>}</div>}
+  </>}</main></div>
+ </section>;
+}
