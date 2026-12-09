@@ -1,16 +1,19 @@
 import {useEffect,useState} from "react";
+import {autoBneFields, salaryRange} from "./bneDefaults";
 import {BriefcaseBusiness,ShieldCheck,Clock3,Users,RefreshCw,Phone,Mail} from "lucide-react";
 import {change,net,type Requirement} from "./networkApi";
 import "./network-bne.css";
 
 type Row={id:string;title:string;specialty:string;state:string;offer_id:string|null;offer_code:string|null;updated_at:string;http_status:number|null};
 type Choice={id:number;codigo?:string;nombre:string};
+type Defaults={salary:number;hours:number;today:string;suggested_start:string;salary_current:boolean;salary_verified_until:string};
 type Person={id:number;name:string;phone:string|null;email:string|null;fit:number|null};
 const labels:Record<string,string>={draft:"Borrador",sending:"Enviando / revisar si se interrumpe",pending_validation:"Pendiente de validación BNE",review_text:"Revisar texto con incumplimientos",rejected:"Rechazado por API",uncertain:"Resultado incierto · no repetir"};
 const cats=[["occupations","idOcupacion","Ocupación"],["levels","idNivelCargo","Nivel de cargo"],["days","idDiasPublicacion","Vigencia"],["contracts","idTipoContrato","Contrato"],["schedules","idTipoJornada","Jornada"],["salary","codigoRangoSalarial","Rango salarial"],["regions","idRegion","Región"],["communes","idComuna","Comuna"]] as const;
 export default function NetworkBne({requirementId,admin}:{requirementId:string;admin:boolean}){
  const [status,setStatus]=useState<boolean|null>(null),[rows,setRows]=useState<Row[]>([]),[selected,setSelected]=useState(requirementId);
  const [req,setReq]=useState<Requirement|null>(null),[options,setOptions]=useState<Record<string,Choice[]>>({});
+ const [defaults,setDefaults]=useState<Defaults|null>(null);
  const [form,setForm]=useState<Record<string,string>>({}),[confirmed,setConfirmed]=useState(false);
  const [error,setError]=useState(""),[note,setNote]=useState(""),[busy,setBusy]=useState(false);
  const [people,setPeople]=useState<Person[]>([]),[page,setPage]=useState(0),[last,setLast]=useState(true);
@@ -18,11 +21,11 @@ export default function NetworkBne({requirementId,admin}:{requirementId:string;a
  const current=rows.find(r=>r.id===selected);
  function fail(err:unknown){setError(err instanceof Error?err.message:"Error al consultar BNE");}
  async function refresh(){const [s,r]=await Promise.all([net<{configured:boolean}>("/bne/status"),net<Row[]>("/bne/requirements")]);setStatus(s.configured);setRows(r);}
- useEffect(()=>{void refresh().catch(fail);},[]);
+ useEffect(()=>{void refresh().catch(fail);void net<Defaults>("/bne/defaults").then(setDefaults).catch(fail);},[]);
  useEffect(()=>{setSelected(requirementId);},[requirementId]);
  useEffect(()=>{
    let active=true;setReq(null);setPeople([]);setCandidateLoaded(false);setConfirmed(false);setPage(0);setLast(true);setForm({});setError("");
-   if(selected) net<Requirement>("/requirements/"+encodeURIComponent(selected)).then(r=>{if(active){setReq(r);setForm({tituloOferta:r.title.slice(0,100),descripcionOferta:"",numeroPuestos:String(r.workers),experienciaRequerida:"0",fechaIncorporacion:"",fechaInicioPublicacion:""});}}).catch(e=>{if(active)fail(e);});
+   if(selected) net<Requirement>("/requirements/"+encodeURIComponent(selected)).then(r=>{if(active){setReq(r);setForm({tituloOferta:r.title.slice(0,100),descripcionOferta:r.public_summary||("Se requiere personal para labores de "+r.specialty+".").slice(0,1800),numeroPuestos:String(r.workers),experienciaRequerida:"",fechaIncorporacion:r.start_date_pending?"":r.start_date,fechaInicioPublicacion:""});}}).catch(e=>{if(active)fail(e);});
    return()=>{active=false;};
  },[selected]);
  useEffect(()=>{if(!status)return;let active=true;
@@ -30,11 +33,12 @@ export default function NetworkBne({requirementId,admin}:{requirementId:string;a
   void load();return()=>{active=false;};
  },[status]);
  useEffect(()=>{let active=true;setOptions(old=>({...old,communes:[]}));if(status&&form.idRegion)net<Choice[]>("/bne/catalog/communes?region="+encodeURIComponent(form.idRegion)).then(data=>{if(active)setOptions(old=>({...old,communes:data}));}).catch(e=>{if(active)fail(e);});return()=>{active=false;};},[status,form.idRegion]);
- const update=(key:string,value:string)=>{setConfirmed(false);setForm(old=>({...old,[key]:value,...(key==="idRegion"?{idComuna:""}:{})}));};
+ useEffect(()=>{if(!req||!defaults)return;setForm(old=>({...old,...autoBneFields(req,defaults,options,old)}));},[req,defaults,options]);
+ const update=(key:string,value:string)=>{setConfirmed(false);setForm(old=>({...old,[key]:value,...(key==="idRegion"?{idComuna:""}:{}),...(key==="salary_clp"?{codigoRangoSalarial:salaryRange(options.salary||[],Number(value))||""}:{})}));};
  async function verify(){setBusy(true);setError("");setNote("");try{await change("/bne/verify");setNote("Identidad empresarial verificada en TEST.");}catch(e){fail(e);}finally{setBusy(false);}}
  async function publish(e:React.FormEvent){e.preventDefault();if(!req||!confirmed||busy)return;setBusy(true);setError("");setNote("");try{
   const payload:Record<string,unknown>={...form,version:req.version,confirmed:true};
-  for(const k of ["idOcupacion","idNivelCargo","experienciaRequerida","idDiasPublicacion","idTipoContrato","idTipoJornada","numeroPuestos","idRegion","idComuna"])payload[k]=Number(form[k]);
+  for(const k of ["idOcupacion","idNivelCargo","experienciaRequerida","idDiasPublicacion","idTipoContrato","idTipoJornada","numeroPuestos","idRegion","idComuna","salary_clp","weekly_hours"])payload[k]=Number(form[k]);
   const result=await change<Row>("/bne/requirements/"+encodeURIComponent(req.id)+"/publish",payload);setNote(labels[result.state]||result.state);setConfirmed(false);await refresh();window.dispatchEvent(new Event("galant-network-changed"));
  }catch(e){fail(e);}finally{setBusy(false);}}
  async function candidates(p:number){if(!selected||busy)return;setBusy(true);setError("");setPeople([]);setCandidateLoaded(false);try{const data=await net<{rows:Person[];last:boolean;page:number}>("/bne/requirements/"+encodeURIComponent(selected)+"/candidates?page="+p);setPeople(data.rows);setLast(data.last);setPage(data.page);setCandidateLoaded(true);}catch(e){fail(e);}finally{setBusy(false);}}
@@ -48,12 +52,14 @@ export default function NetworkBne({requirementId,admin}:{requirementId:string;a
   {["draft","rejected"].includes(current.state)&&req&&<form className="bne-form" onSubmit={publish}>
     <h4>Preparar oferta de empleo TEST</h4><p>Solo empleo dependiente real del empleador configurado, no licitaciones ni servicios de subcontratación. Completa datos reales, sin teléfonos, correos ni enlaces.</p>
     <label>Título<input required maxLength={100} value={form.tituloOferta||""} onChange={e=>update("tituloOferta",e.target.value)}/></label>
-    <label>Descripción pública<textarea required minLength={10} maxLength={2000} rows={4} value={form.descripcionOferta||""} onChange={e=>update("descripcionOferta",e.target.value)}/></label>
-    <div className="bne-fields">{cats.map(([key,field,label])=><label key={key}>{label}<select required disabled={!status||!(options[key]?.length)} value={form[field]||""} onChange={e=>update(field,e.target.value)}><option value="">Seleccionar</option>{(options[key]||[]).map(opt=><option key={opt.id} value={field==="codigoRangoSalarial"?opt.codigo:opt.id}>{opt.nombre}</option>)}</select></label>)}
-    {([["numeroPuestos","Vacantes",1],["experienciaRequerida","Años de experiencia",0]] as const).map(([key,label,min])=><label key={key}>{label}<input type="number" required min={min} value={form[key]||""} onChange={e=>update(key,e.target.value)}/></label>)}
+    <label>Descripción pública<textarea required minLength={10} maxLength={1800} rows={4} value={form.descripcionOferta||""} onChange={e=>update("descripcionOferta",e.target.value)}/></label>
+    <div className="bne-info">Los datos sugeridos son editables y deben corresponder al empleador. {defaults&&!defaults.salary_current&&"Sueldo mínimo sin verificación vigente: no publicar."}</div>
+    <div className="bne-fields"><label>Remuneración bruta mensual (CLP)<input type="number" required min={defaults?.salary||1} value={form.salary_clp||""} onChange={e=>update("salary_clp",e.target.value)}/></label><label>Jornada ordinaria completa (horas)<input readOnly value={form.weekly_hours||""}/></label>{cats.map(([key,field,label])=><label key={key}>{label}<select required disabled={!status||!(options[key]?.length)} value={form[field]||""} onChange={e=>update(field,e.target.value)}><option value="">Seleccionar</option>{(options[key]||[]).map(opt=><option key={opt.id} value={field==="codigoRangoSalarial"?opt.codigo:opt.id}>{opt.nombre}</option>)}</select></label>)}
+    {([["numeroPuestos","Vacantes",1],["experienciaRequerida","Años de experiencia",0]] as const).map(([key,label,min])=><label key={key}>{label}<input type="number" required min={min} readOnly={key==="numeroPuestos"} value={form[key]||""} onChange={e=>update(key,e.target.value)}/></label>)}
     {([["fechaInicioPublicacion","Inicio de publicación"],["fechaIncorporacion","Incorporación"]] as const).map(([key,label])=><label key={key}>{label}<input required type="date" value={form[key]||""} onChange={e=>update(key,e.target.value)}/></label>)}</div>
     <label className="bne-confirm"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/> Confirmo que es una oferta real del empleador autorizado y que se enviará exclusivamente a TEST.</label>
-    <button className="nw-btn nw-primary" disabled={!status||!confirmed||busy}>Enviar oferta a TEST</button>
+    <div className="bne-poster" aria-label="Vista previa gráfica del aviso, no se envía a BNE"><span>GALANT · OPORTUNIDAD LABORAL</span><h3>{form.tituloOferta||"Nueva oportunidad"}</h3><p>{req.public_location||"Ubicación por confirmar"} · {form.numeroPuestos||"—"} vacantes</p><strong>{form.weekly_hours||"—"} horas semanales · {form.salary_clp?Number(form.salary_clp).toLocaleString("es-CL",{style:"currency",currency:"CLP"}):"Sueldo por confirmar"}</strong><p>{form.descripcionOferta}</p><small>Vista previa interna · TEST · no constituye publicación BNE</small></div>
+    <button className="nw-btn nw-primary" disabled={!status||!confirmed||busy||!defaults?.salary_current}>Enviar oferta a TEST</button>
   </form>}
   {current.offer_id&&<div className="bne-candidates"><h4><Users size={18}/> Postulantes de esta oferta</h4><p>Consulta de TEST bajo demanda. No se incorporan a la base permanente.</p><button className="nw-btn" disabled={!status||busy} onClick={()=>void candidates(0)}>Consultar candidatos</button>
   {candidateLoaded&&!people.length&&<p>No hay postulantes en esta página.</p>}{people.map(person=>{const digits=(person.phone||"").replace(/\D/g,"");const phone=digits.length===9?"56"+digits:digits;return <article key={person.id}><strong>{person.name}</strong><span>{typeof person.fit==="number"?person.fit+"% ajuste BNE":"Sin ajuste informado"}</span><div className="nw-row">{/^569\d{8}$/.test(phone)&&<><a className="nw-btn" href={"tel:+"+phone}><Phone size={14}/> Llamar</a><a className="nw-btn" href={"https://wa.me/"+phone} target="_blank" rel="noreferrer">WhatsApp</a></>}{person.email&&/^[^\s@?&]+@[^\s@?&]+\.[^\s@?&]+$/.test(person.email)&&<a className="nw-btn" href={"mailto:"+person.email}><Mail size={14}/> Correo</a>}</div></article>;})}

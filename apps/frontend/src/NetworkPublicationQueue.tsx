@@ -20,7 +20,7 @@ type Queue = {
 };
 
 export default function NetworkPublicationQueue({ sites, open, review, openBne }: {
-  sites: Catalog["sites"]; open: (id: string) => void; review: (id: string) => void; openBne: (id: string) => void;
+  sites: Catalog["sites"]; open: (id: string) => void; review: (id: string) => void; openBne?: (id: string) => void;
 }) {
   const [chosen, setChosen] = useState<Queue["rows"][number] | null>(null);
   const [fb, setFb] = useState(true);
@@ -75,13 +75,13 @@ export default function NetworkPublicationQueue({ sites, open, review, openBne }
     try {
       if (bne) await change("/bne/requirements/" + encodeURIComponent(chosen.id) + "/draft");
       const id=chosen.id;setChosen(null);refresh(n=>n+1);
-      if(fb) review(id); else openBne(id);
+      if(fb) review(id); else openBne?.(id);
     } catch (err) {setActionError(err instanceof Error ? err.message : "No se pudo guardar el canal");}
     finally {setBusy(false);}
   }
   function age(row: Queue["rows"][number]) {
     const hours=Math.max(0,(now-Date.parse(row.last_interaction || row.created_at))/3600000);
-    const pending = row.state==="review" || row.facebook_state==="failed" || ["draft","rejected","uncertain","review_text"].includes(row.bne_state || "");
+    const pending = row.state==="review" || row.facebook_state==="uncertain" || row.facebook_state==="failed" || ["draft","rejected","uncertain","review_text"].includes(row.bne_state || "");
     if(!pending) return <small>Sin gestión interna pendiente</small>;
     if(!Number.isFinite(hours)) return <small>Fecha no disponible</small>;
     const cls=hours>=48?"late":hours>=24?"warn":"fresh";
@@ -132,8 +132,8 @@ export default function NetworkPublicationQueue({ sites, open, review, openBne }
             row.state === "published" ? "Publicación registrada" : label[row.state]}</span><div className="bne-channels">{row.facebook_selected && <span>Facebook</span>}{row.bne_state && <span>BNE · TEST · {row.bne_state === "pending_validation" ? "En validación" : row.bne_state === "draft" ? "Borrador" : row.bne_state}</span>}</div></td><td>{age(row)}</td>
           <td><div className="nw-row nw-wrap">
             <button type="button" className="nw-btn" onClick={() => open(row.id)}>Ver solicitud</button>
-            {(row.can_manage || row.can_bne) && <button type="button" className="nw-btn nw-primary" onClick={() => {setChosen(row);setFb(row.can_manage&&!row.facebook_selected);setBne(!row.can_manage||!!row.bne_state);setActionError("");}}>Gestionar aviso</button>}
-            {row.bne_state && <button className="nw-btn" type="button" onClick={()=>openBne(row.id)}>Abrir BNE</button>}
+            {(row.can_manage || (openBne && row.can_bne)) && <button type="button" className="nw-btn nw-primary" onClick={() => {if(!openBne){review(row.id);return;}setChosen(row);setFb(row.can_manage&&!row.facebook_selected);setBne(!row.can_manage||!!row.bne_state);setActionError("");}}>Gestionar aviso</button>}
+            {openBne && row.bne_state && <button className="nw-btn" type="button" onClick={()=>openBne?.(row.id)}>Abrir BNE</button>}
             {row.post_url && <a className="nw-btn" href={row.post_url} target="_blank" rel="noreferrer">Ver publicación</a>}
           </div></td>
         </tr>)}</tbody>

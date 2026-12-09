@@ -1,6 +1,7 @@
 """Scoped TEST pilot. No live production publication, no persistent candidate profiles."""
 from __future__ import annotations
-from datetime import date
+from datetime import date, timedelta
+from .bne_defaults import chile_today, ordinary_hours, salary_code
 import re
 from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -46,6 +47,17 @@ def external_error(exc):
 def status(user: User = Depends(authorized_user), db: Session = Depends(get_db)):
     reviewer(db,user)
     return {"configured":bne.configured(user.org_id),"environment":"TEST"}
+
+@router.get("/defaults")
+def defaults(user: User = Depends(authorized_user), db: Session = Depends(get_db)):
+    reviewer(db,user)
+    cfg=settings()
+    today=chile_today()
+    try: valid_until=date.fromisoformat(cfg.bne_salary_verified_until)
+    except ValueError: valid_until=date.min
+    return {"salary":cfg.bne_minimum_salary,"salary_verified_until":valid_until,
+            "salary_current":today<=valid_until,"hours":ordinary_hours(today),
+            "today":today,"suggested_start":today+timedelta(days=1)}
 
 @router.post("/verify")
 def verify(user: User = Depends(administrator), db: Session = Depends(get_db)):
@@ -95,9 +107,11 @@ def draft(rid: str, user: User = Depends(authorized_user), db: Session = Depends
 class Offer(BaseModel):
     model_config = ConfigDict(extra="forbid")
     version: int = Field(ge=1)
+    salary_clp: int = Field(gt=0,le=100000000)
+    weekly_hours: int = Field(gt=0,le=45)
     confirmed: Literal[True]
     tituloOferta: str = Field(min_length=3,max_length=100)
-    descripcionOferta: str = Field(min_length=10,max_length=2000)
+    descripcionOferta: str = Field(min_length=10,max_length=1800)
     idOcupacion: int = Field(gt=0)
     idNivelCargo: int = Field(gt=0)
     experienciaRequerida: int = Field(ge=0,le=80)
@@ -118,6 +132,19 @@ def publish(rid: str, body: Offer, user: User = Depends(authorized_user), db: Se
         raise HTTPException(422,"No incluyas datos de contacto ni enlaces en la oferta BNE")
     if body.fechaIncorporacion < body.fechaInicioPublicacion:
         raise HTTPException(422,"La incorporación no puede preceder a la publicación")
+    cfg = settings()
+    try: verified_until = date.fromisoformat(cfg.bne_salary_verified_until)
+    except ValueError: verified_until = date.min
+    if max(chile_today(),body.fechaIncorporacion,body.fechaInicioPublicacion)>verified_until:
+        raise HTTPException(409,"El valor del sueldo mínimo necesita actualización y verificación administrativa")
+    if body.fechaInicioPublicacion < chile_today():
+        raise HTTPException(422,"No se permite publicar con fecha de inicio pasada")
+    if body.salary_clp < cfg.bne_minimum_salary or body.weekly_hours != ordinary_hours(body.fechaIncorporacion):
+        raise HTTPException(422,"Este piloto requiere jornada ordinaria completa y remuneración igual o superior al mínimo general vigente")
+    try: salary_options=bne.catalog("salary")
+    except bne.BneError as exc: raise external_error(exc) from None
+    if salary_code(salary_options,body.salary_clp) != body.codigoRangoSalarial:
+        raise HTTPException(422,"No se pudo verificar el tramo salarial con el catálogo vigente BNE")
     # Validate all coded inputs against the actual TEST catalog, not example IDs.
     for key,val,field in [
         ("occupations",body.idOcupacion,"id"),("levels",body.idNivelCargo,"id"),
@@ -130,6 +157,8 @@ def publish(rid: str, body: Offer, user: User = Depends(authorized_user), db: Se
             raise HTTPException(422,f"Valor de catálogo inválido: {key}")
     lock_org(db,user)
     req = scoped(db,user,rid)
+    if body.numeroPuestos != req.workers:
+        raise HTTPException(422,"Las vacantes deben coincidir con la solicitud vigente")
     if req.state != "published" or req.search_outcome or req.version != body.version:
         raise HTTPException(409,"La solicitud cambió o ya no está activa. Vuelve a cargarla.")
     row = record(db,user,rid)
@@ -138,8 +167,9 @@ def publish(rid: str, body: Offer, user: User = Depends(authorized_user), db: Se
     row.state, row.actor_id, row.updated_at = "sending", user.id, utcnow()
     event(db,user,"requirement",rid,None,{"bne_state":"sending"},"Envío BNE TEST confirmado")
     db.commit() # Durable reservation before the external POST. Never blindly retry.
-    payload = body.model_dump(mode="json",exclude={"version","confirmed"})
-    payload.update(idEmpresario=settings().bne_company_id,practicaProfesional=False,numeroInvitaciones=1)
+    payload = body.model_dump(mode="json",exclude={"version","confirmed","salary_clp","weekly_hours"})
+    payload["descripcionOferta"] = body.descripcionOferta.strip() + f"\nJornada ordinaria: {body.weekly_hours} horas semanales. Remuneración bruta mensual: ${body.salary_clp} CLP."
+    payload.update(idEmpresario=settings().bne_company_id,practicaProfesional=False,numeroInvitaciones=min(100,body.numeroPuestos*10))
     try:
         code,data,corr = bne.call("POST",bne.O+"/ofertas/v2",payload,timeout=60)
         row.http_status,row.correlation_id = code,corr
