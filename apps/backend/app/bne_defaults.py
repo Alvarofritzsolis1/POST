@@ -65,3 +65,71 @@ def has_contact(value):
         elif c not in " +-().":
             digits=""
     return False
+
+# Explicit requirements only. No personal data or private notes are copied into the advert.
+_TRADE_TERMS = ("albanil","carpinter","pintur","pintor","gasfit","gafit","electric","ceramic","enfierr","fierr","hormigon","moldaj","encofr","tabiqu","yeso","yeser","estuc","techumbr","techero","impermeabil","soldad","estructuras metalicas","ventana","puerta","pisos","climatiz","excavac","movimiento de tierra","paviment","jardiner","paisaj","terminacion")
+def manual_trade(specialty,title=""):
+    s=normalize(specialty)
+    t=normalize(title)
+    if any(word in t.split() for word in ("jefe","gerente","supervisor","capataz","residente","director","encargado")):
+        return False
+    return any(term in s for term in _TRADE_TERMS)
+
+def managerial_level(value):
+    return any(word in normalize(value) for word in ("ejecutivo","gerente","directivo","direccion","jefatura","supervisor","alta gerencia"))
+
+def requirement_conditions(req,on=None):
+    """Extract explicit positive conditions, not inferred salary or invented start."""
+    import re
+    on=on or chile_today()
+    text=normalize((req.description or "")[:4000])
+    title=normalize(req.title or "")
+    result={}
+    # Split clauses and exclude negated/conditional statements conservatively.
+    clauses=[c.strip() for c in re.split(r"[.;\n!?]",text) if c.strip()]
+    positive=[c for c in clauses if not re.search(r"\b(no|excepto|quizas|posible|opcional|a confirmar|por confirmar|por definir|no confirmado)\b",c)]
+    if not req.start_date_pending:
+        result["start"]=req.start_date.isoformat()
+        result["start_source"]="solicitud"
+    else:
+        dates=set()
+        immediate=False
+        for clause in positive:
+            if re.search(r"\b(?:inicio|incorporacion|comenzar|ingreso|entrada)\b",clause):
+                for match in re.finditer(r"\b(?:inicio|incorporacion|ingreso|entrada|comenzar)(?:\s+(?:el|desde|para|previsto|estimado|de))*\s*[:=]?\s*(\d{1,2})[/-](\d{1,2})[/-](\d{4})\b",clause):
+                    try: dates.add(date(int(match[3]),int(match[2]),int(match[1])))
+                    except ValueError: pass
+                for match in re.finditer(r"\b(?:inicio|incorporacion|ingreso|entrada|comenzar)(?:\s+(?:el|desde|para|previsto|estimado|de))*\s*[:=]?\s*(\d{4})-(\d{2})-(\d{2})\b",clause):
+                    try: dates.add(date(int(match[1]),int(match[2]),int(match[3])))
+                    except ValueError: pass
+            if re.search(r"\b(?:incorporacion|inicio|ingreso|disponibilidad)\s+(?:inmediat[ao]|hoy|a partir de hoy)\b",clause):
+                immediate=True
+        if len(dates)==1 and not immediate:
+            result["start"]=next(iter(dates)).isoformat()
+            result["start_source"]="texto de solicitud"
+        elif immediate and not dates:
+            result["start"]=on.isoformat()
+            result["start_source"]="incorporación inmediata solicitada"
+    experiences=set()
+    salaries=set()
+    contracts=set()
+    # Explicit non-requirement is valid; don't equate unspecified with zero.
+    for clause in clauses:
+        if re.search(r"\b(?:sin experiencia|no se requiere experiencia|no requiere experiencia)\b",clause) and not re.search(r"\b(?:pero|aunque|preferible|deseable|excepto)\b",clause):
+            experiences.add(0)
+    for clause in positive:
+        for m in re.finditer(r"\b(\d{1,2})\s*anos?\s+(?:de\s+)?experiencia\b|\bexperiencia\s*(?:minima|requerida|de)?\s*[:=]?\s*(\d{1,2})\s*anos?\b",clause):
+            v=int(m[1] or m[2])
+            if v<=80: experiences.add(v)
+        # Only clearly stated monthly gross pay, never amounts for subcontracted work.
+        if re.search(r"\b(?:sueldo|remuneracion)\s+brut[ao]\s+mensual\b",clause) and not re.search(r"\b(?:entre|hasta|desde|aproximado|liquido)\b",clause):
+            for m in re.finditer(r"\b(?:sueldo|remuneracion)\s+brut[ao]\s+mensual\s*[:=]?\s*\$?\s*([0-9]{5,9}|[0-9]{1,3}(?: [0-9]{3}){1,2})\b",clause):
+                v=int(m[1].replace(" ",""))
+                if 0<v<=100000000: salaries.add(v)
+        for kind,pattern in (("obra",r"\bcontrato\s+por\s+(?:obra(?:\s+o\s+faena)?|faena)\b"),("fijo",r"\bcontrato\s+(?:a\s+)?plazo\s+fijo\b"),("indefinido",r"\bcontrato\s+indefinido\b")):
+            if re.search(pattern,clause): contracts.add(kind)
+    if len(experiences)==1: result["experience"]=next(iter(experiences))
+    if len(salaries)==1: result["salary"]=next(iter(salaries))
+    if len(contracts)==1: result["contract_kind"]=next(iter(contracts))
+    result["manual_trade"]=manual_trade(req.specialty,title)
+    return result

@@ -1,28 +1,60 @@
 import type {Requirement} from "./networkApi";
+import {tradeFor} from "./networkRecruitmentCatalog";
 export type Choice={id:number;codigo?:string;nombre:string};
 export type Defaults={salary:number;hours:number;today:string;suggested_start:string};
-export type Preparation={public_location:string;location:{commune:string;region:string}|null;site_hint:{commune:string;region:string}|null;location_source:string;defaults:Record<string,string|number>;revision:number;can_remember:boolean};
+export type Preparation={public_location:string;location:{commune:string;region:string}|null;site_hint:{commune:string;region:string}|null;location_source:string;defaults:Record<string,string|number>;revision:number;can_remember:boolean;conditions?:{start?:string;start_source?:string;experience?:number;salary?:number;contract_kind?:string;manual_trade:boolean}};
 const norm=(s:string)=>s.slice(0,256).normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim();
 function unique(options:Choice[]|undefined,match:(o:Choice)=>boolean):string|undefined{
  const list=(options||[]).filter(match);return list.length===1?String(list[0].id):undefined;
 }
+// Ordered exact aliases; IDs always resolved against the official environment catalog.
 const aliases:Record<string,string[]>={
- carpinteria:["carpintero","carpinteros","carpintero de obra","carpinteros de armar y de obra","carpinteros de armar y de obra de construccion"],
- moldaje:["carpintero de moldaje","carpintero encofrador","encofrador","encofradores"],
- fierro:["enfierrador","fierrero","armador de hierro","armadores de estructuras de hormigon armado"],
- enfierradura:["enfierrador","fierrero","armador de hierro","armadores de estructuras de hormigon armado"],
- albanileria:["albanil","albaniles","albaniles y mamposteros"],
- pintura:["pintor","pintores","pintor de construccion","pintores y empapeladores"],
- gasfiteria:["gasfiter","fontanero","fontaneros e instaladores de tuberias"],
- electricidad:["electricista","electricistas","electricistas de obras y afines"],
- ceramica:["ceramista","colocador de baldosas","soladores y colocadores de baldosas"],
- soldadura:["soldador","soldadores","soldadores y oxicortadores"],
- yeso:["yesero","yeseros"], hormigon:["hormigonero","operarios en cemento armado enfoscadores y afines"]
+ albanileria:["albaniles y mamposteros","albanil","albaniles"],
+ carpinteria:["carpinteros de armar y de blanco","carpinteros de obra","carpinteros de armar y de obra","carpinteros de armar y de obra de construccion","carpintero de obra","carpintero","carpinteros"],
+ pintura:["pintores y empapeladores","pintores de construccion","pintor de construccion","pintor","pintores"],
+ gasfiteria:["fontaneros e instaladores de tuberias","gasfiter","fontanero","gasfiteros"],
+ electricidad:["electricistas de obras y afines","electricista","electricistas"],
+ ceramica:["soladores y colocadores de baldosas","colocadores de baldosas","ceramista","colocador de baldosas"],
+ enfierradura:["armadores de estructuras de hormigon armado","enfierrador","fierrero","armador de hierro"],
+ hormigon:["operarios en cemento armado enfoscadores y afines","hormigonero"],
+ moldajes:["carpinteros encofradores","encofradores","carpintero de moldaje","carpintero encofrador","encofrador"],
+ tabiqueria:["instaladores de tabiques","tabiqueros","tabiquero","instaladores de paneles de yeso"],
+ yeso:["yeseros","yesero","yeseros y escayolistas"],
+ estuco:["estuqueros","estuquero","revocadores"],
+ techumbre:["techadores","techero","techadores y otros trabajadores de la construccion"],
+ impermeabilizacion:["impermeabilizadores","impermeabilizador","aisladores"],
+ soldadura:["soldadores y oxicortadores","soldador","soldadores"],
+ "estructuras-metalicas":["montadores de estructuras metalicas","montadores de estructuras de acero","montador de estructuras metalicas"],
+ ventanas:["instaladores de ventanas","cristaleros","vidrieros","ventanero"],
+ puertas:["instaladores de puertas","instalador de puertas","carpinteros de armar y de blanco","carpinteros de obra"],
+ pisos:["soladores y colocadores de baldosas","instaladores de pisos","colocadores de pisos"],
+ climatizacion:["mecanicos montadores de instalaciones de refrigeracion y climatizacion","mecanicos de refrigeracion y climatizacion","instaladores de aire acondicionado"],
+ excavaciones:["operadores de maquinas de movimiento de tierras y afines","operadores de excavadoras","operador de excavadora"],
+ "movimiento-tierra":["operadores de maquinas de movimiento de tierras y afines","operadores de maquinaria de movimiento de tierras"],
+ pavimentacion:["pavimentadores","pavimentador","operadores de maquinas de pavimentacion"],
+ jardineria:["jardineros y horticultores","jardineros","jardinero"],
+ paisajismo:["jardineros y horticultores","paisajistas","paisajista"],
+ terminaciones:["otros operarios de la construccion y afines no clasificados bajo otros epigrafes","trabajadores de terminaciones"]
 };
+function firstExact(options:Choice[]|undefined,names:string[]):string|undefined{
+ for(const name of names){const matches=(options||[]).filter(o=>norm(o.nombre)===norm(name));if(matches.length===1)return String(matches[0].id);}
+ return undefined;
+}
 function occupation(options:Choice[]|undefined,specialty:string){
- const n=norm(specialty),exact=unique(options,o=>norm(o.nombre)===n);
- if(exact)return exact;
- return unique(options,o=>(aliases[n]||[]).includes(norm(o.nombre)));
+ const trade=tradeFor(specialty);
+ return firstExact(options,[specialty,...(aliases[trade?.id||norm(specialty)]||[])]);
+}
+export function incompatibleLevel(name:string,manual:boolean):boolean{
+ return manual&&/ejecutiv|gerent|directiv|direccion|jefatura|supervisor|alta gerencia/.test(norm(name));
+}
+function operationalLevel(options:Choice[]|undefined):string|undefined{
+ const choices=(options||[]).filter(o=>!incompatibleLevel(o.nombre,true));
+ return firstExact(choices,["Operario","Operativo","Trabajador","Trabajadores","Operarios","Maestro","Personal operativo","Trabajador no calificado","Trabajador calificado","Obrero"])
+   ||unique(choices,o=>/^(trabajador(?:es)?(?: as)? |operario(?:s)? |operativo )/.test(norm(o.nombre)));
+}
+function contractChoice(options:Choice[]|undefined,kind:string|undefined){
+ const names:Record<string,string[]>={obra:["Contrato por obra o faena","Por obra o faena","Obra o faena","Contrato por obra","Contrato por faena"],fijo:["Contrato a plazo fijo","Contrato plazo fijo","Plazo fijo"],indefinido:["Contrato indefinido","Indefinido"]};
+ return firstExact(options,names[kind||""]||[]);
 }
 function regionMatch(options:Choice[]|undefined,region:string){
  const n=norm(region),exact=unique(options,o=>norm(o.nombre)===n);
@@ -39,17 +71,20 @@ export function salaryRange(options:Choice[],salary:number):string|undefined{
 }
 export const codedFields=["idOcupacion","idNivelCargo","idDiasPublicacion","idTipoContrato","idTipoJornada","codigoRangoSalarial","idRegion","idComuna"];
 export function autoBneFields(req:Requirement,d:Defaults,options:Record<string,Choice[]>,old:Record<string,string>,prep?:Preparation|null):Record<string,string>{
- const out:Record<string,string>={};const saved=prep?.defaults||{};
+ const out:Record<string,string>={};const saved=prep?.defaults||{};const conditions=prep?.conditions;
  const put=(key:string,val:string|undefined)=>{if(!old[key]&&val!==undefined&&val!=="")out[key]=val;};
  const label=(key:string,value:unknown)=>typeof value==="string"?unique(options[key],o=>norm(o.nombre)===norm(value)):undefined;
- put("salary_clp",String(Math.max(d.salary,Number(saved.salary)||0)));
+ put("salary_clp",String(conditions?.salary??Math.max(d.salary,Number(saved.salary)||0)));
  put("weekly_hours",String(d.hours));
  put("fechaInicioPublicacion",d.today);
- if(!req.start_date_pending&&req.start_date>=d.today)put("fechaIncorporacion",req.start_date);
+ const start=conditions?.start||(!req.start_date_pending?req.start_date:"");
+ if(start&&start>=d.today)put("fechaIncorporacion",start);
  put("idOcupacion",label("occupations",saved.occupation)||occupation(options.occupations,req.specialty));
- put("idNivelCargo",label("levels",saved.level));
- put("idTipoContrato",label("contracts",saved.contract));
- if(typeof saved.experience==="number")put("experienciaRequerida",String(saved.experience));
+ const rememberedLevel=typeof saved.level==="string"&&!incompatibleLevel(saved.level,!!conditions?.manual_trade)?label("levels",saved.level):undefined;
+ put("idNivelCargo",rememberedLevel||(conditions?.manual_trade?operationalLevel(options.levels):undefined));
+ put("idTipoContrato",contractChoice(options.contracts,conditions?.contract_kind)||label("contracts",saved.contract));
+ if(typeof conditions?.experience==="number")put("experienciaRequerida",String(conditions.experience));
+ else if(typeof saved.experience==="number")put("experienciaRequerida",String(saved.experience));
  put("idTipoJornada",unique(options.schedules,o=>["jornada completa","completa","tiempo completo"].includes(norm(o.nombre))));
  // BNE requires a duration; choose the shortest supported period covering the worksite's request deadline.
  const duration=req.start_date_pending?14:Math.ceil((Date.parse(req.deadline)-Date.parse(d.today))/86400000)+1;
