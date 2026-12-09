@@ -97,6 +97,9 @@ services:
     command: ["python", "-m", "app.worker"]
     environment:
       <<: *backend
+      BNE_ENABLED: "false"
+      BNE_CONSUMER_KEY: ""
+      BNE_CONSUMER_SECRET: ""
       AI_CREDENTIAL_ENCRYPTION_KEY: ${AI_CREDENTIAL_ENCRYPTION_KEY:-}  # Messenger puede usar el equipo IA configurado
       FACEBOOK_PAGE_TOKEN: ${FACEBOOK_PAGE_TOKEN:-}
     volumes: ["./preview-storage:/data/private"]
@@ -115,6 +118,9 @@ services:
     command: ["python", "-m", "app.network_facebook"]
     environment:
       <<: *backend
+      BNE_ENABLED: "false"
+      BNE_CONSUMER_KEY: ""
+      BNE_CONSUMER_SECRET: ""
       # This process also handles Messenger and must decrypt explicitly
       # configured, verified AI-team keys. Never expose keys to the frontend.
       AI_CREDENTIAL_ENCRYPTION_KEY: ${AI_CREDENTIAL_ENCRYPTION_KEY:-}

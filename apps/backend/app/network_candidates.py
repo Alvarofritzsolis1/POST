@@ -751,6 +751,8 @@ def close_candidate_search(
         raise HTTPException(403, "Tu perfil no puede finalizar la búsqueda")
     lock_org(db, user)
     requirement = requirement_for(db, user, requirement_id, detail=True)
+    from .network_bne_lifecycle import ensure_bne_retired
+    ensure_bne_retired(db, requirement)
     if user.role == "resident" and user.id != requirement.created_by:
         raise HTTPException(403, "Solo puedes cerrar tus propios requerimientos")
     if requirement.search_outcome:

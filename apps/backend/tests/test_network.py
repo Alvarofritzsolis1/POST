@@ -1212,3 +1212,40 @@ def test_quick_resident_request_notifies_management_once(network):
         assert sum(row["resource_id"] == req["id"] for row in notices) == 1
     assert n["a"].get(ROOT + "/publication-queue").status_code == 403
     assert all(note["resource_id"] != req["id"] for note in n["b"].get(ROOT + "/notifications").json()["rows"])
+
+
+def test_bne_draft_permissions_and_persistence(network):
+    n=network
+    req=requirement(n)
+    path="/bne/requirements/"+req["id"]
+    assert n["send"](n["a"],path+"/draft").status_code==403
+    created=n["send"](n["admin"],path+"/draft")
+    assert created.status_code==200, created.text
+    assert created.json()["draft_revision"]==0
+    body={"version":req["version"],"draft_revision":0,"fields":{"tituloOferta":"Carpintería de terminaciones","numeroPuestos":"3"}}
+    saved=n["send"](n["admin"],path+"/draft",body,"PUT")
+    assert saved.status_code==200,saved.text
+    assert saved.json()["draft_revision"]==1
+    assert n["send"](n["admin"],path+"/draft",body,"PUT").status_code==409
+    outsider=n["login"]("outside@network.example.cl")
+    assert n["send"](outsider,path+"/draft",body,"PUT").status_code in {403,404}
+    n["engine"].dispose()
+    rows=n["admin"].get(ROOT+"/bne/requirements").json()
+    restored=next(r for r in rows if r["id"]==req["id"])
+    assert restored["draft_data"]==body["fields"]
+    assert restored["draft_revision"]==1
+    queue=n["admin"].get(ROOT+"/publication-queue").json()
+    assert next(r for r in queue["rows"] if r["id"]==req["id"])["bne_state"]=="draft"
+
+def test_bne_active_offer_blocks_internal_withdrawal(network):
+    from app.network_models import NetworkBnePublication
+    n=network
+    req=requirement(n)
+    path="/bne/requirements/"+req["id"]
+    assert n["send"](n["admin"],path+"/draft").status_code==200
+    with n["Session"].begin() as db:
+        item=db.scalar(select(NetworkBnePublication).where(NetworkBnePublication.requirement_id==req["id"]))
+        item.state="pending_validation"
+        item.offer_id="1234"
+    assert n["send"](n["admin"],"/requirements/"+req["id"]+"?version="+str(req["version"]),method="DELETE").status_code==409
+    assert n["send"](n["admin"],"/requirements/"+req["id"]+"/return",{"version":req["version"],"reason":"Corregir aviso"}).status_code==409

@@ -37,6 +37,7 @@ from .network_models import (
     NetworkWorksiteZone,
 )
 from .network_history import history_view
+from .network_bne_lifecycle import ensure_bne_retired
 from .network_candidates import candidate_management_summaries
 from .galancito_communes import commune_catalog
 from .network_analytics import analysis_csv, search_analysis
@@ -743,6 +744,10 @@ def delete_requirement(
         raise HTTPException(404, "Requerimiento no encontrado")
     if row.state in {"deleted", "archived"}:
         return {"id": row.id, "deleted": True, "archived": row.state == "archived"}
+    bne_row = ensure_bne_retired(db, row)
+    if bne_row and bne_row.state in {"draft","rejected"}:
+        bne_row.state="cancelled"
+        bne_row.updated_at=utcnow()
     if row.publish_to_facebook:
         if user.role != "admin":
             raise HTTPException(403, "Administración debe retirar la solicitud con aviso en Facebook")
@@ -837,6 +842,7 @@ def return_requirement(record_id: str, body: ReturnRequirementInput,
         raise HTTPException(403, "No tienes permiso de gestión de avisos")
     row = requirement_for(db, user, record_id, detail=True)
     check_version(row, body.version)
+    ensure_bne_retired(db, row)
     reason = body.reason.strip()
     if len(reason) < 3:
         raise HTTPException(422, "Indica el motivo de la devolución")
@@ -2208,7 +2214,7 @@ def publication_queue(
     ).scalar_subquery()
     publication_state = case(
         ((req.state == "draft") & (req.return_reason != ""), "returned"),
-        (bne_state.in_(["draft", "rejected", "uncertain", "sending", "review_text"]), "preparing"),
+        (bne_state.in_(["draft", "rejected", "uncertain", "sending", "review_text", "closing", "close_uncertain", "close_rejected"]), "preparing"),
         (post_state.in_(["published", "registered"]), "published"),
         ((post_state.is_not(None)) | req.publish_to_facebook.is_(True) | bne_state.is_not(None), "preparing"),
         else_="review",

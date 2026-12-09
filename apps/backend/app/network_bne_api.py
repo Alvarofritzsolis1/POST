@@ -269,3 +269,42 @@ def cv(rid: str,person_id: int,user: User=Depends(authorized_user),db: Session=D
         raise external_error(exc) from None
     return Response(content,media_type="application/pdf",headers={"Content-Disposition":"attachment; filename=cv-bne.pdf",
                     "Cache-Control":"no-store","X-Content-Type-Options":"nosniff"})
+
+class RetireInput(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    reason_id: int=Field(gt=0)
+    confirmed: Literal[True]
+
+@router.post("/requirements/{rid}/deactivate")
+def deactivate(rid: str,body: RetireInput,user: User=Depends(authorized_user),db: Session=Depends(get_db)):
+    ready(db,user)
+    scoped(db,user,rid)
+    try: reasons=bne.catalog("reasons")
+    except bne.BneError as exc: raise external_error(exc) from None
+    if not any(item.get("id")==body.reason_id for item in reasons):
+        raise HTTPException(422,"Motivo de desactivación inválido")
+    lock_org(db,user)
+    req=scoped(db,user,rid)
+    row=record(db,user,rid)
+    if not row or not row.offer_id or not row.offer_id.isascii() or not row.offer_id.isdecimal():
+        raise HTTPException(409,"No hay oferta BNE confirmada")
+    if row.state=="deactivated":
+        return view(row)
+    if row.state not in {"pending_validation","review_text","close_uncertain","close_rejected"}:
+        raise HTTPException(409,"La oferta no está disponible para desactivación")
+    row.state="closing"
+    row.actor_id=user.id
+    row.updated_at=utcnow()
+    db.commit()
+    try:
+        code,_,corr=bne.call("PATCH",f"{bne.O}/ofertas/{row.offer_id}/activar",
+                           {"idTipoOferta":0,"activada":"0","idMotivoDesactivacion":body.reason_id})
+        row.http_status,row.correlation_id=code,corr
+        row.state="deactivated" if code==204 else "close_uncertain"
+    except bne.BneError as exc:
+        row.http_status,row.correlation_id=exc.status,exc.correlation
+        row.state="close_rejected" if exc.status in {400,401,403,422,429} else "close_uncertain"
+    row.updated_at=utcnow()
+    event(db,user,"requirement",req.id,None,{"bne_state":row.state},"Retiro BNE TEST")
+    db.commit()
+    return view(row)

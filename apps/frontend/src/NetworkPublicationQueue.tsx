@@ -81,7 +81,7 @@ export default function NetworkPublicationQueue({ sites, open, review, openBne }
   }
   function age(row: Queue["rows"][number]) {
     const hours=Math.max(0,(now-Date.parse(row.last_interaction || row.created_at))/3600000);
-    const pending = row.state==="review" || row.facebook_state==="uncertain" || row.facebook_state==="failed" || ["draft","rejected","uncertain","review_text","sending"].includes(row.bne_state || "");
+    const pending = row.state==="review" || row.facebook_state==="uncertain" || row.facebook_state==="failed" || ["draft","rejected","uncertain","review_text","sending","close_uncertain","close_rejected","closing"].includes(row.bne_state || "");
     if(!pending) return <small>Sin gestión interna pendiente</small>;
     if(!Number.isFinite(hours)) return <small>Fecha no disponible</small>;
     const cls=hours>=48?"late":hours>=24?"warn":"fresh";
