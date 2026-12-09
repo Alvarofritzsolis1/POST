@@ -169,8 +169,12 @@ def local_first_messenger(cfg) -> bool:
                 and cfg.galancito_local_model == QWEN_2B)
 
 
+def qwen_only_messenger(cfg) -> bool:
+    return bool(getattr(cfg, "facebook_qwen_only", False) or getattr(cfg, "galancito_hyper_power", False))
+
+
 def messenger_external_fallback_selected(db, org_id: str, cfg) -> bool:
-    if db is None or not local_first_messenger(cfg):
+    if qwen_only_messenger(cfg) or db is None or not local_first_messenger(cfg):
         return False
     policy = db.get(AIOrchestration, org_id)
     return bool(policy and policy.enabled and policy.fallback_enabled
@@ -184,6 +188,8 @@ def messenger_external_fallback_enabled(db, org_id: str, cfg) -> bool:
 
 def messenger_ai_source(db, org_id: str, cfg=None) -> str:
     cfg = cfg or settings()
+    if qwen_only_messenger(cfg):
+        return "ollama" if local_first_messenger(cfg) else "disabled"
     if not cfg.facebook_ai_enabled:
         return "disabled"
     if local_first_messenger(cfg):

@@ -18,7 +18,7 @@ from .db import SessionLocal
 from .facebook_availability_reply import availability_reply
 from .facebook_worksite_reply import application_reply, worksite_reply
 from .facebook_ai import (LOCAL_REPLY_INSTRUCTIONS, REPLY_INSTRUCTIONS, generate_text,
-                          messenger_contact_ai_source, local_first_messenger, messenger_external_fallback_enabled)
+                          messenger_contact_ai_source, local_first_messenger, messenger_external_fallback_enabled, qwen_only_messenger)
 from .galancito_hybrid import needs_external_help, select_response
 from .ai_gateway import AIServiceError, orchestrated_text
 from .galancito_flow import wants_human, safe_ai_reply, consented_for, messenger_model_authorized, grounded_reply, retired_permission_prompt
@@ -46,6 +46,7 @@ from .galancito_runtime import infer, record_run
 from .galancito_local import generate_local_text, last_timings, MAX_CONTEXT_CHARS
 from .galancito_escalation import flag_for_human
 from .ai_defect_learning import approved_coaching
+from .galancito_qwen_only import verified_qwen_reply
 
 DRAFT_LEASE = timedelta(seconds=150)
 
@@ -315,6 +316,18 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                 job.body, job.state, job.error = "", "cancelled", "Aviso de autorización retirado"
                 return True
             job.body = reply
+        strict = qwen_only_messenger(cfg) and job.operator_id is None
+        strict_guide = job.body if strict and job.state == "pending" else ""
+        if strict:
+            # Refusal/handoff/privacy take precedence. No scripted acknowledgement
+            # is sent and no refused contact is processed by the model.
+            if not (local_first_messenger(cfg) and messenger_model_authorized(cfg, lead, "ollama")):
+                if not (lead.ai_paused or lead.needs_support or lead.ai_consent_state == "declined"):
+                    flag_for_human(db, lead, "Qwen exclusivo no autorizado o no disponible")
+                job.state, job.error = "cancelled", "Sin respuesta automática: Qwen exclusivo no autorizado"
+                return True
+            # Includes scripted pending jobs created by webhook, inbox sync and old versions.
+            job.state, job.ai_generated = "ai_pending", True
         ai_source = messenger_contact_ai_source(db, lead, cfg) if job.state == "ai_pending" else "disabled"
         if job.state == "ai_pending" and lead.needs_support:
             job.state, job.error = "cancelled", "El contacto pidió apoyo: revisión humana prioritaria"
@@ -409,6 +422,8 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                     evidence = evidence or retrieve(db, lead.org_id, topic, "messenger")
                     if not evidence and prior_question and len(plain(topic).split()) <= 5:
                         evidence = retrieve(db, lead.org_id, topic + " " + prior_question, "messenger")
+            if strict:
+                model_needed = bool(latest)
             trace["semantic_reasoning_requested"] = semantic_reasoning
             trace["contextual_turn"] = bool(structured_fragments)
             trace["fragment_count"] = len(structured_fragments)
@@ -451,6 +466,8 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
     graph_calls = 0
     selected_draft = None
     selected_provider = None
+    raw_qwen_draft = None
+    strict_verified = False
     try:
         if state == "ai_pending" and model_needed and not simulated:
             # The worker is actively handling this contact now. Do not claim
@@ -474,6 +491,8 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                 verified_explanation=bool(help_answer and "?" not in help_answer),
             )
             decision, declarations, drafted = generated
+            if strict and decision and source == "ai" and drafted == decision.r.strip():
+                raw_qwen_draft = drafted
             trace["model_draft_validated"] = bool(drafted and source in {"ai", "external"})
             if decision:
                 intent = decision.i
@@ -581,6 +600,8 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                                  generate_text(REPLY_INSTRUCTIONS, prepared_context, 550, **model_options))),
                                 org_id=org_id if ai_source == "team" else None)
                         timings = last_timings.get()
+                    if strict and not semantic_protocol and not contact_turn and ai_source == "ollama":
+                        raw_qwen_draft = drafted
                     if semantic_protocol and drafted:
                         drafted, semantic_proposal = decode_local_reply(drafted, latest, facts)
                     grounding = context + ("\nPropuesta para confirmar: " + semantic_proposal["question"] if semantic_proposal else "")
@@ -635,6 +656,41 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
             else:
                 failed_ai = True
                 trace["fallback_reason"] = "unverified_worksite_details"
+        if strict:
+            # Only the exact final text generated by the verified local model may pass.
+            # A guided recovery is evidence, never a message to send as-is.
+            strict_verified = bool(not failed_ai and raw_qwen_draft and body == raw_qwen_draft
+                and verified_qwen_reply(body, context, timings, facts))
+            if not strict_verified and not requested_handoff and not failed_ai:
+                guidance = messenger_prompt_text(strict_guide or body or fast or "")[:550]
+                supplied = ("Orientación verificada (no copiar como plantilla; redacta tu respuesta): "
+                            + guidance + "\n" + context)[:MAX_CONTEXT_CHARS]
+                if (supplied and not private_data(supplied)
+                        and utcnow() - aware(claimed_at) < DRAFT_LEASE - timedelta(seconds=65)):
+                    try:
+                        with session_factory.begin() as db:
+                            current = db.get(FacebookLead, lead_id)
+                            current_job = db.get(FacebookChatMessage, job_id)
+                            if (current is None or current_job is None or current_job.state != "drafting"
+                                    or aware(current_job.updated_at) != aware(claimed_at)
+                                    or current.last_inbound_at != inbound_at
+                                    or not messenger_model_authorized(cfg, current, "ollama")):
+                                raise ValueError("La conversación cambió")
+                            candidate = infer(db, lambda: generate_local_text(LOCAL_REPLY_INSTRUCTIONS, supplied, 550))
+                            step = last_timings.get()
+                            totals = {k: timings.get(k, 0) + step.get(k, 0) for k in ("local_model_calls", "input_tokens", "output_tokens")}
+                            timings = {**timings, **step, **totals}
+                        if verified_qwen_reply(candidate, supplied, step, facts):
+                            body, strict_verified = candidate, True
+                    except (RuntimeError, ValueError, OSError):
+                        strict_verified = False
+            if strict_verified:
+                source, selected_provider, selected_draft = "ai", "local_model", body
+                trace["qwen_only_verified"] = True
+            else:
+                failed_ai = True
+                trace["qwen_only_verified"] = False
+                trace["fallback_reason"] = "qwen_only_no_validated_reply"
         if automated_reply and retired_permission_prompt(body):
             failed_ai, source = True, "fallback"
         # Re-check after slow inference: a human may have taken over or the
@@ -716,6 +772,10 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                         trace["model_error"] = True
                 if requested_handoff:
                     flag_for_human(db, current, "Solicitó atención humana")
+            if strict and (not strict_verified or body != selected_draft):
+                # Last gate AFTER all intake/recovery branches, before any network send.
+                failed_ai = True
+                trace["qwen_only_verified"] = False
             trace["profile_fields_after"] = sorted(key for key, value in profile_facts(current).items() if value is not None and value != "" and value != [] and key != "turn_changed")
             if failed_ai:
                 flag_for_human(db, current, "Galancito no obtuvo una respuesta confirmada; revisión pendiente")
