@@ -346,3 +346,18 @@ def test_master_rejects_invented_baseline_even_for_clarification():
     assert validated_reply(decision, {}, [], fragment.text, (fragment,), model_led=True,
                            rejections=reasons) is None
     assert "unknown_reference_area" in reasons
+
+
+def test_historical_recall_never_includes_current_or_assistant_messages():
+    from types import SimpleNamespace
+    from app.galancito_historical_recall import relevant_history
+    def msg(direction, body):
+        return SimpleNamespace(direction=direction, body=body, consent_decision=None)
+    rows = [msg("inbound", "Pintura exterior presupuesto actual"),
+            msg("outbound", "Respuesta anterior")]
+    rows += [msg("inbound", "Otro asunto")] * 5
+    rows += [msg("outbound", "Pintura exterior presupuesto inventado"),
+             msg("inbound", "Pintura exterior requiere andamios"),
+             msg("inbound", "Mi nombre pintura exterior")]
+    fragments = (Fragment("m", utcnow(), rows[0].body),)
+    assert relevant_history(rows, fragments) == ["Pintura exterior requiere andamios"]

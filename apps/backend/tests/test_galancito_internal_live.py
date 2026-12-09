@@ -465,3 +465,27 @@ def test_hyper_current_workers_count_respects_permissions(network, monkeypatch):
                 assert "requiere un perfil autorizado" in response.json()["answer"]
     finally:
         settings.cache_clear()
+
+
+def test_hyper_module_data_has_explicit_scope_and_role(network, monkeypatch):
+    from app.config import settings
+    from app.galancito_module_data import module_query
+    assert module_query("¿Cuántas filas INE hay?") == "ine"
+    assert module_query("¿Cómo funciona JAVIERA?") is None
+    assert module_query("Resumen de cotizaciones y semanas de asistencia") == "ambiguous"
+    monkeypatch.setenv("GALANCITO_HYPER_POWER", "true")
+    settings.cache_clear()
+    try:
+        for question, marker in [
+            ("Resumen de semanas de asistencia de noviembre 2026 en Brisas de Junquillar", "2026-11"),
+            ("Estado de cotizaciones de noviembre 2026 en Brisas de Junquillar", "2026-11"),
+            ("Cuántas filas INE hay en Brisas de Junquillar", "Filas INE"),
+            ("Cuántos expedientes JAVIERA hay en Brisas de Junquillar", "Expedientes JAVIERA"),
+            ("Resumen de tareas administrativas en Brisas de Junquillar", "Tareas administrativas"),
+        ]:
+            for actor in ("admin", "a"):
+                response = network["send"](network[actor], "/galancito/chat", {"message": question, "area": "interno"})
+                assert response.status_code == 200, response.text
+                assert (marker if actor == "admin" else "permisos de administración") in response.json()["answer"]
+    finally:
+        settings.cache_clear()

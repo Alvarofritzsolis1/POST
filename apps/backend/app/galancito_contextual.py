@@ -26,6 +26,7 @@ from .galancito_local import generate_local_text, MAX_CONTEXT_CHARS
 from .galancito_memory import aware, note_profile_sources, messenger_prompt_text
 from .galancito_semantic import CORRECTION
 from .galancito_profile_state import profile_state, presupposition_codes
+from .galancito_historical_recall import relevant_history
 from .galancito_triage import analyze, plain, private_data
 
 CONVERSATION_GUIDANCE = """Lee el turno completo y responde la última consulta concreta. Si cambió de tema, deja la ficha para después. Usa la última pregunta y el historial para entender «eso», «ahí», «sí» y «no cacho». Si pide el significado de algo, explícalo en una frase y usa q=none. Si falta contexto, formula una sola pregunta concreta del mismo tema. No repitas la consulta ni vuelvas al formulario. Explica qué falta sin inventar datos ni decir que avisaste al equipo."""
@@ -184,7 +185,7 @@ def memory_text(facts, turns, fragments, prior, evidence, guide, *, model_led=Fa
                                       if field not in {"display_name", "contact_phone", "contact_email"}]
     # Preserve complete facts, the prior question and verified reference before
     # optional history/examples. Never cut a JSON field in half.
-    budget = 1650
+    budget = 1900 if model_led else 1650
     lines = []
     def add(line):
         if len("\n".join([*lines, line])) > budget:
@@ -205,17 +206,27 @@ def memory_text(facts, turns, fragments, prior, evidence, guide, *, model_led=Fa
         add("Dijo que hace otros trabajos. Pregunta cuáles si es útil. Conserva sus oficios declarados.")
     if "worked_at_galilea" in declared_context:
         add("La experiencia previa en Galilea ya se trató. Respeta la respuesta o reserva de la persona.")
-    if evidence and (text := messenger_prompt_text(evidence_context(evidence[:1]))):
-        add("Referencia de GALANT: " + text[:450])
-    if guide and guide.explanation and (text := messenger_prompt_text(guide.explanation)):
-        add("Orientación aprobada: " + text[:300])
-
+    if not model_led:
+        if evidence and (text := messenger_prompt_text(evidence_context(evidence[:1]))):
+            add("Referencia de GALANT: " + text[:450])
+        if guide and guide.explanation and (text := messenger_prompt_text(guide.explanation)):
+            add("Orientación aprobada: " + text[:300])
     packed = {}
-    for field, value in fields.items():
+    ordered = ("specialty", "trades", "interest_type", "work_communes", "work_area", "team_available",
+               "workers", "experience", "availability", "declared_context", "declaration_dates", "protected_fields")
+    items = sorted(fields.items(), key=lambda item: ordered.index(item[0]) if item[0] in ordered else len(ordered)) if model_led else fields.items()
+    for field, value in items:
         trial = {**packed, field: value}
         if len("\n".join([*lines, "Ficha acumulada: " + json.dumps(trial, ensure_ascii=False)])) <= budget:
             packed = trial
     add("Ficha acumulada: " + json.dumps(packed, ensure_ascii=False))
+    if model_led:
+        if evidence and (text := messenger_prompt_text(evidence_context(evidence[:1]))):
+            add("Referencia de GALANT: " + text[:450])
+        if guide and guide.explanation and (text := messenger_prompt_text(guide.explanation)):
+            add("Orientación aprobada: " + text[:300])
+        for old in relevant_history(turns, fragments):
+            add("Recuerdo anterior del autor (no dato vigente ni evidencia nueva): " + json.dumps(old, ensure_ascii=False))
     current_ids = {item.message_id for item in fragments}
     recent = []
     historical = not model_led

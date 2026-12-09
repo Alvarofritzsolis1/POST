@@ -16,6 +16,7 @@ from .network_service import assigned_sites, key, today
 from .ops_models import ContractorWorksite, MonthlyDocument, Worksite, WorkerAssignment
 from .config import settings
 from .galancito_module_catalog import module_context, module_guide
+from .galancito_module_data import module_query, aggregate_module
 from .version import SOURCE_COMMIT, VERSION
 
 
@@ -292,6 +293,10 @@ def internal_reply(db: Session, user: User, message: str, history: list[str] | N
     ids = [site_id for site_id, _ in sites]
     label = (", ".join(site_name for _, site_name in sites[:3])
              + (" y otras" if len(sites) > 3 else "")) if named else "las obras autorizadas"
+    if settings().galancito_hyper_power and (module := module_query(message)):
+        period = _requested_month(message)
+        date_filter = bool(re.search(r"\b(?:hoy|ayer|semana|ano|20\d{2}|mes)\b", normalized))
+        return aggregate_module(db, user, module, ids, label, period, named=named, date_filter=date_filter)
     if settings().galancito_hyper_power and re.search(r"\b(?:cuantos trabajadores activos|cantidad de trabajadores activos|numero de trabajadores activos)\b", normalized):
         if user.role != "admin":
             return "La consulta de trabajadores requiere un perfil autorizado de administración.", "permission"

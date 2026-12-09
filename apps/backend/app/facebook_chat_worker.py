@@ -373,13 +373,14 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                  "knowledge_count": 0, "model_requested": False, "context_truncated": False}
         if state == "ai_pending":
             turns = list(db.scalars(select(FacebookChatMessage).where(
+                FacebookChatMessage.org_id == lead.org_id,
                 FacebookChatMessage.lead_id == lead.id,
                 FacebookChatMessage.state.in_(["received", "sent"]),
-            ).order_by(FacebookChatMessage.updated_at.desc(), FacebookChatMessage.id.desc()).limit(60)))
+            ).order_by(FacebookChatMessage.updated_at.desc(), FacebookChatMessage.id.desc()).limit(180 if strict else 60)))
             if strict:
                 # All unanswered text goes through one structured Qwen decision.
                 # No local FAQ, next-intake question or regex extraction is used.
-                structured_fragments = contextual.current_fragments(turns, model_led=True, window_limited=len(turns) >= 60)
+                structured_fragments = contextual.current_fragments(turns[:60], model_led=True, window_limited=len(turns) >= 60)
                 focus = next((item for item in turns if item.direction == "inbound"
                               and item.consent_decision is None), None)
                 facts = profile_facts(lead)
@@ -414,6 +415,7 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                 trace.update(model_requested=model_needed, contextual_turn=model_needed,
                     fragment_count=len(structured_fragments), context_turns=count,
                     semantic_owner="qwen", knowledge_count=len(evidence),
+                    history_rows_examined=len(turns),
                     context_truncated=any(not part.complete for part in structured_fragments),
                     inbound_message_id=focus.id if focus else None)
             else:
