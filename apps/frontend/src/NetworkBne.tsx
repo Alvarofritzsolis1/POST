@@ -15,6 +15,7 @@ const cats=[["occupations","idOcupacion","Ocupación"],["levels","idNivelCargo",
 export default function NetworkBne({requirementId,admin}:{requirementId:string;admin:boolean}){
  const [showConnection,setShowConnection]=useState(true);
  const [connectionEpoch,setConnectionEpoch]=useState(0);
+ const [productionVerified,setProductionVerified]=useState<string|null>(null);
  const [status,setStatus]=useState<boolean|null>(null),[rows,setRows]=useState<Row[]>([]),[selected,setSelected]=useState(requirementId);
  const [req,setReq]=useState<Requirement|null>(null),[options,setOptions]=useState<Record<string,Choice[]>>({});
  const [defaults,setDefaults]=useState<Defaults|null>(null);
@@ -28,7 +29,7 @@ export default function NetworkBne({requirementId,admin}:{requirementId:string;a
  const [draftLoaded,setDraftLoaded]=useState(false);
  const current=rows.find(r=>r.id===selected);
  function fail(err:unknown){setError(err instanceof Error?err.message:"Error al consultar BNE");}
- async function refresh(){const [s,r]=await Promise.all([net<{configured:boolean}>("/bne/status"),net<Row[]>("/bne/requirements")]);setStatus(s.configured);setRows(r);}
+ async function refresh(){const [s,r]=await Promise.all([net<{configured:boolean;production_verified_at?:string|null}>("/bne/status"),net<Row[]>("/bne/requirements")]);setStatus(s.configured);setProductionVerified(s.production_verified_at||null);setRows(r);}
  useEffect(()=>{void refresh().catch(fail);void net<Defaults>("/bne/defaults").then(setDefaults).catch(fail);},[]);
  useEffect(()=>{setSelected(requirementId);},[requirementId]);
  useEffect(()=>{
@@ -55,7 +56,7 @@ export default function NetworkBne({requirementId,admin}:{requirementId:string;a
  async function retire(){if(!current||!reason||busy||!window.confirm("¿Confirmas desactivar esta oferta exclusivamente en BNE TEST?"))return;setBusy(true);setError("");try{const result=await change<Row>("/bne/requirements/"+encodeURIComponent(current.id)+"/deactivate",{reason_id:Number(reason),confirmed:true});setNote(labels[result.state]||result.state);await refresh();window.dispatchEvent(new Event("galant-network-changed"));}catch(e){fail(e);}finally{setBusy(false);}}
  async function candidates(p:number){if(!selected||busy)return;setBusy(true);setError("");setPeople([]);setCandidateLoaded(false);try{const data=await net<{rows:Person[];last:boolean;page:number}>("/bne/requirements/"+encodeURIComponent(selected)+"/candidates?page="+p);setPeople(data.rows);setLast(data.last);setPage(data.page);setCandidateLoaded(true);}catch(e){fail(e);}finally{setBusy(false);}}
  return <section className="bne-center">
-  <header className="bne-hero"><div><span className="bne-kicker"><BriefcaseBusiness size={16}/> RED DE OBRAS · BNE</span><h2>Centro de empleo</h2><p>Publicaciones, candidatos y contacto desde un solo lugar.</p></div><div className="bne-status"><ShieldCheck size={18}/>{status===null?"Comprobando configuración":status?"Credenciales configuradas":"Sin configurar"} · TEST{admin&&<><button className="nw-btn" onClick={()=>setShowConnection(v=>!v)}>{showConnection?"Ocultar configuración":"Configurar BNE"}</button><button className="nw-btn" disabled={!status||busy} onClick={()=>void verify()}>Probar TEST</button></>}</div></header>
+  <header className="bne-hero"><div><span className="bne-kicker"><BriefcaseBusiness size={16}/> RED DE OBRAS · BNE</span><h2>Centro de empleo</h2><p>Publicaciones, candidatos y contacto desde un solo lugar.</p></div><div className="bne-status"><ShieldCheck size={18}/>{productionVerified&&<span className="bne-verified" title={"Última verificación: "+new Date(productionVerified).toLocaleString("es-CL")}>Producción · verificada</span>}{status===null?"Comprobando TEST":status?"TEST · configurado":"TEST · sin configurar"}{admin&&<><button className="nw-btn" onClick={()=>setShowConnection(v=>!v)}>{showConnection?"Ocultar configuración":"Configurar BNE"}</button><button className="nw-btn" disabled={!status||busy} onClick={()=>void verify()}>Probar TEST</button></>}</div></header>
   {admin&&showConnection&&<NetworkBneConnection onChanged={()=>{void refresh().catch(fail);setOptions({});setConfirmed(false);setConnectionEpoch(v=>v+1);}}/>}
   <div className="bne-metrics">{[{name:"Borradores",n:rows.filter(r=>r.state==="draft").length},{name:"En validación",n:rows.filter(r=>r.state==="pending_validation").length},{name:"Requieren atención",n:rows.filter(r=>["rejected","uncertain","review_text","sending"].includes(r.state)).length}].map(v=><article key={v.name}><Clock3 size={18}/><span>{v.name}</span><strong>{v.n}</strong></article>)}</div>
   {status===false&&<div className="bne-info">El flujo de ofertas permanece en TEST. El administrador puede vincular las credenciales desde Configurar BNE. Las publicaciones reales continúan bloqueadas.</div>}

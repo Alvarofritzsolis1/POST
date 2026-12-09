@@ -24,6 +24,8 @@ def normalize_rut(value):
     return rut
 
 def safe_error(exc):
+    if exc.waf:
+        return HTTPException(502,"BNE bloqueó la solicitud en su firewall (HTTP 403 HTML). Contacta soporte BNE con la IP del servidor y la correlación "+str(exc.correlation or "no disponible"))
     messages={400:"Solicitud BNE inválida",401:"Credenciales no válidas para este ambiente",
               403:"BNE rechazó el acceso: revisa permisos, ambiente o firewall",
               404:"Empresa no encontrada o sin permiso",429:"Límite BNE alcanzado; vuelve a intentar más tarde"}

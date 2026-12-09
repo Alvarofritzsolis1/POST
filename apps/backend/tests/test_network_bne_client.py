@@ -61,3 +61,10 @@ def test_connection_identity_requires_matching_rut():
             return 200,{"idEmpresario":123,"rut":"99999999-9"},"qa"
     with pytest.raises(bne.BneError):
         identity(MockClient(),"76.123.456-7")
+
+def test_web_connection_waf_diagnosis_is_safe():
+    from app.network_bne_connections import safe_error
+    result=safe_error(bne.BneError(403,"qa-correlation",waf=True))
+    assert result.status_code==502
+    assert "firewall" in result.detail
+    assert "qa-correlation" in result.detail

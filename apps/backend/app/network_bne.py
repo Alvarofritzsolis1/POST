@@ -23,8 +23,8 @@ CATALOGS = {
     "reasons": "/oferta-maestra-microservice/motivos-desactivacion-oferta",
 }
 class BneError(Exception):
-    def __init__(self, status, correlation=None):
-        self.status, self.correlation = status, correlation
+    def __init__(self, status, correlation=None, waf=False):
+        self.status, self.correlation, self.waf = status, correlation, waf
         super().__init__(f"BNE HTTP {status}")
 
 _tls = ssl.create_default_context()
@@ -76,7 +76,7 @@ def _request(method, path, body=None, bearer="", timeout=30, binary=False, envir
             except ValueError: delay=60
             _next=max(_next,time.monotonic()+delay)
         if not 200<=res.status<300:
-            raise BneError(res.status, correlation)
+            raise BneError(res.status, correlation, waf=res.status==403 and "text/html" in res.getheader("Content-Type","").lower())
         raw=res.read(10*1024*1024+1)
         if len(raw)>10*1024*1024:
             raise BneError(502,correlation)

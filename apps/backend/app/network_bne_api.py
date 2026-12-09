@@ -48,7 +48,10 @@ def external_error(exc):
 def status(user: User = Depends(authorized_user), db: Session = Depends(get_db)):
     reviewer(db,user)
     test=connections.find_connection(db,user.org_id,"TEST")
-    return {"configured":bool(test and encryption_ready()) or (not test and bne.configured(user.org_id)),"environment":"TEST"}
+    prod=connections.find_connection(db,user.org_id,"PRODUCTION")
+    return {"configured":bool(test and encryption_ready()) or (not test and bne.configured(user.org_id)),"environment":"TEST",
+            "production_verified_at":prod.verified_at if prod and encryption_ready() else None,
+            "production_publication_allowed":False}
 
 class ConnectionInput(BaseModel):
     model_config=ConfigDict(extra="forbid")
@@ -118,7 +121,7 @@ def verify(user: User = Depends(administrator), db: Session = Depends(get_db)):
 def catalog(name: Literal["regions","communes","occupations","levels","days","contracts","schedules","salary","reasons"],
             region: int | None = Query(None, ge=1),
             user: User = Depends(authorized_user), db: Session = Depends(get_db)):
-    client,company_id=ready(db,user)
+    client,_company_id=ready(db,user)
     try:
         return client.catalog(name,region)
     except bne.BneError as exc:
@@ -280,7 +283,7 @@ def publish(rid: str, body: Offer, user: User = Depends(authorized_user), db: Se
 @router.get("/requirements/{rid}/candidates")
 def candidates(rid: str,response: Response,page: int=Query(0,ge=0,le=10000),
                user: User = Depends(authorized_user),db: Session=Depends(get_db)):
-    client,company_id=ready(db,user)
+    client,_company_id=ready(db,user)
     scoped(db,user,rid)
     row=record(db,user,rid)
     if not row or not row.offer_id or not row.offer_id.isdecimal():
@@ -303,7 +306,7 @@ def candidates(rid: str,response: Response,page: int=Query(0,ge=0,le=10000),
 
 @router.get("/requirements/{rid}/candidates/{person_id}/cv")
 def cv(rid: str,person_id: int,user: User=Depends(authorized_user),db: Session=Depends(get_db)):
-    client,company_id=ready(db,user)
+    client,_company_id=ready(db,user)
     scoped(db,user,rid)
     row=record(db,user,rid)
     if not row or not row.offer_id or not row.offer_id.isascii() or not row.offer_id.isdecimal() or person_id<=0:
@@ -324,7 +327,7 @@ class RetireInput(BaseModel):
 
 @router.post("/requirements/{rid}/deactivate")
 def deactivate(rid: str,body: RetireInput,user: User=Depends(authorized_user),db: Session=Depends(get_db)):
-    client,company_id=ready(db,user)
+    client,_company_id=ready(db,user)
     scoped(db,user,rid)
     try: reasons=client.catalog("reasons")
     except bne.BneError as exc: raise external_error(exc) from None
