@@ -317,7 +317,7 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                 return True
             job.body = reply
         strict = qwen_only_messenger(cfg) and job.operator_id is None
-        strict_guide = job.body if strict and job.state == "pending" else ""
+        strict_guide = job.body if strict and job.state in {"pending", "ai_pending"} else ""
         if strict:
             # Refusal/handoff/privacy take precedence. No scripted acknowledgement
             # is sent and no refused contact is processed by the model.
@@ -661,8 +661,13 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
             # A guided recovery is evidence, never a message to send as-is.
             strict_verified = bool(not failed_ai and raw_qwen_draft and body == raw_qwen_draft
                 and verified_qwen_reply(body, context, timings, facts))
-            if not strict_verified and not requested_handoff and not failed_ai:
-                guidance = messenger_prompt_text(strict_guide or body or fast or "")[:550]
+            if not strict_verified and not requested_handoff:
+                # An unvalidated previous draft is not trusted evidence.
+                if requires_verified_details:
+                    guide_text = exact_answer(evidence) or "No hay datos verificados de la obra para confirmar esa condición."
+                else:
+                    guide_text = strict_guide or fast or ""
+                guidance = messenger_prompt_text(guide_text)[:550]
                 supplied = ("Orientación verificada (no copiar como plantilla; redacta tu respuesta): "
                             + guidance + "\n" + context)[:MAX_CONTEXT_CHARS]
                 if (supplied and not private_data(supplied)
@@ -686,6 +691,7 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                         strict_verified = False
             if strict_verified:
                 source, selected_provider, selected_draft = "ai", "local_model", body
+                failed_ai = False
                 trace["qwen_only_verified"] = True
             else:
                 failed_ai = True

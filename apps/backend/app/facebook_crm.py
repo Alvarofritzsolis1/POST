@@ -25,7 +25,7 @@ from . import galancito_contextual as contextual
 from .db import get_db, SessionLocal
 from .facebook_ai import (AD_INSTRUCTIONS, REPLY_INSTRUCTIONS, generate_text,
                           messenger_ai_source, messenger_contact_ai_source, verified_ad_copy, local_first_messenger, messenger_external_fallback_enabled,
-                          generate_triage_note)
+                          generate_triage_note, qwen_only_messenger)
 from .ai_gateway import orchestrated_text, AIServiceError
 from .galancito_hybrid import select_response
 from .facebook_availability_reply import availability_reply
@@ -541,6 +541,25 @@ def ingest_facebook_payload(db, payload, cfg, *, notices=None):
             )) or 0
             reply, use_ai = None, False
             local = small_talk_reply(body, previous_question)
+            if qwen_only_messenger(cfg):
+                # No local courtesy/FAQ/intake branch may prevent an eligible
+                # text turn from reaching Qwen. Preserve handoff and privacy.
+                if signal or lead.needs_support or lead.ai_paused or lead.ai_consent_state == "declined":
+                    continue
+                if (recent >= 30 or not messenger_model_authorized(cfg, lead, "ollama")
+                        or configured_source != "ollama" or (private_data(body) and not phone_ack)):
+                    flag_for_human(db, lead, "Qwen exclusivo: revisión pendiente o límite alcanzado")
+                    continue
+                guide = (direct or contact_fallback or intake or local or "")
+                if coalesced is not None:
+                    coalesced.state, coalesced.updated_at = "ai_pending", received_at
+                    coalesced.body = guide[:550]
+                    coalesced.ai_generated = True
+                else:
+                    db.add(FacebookChatMessage(org_id=lead.org_id, lead_id=lead.id, page_id=lead.page_id,
+                        direction="outbound", state="ai_pending", body=guide[:550],
+                        ai_generated=True, updated_at=received_at))
+                continue
             if signal:
                 if recent < 3 or wants_human(body):
                     reply = (("Ya avisé al equipo para que te atienda una persona. "

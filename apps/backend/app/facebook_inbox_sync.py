@@ -14,12 +14,12 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from sqlalchemy import select, text as sql_text
+from sqlalchemy import func, select, text as sql_text
 
 from .config import settings
 from . import galancito_contextual as contextual
 from .db import SessionLocal
-from .facebook_ai import messenger_contact_ai_source, local_first_messenger
+from .facebook_ai import messenger_contact_ai_source, local_first_messenger, qwen_only_messenger
 from .facebook_availability_reply import availability_reply
 from .facebook_worksite_reply import is_worksite_question, worksite_reply, application_reply, digital_help_reply
 from .facebook_crm_models import FacebookChatMessage, FacebookLead
@@ -233,6 +233,22 @@ def sync_page_inbox(*, page_id: str, page_token: str, org_id: str,
                         "pending", "pending_human", "ai_pending", "drafting", "sending", "sent", "uncertain"]),
                 ).limit(1))
                 if later:
+                    continue
+                if qwen_only_messenger(cfg):
+                    if lead.needs_support or lead.ai_paused or lead.ai_consent_state == "declined" or wants_human(body):
+                        continue
+                    recent = db.scalar(select(func.count(FacebookChatMessage.id)).where(
+                        FacebookChatMessage.lead_id == lead.id,
+                        FacebookChatMessage.direction == "outbound",
+                        FacebookChatMessage.created_at >= utcnow() - timedelta(hours=24),
+                        FacebookChatMessage.state != "cancelled")) or 0
+                    if (recent >= 30 or messenger_contact_ai_source(db, lead, cfg) != "ollama"
+                            or not messenger_model_authorized(cfg, lead, "ollama")):
+                        flag_for_human(db, lead, "Qwen exclusivo: revisión pendiente o límite alcanzado")
+                        continue
+                    db.add(FacebookChatMessage(org_id=org_id, lead_id=lead.id, page_id=page_id,
+                        direction="outbound", state="ai_pending", body="", ai_generated=True))
+                    queued += 1
                     continue
                 follow_up = availability_reply(db, lead, body, prior, timestamp)
                 if not follow_up and (lead.needs_support or lead.ai_consent_state == "declined"):

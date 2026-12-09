@@ -23,3 +23,55 @@ def test_final_reply_requires_real_qwen_stop_and_tokens():
 
 def test_hyper_activates_strict_messenger():
     assert qwen_only_messenger(Settings(galancito_hyper_power=True))
+
+# End-to-end worker contract with synthetic Meta and Ollama. No real messages.
+import json
+from sqlalchemy import select
+from app.config import settings
+from app.facebook_crm_models import FacebookChatMessage, FacebookLead
+from app.facebook_chat_worker import process_chat_next
+from app import galancito_local
+from test_facebook_crm import enable_messaging, incoming
+from test_network import network
+import pytest
+
+@pytest.mark.parametrize("model_ok", [True, False])
+def test_greeting_is_never_delivered_as_python_template(network, monkeypatch, model_ok):
+    enable_messaging(network, monkeypatch)
+    for key, value in {
+        "FACEBOOK_AI_ENABLED": "true", "FACEBOOK_AI_PROVIDER": "ollama",
+        "FACEBOOK_LOCAL_PROCESSING_AUTHORIZED": "true", "GALANCITO_LOCAL_AI_ENABLED": "true",
+        "FACEBOOK_QWEN_ONLY": "true", "GALANCITO_CONTEXTUAL_MESSENGER_ENABLED": "false",
+    }.items():
+        monkeypatch.setenv(key, value)
+    settings.cache_clear()
+    text = "Hola, un gusto saludarte."
+    calls, sends = [], []
+    class Reply:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def read(self, n):
+            return json.dumps({"model": QWEN_2B, "done_reason": "stop",
+                "eval_count": 9, "prompt_eval_count": 20, "message": {"content": text}}).encode()
+    def open_mock(req, timeout):
+        calls.append(json.loads(req.data))
+        if not model_ok:
+            raise OSError("synthetic unavailable")
+        return Reply()
+    monkeypatch.setattr(galancito_local._opener, "open", open_mock)
+    monkeypatch.setattr(galancito_local, "available_memory_mb", lambda: 8192)
+    monkeypatch.setattr("app.facebook_chat_worker.graph_sender_action", lambda *a, **kw: None)
+    monkeypatch.setattr("app.facebook_chat_worker.graph_send",
+                        lambda page, psid, body, token, **kw: sends.append(body) or "test-qwen-mid")
+    assert incoming(network, text="Hola", mid="qwen-only-greeting").status_code == 200
+    with network["Session"].begin() as db:
+        job = db.scalar(select(FacebookChatMessage).where(FacebookChatMessage.direction == "outbound"))
+        assert job.state == "ai_pending"
+    assert process_chat_next(network["Session"])
+    assert calls
+    assert all(call["model"] == QWEN_2B for call in calls)
+    assert sends == ([text] if model_ok else [])
+    with network["Session"]() as db:
+        job = db.scalar(select(FacebookChatMessage).where(FacebookChatMessage.direction == "outbound"))
+        assert job.state == ("sent" if model_ok else "cancelled")
+    settings.cache_clear()
