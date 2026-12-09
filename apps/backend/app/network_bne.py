@@ -5,6 +5,7 @@ import time
 import threading
 from http.client import HTTPSConnection, HTTPException as TransportError
 import ssl
+import re
 from uuid import uuid4
 from .config import settings
 
@@ -22,8 +23,8 @@ CATALOGS = {
     "reasons": "/oferta-maestra-microservice/motivos-desactivacion-oferta",
 }
 class BneError(Exception):
-    def __init__(self, status, correlation=None):
-        self.status, self.correlation = status, correlation
+    def __init__(self, status, correlation=None, waf=False):
+        self.status, self.correlation, self.waf = status, correlation, waf
         super().__init__(f"BNE HTTP {status}")
 
 _tls = ssl.create_default_context()
@@ -40,7 +41,7 @@ def configured(org_id):
     return bool(cfg.bne_enabled and cfg.bne_org_id == org_id and cfg.bne_company_id > 0
                 and cfg.bne_consumer_key and cfg.bne_consumer_secret)
 
-def _request(method, path, body=None, bearer="", timeout=30, binary=False):
+def _request(method, path, body=None, bearer="", timeout=30, binary=False, environment="TEST"):
     global _next
     correlation = str(uuid4())
     if not path.startswith("/") or path.startswith("//") or any(c in path for c in ("\r","\n","#")):
@@ -57,7 +58,16 @@ def _request(method, path, body=None, bearer="", timeout=30, binary=False):
     # A conservative single-process budget. Deployment must share a budget if scaled.
     time.sleep(max(0, _next - time.monotonic()))
     _next = time.monotonic() + 0.4
-    conn = HTTPSConnection("test.api.bne.cl", timeout=timeout, context=_tls)
+    if environment == "PRODUCTION":
+        lookup = re.fullmatch(r"/empresa-microservice/empresarios/busqueda-rut\?rut=[0-9]{7,8}-[0-9K]", path)
+        summary = re.fullmatch(r"/empresa-microservice/empresarios/[0-9]{1,10}/resumen", path)
+        if not ((method == "POST" and path == TOKEN) or (method == "GET" and (lookup or summary))):
+            raise BneError(403, correlation)
+        conn = HTTPSConnection("api.bne.cl", timeout=timeout, context=_tls)
+    elif environment == "TEST":
+        conn = HTTPSConnection("test.api.bne.cl", timeout=timeout, context=_tls)
+    else:
+        raise BneError(400, correlation)
     try:
         conn.request(method, path, body=data, headers=headers)
         res = conn.getresponse()
@@ -66,7 +76,7 @@ def _request(method, path, body=None, bearer="", timeout=30, binary=False):
             except ValueError: delay=60
             _next=max(_next,time.monotonic()+delay)
         if not 200<=res.status<300:
-            raise BneError(res.status, correlation)
+            raise BneError(res.status, correlation, waf=res.status==403 and "text/html" in res.getheader("Content-Type","").lower())
         raw=res.read(10*1024*1024+1)
         if len(raw)>10*1024*1024:
             raise BneError(502,correlation)
@@ -81,15 +91,19 @@ def _request(method, path, body=None, bearer="", timeout=30, binary=False):
         conn.close()
 
 
+def reserve_token_attempt():
+    now=time.monotonic()
+    _token_attempts[:]=[t for t in _token_attempts if now-t<60]
+    if len(_token_attempts)>=5:
+        raise BneError(429)
+    _token_attempts.append(now)
+
+
 def _get_token(force=False):
     global _token, _expires
     cfg = settings()
     if force or not _token or time.monotonic() >= _expires:
-        now=time.monotonic()
-        _token_attempts[:]=[t for t in _token_attempts if now-t<60]
-        if len(_token_attempts)>=5:
-            raise BneError(429)
-        _token_attempts.append(now)
+        reserve_token_attempt()
         _, result, correlation = _request("POST", TOKEN, {"consumerKey":cfg.bne_consumer_key,
                                                            "consumerSecret":cfg.bne_consumer_secret})
         if not isinstance(result, dict) or not isinstance(result.get("access_token"), str) or not result["access_token"]:

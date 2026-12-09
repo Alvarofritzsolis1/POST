@@ -885,7 +885,8 @@ def test_migration_from_existing_schema_is_additive_and_reopen_preserves_data(ne
             (u.id, u.email, u.password_hash, u.role) for u in db.scalars(select(User))
         } == original_users
         assert {(s.id, s.name) for s in db.scalars(select(Worksite))} == original_sites
-        assert set(db.scalars(select(SchemaVersion.version))) == {"0.6.0-rc1", "0.7.0", "8.1.0", "13.1.0_documentary_configuration", "16.0.0", "16.0.1_excel_pdf_reviews", "16.6.0_independent_documental", "20.0.0_excel_master_workspace", "20.1.0_network_facebook", "20.2.0_network_facebook_tests", "20.3.0_network_facebook_optin", "20.5.0-ine", "20.7.0_facebook_crm", "20.7.1_galancito_consent", "20.7.4_galancito_followup", "20.7.5_galancito_learning", "20.8.0_ai_control_center", "20.8.1_ai_collaboration", "20.8.7_global_lightning", "20.8.8_galancito_intake", "20.9.0_galancito_links", "20.9.1_galancito_memory", "20.9.4_facebook_contact_sheet", "20.9.7_facebook_publications", "20.9.8_facebook_interactions", "20.9.10_galancito_training", "20.9.9_network_candidates", "20.9.14_galancito_internal_conversation", "20.9.19_ai_quality_review", "20.9.21_real_defect_learning", "20.9.23_max_power_master", "20.9.27_social_posters", "20.9.31_network_quick_copy", "20.9.32_employee_count", "javiera_quality_checks_20261129", "resident_chat_notes", "contractor_directory", "network_publication_review", "network_bne_publications", "network_bne_drafts", "network_candidate_review", "directory_interests", "network_zones", "account_permissions"}
+        assert set(db.scalars(select(SchemaVersion.version))) == {"0.6.0-rc1", "0.7.0", "8.1.0", "13.1.0_documentary_configuration", "16.0.0", "16.0.1_excel_pdf_reviews", "16.6.0_independent_documental", "20.0.0_excel_master_workspace", "20.1.0_network_facebook", "20.2.0_network_facebook_tests", "20.3.0_network_facebook_optin", "20.5.0-ine", "20.7.0_facebook_crm", "20.7.1_galancito_consent", "20.7.4_galancito_followup", "20.7.5_galancito_learning", "20.8.0_ai_control_center", "20.8.1_ai_collaboration", "20.8.7_global_lightning", "20.8.8_galancito_intake", "20.9.0_galancito_links", "20.9.1_galancito_memory", "20.9.4_facebook_contact_sheet", "20.9.7_facebook_publications", "20.9.8_facebook_interactions", "20.9.10_galancito_training", "20.9.9_network_candidates", "20.9.14_galancito_internal_conversation", "20.9.19_ai_quality_review", "20.9.21_real_defect_learning", "20.9.23_max_power_master", "20.9.27_social_posters", "20.9.31_network_quick_copy", "20.9.32_employee_count", "javiera_quality_checks_20261129", "resident_chat_notes", "contractor_directory", "network_publication_review", "network_bne_publications", "network_bne_drafts", "network_bne_connections", "network_candidate_review", "directory_interests", "network_zones", "account_permissions"}
+    assert inspect(n["engine"]).has_table("network_bne_connections")
     assert inspect(n["engine"]).has_table("network_bne_publications")
     assert {"draft_data","draft_revision","draft_requirement_version"}.issubset({c["name"] for c in inspect(n["engine"]).get_columns("network_bne_publications")})
     assert inspect(n["engine"]).has_table("network_candidate_followups")
@@ -1249,3 +1250,33 @@ def test_bne_active_offer_blocks_internal_withdrawal(network):
         item.offer_id="1234"
     assert n["send"](n["admin"],"/requirements/"+req["id"]+"?version="+str(req["version"]),method="DELETE").status_code==409
     assert n["send"](n["admin"],"/requirements/"+req["id"]+"/return",{"version":req["version"],"reason":"Corregir aviso"}).status_code==409
+
+
+def test_bne_web_credentials_admin_only_encrypted_and_separate(network,monkeypatch):
+    from cryptography.fernet import Fernet
+    from app.network_models import NetworkBneConnection
+    from app import network_bne_connections as connections
+    monkeypatch.setenv("AI_CREDENTIAL_ENCRYPTION_KEY",Fernet.generate_key().decode())
+    monkeypatch.setattr(connections,"identity",lambda client,rut:(101 if client.environment=="TEST" else 202,rut,"Empresa QA"))
+    n=network
+    data={"environment":"PRODUCTION","rut":"76123456-7","consumer_key":"synthetic-key","consumer_secret":"synthetic-secret","revision":0}
+    assert n["send"](n["a"],"/bne/connections",data,"PUT").status_code==403
+    assert n["admin"].get(ROOT+"/bne/connections").status_code==200
+    result=n["send"](n["admin"],"/bne/connections",data,"PUT")
+    assert result.status_code==200,result.text
+    assert result.json()["company_id"]==202
+    assert result.json()["publication_allowed"] is False
+    assert "synthetic" not in result.text
+    assert n["admin"].get(ROOT+"/bne/status").json()["configured"] is False
+    assert n["send"](n["admin"],"/bne/connections",data,"PUT").status_code==409
+    test=n["send"](n["admin"],"/bne/connections",{**data,"environment":"TEST"},"PUT")
+    assert test.status_code==200,test.text
+    assert test.json()["company_id"]==101
+    assert n["admin"].get(ROOT+"/bne/status").json()["configured"] is True
+    with n["Session"]() as db:
+        rows=list(db.scalars(select(NetworkBneConnection)))
+        assert len(rows)==2
+        assert all("synthetic" not in row.encrypted_key and "synthetic" not in row.encrypted_secret for row in rows)
+    outsider=n["login"]("outside@network.example.cl")
+    assert outsider.get(ROOT+"/bne/connections").json()["connections"]==[]
+    assert "synthetic" not in n["admin"].get(ROOT+"/bne/connections").text
