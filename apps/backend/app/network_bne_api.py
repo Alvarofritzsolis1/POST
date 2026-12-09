@@ -53,6 +53,7 @@ def status(user: User = Depends(authorized_user), db: Session = Depends(get_db))
     prod=connections.find_connection(db,user.org_id,"PRODUCTION")
     return {"configured":bool(test and encryption_ready()) or (not test and bne.configured(user.org_id)),"environment":"TEST",
             "production_verified_at":prod.verified_at if prod and encryption_ready() else None,
+            "test_verified_at":test.verified_at if test and encryption_ready() else None,
             "production_publication_allowed":False}
 
 class ConnectionInput(BaseModel):
