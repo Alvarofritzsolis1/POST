@@ -10,7 +10,7 @@ from typing import Literal
 from .facebook_ai import local_first_messenger
 from .facebook_onboarding import assistance_signal
 from .galancito_communes import find_communes
-from .galancito_chilean import MODEL_GUIDANCE, evidence_cues
+from .galancito_chilean import evidence_cues
 from .galancito_evidence import (EXTRA_TRADES, ORIGIN_PREFIX, OWN_WORK, QUALIFIED_CREW, UNCERTAIN,
                                 _channel_mentions, channel_preference,
                                 crew_mentions, declaration_segments, evidence_options,
@@ -228,7 +228,9 @@ def memory_text(facts, turns, fragments, prior, evidence, guide, *, model_led=Fa
             add("Referencia de GALANT: " + text[:450])
         if guide and guide.explanation and (text := messenger_prompt_text(guide.explanation)):
             add("Orientación aprobada: " + text[:300])
-        recalled = list(dict.fromkeys([*relevant_history(turns, fragments), *older_recall]))[:2]
+        # At most one recent and one distant recall when both sources exist.
+        recent_recall = relevant_history(turns, fragments)
+        recalled = list(dict.fromkeys([*recent_recall[:1], *older_recall, *recent_recall[1:]]))[:2]
         for old in recalled:
             add("Recuerdo anterior del autor (no dato vigente ni evidencia nueva): " + json.dumps(old, ensure_ascii=False))
     current_ids = {item.message_id for item in fragments}

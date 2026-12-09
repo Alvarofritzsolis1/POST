@@ -435,3 +435,25 @@ def test_older_recall_does_not_query_without_boundary_or_specific_terms():
     assert recall_older(NoDB(), None, [inbound]*180, (fragment,)) == []
     outbound = SimpleNamespace(direction="outbound", body="¿En qué comuna puedes trabajar?")
     assert recall_older(NoDB(), None, [outbound]+[inbound]*179, (fragment,)) == []
+
+
+def test_recall_trigrams_are_only_for_context_not_profile_values():
+    from app.galancito_historical_recall import recall_score
+    assert recall_score({"pintura", "exterior"}, "Pintúra exterior") == 4
+    assert recall_score({"pintura", "exterior"}, "Pinturra exterior") == 3
+    assert recall_score({"pintura", "exterior"}, "Pinturra interior") == 0
+    assert recall_score({"pintura", "exterior"}, "Pintura") == 0
+    assert recall_score({"pintura", "100"}, "Pintura 100") == 0
+    assert recall_score({"pintura", "gasfiter"}, "Pinturra gasfitter") == 0
+
+
+def test_recall_never_rewrites_text_or_includes_contact():
+    from types import SimpleNamespace
+    from app.galancito_historical_recall import relevant_history
+    def row(direction, body):
+        return SimpleNamespace(direction=direction, body=body, consent_decision=None)
+    rows = [row("inbound","Pintura exterior"), row("outbound","¿Qué necesitas?")]
+    rows += [row("inbound", "Otro asunto")] * 5
+    rows += [row("inbound", "Pinturra exterior"), row("inbound", "Pintura exterior 912345678")]
+    fragments = (Fragment("m", utcnow(), "Pintura exterior"),)
+    assert relevant_history(rows, fragments) == ["Pinturra exterior"]

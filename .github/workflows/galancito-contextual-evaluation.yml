@@ -37,7 +37,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: galancito-contextual-evaluation-${{ github.event.pull_request.number }}-${{ github.sha }}
+  # Only the current revision of each PR needs the expensive model matrix.
+  group: galancito-contextual-evaluation-pr-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:
@@ -47,6 +48,7 @@ jobs:
     timeout-minutes: 50
     strategy:
       fail-fast: false
+      max-parallel: 3
       matrix:
         offset: [0, 17, 34, 51, 68, 85, 102, 119, 136, 153, 170, 187, 204]
     env:
