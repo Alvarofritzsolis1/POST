@@ -24,13 +24,24 @@ def normalize_rut(value):
     return rut
 
 def safe_error(exc):
+    stages={"token":"Autenticación","lookup":"Búsqueda por RUT","summary":"Resumen de empresa"}
+    reasons={"response_size":"Respuesta supera el límite de tamaño", "invalid_json":"BNE no devolvió JSON válido",
+             "tls":"Fallo de certificado TLS", "timeout":"Tiempo de espera agotado", "transport":"Fallo de red del contenedor",
+             "token_shape":"Respuesta sin token válido", "lookup_shape":"Respuesta de búsqueda sin identificador válido",
+             "summary_shape":"Resumen de empresa no válido", "identity_mismatch":"Los datos de identidad no coinciden",
+             "rut_missing":"BNE no devolvió RUT verificable", "name_missing":"BNE no devolvió nombre de empresa"}
+    context=" · "+stages.get(exc.stage,"Conexión")
+    if exc.correlation:
+        context+=" · referencia "+str(exc.correlation)
+    if exc.reason in reasons:
+        return HTTPException(502,reasons[exc.reason]+context)
     if exc.waf:
         return HTTPException(502,"BNE bloqueó la solicitud en su firewall (HTTP 403 HTML). Contacta soporte BNE con la IP del servidor y la correlación "+str(exc.correlation or "no disponible"))
     messages={400:"Solicitud BNE inválida",401:"Credenciales no válidas para este ambiente",
               403:"BNE rechazó el acceso: revisa permisos, ambiente o firewall",
               404:"Empresa no encontrada o sin permiso",429:"Límite BNE alcanzado; vuelve a intentar más tarde"}
     return HTTPException(429 if exc.status==429 else 502,
-                         messages.get(exc.status,"No se pudo completar la conexión BNE")+f" (HTTP {exc.status})")
+                         messages.get(exc.status,"No se pudo completar la conexión BNE")+f" (HTTP {exc.status})"+context)
 
 def bounded_put(cache,key,value,limit):
     cache[key]=value
@@ -55,9 +66,13 @@ class Client:
         if not force and self.token and self.expires>now:
             return self.token
         bne.reserve_token_attempt()
-        _,result,corr=bne._request("POST",bne.TOKEN,{"consumerKey":self.key,"consumerSecret":self.secret},environment=self.environment)
+        try:
+            _,result,corr=bne._request("POST",bne.TOKEN,{"consumerKey":self.key,"consumerSecret":self.secret},environment=self.environment)
+        except bne.BneError as exc:
+            exc.stage="token"
+            raise
         if not isinstance(result,dict) or not isinstance(result.get("access_token"),str) or not result["access_token"]:
-            raise bne.BneError(502,corr)
+            raise bne.BneError(502,corr,reason="token_shape",stage="token")
         self.token=result["access_token"]
         self.expires=time.monotonic()+1740
         if self.cache_key:
@@ -96,22 +111,61 @@ class Client:
                 bounded_put(_catalogs,key,(time.monotonic()+86400,clean),256)
             return clean
 
+def company_id_value(value):
+    # The API may serialize an integer as a decimal string. Reject bool, floats and signs.
+    if type(value) is int:
+        number=value
+    elif isinstance(value,str) and re.fullmatch(r"[0-9]{1,10}",value.strip()):
+        number=int(value.strip())
+    else:
+        return None
+    return number if 0<number<=2147483647 else None
+
+def response_rut(value):
+    if not isinstance(value,str):
+        return None
+    clean=value.replace(".","").replace(" ","").replace("-","").upper()
+    if not re.fullmatch(r"[0-9]{7,8}[0-9K]",clean):
+        return None
+    return clean[:-1]+"-"+clean[-1]
+
+def identity_read(client,path,stage):
+    try:
+        code,data,corr=client.call("GET",path)
+    except bne.BneError as exc:
+        if not exc.stage:
+            exc.stage=stage
+        raise
+    if code!=200 or not isinstance(data,dict):
+        raise bne.BneError(502,corr,reason=stage+"_shape",stage=stage)
+    return data,corr
+
 def identity(client,rut):
     rut=normalize_rut(rut)
-    _,data,corr=client.call("GET","/empresa-microservice/empresarios/busqueda-rut?rut="+rut)
-    if not isinstance(data,dict) or type(data.get("idEmpresario")) is not int or not 0<data["idEmpresario"]<=2147483647:
-        raise bne.BneError(502,corr)
-    company_id=data["idEmpresario"]
-    _,summary,corr=client.call("GET",f"/empresa-microservice/empresarios/{company_id}/resumen")
-    if not isinstance(summary,dict) or str(summary.get("idEmpresario"))!=str(company_id):
-        raise bne.BneError(502,corr)
-    for item in (data,summary):
-        if not isinstance(item.get("rut"),str) or item["rut"].replace(".","").replace(" ","").upper()!=rut:
-            raise bne.BneError(502,corr)
-    name=data.get("razonSocial") or summary.get("nombreComercial")
+    data,corr=identity_read(client,"/empresa-microservice/empresarios/busqueda-rut?rut="+rut,"lookup")
+    company_id=company_id_value(data.get("idEmpresario"))
+    if not company_id:
+        raise bne.BneError(502,corr,reason="lookup_shape",stage="lookup")
+    # The authenticated RUT lookup is authoritative for the returned ID; the summary
+    # is a second independent permission check. Missing redundant fields are allowed
+    # only when the other response explicitly verifies the requested RUT.
+    summary,summary_corr=identity_read(client,f"/empresa-microservice/empresarios/{company_id}/resumen","summary")
+    for field in ("idEmpresario","id"):
+        if summary.get(field) is not None and company_id_value(summary[field])!=company_id:
+            raise bne.BneError(502,summary_corr,reason="identity_mismatch",stage="summary")
+    rut_confirmed=False
+    for item,stage,ref in ((data,"lookup",corr),(summary,"summary",summary_corr)):
+        if item.get("rut") is not None:
+            if response_rut(item["rut"])!=rut:
+                raise bne.BneError(502,ref,reason="identity_mismatch",stage=stage)
+            rut_confirmed=True
+    if not rut_confirmed:
+        raise bne.BneError(502,summary_corr,reason="rut_missing",stage="summary")
+    name=data.get("razonSocial") or data.get("nombreComercial") or summary.get("nombreComercial") or summary.get("razonSocial")
     if not isinstance(name,str) or not name.strip():
-        raise bne.BneError(502,corr)
+        raise bne.BneError(502,summary_corr,reason="name_missing",stage="summary")
     return company_id,rut,name.strip()[:200]
+
 
 def public_view(row):
     return {"environment":row.environment,"company_id":row.company_id,"rut":row.rut,

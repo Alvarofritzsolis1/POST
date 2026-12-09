@@ -68,3 +68,34 @@ def test_web_connection_waf_diagnosis_is_safe():
     assert result.status_code==502
     assert "firewall" in result.detail
     assert "qa-correlation" in result.detail
+
+@pytest.mark.parametrize("lookup,summary",[
+    ({"idEmpresario":"350068","rut":"78.561.172-1","razonSocial":"GALANT SPA"},{"rut":"785611721"}),
+    ({"idEmpresario":350068,"razonSocial":"GALANT SPA"},{"id":"350068","rut":"78561172-1"}),
+])
+def test_identity_accepts_equivalent_serialization(lookup,summary):
+    from app.network_bne_connections import identity
+    class Client:
+        def call(self,method,path):
+            return 200,lookup if "busqueda-rut" in path else summary,"qa"
+    assert identity(Client(),"78.561.172-1")== (350068,"78561172-1","GALANT SPA")
+
+def test_identity_requires_rut_and_rejects_wrong_company():
+    from app.network_bne_connections import identity,safe_error
+    class Client:
+        def call(self,method,path):
+            return 200,{"idEmpresario":"350068","razonSocial":"GALANT SPA"} if "busqueda-rut" in path else {"idEmpresario":350068},"qa"
+    with pytest.raises(bne.BneError) as exc:
+        identity(Client(),"78.561.172-1")
+    assert exc.value.reason=="rut_missing"
+    assert "Resumen de empresa" in safe_error(exc.value).detail
+
+def test_identity_reports_stage_on_transport_failure():
+    from app.network_bne_connections import identity,safe_error
+    class Client:
+        def call(self,method,path):
+            raise bne.BneError(502,"qa",reason="tls")
+    with pytest.raises(bne.BneError) as exc:
+        identity(Client(),"78.561.172-1")
+    assert "TLS" in safe_error(exc.value).detail
+    assert "Búsqueda por RUT" in safe_error(exc.value).detail
