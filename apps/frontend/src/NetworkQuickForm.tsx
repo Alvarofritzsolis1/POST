@@ -325,6 +325,7 @@ export function NetworkQuickForm({
           <div className="nq-field">
             <label htmlFor="nq-date"><CalendarDays size={14} aria-hidden="true"/> Inicio estimado <span className="nq-optional">Opcional</span></label>
             <input id="nq-date" aria-label="Inicio estimado" type="date" value={start} onChange={(e) => setStart(e.target.value)}/>
+            <button type="button" className="nw-btn" onClick={()=>setStart(todayISO())}>Incorporación inmediata</button>
             {!start && <small className="nq-soft">Por confirmar · no se anuncia fecha</small>}
           </div>
         </div>

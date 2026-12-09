@@ -1,7 +1,7 @@
 """Scoped TEST pilot. No live production publication, no persistent candidate profiles."""
 from __future__ import annotations
 from datetime import date, timedelta
-from .bne_defaults import chile_today, ordinary_hours, salary_code, normalize, has_contact
+from .bne_defaults import chile_today, ordinary_hours, salary_code, normalize, has_contact, requirement_conditions, manual_trade, managerial_level
 from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field, ConfigDict, SecretStr
@@ -148,6 +148,7 @@ def preparation(rid: str,user: User=Depends(authorized_user),db: Session=Depends
     return {"public_location":public or area,"location":location,"site_hint":hint,
             "location_source":"solicitud" if public else "obra guardada" if saved and saved.location else "zona pública de obra" if area else "",
             "defaults":(saved.specialties or {}).get(req.specialty_key,{}) if saved else {},
+            "conditions":requirement_conditions(req),
             "revision":saved.revision if saved else 0,"can_remember":user.role=="admin"}
 
 class WorksiteDefaultsInput(BaseModel):
@@ -179,6 +180,8 @@ def remember_worksite(rid: str,body: WorksiteDefaultsInput,user: User=Depends(ad
     location={"region":label("regions",body.region_id),"commune":label("communes",body.commune_id,body.region_id)}
     values={"occupation":label("occupations",body.occupation_id),"level":label("levels",body.level_id),
             "contract":label("contracts",body.contract_id),"salary":body.salary,"experience":body.experience}
+    if manual_trade(req.specialty,req.title) and managerial_level(values["level"]):
+        raise HTTPException(422,"Un oficio operativo no puede guardar un nivel ejecutivo o de jefatura")
     if body.salary<settings().bne_minimum_salary:
         raise HTTPException(422,"Remuneración inferior al mínimo configurado")
     lock_org(db,user)
@@ -303,7 +306,7 @@ def save_draft(rid: str, body: DraftInput, user: User = Depends(authorized_user)
 @router.post("/requirements/{rid}/publish")
 def publish(rid: str, body: Offer, user: User = Depends(authorized_user), db: Session = Depends(get_db)):
     client,company_id=ready(db,user)
-    scoped(db,user,rid)
+    initial_req=scoped(db,user,rid)
     if has_contact(body.descripcionOferta+" "+body.tituloOferta):
         raise HTTPException(422,"No incluyas datos de contacto ni enlaces en la oferta BNE")
     if body.fechaIncorporacion < body.fechaInicioPublicacion:
@@ -332,6 +335,8 @@ def publish(rid: str, body: Offer, user: User = Depends(authorized_user), db: Se
         matching=[item for item in options if str(item.get(field)) == str(val)]
         if len(matching)!=1:
             raise HTTPException(422,f"Valor de catálogo inválido: {key}")
+        if key=="levels" and manual_trade(initial_req.specialty,initial_req.title) and managerial_level(matching[0].get("nombre")):
+            raise HTTPException(422,"El nivel de cargo no corresponde al oficio solicitado")
         if key=="schedules" and normalize(matching[0].get("nombre")) not in {"jornada completa","completa","tiempo completo"}:
             raise HTTPException(422,"Selecciona jornada completa según el catálogo BNE")
     lock_org(db,user)
@@ -355,6 +360,12 @@ def publish(rid: str, body: Offer, user: User = Depends(authorized_user), db: Se
     event(db,user,"requirement",rid,None,{"bne_state":"sending"},"Envío BNE TEST confirmado")
     db.commit() # Durable reservation before the external POST. Never blindly retry.
     payload = body.model_dump(mode="json",exclude={"version","confirmed","salary_clp","weekly_hours","draft_revision","catalog_environment"})
+    # BNE documents ISO-8601 timestamps with Chilean local offset for publication.
+    from datetime import datetime, time
+    from zoneinfo import ZoneInfo
+    zone=ZoneInfo("America/Santiago")
+    payload["fechaInicioPublicacion"]=datetime.combine(body.fechaInicioPublicacion,time.min,zone).isoformat()
+    payload["fechaIncorporacion"]=datetime.combine(body.fechaIncorporacion,time.min,zone).isoformat()
     payload["descripcionOferta"] = body.descripcionOferta.strip() + f"\nJornada ordinaria: {body.weekly_hours} horas semanales. Remuneración bruta mensual: ${body.salary_clp} CLP."
     payload.update(idEmpresario=company_id,practicaProfesional=False,numeroInvitaciones=min(100,body.numeroPuestos*10))
     try:
