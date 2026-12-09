@@ -23,8 +23,9 @@ CATALOGS = {
     "reasons": "/oferta-maestra-microservice/motivos-desactivacion-oferta",
 }
 class BneError(Exception):
-    def __init__(self, status, correlation=None, waf=False):
+    def __init__(self, status, correlation=None, waf=False, reason=None, stage=None):
         self.status, self.correlation, self.waf = status, correlation, waf
+        self.reason, self.stage = reason, stage
         super().__init__(f"BNE HTTP {status}")
 
 _tls = ssl.create_default_context()
@@ -79,14 +80,21 @@ def _request(method, path, body=None, bearer="", timeout=30, binary=False, envir
             raise BneError(res.status, correlation, waf=res.status==403 and "text/html" in res.getheader("Content-Type","").lower())
         raw=res.read(10*1024*1024+1)
         if len(raw)>10*1024*1024:
-            raise BneError(502,correlation)
+            raise BneError(502,correlation,reason="response_size")
         if binary:
             if res.status!=200 or res.getheader("Content-Type","").split(";")[0].strip()!="application/pdf" or not raw.startswith(b"%PDF-"):
                 raise BneError(502,correlation)
             return res.status,raw,correlation
-        return res.status,json.loads(raw) if raw else None,correlation
-    except (TransportError,TimeoutError,OSError,ValueError):
-        raise BneError(502,correlation) from None
+        try:
+            return res.status,json.loads(raw) if raw else None,correlation
+        except (ValueError,UnicodeError):
+            raise BneError(502,correlation,reason="invalid_json") from None
+    except ssl.SSLError:
+        raise BneError(502,correlation,reason="tls") from None
+    except TimeoutError:
+        raise BneError(502,correlation,reason="timeout") from None
+    except (TransportError,OSError,ValueError):
+        raise BneError(502,correlation,reason="transport") from None
     finally:
         conn.close()
 
