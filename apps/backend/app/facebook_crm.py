@@ -419,7 +419,8 @@ def ingest_facebook_payload(db, payload, cfg, *, notices=None):
         phone_ack = confirmed_phone_reply(lead, body, previous_question) if not historical and not audio_received else None
         changed = False
         intake_body = professional_message(body)
-        if consent is None and not audio_received and not private_data(intake_body):
+        if (not qwen_only_messenger(cfg) and consent is None and not audio_received
+                and not private_data(intake_body)):
             if aliases is None:
                 aliases = approved_trade_aliases(db, lead.org_id)
             changed = apply_messenger_message(
@@ -452,7 +453,7 @@ def ingest_facebook_payload(db, payload, cfg, *, notices=None):
         if signal:
             flag_for_human(db, lead, signal)
         earlier = reply_turns.get(lead.id)
-        if (earlier and consent is None and not signal and not phone_ack and not identity_reply(body)
+        if (not qwen_only_messenger(cfg) and earlier and consent is None and not signal and not phone_ack and not identity_reply(body)
                 and (needs_deeper_response(earlier[1]) or is_worksite_question(earlier[1]))
                 and not (needs_deeper_response(body) or is_worksite_question(body))
                 and declared_relative_start(body) is None):
@@ -1226,7 +1227,7 @@ def _replay_declared_profile(db, lead):
         elif item.direction == "inbound":
             at = aware(item.created_at)
             prior = previous_question if question_at and timedelta(0) <= at - question_at <= timedelta(hours=24) else ""
-            if item.consent_decision is None:
+            if item.consent_decision is None and not qwen_only_messenger(settings()):
                 apply_messenger_message(db, lead, item.body or "", prior,
                                         remote_id=item.remote_id, at=at,
                                         replay=True, aliases=aliases, recovery=recovery)

@@ -133,7 +133,7 @@ class Fragment:
     text: str
 
 
-def current_fragments(turns, *, max_chars=780):
+def current_fragments(turns, *, max_chars=780, model_led=False):
     """Only unanswered inbound messages may supply new profile evidence."""
     selected = []
     for item in turns:
@@ -141,9 +141,14 @@ def current_fragments(turns, *, max_chars=780):
             if retired_permission_prompt(item.body):
                 continue
             break
-        if item.consent_decision is not None or not item.remote_id or not eligible(item.body):
+        if item.consent_decision is not None or not item.remote_id:
             continue
         body = messenger_prompt_text(item.body).strip()
+        if model_led:
+            if not body or private_data(body):
+                continue
+        elif not eligible(item.body):
+            continue
         reserve = min(max_chars, 300) if selected else min(max_chars, 500)
         if reserve < 12 or len(selected) == 6:
             break
@@ -153,9 +158,9 @@ def current_fragments(turns, *, max_chars=780):
     return tuple(reversed(selected))
 
 
-def memory_text(facts, turns, fragments, prior, evidence, guide):
+def memory_text(facts, turns, fragments, prior, evidence, guide, *, model_led=False):
     fields = {key: val for key, val in facts.items()
-              if key not in {"display_name", "turn_changed", "manual_fields"}
+              if key not in {"display_name", "turn_changed", "manual_fields", "contact_phone", "contact_email"}
               and val not in (None, "", [], {}, "unknown")}
     # Preserve complete facts, the prior question and verified reference before
     # optional history/examples. Never cut a JSON field in half.
@@ -205,7 +210,7 @@ def memory_text(facts, turns, fragments, prior, evidence, guide):
         add("Historial anterior: " + " | ".join(reversed(recent)))
     example = next((sample for fragment in reversed(fragments)
                     if (sample := conversation_example(fragment.text, prior))), "")
-    if example:
+    if example and not model_led:
         add("Ejemplo de práctica, no información de la obra: " + example)
     return "\n".join(lines), len(recent)
 
@@ -273,7 +278,7 @@ def _pending_reply_topics(facts, accepted):
             if field not in declared and (pending is None or profile_keys[field] in pending)}
 
 
-def request_turn(context, fragments, *, revision="", policy="", accepted=(), facts=None):
+def request_turn(context, fragments, *, revision="", policy="", accepted=(), facts=None, model_led=False):
     prefix = "Mensajes nuevos (única fuente para datos nuevos):\n"
     batch = json.dumps([item.text for item in fragments], ensure_ascii=False)
     known = ("Datos propios ya confirmados para este turno: "
@@ -288,7 +293,13 @@ def request_turn(context, fragments, *, revision="", policy="", accepted=(), fac
     prompt = known + history[:max(0, remaining)] + "\n" + prefix + batch
     instructions = INSTRUCTIONS
     response_format = FORMAT
-    if revision or (not accepted and all(asks_for_explanation(item.text) for item in fragments)):
+    if model_led:
+        # The model owns intent, extraction and next question; no Python-selected q/i.
+        instructions = INSTRUCTIONS + "\n" + CONVERSATION_GUIDANCE
+        instructions += "\nSi solo saluda, usa greeting y responde naturalmente. Nunca fuerces completar la ficha."
+        if revision:
+            instructions += "\nCorrige el resultado anterior sin alterar la evidencia original."
+    elif revision or (not accepted and all(asks_for_explanation(item.text) for item in fragments)):
         instructions, response_format = REPLY_INSTRUCTIONS, REPLY_FORMAT
     elif accepted:
         instructions = (
@@ -313,7 +324,7 @@ def request_turn(context, fragments, *, revision="", policy="", accepted=(), fac
                              + json.dumps(pending, ensure_ascii=False)
                              + ". Usa una sola pregunta sobre el mismo tema que q. Si no hace falta, agradece.")
         response_format = {**FORMAT, "required": ["i", "r", "q"], "properties": properties}
-    if facts is not None and is_declaration_turn(fragments) and (accepted or revision):
+    if not model_led and facts is not None and is_declaration_turn(fragments) and (accepted or revision):
         pending = _pending_reply_topics(facts, accepted)
         if revision:
             response_format = {**response_format, "properties": {
@@ -328,7 +339,7 @@ def request_turn(context, fragments, *, revision="", policy="", accepted=(), fac
                          "Si eliges un campo, formula una sola pregunta concreta en r, con ¿ y ?. "
                          "Evita frases de formulario, menús y respuestas en primera persona del contratista.")
     # Avoid generic clarification instructions when repairing intake.
-    if revision and facts is not None and is_declaration_turn(fragments) and pending:
+    if not model_led and revision and facts is not None and is_declaration_turn(fragments) and pending:
         examples = {"area": "¿En qué comuna puedes trabajar?",
                     "experience": "¿Cuánto tiempo llevas en ese oficio?",
                     "availability": "¿Desde cuándo podrías comenzar?"}
@@ -346,20 +357,23 @@ def request_turn(context, fragments, *, revision="", policy="", accepted=(), fac
             + json.dumps({field: examples[field] for field in pending}, ensure_ascii=False)
             + ". No inventes hechos ni prometas trabajo. No pidas datos privados."
         )
-    elif not is_declaration_turn(fragments) or (revision and facts is None):
+    elif not model_led and (not is_declaration_turn(fragments) or (revision and facts is None)):
         instructions += "\n" + CONVERSATION_GUIDANCE
-    if has_tentative_claim(fragments):
+    if not model_led and has_tentative_claim(fragments):
         instructions += ("\nUna posibilidad o condición sigue pendiente. Reconócela sin convertirla en un hecho "
                          "ni pasar a una pregunta de ficha. Conserva únicamente los otros datos seguros.")
     if policy:
         instructions += "\nOrientación aprobada: " + policy[:500]
-    raw = generate_local_text(instructions, prompt, 1200, response_format=response_format, seed=42)
+    if model_led:
+        raw = generate_local_text(instructions, prompt, 2400, response_format=response_format, seed=42, structured_extended=True)
+    else:
+        raw = generate_local_text(instructions, prompt, 1200, response_format=response_format, seed=42)
     try:
         parsed = json.loads(raw)
         values = parsed.get("d", {}) if accepted and not revision else parsed["d"]
         if not isinstance(values, dict) or values.keys() - FORMAT["properties"]["d"]["properties"].keys():
             raise ValueError
-        if (revision or response_format is REPLY_FORMAT) and values:
+        if not model_led and (revision or response_format is REPLY_FORMAT) and values:
             raise ValueError
         declarations = []
         for field, value in values.items():
@@ -495,7 +509,7 @@ def reconcile_declarations(declarations):
     return sorted(result, key=lambda item: item[2].at)
 
 
-def validated_reply(decision, facts, declarations, context, fragments, *, prior="", rejections=None):
+def validated_reply(decision, facts, declarations, context, fragments, *, prior="", rejections=None, model_led=False):
     def reject(reason):
         if rejections is not None:
             rejections.append(reason)
@@ -558,7 +572,8 @@ def validated_reply(decision, facts, declarations, context, fragments, *, prior=
         asked_text = plain(reply.rsplit("¿", 1)[-1])
         prior_text = plain(prior.rsplit("¿", 1)[-1]) if "?" in prior else ""
         repeats_field = decision.i in {"intake", "contact"} and bool(asked & intake_question_fields(prior))
-        if repeats_field or (prior_text and asked_text == prior_text) or GENERIC_QUESTION.fullmatch(asked_text):
+        if repeats_field or (prior_text and asked_text == prior_text) or (
+                GENERIC_QUESTION.fullmatch(asked_text) and not (model_led and decision.i == "greeting")):
             return reject("generic_or_repeated_question")
     if "?" in reply and question == "none":
         return reject("unlabeled_question")

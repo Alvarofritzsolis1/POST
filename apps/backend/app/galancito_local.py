@@ -118,12 +118,14 @@ def general_timeout_seconds(cfg) -> float:
 def generate_local_text(instructions: str, data: str,
                         max_chars: int = 550, *, thinking: bool = False,
                         seed: int | None = None, response_format: dict | None = None,
-                        extended: bool = False) -> str:
+                        extended: bool = False, structured_extended: bool = False) -> str:
     """Synchronous bounded chat with a single small model, no external APIs."""
     last_timings.set({})
     cfg = settings()
     extended = bool(extended and getattr(cfg, "galancito_hyper_power", False) and response_format is None)
-    if not 1 <= max_chars <= (3200 if extended else 1200):
+    structured_extended = bool(structured_extended and response_format is not None and
+                               (getattr(cfg, "facebook_qwen_only", False) or getattr(cfg, "galancito_hyper_power", False)))
+    if not 1 <= max_chars <= (3200 if extended else 2400 if structured_extended else 1200):
         raise ValueError("Longitud de respuesta de Galancito inválida")
     memory = available_memory_mb()
     pressured = memory is not None and memory < cfg.galancito_memory_reserve_mb
@@ -142,7 +144,7 @@ def generate_local_text(instructions: str, data: str,
         last_timings.set({"queue_ms": 0, "busy": True})
         raise RuntimeError("Galancito está ocupado")
     try:
-        return _generate(instructions, data, max_chars, cfg, thinking=thinking, seed=seed, response_format=response_format, extended=extended)
+        return _generate(instructions, data, max_chars, cfg, thinking=thinking, seed=seed, response_format=response_format, extended=extended, structured_extended=structured_extended)
     finally:
         _slot.release()
 
@@ -158,7 +160,9 @@ def training_timeout_seconds(tokens: int, *, thinking: bool = False) -> int:
 
 
 def _generate(instructions, data, max_chars, cfg, *, url=None, seed=None, allow_training=False,
-              thinking=False, response_format=None, extended=False):
+              thinking=False, response_format=None, extended=False, structured_extended=False):
+    structured_extended = bool(structured_extended and not allow_training and response_format is not None and
+                               (getattr(cfg, "facebook_qwen_only", False) or getattr(cfg, "galancito_hyper_power", False)))
     extended = bool(extended and not allow_training and response_format is None and getattr(cfg, "galancito_hyper_power", False))
     payload = {
         "model": getattr(cfg, "galancito_local_model", MODEL) if allow_training else cfg.galancito_local_model,
@@ -185,7 +189,7 @@ def _generate(instructions, data, max_chars, cfg, *, url=None, seed=None, allow_
         payload["options"]["num_predict"] = cfg.galancito_reasoning_tokens if thinking else cfg.galancito_general_tokens
     if response_format is not None:
         payload["format"] = response_format
-        payload["options"].update(temperature=0, num_predict=300)
+        payload["options"].update(temperature=0, num_predict=512 if structured_extended else 300)
     if seed is not None:
         payload["options"]["seed"] = seed
     request = Request(
@@ -196,7 +200,7 @@ def _generate(instructions, data, max_chars, cfg, *, url=None, seed=None, allow_
     record_model_attempt(external=False)
     try:
         with _opener.open(request, timeout=(training_timeout_seconds(cfg.galancito_num_predict, thinking=thinking)
-                                            if allow_training else general_timeout_seconds(cfg) if extended and thinking else max(45, interactive_timeout_seconds(cfg))
+                                            if allow_training else 75 if structured_extended else general_timeout_seconds(cfg) if extended and thinking else max(45, interactive_timeout_seconds(cfg))
                                             if response_format is not None else interactive_timeout_seconds(cfg))) as response:
             from .provider_payload import bounded_json_object
             result = bounded_json_object(response, 100000)

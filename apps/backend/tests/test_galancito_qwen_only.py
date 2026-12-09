@@ -52,7 +52,7 @@ def test_greeting_is_never_delivered_as_python_template(network, monkeypatch, mo
         def __exit__(self, *args): return False
         def read(self, n):
             return json.dumps({"model": QWEN_2B, "done_reason": "stop",
-                "eval_count": 9, "prompt_eval_count": 20, "message": {"content": text}}).encode()
+                "eval_count": 32, "prompt_eval_count": 20, "message": {"content": json.dumps({"d": {}, "i": "greeting", "q": "none", "r": text})}}).encode()
     def open_mock(req, timeout):
         calls.append(json.loads(req.data))
         if not model_ok:
@@ -74,4 +74,46 @@ def test_greeting_is_never_delivered_as_python_template(network, monkeypatch, mo
     with network["Session"]() as db:
         job = db.scalar(select(FacebookChatMessage).where(FacebookChatMessage.direction == "outbound"))
         assert job.state == ("sent" if model_ok else "cancelled")
+    settings.cache_clear()
+
+
+def test_model_led_profile_is_written_only_after_qwen(network, monkeypatch):
+    enable_messaging(network, monkeypatch)
+    for key, value in {
+        "FACEBOOK_AI_ENABLED": "true", "FACEBOOK_AI_PROVIDER": "ollama",
+        "FACEBOOK_LOCAL_PROCESSING_AUTHORIZED": "true", "GALANCITO_LOCAL_AI_ENABLED": "true",
+        "FACEBOOK_QWEN_ONLY": "true",
+    }.items():
+        monkeypatch.setenv(key, value)
+    settings.cache_clear()
+    text = "Gracias maestro. ¿En qué comuna puedes trabajar?"
+    output = {"d": {"trade": ["gasfiter"], "experience": "12 años"}, "i": "intake", "q": "area", "r": text}
+    calls, sends = [], []
+    class Reply:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def read(self, n):
+            return json.dumps({"model": QWEN_2B, "done_reason": "stop",
+                "eval_count": 90, "prompt_eval_count": 200, "message": {"content": json.dumps(output)}}).encode()
+    def open_mock(req, timeout):
+        calls.append(json.loads(req.data))
+        return Reply()
+    monkeypatch.setattr(galancito_local._opener, "open", open_mock)
+    monkeypatch.setattr(galancito_local, "available_memory_mb", lambda: 8192)
+    monkeypatch.setattr("app.facebook_chat_worker.graph_sender_action", lambda *a, **kw: None)
+    monkeypatch.setattr("app.facebook_chat_worker.graph_send",
+                        lambda page, psid, body, token, **kw: sends.append(body) or "test-qwen-profile-mid")
+    assert incoming(network, text="Soy gasfiter, llevo 12 años trabajando", mid="qwen-only-profile").status_code == 200
+    with network["Session"]() as db:
+        lead = db.scalar(select(FacebookLead))
+        assert not lead.specialty
+        assert not lead.experience
+    assert process_chat_next(network["Session"])
+    assert len(calls) == 1
+    assert sends == [text]
+    with network["Session"]() as db:
+        lead = db.scalar(select(FacebookLead))
+        assert lead.specialty
+        assert lead.experience == "12 años"
+        assert lead.profile_sources["experience"]["message_id"] == "qwen-only-profile"
     settings.cache_clear()

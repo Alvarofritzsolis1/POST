@@ -363,95 +363,126 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                 FacebookChatMessage.lead_id == lead.id,
                 FacebookChatMessage.state.in_(["received", "sent"]),
             ).order_by(FacebookChatMessage.updated_at.desc(), FacebookChatMessage.id.desc()).limit(60)))
-            focus = reply_focus(turns)
-            trace["inbound_message_id"] = focus.id if focus else None
-            latest = focus.body if focus else ""
-            requires_verified_details = worksite_details_question(latest)
-            facts = profile_facts(lead, changed=bool(focus and lead.profile_sources and
-                any(origin.get("message_id") == focus.remote_id for origin in lead.profile_sources.values())))
-            trace["profile_fields_before"] = sorted(key for key, value in facts.items() if value is not None and value != "" and value != [] and key != "turn_changed")
-            prior_question = (prior_delivered_prompt(db, lead, at=focus.created_at)
-                              if focus else "")
-            phone_ack = confirmed_phone_reply(lead, latest, prior_question)
-            contact_turn = bool(phone_ack)
-            help_answer = clarification_reply(latest, prior_question)
-            location = None if help_answer else worksite_reply(db, lead, latest, prior_question, notices=notices)
-            follow_up = availability_reply(db, lead, latest, prior_question, focus.created_at) if focus and not help_answer else None
-            apply = None if help_answer or location or follow_up else application_reply(db, lead, latest, prior_question, notices=notices)
-            intake = help_answer or location or follow_up or apply or small_talk_reply(latest, prior_question) or next_intake_reply(latest, facts, prior_question)
-            intent = "worksite_location" if location else "apply" if apply else analyze(latest).intent
-            fast = intake or quick_reply(latest, known=facts)
-            evidence = []
-            application_model = bool(apply and local_first_messenger(cfg) and
-                                     application_ai_candidate(latest, prior_question))
-            rewrite_intake = (not (location or follow_up) and (not apply or application_model) and
-                              model_intake_candidate(latest, facts, prior_question, intake))
-            if (not intake or rewrite_intake) and not private_data(latest) and intent not in {"human", "restricted"}:
-                evidence = retrieve(db, lead.org_id, latest, "messenger")
-                if not evidence and len(plain(latest).split()) <= 3 and prior_question and not private_data(prior_question):
-                    evidence = retrieve(db, lead.org_id, latest + " " + prior_question, "messenger")
-                if not rewrite_intake and (learned := exact_answer(evidence)):
-                    fast = learned
-                    if not local_first_messenger(cfg) or not needs_deeper_response(latest):
-                        fast_source = "knowledge"
-            model_needed = (bool(latest) and not (location or follow_up) and (not apply or application_model) and not private_data(latest) and not identity_reply(latest)
-                            and intent not in {"human", "restricted"} and fast_source != "knowledge"
-                            and (not fast or needs_deeper_response(latest) or rewrite_intake))
-            if contact_turn:
-                fast = contact_followup_reply(phone_ack, facts, prior_question)
-                model_needed = bool(local_first_messenger(cfg) and contact_pending_questions(facts, prior_question))
-                rewrite_intake = False
-                intent = "contact_followup"
-                latest = (CONTACT_RECEIVED_CONTEXT + " Campos aplicables: " +
-                          ", ".join(contact_pending_questions(facts, prior_question)))  # No phone digits.
-            semantic_reasoning = bool(model_needed and local_first_messenger(cfg) and not contact_turn and (
-                (application_role_question(prior_question) and application_role(latest, prior_question) is None)
-                or semantic_reasoning_needed(latest, prior_question, facts)))
-            semantic_protocol = bool(semantic_reasoning and ai_source == "ollama" and
-                (has_semantic_opportunity(facts) or CORRECTION.search(plain(latest))))
-            if (contextual.authorized(cfg, lead) and not contact_turn and intake != GALILEA_QUESTION
-                    and not (location or follow_up or (apply and not application_model))
-                    and contextual.conversational_message(focus.body if focus else "")):
-                structured_fragments = contextual.current_fragments(turns)
-                if structured_fragments:
-                    model_needed = True
-                    semantic_protocol = False
-                    semantic_reasoning = False
-                    topic = next((part.text for part in structured_fragments if part.message_id == focus.remote_id),
-                                 structured_fragments[-1].text)
-                    evidence = evidence or retrieve(db, lead.org_id, topic, "messenger")
-                    if not evidence and prior_question and len(plain(topic).split()) <= 5:
-                        evidence = retrieve(db, lead.org_id, topic + " " + prior_question, "messenger")
             if strict:
-                model_needed = bool(latest)
-            trace["semantic_reasoning_requested"] = semantic_reasoning
-            trace["contextual_turn"] = bool(structured_fragments)
-            trace["fragment_count"] = len(structured_fragments)
-            model_options = {"thinking": True} if semantic_reasoning else {}
-            trace["contact_followup"] = contact_turn
-            trace["model_requested"] = bool(model_needed)
-            trace["knowledge_count"] = len(evidence)
-            if model_needed:
+                # All unanswered text goes through one structured Qwen decision.
+                # No local FAQ, next-intake question or regex extraction is used.
+                structured_fragments = contextual.current_fragments(turns, model_led=True)
+                focus = next((item for item in turns if item.direction == "inbound"
+                              and item.consent_decision is None), None)
+                facts = profile_facts(lead)
                 facts["trades"] = list(db.scalars(select(FacebookLeadTrade.trade).where(
                     FacebookLeadTrade.lead_id == lead.id, FacebookLeadTrade.active.is_(True))))
-                guides = db.scalars(select(FacebookTradeGuide).where(
+                prior_question = prior_delivered_prompt(db, lead, at=focus.created_at) if focus else ""
+                latest = structured_fragments[-1].text if structured_fragments else ""
+                evidence = retrieve(db, lead.org_id, latest, "messenger") if latest else []
+                guide = next((g for g in db.scalars(select(FacebookTradeGuide).where(
                     FacebookTradeGuide.org_id == lead.org_id, FacebookTradeGuide.approved.is_(True)))
-                terms = {key(t) for t in [lead.specialty, *facts["trades"]] if t}
-                guide = next((g for g in guides if terms.intersection(
-                    {key(g.trade), *(key(a) for a in (g.aliases or []))})), None)
-                if structured_fragments:
-                    context, count = contextual.memory_text(facts, turns, structured_fragments, prior_question, evidence, guide)
-                    if help_answer:
-                        context = "Orientación disponible para esta duda: " + help_answer + "\n" + context
-                else:
-                    context, count = messenger_context(latest, facts, prior_question, turns, evidence, guide,
-                        limit=MAX_CONTEXT_CHARS - (len(PROTOCOL) + 1 if semantic_protocol else 0))
-                if semantic_protocol:
-                    context = PROTOCOL + "\n" + context
-                trace["candidate_history_ids"] = [turn.id for turn in turns]
-                trace["context_turns"] = count
-                trace["known_fields"] = sum(bool(value) for key, value in facts.items()
-                                            if key not in {"field_states", "turn_changed", "manual_fields"})
+                    if key(g.trade) in {key(t) for t in facts["trades"]}), None)
+                context, count = contextual.memory_text(facts, turns, structured_fragments,
+                    prior_question, evidence, guide, model_led=True)
+                # Only public, tenant-scoped references already permitted by the
+                # worksite service; never send arbitrary DB records to Qwen.
+                if focus and worksite_details_question(latest):
+                    reference = exact_answer(evidence) or worksite_reply(db, lead, latest, prior_question, notices=notices)
+                    if reference:
+                        context = (context + "\nReferencia pública: " + messenger_prompt_text(reference)[:300])[:2100]
+                    else:
+                        context += "\nNo hay detalles verificados de esta obra; no confirmes condiciones."
+                model_needed = bool(structured_fragments)
+                trace.update(model_requested=model_needed, contextual_turn=model_needed,
+                    fragment_count=len(structured_fragments), context_turns=count,
+                    semantic_owner="qwen", knowledge_count=len(evidence),
+                    inbound_message_id=focus.id if focus else None)
+            else:
+                focus = reply_focus(turns)
+                trace["inbound_message_id"] = focus.id if focus else None
+                latest = focus.body if focus else ""
+                requires_verified_details = worksite_details_question(latest)
+                facts = profile_facts(lead, changed=bool(focus and lead.profile_sources and
+                    any(origin.get("message_id") == focus.remote_id for origin in lead.profile_sources.values())))
+                trace["profile_fields_before"] = sorted(key for key, value in facts.items() if value is not None and value != "" and value != [] and key != "turn_changed")
+                prior_question = (prior_delivered_prompt(db, lead, at=focus.created_at)
+                                  if focus else "")
+                phone_ack = confirmed_phone_reply(lead, latest, prior_question)
+                contact_turn = bool(phone_ack)
+                help_answer = clarification_reply(latest, prior_question)
+                location = None if help_answer else worksite_reply(db, lead, latest, prior_question, notices=notices)
+                follow_up = availability_reply(db, lead, latest, prior_question, focus.created_at) if focus and not help_answer else None
+                apply = None if help_answer or location or follow_up else application_reply(db, lead, latest, prior_question, notices=notices)
+                intake = help_answer or location or follow_up or apply or small_talk_reply(latest, prior_question) or next_intake_reply(latest, facts, prior_question)
+                intent = "worksite_location" if location else "apply" if apply else analyze(latest).intent
+                fast = intake or quick_reply(latest, known=facts)
+                evidence = []
+                application_model = bool(apply and local_first_messenger(cfg) and
+                                         application_ai_candidate(latest, prior_question))
+                rewrite_intake = (not (location or follow_up) and (not apply or application_model) and
+                                  model_intake_candidate(latest, facts, prior_question, intake))
+                if (not intake or rewrite_intake) and not private_data(latest) and intent not in {"human", "restricted"}:
+                    evidence = retrieve(db, lead.org_id, latest, "messenger")
+                    if not evidence and len(plain(latest).split()) <= 3 and prior_question and not private_data(prior_question):
+                        evidence = retrieve(db, lead.org_id, latest + " " + prior_question, "messenger")
+                    if not rewrite_intake and (learned := exact_answer(evidence)):
+                        fast = learned
+                        if not local_first_messenger(cfg) or not needs_deeper_response(latest):
+                            fast_source = "knowledge"
+                model_needed = (bool(latest) and not (location or follow_up) and (not apply or application_model) and not private_data(latest) and not identity_reply(latest)
+                                and intent not in {"human", "restricted"} and fast_source != "knowledge"
+                                and (not fast or needs_deeper_response(latest) or rewrite_intake))
+                if contact_turn:
+                    fast = contact_followup_reply(phone_ack, facts, prior_question)
+                    model_needed = bool(local_first_messenger(cfg) and contact_pending_questions(facts, prior_question))
+                    rewrite_intake = False
+                    intent = "contact_followup"
+                    latest = (CONTACT_RECEIVED_CONTEXT + " Campos aplicables: " +
+                              ", ".join(contact_pending_questions(facts, prior_question)))  # No phone digits.
+                semantic_reasoning = bool(model_needed and local_first_messenger(cfg) and not contact_turn and (
+                    (application_role_question(prior_question) and application_role(latest, prior_question) is None)
+                    or semantic_reasoning_needed(latest, prior_question, facts)))
+                semantic_protocol = bool(semantic_reasoning and ai_source == "ollama" and
+                    (has_semantic_opportunity(facts) or CORRECTION.search(plain(latest))))
+                if (contextual.authorized(cfg, lead) and not contact_turn and intake != GALILEA_QUESTION
+                        and not (location or follow_up or (apply and not application_model))
+                        and contextual.conversational_message(focus.body if focus else "")):
+                    structured_fragments = contextual.current_fragments(turns)
+                    if structured_fragments:
+                        model_needed = True
+                        semantic_protocol = False
+                        semantic_reasoning = False
+                        topic = next((part.text for part in structured_fragments if part.message_id == focus.remote_id),
+                                     structured_fragments[-1].text)
+                        evidence = evidence or retrieve(db, lead.org_id, topic, "messenger")
+                        if not evidence and prior_question and len(plain(topic).split()) <= 5:
+                            evidence = retrieve(db, lead.org_id, topic + " " + prior_question, "messenger")
+                if strict:
+                    model_needed = bool(latest)
+                trace["semantic_reasoning_requested"] = semantic_reasoning
+                trace["contextual_turn"] = bool(structured_fragments)
+                trace["fragment_count"] = len(structured_fragments)
+                model_options = {"thinking": True} if semantic_reasoning else {}
+                trace["contact_followup"] = contact_turn
+                trace["model_requested"] = bool(model_needed)
+                trace["knowledge_count"] = len(evidence)
+                if model_needed:
+                    facts["trades"] = list(db.scalars(select(FacebookLeadTrade.trade).where(
+                        FacebookLeadTrade.lead_id == lead.id, FacebookLeadTrade.active.is_(True))))
+                    guides = db.scalars(select(FacebookTradeGuide).where(
+                        FacebookTradeGuide.org_id == lead.org_id, FacebookTradeGuide.approved.is_(True)))
+                    terms = {key(t) for t in [lead.specialty, *facts["trades"]] if t}
+                    guide = next((g for g in guides if terms.intersection(
+                        {key(g.trade), *(key(a) for a in (g.aliases or []))})), None)
+                    if structured_fragments:
+                        context, count = contextual.memory_text(facts, turns, structured_fragments, prior_question, evidence, guide)
+                        if help_answer:
+                            context = "Orientación disponible para esta duda: " + help_answer + "\n" + context
+                    else:
+                        context, count = messenger_context(latest, facts, prior_question, turns, evidence, guide,
+                            limit=MAX_CONTEXT_CHARS - (len(PROTOCOL) + 1 if semantic_protocol else 0))
+                    if semantic_protocol:
+                        context = PROTOCOL + "\n" + context
+                    trace["candidate_history_ids"] = [turn.id for turn in turns]
+                    trace["context_turns"] = count
+                    trace["known_fields"] = sum(bool(value) for key, value in facts.items()
+                                                if key not in {"field_states", "turn_changed", "manual_fields"})
         db_ms = (perf_counter() - started) * 1000
         # A separate persisted drafting state lets the UI show real stages.
         # Do not claim to be sending before the AI has generated its reply.
@@ -466,7 +497,6 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
     graph_calls = 0
     selected_draft = None
     selected_provider = None
-    raw_qwen_draft = None
     strict_verified = False
     try:
         if state == "ai_pending" and model_needed and not simulated:
@@ -481,7 +511,39 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
             except (HTTPError, URLError, TimeoutError, OSError, RuntimeError, ValueError):
                 # Indicators are cosmetic; never block the actual reply.
                 pass
-        if structured_fragments:
+        if strict:
+            failed_ai = True
+            if structured_fragments:
+                grounding = context + "\n" + "\n".join(item.text for item in structured_fragments)
+                if not private_data(grounding):
+                    try:
+                        with session_factory.begin() as db:
+                            current = db.get(FacebookLead, lead_id)
+                            current_job = db.get(FacebookChatMessage, job_id)
+                            if (current is None or current_job is None or current_job.state != "drafting"
+                                    or aware(current_job.updated_at) != aware(claimed_at)
+                                    or current.last_inbound_at != inbound_at
+                                    or not messenger_model_authorized(cfg, current, "ollama")):
+                                raise ValueError("La conversación cambió")
+                            policy = messenger_prompt_text(approved_coaching(db, org_id, "messenger"))
+                            decision = infer(db, lambda: contextual.request_turn(context, structured_fragments,
+                                policy=policy, facts=facts, model_led=True))
+                            timings = last_timings.get()
+                        intent = decision.i
+                        supported = contextual.supported_declarations(decision.d, structured_fragments, prior=prior_question)
+                        proposed = contextual.reconcile_declarations(supported)
+                        candidate = contextual.validated_reply(decision, facts, proposed, grounding,
+                            structured_fragments, prior=prior_question, model_led=True)
+                        if (candidate == decision.r and verified_qwen_reply(candidate, grounding, timings, facts)):
+                            declarations = proposed
+                            body, source, selected_draft, selected_provider = candidate, "ai", candidate, "local_model"
+                            strict_verified, failed_ai = True, False
+                        trace.update(question_field=decision.q, semantic_fields=sorted({f for f, _, _ in declarations}),
+                                     semantic_proposed=len(decision.d), semantic_supported=len(proposed))
+                    except (RuntimeError, ValueError, OSError):
+                        timings = last_timings.get()
+            trace["qwen_only_verified"] = strict_verified
+        elif structured_fragments:
             grounding = context + "\n" + "\n".join(item.text for item in structured_fragments)
             generated, source, timings, failure = _contextual_reply(
                 session_factory, cfg, lead_id=lead_id, job_id=job_id, inbound_at=inbound_at,
@@ -491,8 +553,6 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                 verified_explanation=bool(help_answer and "?" not in help_answer),
             )
             decision, declarations, drafted = generated
-            if strict and decision and source == "ai" and drafted == decision.r.strip():
-                raw_qwen_draft = drafted
             trace["model_draft_validated"] = bool(drafted and source in {"ai", "external"})
             if decision:
                 intent = decision.i
@@ -600,8 +660,6 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                                  generate_text(REPLY_INSTRUCTIONS, prepared_context, 550, **model_options))),
                                 org_id=org_id if ai_source == "team" else None)
                         timings = last_timings.get()
-                    if strict and not semantic_protocol and not contact_turn and ai_source == "ollama":
-                        raw_qwen_draft = drafted
                     if semantic_protocol and drafted:
                         drafted, semantic_proposal = decode_local_reply(drafted, latest, facts)
                     grounding = context + ("\nPropuesta para confirmar: " + semantic_proposal["question"] if semantic_proposal else "")
@@ -643,7 +701,7 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                 source = "local_recovery"
             else:
                 failed_ai = True
-        if requires_verified_details and not requested_handoff:
+        if not strict and requires_verified_details and not requested_handoff:
             if confirmed_details := exact_answer(evidence):
                 body, source, intent, failed_ai = confirmed_details, "knowledge", "question", False
                 trace["verified_guidance"] = "worksite_details"
@@ -656,47 +714,6 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
             else:
                 failed_ai = True
                 trace["fallback_reason"] = "unverified_worksite_details"
-        if strict:
-            # Only the exact final text generated by the verified local model may pass.
-            # A guided recovery is evidence, never a message to send as-is.
-            strict_verified = bool(not failed_ai and raw_qwen_draft and body == raw_qwen_draft
-                and verified_qwen_reply(body, context, timings, facts))
-            if not strict_verified and not requested_handoff:
-                # An unvalidated previous draft is not trusted evidence.
-                if requires_verified_details:
-                    guide_text = exact_answer(evidence) or "No hay datos verificados de la obra para confirmar esa condición."
-                else:
-                    guide_text = strict_guide or fast or ""
-                guidance = messenger_prompt_text(guide_text)[:550]
-                supplied = ("Orientación verificada (no copiar como plantilla; redacta tu respuesta): "
-                            + guidance + "\n" + context)[:MAX_CONTEXT_CHARS]
-                if (supplied and not private_data(supplied)
-                        and utcnow() - aware(claimed_at) < DRAFT_LEASE - timedelta(seconds=65)):
-                    try:
-                        with session_factory.begin() as db:
-                            current = db.get(FacebookLead, lead_id)
-                            current_job = db.get(FacebookChatMessage, job_id)
-                            if (current is None or current_job is None or current_job.state != "drafting"
-                                    or aware(current_job.updated_at) != aware(claimed_at)
-                                    or current.last_inbound_at != inbound_at
-                                    or not messenger_model_authorized(cfg, current, "ollama")):
-                                raise ValueError("La conversación cambió")
-                            candidate = infer(db, lambda: generate_local_text(LOCAL_REPLY_INSTRUCTIONS, supplied, 550))
-                            step = last_timings.get()
-                            totals = {k: timings.get(k, 0) + step.get(k, 0) for k in ("local_model_calls", "input_tokens", "output_tokens")}
-                            timings = {**timings, **step, **totals}
-                        if verified_qwen_reply(candidate, supplied, step, facts):
-                            body, strict_verified = candidate, True
-                    except (RuntimeError, ValueError, OSError):
-                        strict_verified = False
-            if strict_verified:
-                source, selected_provider, selected_draft = "ai", "local_model", body
-                failed_ai = False
-                trace["qwen_only_verified"] = True
-            else:
-                failed_ai = True
-                trace["qwen_only_verified"] = False
-                trace["fallback_reason"] = "qwen_only_no_validated_reply"
         if automated_reply and retired_permission_prompt(body):
             failed_ai, source = True, "fallback"
         # Re-check after slow inference: a human may have taken over or the
@@ -729,7 +746,7 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                 trace["semantic_updates"] = contextual.apply_declarations(db, current, declarations)
                 if trace["semantic_updates"]:
                     trace_unique_requirement(db, current, today=today(), remote_id=structured_fragments[-1].message_id)
-                if failed_ai and decision and not requires_verified_details:
+                if not strict and failed_ai and decision and not requires_verified_details:
                     saved_facts = profile_facts(current, changed=facts["turn_changed"])
                     followup = (contextual.verified_followup(decision, saved_facts, structured_fragments)
                                 if declarations else None)
@@ -742,7 +759,7 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                         if followup and acceptable_intake_draft(followup, saved_facts):
                             body, source, failed_ai = followup, "local", False
                             trace["verified_guidance"] = "saved_intake"
-                if (failed_ai and not requested_handoff and not requires_verified_details
+                if (not strict and failed_ai and not requested_handoff and not requires_verified_details
                         and focus and contextual.is_declaration_turn(structured_fragments)):
                     # New trades were already persisted independently of Qwen. A
                     # rejected draft should not pause a person merely because

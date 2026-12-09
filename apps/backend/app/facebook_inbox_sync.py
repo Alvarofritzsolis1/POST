@@ -138,6 +138,7 @@ def sync_page_inbox(*, page_id: str, page_token: str, org_id: str,
         # insertion when a new message arrives during reconciliation.
         if db.bind.dialect.name == "postgresql":
             db.execute(sql_text("SELECT pg_advisory_xact_lock(2075003)"))
+        cfg = settings()
         leads = {}
         latest_new = {}
         aliases = approved_trade_aliases(db, org_id)
@@ -177,7 +178,7 @@ def sync_page_inbox(*, page_id: str, page_token: str, org_id: str,
                 flag_for_human(db, lead, "Prefirió atención humana y no autorizó IA")
             changed = False
             intake_body = professional_message(body)
-            if decision is None and not private_data(intake_body):
+            if not qwen_only_messenger(cfg) and decision is None and not private_data(intake_body):
                 changed = apply_messenger_message(
                     db, lead, intake_body, prior, remote_id=mid, at=timestamp,
                     historical=not fresh, aliases=aliases,
@@ -198,7 +199,7 @@ def sync_page_inbox(*, page_id: str, page_token: str, org_id: str,
                 )):
                     pending.state = "cancelled"
                 preceding = latest_new.get(psid)
-                if (preceding and decision is None and not phone_ack and not identity_reply(body)
+                if (not qwen_only_messenger(cfg) and preceding and decision is None and not phone_ack and not identity_reply(body)
                         and not wants_human(body)
                         and (needs_deeper_response(preceding[1]) or is_worksite_question(preceding[1]))
                         and not (needs_deeper_response(body) or is_worksite_question(body))
