@@ -26,6 +26,8 @@ def test_hyper_activates_strict_messenger():
 
 # End-to-end worker contract with synthetic Meta and Ollama. No real messages.
 import json
+from datetime import timedelta
+from app.models import utcnow
 from sqlalchemy import select
 from app.config import settings
 from app.facebook_crm_models import FacebookChatMessage, FacebookLead
@@ -67,6 +69,7 @@ def test_greeting_is_never_delivered_as_python_template(network, monkeypatch, mo
     with network["Session"].begin() as db:
         job = db.scalar(select(FacebookChatMessage).where(FacebookChatMessage.direction == "outbound"))
         assert job.state == "ai_pending"
+        job.updated_at = utcnow() - timedelta(seconds=4)
     assert process_chat_next(network["Session"])
     assert calls
     assert all(call["model"] == QWEN_2B for call in calls)
@@ -104,10 +107,12 @@ def test_model_led_profile_is_written_only_after_qwen(network, monkeypatch):
     monkeypatch.setattr("app.facebook_chat_worker.graph_send",
                         lambda page, psid, body, token, **kw: sends.append(body) or "test-qwen-profile-mid")
     assert incoming(network, text="Soy gasfiter, llevo 12 años trabajando", mid="qwen-only-profile").status_code == 200
-    with network["Session"]() as db:
+    with network["Session"].begin() as db:
         lead = db.scalar(select(FacebookLead))
         assert not lead.specialty
         assert not lead.experience
+        job = db.scalar(select(FacebookChatMessage).where(FacebookChatMessage.direction == "outbound"))
+        job.updated_at = utcnow() - timedelta(seconds=4)
     assert process_chat_next(network["Session"])
     assert len(calls) == 1
     assert sends == [text]
@@ -116,4 +121,36 @@ def test_model_led_profile_is_written_only_after_qwen(network, monkeypatch):
         assert lead.specialty
         assert lead.experience == "12 años"
         assert lead.profile_sources["experience"]["message_id"] == "qwen-only-profile"
+    settings.cache_clear()
+
+
+def test_busy_qwen_defers_without_sending_or_pausing(network, monkeypatch):
+    enable_messaging(network, monkeypatch)
+    for key, value in {
+        "FACEBOOK_AI_ENABLED": "true", "FACEBOOK_AI_PROVIDER": "ollama",
+        "FACEBOOK_LOCAL_PROCESSING_AUTHORIZED": "true", "GALANCITO_LOCAL_AI_ENABLED": "true",
+        "FACEBOOK_QWEN_ONLY": "true",
+    }.items():
+        monkeypatch.setenv(key, value)
+    settings.cache_clear()
+    sends = []
+    def busy(*a, **kw):
+        galancito_local.last_timings.set({"busy": True})
+        raise RuntimeError("Galancito está ocupado")
+    monkeypatch.setattr("app.facebook_chat_worker.infer", busy)
+    monkeypatch.setattr("app.facebook_chat_worker.graph_sender_action", lambda *a, **kw: None)
+    monkeypatch.setattr("app.facebook_chat_worker.graph_send", lambda *a, **kw: sends.append(a))
+    assert incoming(network, text="Hola", mid="qwen-busy").status_code == 200
+    with network["Session"].begin() as db:
+        job = db.scalar(select(FacebookChatMessage).where(FacebookChatMessage.direction == "outbound"))
+        job.updated_at = utcnow() - timedelta(seconds=4)
+    assert process_chat_next(network["Session"])
+    with network["Session"]() as db:
+        job = db.scalar(select(FacebookChatMessage).where(FacebookChatMessage.direction == "outbound"))
+        lead = db.scalar(select(FacebookLead))
+        assert job.state == "ai_pending"
+        assert job.error == "qwen_temporarily_busy"
+        assert not lead.ai_paused and not lead.needs_support
+    assert not process_chat_next(network["Session"])
+    assert not sends
     settings.cache_clear()

@@ -1,13 +1,16 @@
 """Shared, bounded inference gate and content-free measurements."""
 from time import perf_counter
 from zlib import crc32
-from sqlalchemy import text
+from datetime import timedelta
+from sqlalchemy import exists, select, text
 from .galancito_local import last_timings
+from .facebook_crm_models import FacebookChatMessage
+from .models import utcnow
 from .galancito_knowledge_models import AssistantRun
 from .version import VERSION, SOURCE_COMMIT
 
 
-def infer(db, generate, *, org_id: str | None = None):
+def infer(db, generate, *, org_id: str | None = None, yield_to_messenger: bool = False):
     last_timings.set({})
     # Shared by API and Messenger containers. No unbounded Python/DB queue.
     # Ollama remains limited to one inference and two queued requests as a
@@ -24,6 +27,15 @@ def infer(db, generate, *, org_id: str | None = None):
         if not acquired:
             last_timings.set({"queue_ms": 0, "busy": True})
             raise RuntimeError("Galancito está ocupado")
+    if yield_to_messenger and org_id is None:
+        waiting = db.scalar(select(exists().where(
+            FacebookChatMessage.direction == "outbound",
+            FacebookChatMessage.operator_id.is_(None),
+            FacebookChatMessage.state.in_(("ai_pending", "drafting")),
+            FacebookChatMessage.updated_at >= utcnow() - timedelta(minutes=3))))
+        if waiting:
+            last_timings.set({"queue_ms": 0, "busy": True, "messenger_priority": True})
+            raise RuntimeError("Galancito priorizó una conversación de Messenger")
     return generate()
 
 

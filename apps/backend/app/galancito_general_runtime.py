@@ -54,6 +54,12 @@ def _verified_coach(db: Session, org_id: str) -> str:
     return ((row.content[:700] if row else "") + "\n" + approved_coaching(db, org_id, "general"))[:1600]
 
 
+def _general_infer(db, generate):
+    if getattr(settings(), "galancito_hyper_power", False):
+        return infer(db, generate, yield_to_messenger=True)
+    return infer(db, generate)
+
+
 def _general_generate(instructions, prompt, *, thinking):
     cfg = settings()
     if getattr(cfg, "galancito_hyper_power", False):
@@ -100,7 +106,7 @@ def general_answer(db: Session, user, message: str,
                           "\nDATOS REALES VERIFICADOS POR EL SERVIDOR (solo lectura):\n" + answer[:900] +
                           "\nAnaliza únicamente estos datos, explica limitaciones y no inventes nuevas cifras.")
                 try:
-                    generated = infer(db, lambda: _general_generate(
+                    generated = _general_infer(db, lambda: _general_generate(
                         instructions, prompt, thinking=True))
                     grounded = _validated_general(generated, question=message + "\n" + answer)
                     if grounded and grounded_reply(grounded, answer) is not None:
@@ -136,7 +142,7 @@ def general_answer(db: Session, user, message: str,
                       if previous else "") + "Consulta:\n" + message[:900 if hyper else 650]
             if navigation:
                 prompt += "\nRutas de navegación autorizadas y verificadas (no son datos de una obra): " + navigation
-            generated = infer(db, lambda: _general_generate(
+            generated = _general_infer(db, lambda: _general_generate(
                 GENERAL_INSTRUCTIONS + "\n" + _verified_coach(db, user.org_id),
                 prompt, thinking=is_complex(message)))
             answer = _validated_general(generated, question=message)

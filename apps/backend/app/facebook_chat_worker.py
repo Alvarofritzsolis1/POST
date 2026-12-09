@@ -49,6 +49,12 @@ from .ai_defect_learning import approved_coaching
 from .galancito_qwen_only import verified_qwen_reply
 
 DRAFT_LEASE = timedelta(seconds=150)
+QWEN_BUSY = "qwen_temporarily_busy"
+QWEN_REPAIR = "qwen_repair_once"
+QWEN_BUSY_AFTER_REPAIR = "qwen_busy_after_repair"
+QWEN_DEFERRED = (QWEN_BUSY, QWEN_REPAIR, QWEN_BUSY_AFTER_REPAIR)
+QWEN_QUEUE_LIMIT = timedelta(seconds=180)
+QWEN_RETRY_DELAY = timedelta(seconds=3)
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -265,6 +271,11 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                 and_(FacebookChatMessage.state == "drafting", FacebookChatMessage.ai_generated.is_(True),
                      FacebookChatMessage.updated_at < now - DRAFT_LEASE),
             )
+        if qwen_only_messenger(cfg):
+            # An older deferred turn must not spin or starve other contacts.
+            pickable = and_(pickable, or_(FacebookChatMessage.state != "ai_pending",
+                FacebookChatMessage.error.is_(None), FacebookChatMessage.error.notin_(QWEN_DEFERRED),
+                FacebookChatMessage.updated_at <= now - QWEN_RETRY_DELAY))
         job = db.scalar(select(FacebookChatMessage).where(
             FacebookChatMessage.org_id == cfg.facebook_org_id,
             FacebookChatMessage.page_id == cfg.facebook_page_id,
@@ -317,6 +328,8 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                 return True
             job.body = reply
         strict = qwen_only_messenger(cfg) and job.operator_id is None
+        previous_retry = job.error if strict else None
+        queued_at = aware(job.created_at)
         if strict:
             # Refusal/handoff/privacy take precedence. No scripted acknowledgement
             # is sent and no refused contact is processed by the model.
@@ -526,8 +539,10 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                                     or not messenger_model_authorized(cfg, current, "ollama")):
                                 raise ValueError("La conversación cambió")
                             policy = messenger_prompt_text(approved_coaching(db, org_id, "messenger"))
+                            repair = ("La salida anterior no superó la validación. Responde al objetivo actual, "
+                                      "no inventes datos, conserva únicamente declaraciones explícitas y no repitas preguntas.") if previous_retry in (QWEN_REPAIR, QWEN_BUSY_AFTER_REPAIR) else ""
                             decision = infer(db, lambda: contextual.request_turn(context, structured_fragments,
-                                policy=policy, facts=facts, model_led=True))
+                                policy=policy, facts=facts, model_led=True, revision=repair))
                             timings = last_timings.get()
                         intent = decision.i
                         supported = contextual.supported_declarations(decision.d, structured_fragments, prior=prior_question)
@@ -540,7 +555,8 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                             body, source, selected_draft, selected_provider = candidate, "ai", candidate, "local_model"
                             strict_verified, failed_ai = True, False
                         trace.update(question_field=decision.q, semantic_fields=sorted({f for f, _, _ in declarations}),
-                                     semantic_proposed=len(decision.d), semantic_supported=len(proposed))
+                                     semantic_proposed=len(decision.d), semantic_supported=len(proposed),
+                                     validation_rejected=not strict_verified and decision.i != "human")
                     except (RuntimeError, ValueError, OSError):
                         timings = last_timings.get()
             trace["qwen_only_verified"] = strict_verified
@@ -743,6 +759,20 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                                timings={**timings, **trace, "graph_calls": graph_calls + int(typing_started),
                                         "cancelled": True})
                 return True
+            # A busy model is not a failed conversation. Persist a bounded retry
+            # before any profile write or Meta send, and release the DB lock.
+            if strict and failed_ai and utcnow() - queued_at < QWEN_QUEUE_LIMIT:
+                retry_state = None
+                if timings.get("busy"):
+                    retry_state = QWEN_BUSY_AFTER_REPAIR if previous_retry in (QWEN_REPAIR, QWEN_BUSY_AFTER_REPAIR) else QWEN_BUSY
+                elif trace.get("validation_rejected") and previous_retry not in (QWEN_REPAIR, QWEN_BUSY_AFTER_REPAIR):
+                    retry_state = QWEN_REPAIR
+                if retry_state:
+                    current_job.state, current_job.error, current_job.updated_at = "ai_pending", retry_state, utcnow()
+                    record_run(db, org_id=org_id, channel="messenger", source="deferred",
+                               intent=intent, started=started, db_ms=db_ms,
+                               timings={**timings, **trace, "deferred": True, "graph_calls": graph_calls + int(typing_started)})
+                    return True
             if structured_fragments:
                 trace["semantic_updates"] = contextual.apply_declarations(db, current, declarations)
                 if trace["semantic_updates"]:
