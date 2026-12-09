@@ -453,7 +453,7 @@ def field_supported(field, value, clause, prior, message_statements):
     if field == "availability":
         time = re.search(r"\b(?:lunes|martes|miercoles|jueves|viernes|sabado|domingo|hoy|manana|"
                          r"enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre|"
-                         r"inmediat\w*|semanas?|dias?|\d{4})\b", value)
+                         r"inmediat\w*|al tiro|ahora|semanas?|dias?|\d{4})\b", value)
         return bool(time and ("availability" in intake_question_fields(prior) or re.search(
             r"\b(?:disponib\w*|puedo|parto|arranco|empiezo|comienzo|a partir de|desde)\b", clause)))
     if field == "trade":

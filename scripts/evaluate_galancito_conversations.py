@@ -63,7 +63,7 @@ def metrics(values):
             "p95_ms": round(ordered[math.ceil(.95 * len(ordered)) - 1], 3)}
 
 
-def run(dataset, source_root, *, real_local=False, contextual=False, loopback=False, limit=None, offset=0, fresh_local=False):
+def run(dataset, source_root, *, real_local=False, contextual=False, loopback=False, limit=None, offset=0, fresh_local=False, qwen_only=False):
     sys.path.insert(0, str(source_root / "apps/backend"))
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
@@ -140,6 +140,8 @@ def run(dataset, source_root, *, real_local=False, contextual=False, loopback=Fa
             "GALANCITO_LOCAL_MODEL": QWEN_2B,
             "GALANCITO_CONTEXTUAL_MESSENGER_ENABLED": str(contextual).lower(),
             "FACEBOOK_LOCAL_PROCESSING_AUTHORIZED": str(fresh_local).lower(),
+            "FACEBOOK_QWEN_ONLY": str(qwen_only).lower(),
+            "GALANCITO_HYPER_POWER": "false",
         }
         with (patch.dict(os.environ, env),
               patch("app.facebook_chat_worker.graph_send", graph_send),
@@ -184,6 +186,15 @@ def run(dataset, source_root, *, real_local=False, contextual=False, loopback=Fa
                         # Drive the normal worker after the persisted quiet window.
                         sleep(.72)
                         process_chat_next(session)
+                    if qwen_only and turn.get("flush", True) and len(sent) == start_count:
+                        # A rejected model draft can be repaired exactly once after the durable backoff.
+                        with session() as db:
+                            retry = db.scalar(select(FacebookChatMessage.id).where(
+                                FacebookChatMessage.org_id == org_id, FacebookChatMessage.direction == "outbound",
+                                FacebookChatMessage.state == "ai_pending", FacebookChatMessage.error == "qwen_repair_once").limit(1))
+                        if retry:
+                            sleep(3.1)
+                            process_chat_next(session)
                     elapsed = (perf_counter() - started) * 1000
                     measurements.append(elapsed)
                     with session() as db:  # Fresh session on every turn.
@@ -215,6 +226,8 @@ def run(dataset, source_root, *, real_local=False, contextual=False, loopback=Fa
                                     "model_requested": stats.get("model_requested"),
                                     "model_draft_selected": stats.get("model_draft_selected"),
                                     "reply_origin": stats.get("reply_origin"),
+                                    "qwen_only_verified": stats.get("qwen_only_verified"),
+                                    "semantic_owner": stats.get("semantic_owner"),
                                     "delivery_error": stats.get("delivery_error"),
                                     "question_field": stats.get("question_field"),
                                     "guided_followup": stats.get("guided_followup"),
@@ -286,6 +299,12 @@ def run(dataset, source_root, *, real_local=False, contextual=False, loopback=Fa
                             and item["delivery_error"] is False for item in observed) and bool(answer)}
                            if real_local and turn.get("requires_model_reply") else {}),
                     }
+                    if qwen_only and replies:
+                        delivered = [item for item in observed if item["delivery_error"] is False]
+                        checks["strict_qwen_provenance"] = len(delivered) == len(replies) and all(
+                            item["model"] == QWEN_2B and item["qwen_only_verified"] is True
+                            and item["semantic_owner"] == "qwen" and item["reply_origin"] == "local_model"
+                            and item["model_draft_selected"] is True for item in delivered)
                     turns.append({"turn": number, "message": redact(turn["message"]), "checks": checks,
                                   "profile_errors": redact(errors), "expected_profile": redact(expected),
                                   "extracted_profile": redact(actual), "runs": observed,
@@ -334,6 +353,14 @@ def run(dataset, source_root, *, real_local=False, contextual=False, loopback=Fa
                                      for origin in ("local_model", "external_model", "verified_guidance",
                                                     "local_policy", "human_handoff", "recovery", None)},
                       production_verified=False)
+    if qwen_only:
+        delivered = [item for result in results for turn in result["turns"] for item in turn["runs"]
+                     if item["delivery_error"] is False]
+        report["qwen_only"] = True
+        report["qwen_only_delivered"] = len(delivered)
+        report["qwen_only_verified_delivered"] = sum(item["qwen_only_verified"] is True and item["model"] == QWEN_2B
+            and item["reply_origin"] == "local_model" and item["semantic_owner"] == "qwen" for item in delivered)
+        report["qwen_only_gate"] = bool(delivered) and len(delivered) == calls["graph_send"] == report["qwen_only_verified_delivered"] and calls["external_ai"] == 0
     return report
 
 
@@ -346,6 +373,7 @@ def main():
     parser.add_argument("--contextual", action="store_true", help="Enable the candidate Messenger runtime.")
     parser.add_argument("--ollama-loopback", action="store_true", help="Use Ollama on 127.0.0.1 for isolated evaluation.")
     parser.add_argument("--fresh-local", action="store_true", help="Exercise a new contact with the explicit local-processing policy and no fabricated consent.")
+    parser.add_argument("--qwen-only", action="store_true", help="Test exclusive structured Qwen authoring and evidence-bound intake, not the legacy route.")
     parser.add_argument("--limit", type=int)
     parser.add_argument("--offset", type=int, default=0)
     args = parser.parse_args()
@@ -353,12 +381,15 @@ def main():
         parser.error("Real-local mode requires a dedicated dataset with explicit independent expectations.")
     if args.fresh_local and not (args.real_local and args.contextual):
         parser.error("Fresh local contacts require --real-local and --contextual.")
+    if args.qwen_only and not (args.real_local and args.contextual and args.fresh_local):
+        parser.error("Qwen exclusive evaluation requires --real-local --contextual --fresh-local.")
     report = run(args.cases, args.source_root, real_local=args.real_local, contextual=args.contextual,
-                 loopback=args.ollama_loopback, limit=args.limit, offset=args.offset, fresh_local=args.fresh_local)
+                 loopback=args.ollama_loopback, limit=args.limit, offset=args.offset, fresh_local=args.fresh_local, qwen_only=args.qwen_only)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({k: v for k, v in report.items() if k != "results"}, ensure_ascii=False))
-    return 0 if report["passed"] == report["conversations"] and (not args.real_local or report["real_model_verified"]) else 1
+    return 0 if (report["passed"] == report["conversations"] and (not args.real_local or report["real_model_verified"])
+                 and (not args.qwen_only or report["qwen_only_gate"])) else 1
 
 
 if __name__ == "__main__":
