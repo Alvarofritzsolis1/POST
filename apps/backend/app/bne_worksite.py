@@ -29,7 +29,11 @@ def location_hint(value):
     if not value:
         return None
     mapping=region_map()
-    direct=mapping.get(normalize(value))
+    normalized=normalize(value)
+    # A region name alone may also name a commune; do not guess the locality.
+    if normalized in {normalize(region) for _,region,_ in _REGIONS}:
+        return None
+    direct=mapping.get(normalized)
     if direct:
         return {"commune":direct[0],"region":direct[1]}
     matches=find_communes(value)
@@ -40,6 +44,8 @@ def location_hint(value):
     if not match:
         return None
     # Avoid interpreting a bare region as a municipality (e.g. Región del Maule).
-    if normalize(value).startswith("region"):
+    if normalized.startswith("region"):
+        return None
+    if normalize(matches[0]) in {normalize(region) for _,region,_ in _REGIONS} and not normalized.startswith("comuna"):
         return None
     return {"commune":match[0],"region":match[1]}

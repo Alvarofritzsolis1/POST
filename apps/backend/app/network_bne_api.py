@@ -164,6 +164,9 @@ class WorksiteDefaultsInput(BaseModel):
 @router.put("/requirements/{rid}/worksite-defaults")
 def remember_worksite(rid: str,body: WorksiteDefaultsInput,user: User=Depends(administrator),db: Session=Depends(get_db)):
     req=scoped(db,user,rid)
+    req_version=req.version
+    req_site=req.site_id
+    req_specialty=req.specialty_key
     client=catalog_client(db,user,body.environment)
     def label(name,value,region=None):
         try: options=client.catalog(name,region)
@@ -181,6 +184,8 @@ def remember_worksite(rid: str,body: WorksiteDefaultsInput,user: User=Depends(ad
     if user.role!="admin":
         raise HTTPException(403,"Solo administración puede guardar valores de obra")
     req=scoped(db,user,rid)
+    if (req.version,req.site_id,req.specialty_key)!=(req_version,req_site,req_specialty):
+        raise HTTPException(409,"La solicitud cambió. Actualiza antes de guardar preferencias.")
     row=site_defaults(db,user,req)
     if (row.revision if row else 0)!=body.revision:
         raise HTTPException(409,"La configuración de la obra cambió. Actualiza antes de guardar.")

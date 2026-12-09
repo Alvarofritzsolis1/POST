@@ -1281,3 +1281,22 @@ def test_bne_web_credentials_admin_only_encrypted_and_separate(network,monkeypat
     outsider=n["login"]("outside@network.example.cl")
     assert outsider.get(ROOT+"/bne/connections").json()["connections"]==[]
     assert "synthetic" not in n["admin"].get(ROOT+"/bne/connections").text
+
+
+def test_bne_preparation_reuses_public_area_of_worksite(network):
+    from app.network_models import NetworkRequirement
+    from app.ops_models import Worksite
+    n=network
+    req=requirement(n)
+    with n["Session"].begin() as db:
+        row=db.get(NetworkRequirement,req["id"])
+        row.public_location=""
+        db.get(Worksite,row.site_id).public_area="San Pedro de la Paz"
+    path=ROOT+"/bne/requirements/"+req["id"]+"/preparation"
+    result=n["admin"].get(path)
+    assert result.status_code==200,result.text
+    assert result.json()["location"]=={"commune":"San Pedro de la Paz","region":"Biobío"}
+    assert result.json()["location_source"]=="zona pública de obra"
+    assert n["a"].get(path).status_code==403
+    outsider=n["login"]("outside@network.example.cl")
+    assert outsider.get(path).status_code in {403,404}

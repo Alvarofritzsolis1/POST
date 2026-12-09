@@ -1,4 +1,4 @@
-"""Encrypted web configuration. Production is restricted to identity verification."""
+"""Encrypted web configuration. Production allows identity and public catalog reads only."""
 from collections import OrderedDict
 import time
 import re

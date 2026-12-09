@@ -124,3 +124,8 @@ def test_production_catalog_preview_does_not_allow_mutations(monkeypatch):
     assert bne._request("GET",bne.CATALOGS["occupations"],environment="PRODUCTION")[1]==[]
     with pytest.raises(bne.BneError):
         bne._request("PATCH",bne.O+"/ofertas/1/activar",{},environment="PRODUCTION")
+
+def test_ambiguous_region_does_not_become_a_commune():
+    from app.bne_worksite import location_hint
+    assert location_hint("Los Lagos") is None
+    assert location_hint("Comuna de Los Lagos")=={"commune":"Los Lagos","region":"Los Ríos"}

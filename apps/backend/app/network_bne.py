@@ -1,4 +1,4 @@
-"""BNE integration manual v1.1, TEST only. No secrets or candidate data in logs."""
+"""BNE integration manual v1.1. Offer operations TEST only; no secret or candidate data in logs."""
 from __future__ import annotations
 import json
 import time
