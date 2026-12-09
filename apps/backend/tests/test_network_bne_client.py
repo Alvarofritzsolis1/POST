@@ -40,7 +40,7 @@ def test_contact_and_catalog_bounds():
 def test_draft_fields_are_bounded():
     from app.network_bne_api import DraftInput
     with pytest.raises(ValidationError):
-        DraftInput.model_validate({"version":1,"draft_revision":0,"fields":{str(i):"x" for i in range(17)}})
+        DraftInput.model_validate({"version":1,"draft_revision":0,"fields":{str(i):"x" for i in range(18)}})
 
 def test_production_transport_blocks_offer_operations(monkeypatch):
     def unexpected(*args,**kwargs):
@@ -99,3 +99,28 @@ def test_identity_reports_stage_on_transport_failure():
         identity(Client(),"78.561.172-1")
     assert "TLS" in safe_error(exc.value).detail
     assert "Búsqueda por RUT" in safe_error(exc.value).detail
+
+def test_worksite_geography_uses_confirmed_commune():
+    from app.bne_worksite import region_map, location_hint
+    assert len(region_map())==346
+    assert location_hint("San Pedro de la Paz") == {"commune":"San Pedro de la Paz","region":"Biobío"}
+    assert location_hint("Vilcún") == {"commune":"Vilcún","region":"La Araucanía"}
+    assert location_hint("Concepción, Talcahuano") is None
+    assert location_hint("Región del Maule") is None
+
+def test_production_catalog_preview_does_not_allow_mutations(monkeypatch):
+    class Reply:
+        status=200
+        def read(self,size): return b"[]"
+    class Connection:
+        def __init__(self,host,**kwargs): assert host=="api.bne.cl"
+        def request(self,method,path,**kwargs):
+            assert method=="GET"
+            assert path==bne.CATALOGS["occupations"]
+        def getresponse(self): return Reply()
+        def close(self): pass
+    monkeypatch.setattr(bne,"HTTPSConnection",Connection)
+    monkeypatch.setattr(bne.time,"sleep",lambda _:None)
+    assert bne._request("GET",bne.CATALOGS["occupations"],environment="PRODUCTION")[1]==[]
+    with pytest.raises(bne.BneError):
+        bne._request("PATCH",bne.O+"/ofertas/1/activar",{},environment="PRODUCTION")
