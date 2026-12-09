@@ -29,6 +29,15 @@ class Settings(BaseSettings):
     smtp_from: str = ""
     javiera_calc_url: str = ""
     javiera_calc_secret: str = ""
+    # BNE: piloto TEST aislado, nunca habilitado por defecto.
+    bne_enabled: bool = False
+    bne_org_id: str = ""
+    bne_company_id: int = 0
+    # Minimum verified 2026-12-09; update and verify before each new legal period.
+    bne_minimum_salary: int = Field(default=553553, ge=553553)
+    bne_salary_verified_until: str = "2026-12-31"
+    bne_consumer_key: str = ""
+    bne_consumer_secret: str = ""
     # Facebook: activación explícita por entorno; el token solo vive en el worker.
     facebook_manual_testing_enabled: bool = False
     facebook_autopublish_enabled: bool = False

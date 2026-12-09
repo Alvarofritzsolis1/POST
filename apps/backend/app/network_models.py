@@ -98,6 +98,23 @@ class NetworkRequirement(Record, Base):
     )
 
 
+class NetworkBnePublication(Record, Base):
+    """One BNE offer per requirement; TEST state never implies production."""
+    __tablename__ = "network_bne_publications"
+    __table_args__ = (UniqueConstraint("org_id", "requirement_id", name="uq_network_bne_requirement"),)
+    requirement_id: Mapped[str] = mapped_column(ForeignKey("network_requirements.id"), index=True)
+    state: Mapped[str] = mapped_column(String(24), default="draft")
+    offer_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    offer_code: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    correlation_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    http_status: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    actor_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    draft_data: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    draft_revision: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    draft_requirement_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
 class NetworkItem(Record, Base):
     __tablename__ = "network_items"
     __table_args__ = (CheckConstraint("quantity > 0", name="ck_network_item_positive"),)

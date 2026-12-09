@@ -1,0 +1,128 @@
+"""BNE integration manual v1.1, TEST only. No secrets or candidate data in logs."""
+from __future__ import annotations
+import json
+import time
+import threading
+from http.client import HTTPSConnection, HTTPException as TransportError
+import ssl
+from uuid import uuid4
+from .config import settings
+
+BASE = "https://test.api.bne.cl"
+TOKEN = "/login-microservice/login/api/token"
+O = "/oferta-microservice"
+CATALOGS = {
+    "regions": "/localizacion-maestra-microservice/regiones",
+    "occupations": "/casacion-maestra-microservice/ocupaciones",
+    "levels": "/oferta-maestra-microservice/cargos",
+    "days": "/oferta-maestra-microservice/dias-publicacion",
+    "contracts": O + "/ofertas/relaciones-contractuales?esPracticaProfesional=false",
+    "schedules": "/casacion-maestra-microservice/tipos-jornada",
+    "salary": "/oferta-maestra-microservice/rangos-salariales-oferta",
+    "reasons": "/oferta-maestra-microservice/motivos-desactivacion-oferta",
+}
+class BneError(Exception):
+    def __init__(self, status, correlation=None):
+        self.status, self.correlation = status, correlation
+        super().__init__(f"BNE HTTP {status}")
+
+_tls = ssl.create_default_context()
+_tls.minimum_version = ssl.TLSVersion.TLSv1_2
+_lock = threading.RLock()
+_token = ""
+_expires = 0.0
+_next = 0.0
+_cache = {}
+_token_attempts = []
+
+def configured(org_id):
+    cfg = settings()
+    return bool(cfg.bne_enabled and cfg.bne_org_id == org_id and cfg.bne_company_id > 0
+                and cfg.bne_consumer_key and cfg.bne_consumer_secret)
+
+def _request(method, path, body=None, bearer="", timeout=30, binary=False):
+    global _next
+    correlation = str(uuid4())
+    if not path.startswith("/") or path.startswith("//") or any(c in path for c in ("\r","\n","#")):
+        raise BneError(400, correlation)
+    headers = {"Accept":"application/pdf" if binary else "application/json", "X-Correlation-Id":correlation}
+    data = None
+    if body is not None:
+        data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+        if len(data) > 131072:
+            raise BneError(422, correlation)
+        headers["Content-Type"] = "application/json"
+    if bearer:
+        headers["Authorization"] = "Bearer " + bearer
+    # A conservative single-process budget. Deployment must share a budget if scaled.
+    time.sleep(max(0, _next - time.monotonic()))
+    _next = time.monotonic() + 0.4
+    conn = HTTPSConnection("test.api.bne.cl", timeout=timeout, context=_tls)
+    try:
+        conn.request(method, path, body=data, headers=headers)
+        res = conn.getresponse()
+        if res.status == 429:
+            try: delay=max(1,int(res.getheader("Retry-After","1")))
+            except ValueError: delay=60
+            _next=max(_next,time.monotonic()+delay)
+        if not 200<=res.status<300:
+            raise BneError(res.status, correlation)
+        raw=res.read(10*1024*1024+1)
+        if len(raw)>10*1024*1024:
+            raise BneError(502,correlation)
+        if binary:
+            if res.status!=200 or res.getheader("Content-Type","").split(";")[0].strip()!="application/pdf" or not raw.startswith(b"%PDF-"):
+                raise BneError(502,correlation)
+            return res.status,raw,correlation
+        return res.status,json.loads(raw) if raw else None,correlation
+    except (TransportError,TimeoutError,OSError,ValueError):
+        raise BneError(502,correlation) from None
+    finally:
+        conn.close()
+
+
+def _get_token(force=False):
+    global _token, _expires
+    cfg = settings()
+    if force or not _token or time.monotonic() >= _expires:
+        now=time.monotonic()
+        _token_attempts[:]=[t for t in _token_attempts if now-t<60]
+        if len(_token_attempts)>=5:
+            raise BneError(429)
+        _token_attempts.append(now)
+        _, result, correlation = _request("POST", TOKEN, {"consumerKey":cfg.bne_consumer_key,
+                                                           "consumerSecret":cfg.bne_consumer_secret})
+        if not isinstance(result, dict) or not isinstance(result.get("access_token"), str) or not result["access_token"]:
+            raise BneError(502, correlation)
+        _token = result["access_token"]
+        _expires = time.monotonic() + 1740
+    return _token
+
+def call(method, path, body=None, timeout=30, binary=False):
+    with _lock:
+        # Do not block workers for a long Retry-After. Caller may retry later.
+        if _next - time.monotonic() > 1:
+            raise BneError(429)
+        try:
+            return _request(method, path, body, _get_token(), timeout, binary)
+        except BneError as exc:
+            if exc.status != 401:
+                raise
+            return _request(method, path, body, _get_token(True), timeout, binary)
+
+def catalog(name, region=None):
+    path = (f"/localizacion-maestra-microservice/regiones/{region}/comunas"
+            if name == "communes" and isinstance(region, int) and region > 0 else CATALOGS.get(name))
+    if not path:
+        raise BneError(400)
+    with _lock:
+        entry = _cache.get(path)
+        if entry and time.monotonic() < entry[0]:
+            return entry[1]
+        status, data, correlation = call("GET", path)
+        if status != 200 or not isinstance(data, list):
+            raise BneError(502, correlation)
+        clean = [{"id": item.get("id"), "codigo": item.get("codigo"), "nombre": item.get("nombre")}
+                 for item in data if isinstance(item, dict) and type(item.get("id")) is int and isinstance(item.get("nombre"),str) and len(item["nombre"])<=256]
+        _cache[path] = (time.monotonic()+86400, clean)
+        return clean
