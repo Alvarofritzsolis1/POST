@@ -4,11 +4,12 @@ import {BriefcaseBusiness,ShieldCheck,Clock3,Users,RefreshCw,Phone,Mail} from "l
 import {change,net,type Requirement} from "./networkApi";
 import "./network-bne.css";
 
-type Row={id:string;title:string;specialty:string;state:string;offer_id:string|null;offer_code:string|null;updated_at:string;http_status:number|null};
+type Row={id:string;title:string;specialty:string;state:string;offer_id:string|null;offer_code:string|null;updated_at:string;http_status:number|null;draft_data?:Record<string,string>|null;draft_revision?:number;draft_requirement_version?:number|null};
 type Choice={id:number;codigo?:string;nombre:string};
 type Defaults={salary:number;hours:number;today:string;suggested_start:string;salary_current:boolean;salary_verified_until:string};
-type Person={id:number;name:string;phone:string|null;email:string|null;fit:number|null};
+type Person={id:number;person_id?:number;name:string;phone:string|null;email:string|null;fit:number|null};
 const labels:Record<string,string>={draft:"Borrador",sending:"Enviando / revisar si se interrumpe",pending_validation:"Pendiente de validación BNE",review_text:"Revisar texto con incumplimientos",rejected:"Rechazado por API",uncertain:"Resultado incierto · no repetir"};
+function validEmail(email:string){const [local,domain,...rest]=email.split("@");return email.length<=254&&!!local&&!!domain&&rest.length===0&&domain.includes(".")&&Array.from(email).every(c=>!" \t\r\n?&#%".includes(c));}
 const cats=[["occupations","idOcupacion","Ocupación"],["levels","idNivelCargo","Nivel de cargo"],["days","idDiasPublicacion","Vigencia"],["contracts","idTipoContrato","Contrato"],["schedules","idTipoJornada","Jornada"],["salary","codigoRangoSalarial","Rango salarial"],["regions","idRegion","Región"],["communes","idComuna","Comuna"]] as const;
 export default function NetworkBne({requirementId,admin}:{requirementId:string;admin:boolean}){
  const [status,setStatus]=useState<boolean|null>(null),[rows,setRows]=useState<Row[]>([]),[selected,setSelected]=useState(requirementId);
@@ -18,13 +19,15 @@ export default function NetworkBne({requirementId,admin}:{requirementId:string;a
  const [error,setError]=useState(""),[note,setNote]=useState(""),[busy,setBusy]=useState(false);
  const [people,setPeople]=useState<Person[]>([]),[page,setPage]=useState(0),[last,setLast]=useState(true);
  const [candidateLoaded,setCandidateLoaded]=useState(false);
+ const [revision,setRevision]=useState(0);
+ const [draftLoaded,setDraftLoaded]=useState(false);
  const current=rows.find(r=>r.id===selected);
  function fail(err:unknown){setError(err instanceof Error?err.message:"Error al consultar BNE");}
  async function refresh(){const [s,r]=await Promise.all([net<{configured:boolean}>("/bne/status"),net<Row[]>("/bne/requirements")]);setStatus(s.configured);setRows(r);}
  useEffect(()=>{void refresh().catch(fail);void net<Defaults>("/bne/defaults").then(setDefaults).catch(fail);},[]);
  useEffect(()=>{setSelected(requirementId);},[requirementId]);
  useEffect(()=>{
-   let active=true;setReq(null);setPeople([]);setCandidateLoaded(false);setConfirmed(false);setPage(0);setLast(true);setForm({});setError("");
+   let active=true;setReq(null);setDraftLoaded(false);setPeople([]);setCandidateLoaded(false);setConfirmed(false);setPage(0);setLast(true);setForm({});setError("");
    if(selected) net<Requirement>("/requirements/"+encodeURIComponent(selected)).then(r=>{if(active){setReq(r);setForm({tituloOferta:r.title.slice(0,100),descripcionOferta:r.public_summary||("Se requiere personal para labores de "+r.specialty+".").slice(0,1800),numeroPuestos:String(r.workers),experienciaRequerida:"",fechaIncorporacion:r.start_date_pending?"":r.start_date,fechaInicioPublicacion:""});}}).catch(e=>{if(active)fail(e);});
    return()=>{active=false;};
  },[selected]);
@@ -33,13 +36,15 @@ export default function NetworkBne({requirementId,admin}:{requirementId:string;a
   void load();return()=>{active=false;};
  },[status]);
  useEffect(()=>{let active=true;setOptions(old=>({...old,communes:[]}));if(status&&form.idRegion)net<Choice[]>("/bne/catalog/communes?region="+encodeURIComponent(form.idRegion)).then(data=>{if(active)setOptions(old=>({...old,communes:data}));}).catch(e=>{if(active)fail(e);});return()=>{active=false;};},[status,form.idRegion]);
- useEffect(()=>{if(!req||!defaults)return;setForm(old=>({...old,...autoBneFields(req,defaults,options,old)}));},[req,defaults,options]);
+ useEffect(()=>{if(!req||!current||draftLoaded)return;setRevision(current.draft_revision||0);if(current.draft_data&&current.draft_requirement_version===req.version)setForm(old=>({...old,...current.draft_data,numeroPuestos:String(req.workers)}));else if(current.draft_data)setNote("La solicitud cambió. Revisa los datos antes de guardar un nuevo borrador.");setDraftLoaded(true);},[req,current,draftLoaded]);
+ useEffect(()=>{if(!req||!defaults||!draftLoaded)return;setForm(old=>({...old,...autoBneFields(req,defaults,options,old)}));},[req,defaults,options,draftLoaded]);
  const update=(key:string,value:string)=>{setConfirmed(false);setForm(old=>({...old,[key]:value,...(key==="idRegion"?{idComuna:""}:{}),...(key==="salary_clp"?{codigoRangoSalarial:salaryRange(options.salary||[],Number(value))||""}:{})}));};
  async function verify(){setBusy(true);setError("");setNote("");try{await change("/bne/verify");setNote("Identidad empresarial verificada en TEST.");}catch(e){fail(e);}finally{setBusy(false);}}
+ async function saveDraft(){if(!req||busy||!draftLoaded)return;setBusy(true);setError("");setNote("");try{const result=await change<Row>("/bne/requirements/"+encodeURIComponent(req.id)+"/draft",{version:req.version,draft_revision:revision,fields:form},"PUT");setRevision(result.draft_revision||0);setNote("Borrador guardado.");setConfirmed(false);await refresh();window.dispatchEvent(new Event("galant-network-changed"));}catch(e){fail(e);}finally{setBusy(false);}}
  async function publish(e:React.FormEvent){e.preventDefault();if(!req||!confirmed||busy)return;setBusy(true);setError("");setNote("");try{
-  const payload:Record<string,unknown>={...form,version:req.version,confirmed:true};
+  const payload:Record<string,unknown>={...form,version:req.version,draft_revision:revision,confirmed:true};
   for(const k of ["idOcupacion","idNivelCargo","experienciaRequerida","idDiasPublicacion","idTipoContrato","idTipoJornada","numeroPuestos","idRegion","idComuna","salary_clp","weekly_hours"])payload[k]=Number(form[k]);
-  const result=await change<Row>("/bne/requirements/"+encodeURIComponent(req.id)+"/publish",payload);setNote(labels[result.state]||result.state);setConfirmed(false);await refresh();window.dispatchEvent(new Event("galant-network-changed"));
+  const result=await change<Row>("/bne/requirements/"+encodeURIComponent(req.id)+"/publish",payload);setNote(labels[result.state]||result.state);setRevision(result.draft_revision||0);setConfirmed(false);await refresh();window.dispatchEvent(new Event("galant-network-changed"));
  }catch(e){fail(e);}finally{setBusy(false);}}
  async function candidates(p:number){if(!selected||busy)return;setBusy(true);setError("");setPeople([]);setCandidateLoaded(false);try{const data=await net<{rows:Person[];last:boolean;page:number}>("/bne/requirements/"+encodeURIComponent(selected)+"/candidates?page="+p);setPeople(data.rows);setLast(data.last);setPage(data.page);setCandidateLoaded(true);}catch(e){fail(e);}finally{setBusy(false);}}
  return <section className="bne-center">
@@ -59,10 +64,10 @@ export default function NetworkBne({requirementId,admin}:{requirementId:string;a
     {([["fechaInicioPublicacion","Inicio de publicación"],["fechaIncorporacion","Incorporación"]] as const).map(([key,label])=><label key={key}>{label}<input required type="date" value={form[key]||""} onChange={e=>update(key,e.target.value)}/></label>)}</div>
     <label className="bne-confirm"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/> Confirmo que es una oferta real del empleador autorizado y que se enviará exclusivamente a TEST.</label>
     <div className="bne-poster" aria-label="Vista previa gráfica del aviso, no se envía a BNE"><span>GALANT · OPORTUNIDAD LABORAL</span><h3>{form.tituloOferta||"Nueva oportunidad"}</h3><p>{req.public_location||"Ubicación por confirmar"} · {form.numeroPuestos||"—"} vacantes</p><strong>{form.weekly_hours||"—"} horas semanales · {form.salary_clp?Number(form.salary_clp).toLocaleString("es-CL",{style:"currency",currency:"CLP"}):"Sueldo por confirmar"}</strong><p>{form.descripcionOferta}</p><small>Vista previa interna · TEST · no constituye publicación BNE</small></div>
-    <button className="nw-btn nw-primary" disabled={!status||!confirmed||busy||!defaults?.salary_current}>Enviar oferta a TEST</button>
+    <div className="nw-row"><button type="button" className="nw-btn" disabled={busy||!draftLoaded} onClick={()=>void saveDraft()}>Guardar borrador</button><button className="nw-btn nw-primary" disabled={!status||!confirmed||busy||!draftLoaded||!defaults?.salary_current}>Enviar oferta a TEST</button></div>
   </form>}
   {current.offer_id&&<div className="bne-candidates"><h4><Users size={18}/> Postulantes de esta oferta</h4><p>Consulta de TEST bajo demanda. No se incorporan a la base permanente.</p><button className="nw-btn" disabled={!status||busy} onClick={()=>void candidates(0)}>Consultar candidatos</button>
-  {candidateLoaded&&!people.length&&<p>No hay postulantes en esta página.</p>}{people.map(person=>{const digits=(person.phone||"").replace(/\D/g,"");const phone=digits.length===9?"56"+digits:digits;return <article key={person.id}><strong>{person.name}</strong><span>{typeof person.fit==="number"?person.fit+"% ajuste BNE":"Sin ajuste informado"}</span><div className="nw-row">{/^569\d{8}$/.test(phone)&&<><a className="nw-btn" href={"tel:+"+phone}><Phone size={14}/> Llamar</a><a className="nw-btn" href={"https://wa.me/"+phone} target="_blank" rel="noreferrer">WhatsApp</a></>}{person.email&&/^[^\s@?&]+@[^\s@?&]+\.[^\s@?&]+$/.test(person.email)&&<a className="nw-btn" href={"mailto:"+person.email}><Mail size={14}/> Correo</a>}</div></article>;})}
+  {candidateLoaded&&!people.length&&<p>No hay postulantes en esta página.</p>}{people.map(person=>{const digits=(person.phone||"").replace(/\D/g,"");const phone=digits.length===9?"56"+digits:digits;return <article key={person.id}><strong>{person.name}</strong><span>{typeof person.fit==="number"?person.fit+"% ajuste BNE":"Sin ajuste informado"}</span><div className="nw-row">{/^569\d{8}$/.test(phone)&&<><a className="nw-btn" href={"tel:+"+phone}><Phone size={14}/> Llamar</a><a className="nw-btn" href={"https://wa.me/"+phone} target="_blank" rel="noreferrer">WhatsApp</a></>}{person.email&&validEmail(person.email)&&<a className="nw-btn" href={"mailto:"+person.email}><Mail size={14}/> Correo</a>}{Number.isSafeInteger(person.person_id)&&Number(person.person_id)>0&&<a className="nw-btn" href={"/api/v1/network/bne/requirements/"+encodeURIComponent(selected)+"/candidates/"+String(person.person_id)+"/cv"} download>CV BNE (PDF)</a>}</div></article>;})}
   {candidateLoaded&&<div className="nw-row"><button className="nw-btn" disabled={busy||page===0} onClick={()=>void candidates(page-1)}>Anterior</button><button className="nw-btn" disabled={busy||last} onClick={()=>void candidates(page+1)}>Siguiente</button></div>}</div>}
   </>}</main></div>
  </section>;

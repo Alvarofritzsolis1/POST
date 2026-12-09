@@ -28,3 +28,16 @@ def test_verified_payroll_defaults():
     assert salary_code(rows,553553)=="S02"
     assert salary_code(rows+[{"codigo":"S03","nombre":"$539.000 a $600.000"}],553553) is None
     assert salary_code([{"codigo":"S02","nombre":"Sin rango informado"}],553553) is None
+
+def test_contact_and_catalog_bounds():
+    from app.bne_defaults import has_contact, salary_code, normalize
+    assert has_contact("Correo: a@b.cl")
+    assert has_contact("Llamar +56 9 1234 5678")
+    assert not has_contact("Moldaje de 3 niveles, jornada de 42 horas")
+    assert salary_code([{"codigo":"S14","nombre":"$2.260.001 o más"}],2260001)=="S14"
+    assert normalize(" Jornada Completa ")=="jornada completa"
+
+def test_draft_fields_are_bounded():
+    from app.network_bne_api import DraftInput
+    with pytest.raises(ValidationError):
+        DraftInput.model_validate({"version":1,"draft_revision":0,"fields":{str(i):"x" for i in range(17)}})

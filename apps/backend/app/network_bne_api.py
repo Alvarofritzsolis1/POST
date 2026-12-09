@@ -1,17 +1,16 @@
 """Scoped TEST pilot. No live production publication, no persistent candidate profiles."""
 from __future__ import annotations
 from datetime import date, timedelta
-from .bne_defaults import chile_today, ordinary_hours, salary_code
-import re
+from .bne_defaults import chile_today, ordinary_hours, salary_code, normalize, has_contact
 from typing import Literal
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field, ConfigDict
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from .config import settings
 from .db import get_db
 from .models import User, utcnow
-from .network_models import NetworkBnePublication, NetworkRequirement
+from .network_models import NetworkBnePublication
 from .network_service import can_review_network, requirement_for, lock_org, event
 from .security import authorized_user, administrator
 from . import network_bne as bne
@@ -37,6 +36,7 @@ def record(db, user, rid):
 
 def view(row):
     return {"state":row.state,"offer_id":row.offer_id,"offer_code":row.offer_code,
+            "draft_data":row.draft_data,"draft_revision":row.draft_revision,"draft_requirement_version":row.draft_requirement_version,
             "http_status":row.http_status,"updated_at":row.updated_at,"environment":"TEST"}
 
 def external_error(exc):
@@ -66,7 +66,9 @@ def verify(user: User = Depends(administrator), db: Session = Depends(get_db)):
         result, data, correlation = bne.call("GET", f"/empresa-microservice/empresarios/{settings().bne_company_id}/resumen")
     except bne.BneError as exc:
         raise external_error(exc) from None
-    return {"verified":result == 200,"environment":"TEST","correlation_id":correlation}
+    if result != 200 or not isinstance(data,dict):
+        raise HTTPException(502,"No se pudo verificar la empresa BNE")
+    return {"verified":True,"environment":"TEST","correlation_id":correlation}
 
 @router.get("/catalog/{name}")
 def catalog(name: Literal["regions","communes","occupations","levels","days","contracts","schedules","salary","reasons"],
@@ -107,6 +109,7 @@ def draft(rid: str, user: User = Depends(authorized_user), db: Session = Depends
 class Offer(BaseModel):
     model_config = ConfigDict(extra="forbid")
     version: int = Field(ge=1)
+    draft_revision: int = Field(ge=0)
     salary_clp: int = Field(gt=0,le=100000000)
     weekly_hours: int = Field(gt=0,le=45)
     confirmed: Literal[True]
@@ -125,10 +128,44 @@ class Offer(BaseModel):
     idComuna: int = Field(gt=0)
     numeroPuestos: int = Field(gt=0,le=1000)
 
+DRAFT_FIELDS = {"tituloOferta","descripcionOferta","idOcupacion","idNivelCargo","experienciaRequerida",
+                "fechaInicioPublicacion","idDiasPublicacion","idTipoContrato","idTipoJornada",
+                "codigoRangoSalarial","fechaIncorporacion","idRegion","idComuna","numeroPuestos",
+                "salary_clp","weekly_hours"}
+
+class DraftInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version: int = Field(ge=1)
+    draft_revision: int = Field(ge=0)
+    fields: dict[str, str] = Field(max_length=16)
+
+@router.put("/requirements/{rid}/draft")
+def save_draft(rid: str, body: DraftInput, user: User = Depends(authorized_user), db: Session = Depends(get_db)):
+    lock_org(db,user)
+    req=scoped(db,user,rid)
+    row=record(db,user,rid)
+    if not row or row.state not in {"draft","rejected"} or req.state!="published" or req.search_outcome:
+        raise HTTPException(409,"El borrador ya no está disponible")
+    if req.version!=body.version or row.draft_revision!=body.draft_revision:
+        raise HTTPException(409,"La solicitud o el borrador cambió. Recarga los datos.")
+    if any(k not in DRAFT_FIELDS or len(v)>(1800 if k=="descripcionOferta" else 100) for k,v in body.fields.items()):
+        raise HTTPException(422,"Campos de borrador inválidos")
+    if has_contact(body.fields.get("tituloOferta","")+" "+body.fields.get("descripcionOferta","")):
+        raise HTTPException(422,"No guardes información de contacto en el aviso público")
+    row.draft_data=body.fields
+    row.draft_requirement_version=req.version
+    row.draft_revision+=1
+    row.actor_id=user.id
+    row.updated_at=utcnow()
+    event(db,user,"requirement",rid,None,{"bne_state":row.state,"draft_revision":row.draft_revision},"Borrador BNE guardado")
+    db.commit()
+    return view(row)
+
 @router.post("/requirements/{rid}/publish")
 def publish(rid: str, body: Offer, user: User = Depends(authorized_user), db: Session = Depends(get_db)):
     ready(db,user)
-    if re.search(r"https?://|www\.|[\w.+-]+@[\w.-]+\.[a-zA-Z]{2,}|(?:\+?56[ -]?)?\b9[ -]?\d{4}[ -]?\d{4}\b",body.descripcionOferta+" "+body.tituloOferta,re.I):
+    scoped(db,user,rid)
+    if has_contact(body.descripcionOferta+" "+body.tituloOferta):
         raise HTTPException(422,"No incluyas datos de contacto ni enlaces en la oferta BNE")
     if body.fechaIncorporacion < body.fechaInicioPublicacion:
         raise HTTPException(422,"La incorporación no puede preceder a la publicación")
@@ -153,8 +190,11 @@ def publish(rid: str, body: Offer, user: User = Depends(authorized_user), db: Se
         ("regions",body.idRegion,"id"),("communes",body.idComuna,"id")]:
         try: options = bne.catalog(key,body.idRegion if key=="communes" else None)
         except bne.BneError as exc: raise external_error(exc) from None
-        if not any(str(item.get(field)) == str(val) for item in options):
+        matching=[item for item in options if str(item.get(field)) == str(val)]
+        if len(matching)!=1:
             raise HTTPException(422,f"Valor de catálogo inválido: {key}")
+        if key=="schedules" and normalize(matching[0].get("nombre")) not in {"jornada completa","completa","tiempo completo"}:
+            raise HTTPException(422,"Selecciona jornada completa según el catálogo BNE")
     lock_org(db,user)
     req = scoped(db,user,rid)
     if body.numeroPuestos != req.workers:
@@ -164,10 +204,15 @@ def publish(rid: str, body: Offer, user: User = Depends(authorized_user), db: Se
     row = record(db,user,rid)
     if row is None or row.state not in {"draft","rejected"}:
         raise HTTPException(409,"No hay borrador disponible o ya existe un envío. Revisa BNE antes de repetir.")
+    if row.draft_revision != body.draft_revision:
+        raise HTTPException(409,"Otro usuario modificó el borrador. Recarga antes de enviar.")
+    row.draft_data = {k:str(v) for k,v in body.model_dump(mode="json",exclude={"version","confirmed","draft_revision"}).items()}
+    row.draft_requirement_version = req.version
+    row.draft_revision += 1
     row.state, row.actor_id, row.updated_at = "sending", user.id, utcnow()
     event(db,user,"requirement",rid,None,{"bne_state":"sending"},"Envío BNE TEST confirmado")
     db.commit() # Durable reservation before the external POST. Never blindly retry.
-    payload = body.model_dump(mode="json",exclude={"version","confirmed","salary_clp","weekly_hours"})
+    payload = body.model_dump(mode="json",exclude={"version","confirmed","salary_clp","weekly_hours","draft_revision"})
     payload["descripcionOferta"] = body.descripcionOferta.strip() + f"\nJornada ordinaria: {body.weekly_hours} horas semanales. Remuneración bruta mensual: ${body.salary_clp} CLP."
     payload.update(idEmpresario=settings().bne_company_id,practicaProfesional=False,numeroInvitaciones=min(100,body.numeroPuestos*10))
     try:
@@ -186,7 +231,7 @@ def publish(rid: str, body: Offer, user: User = Depends(authorized_user), db: Se
     return view(row)
 
 @router.get("/requirements/{rid}/candidates")
-def candidates(rid: str,page: int=Query(0,ge=0,le=10000),
+def candidates(rid: str,response: Response,page: int=Query(0,ge=0,le=10000),
                user: User = Depends(authorized_user),db: Session=Depends(get_db)):
     ready(db,user)
     scoped(db,user,rid)
@@ -198,10 +243,29 @@ def candidates(rid: str,page: int=Query(0,ge=0,le=10000),
     except bne.BneError as exc: raise external_error(exc) from None
     if not isinstance(data,dict) or not isinstance(data.get("content"),list):
         raise HTTPException(502,"Respuesta BNE inválida")
+    response.headers["Cache-Control"]="no-store"
     people=[]
     for item in data["content"]:
-        p=item.get("persona") or {}
-        people.append({"id":item.get("id"),"name":" ".join(str(p.get(k) or "") for k in ("nombre","primerApellido","segundoApellido")).strip(),
+        if not isinstance(item,dict) or not isinstance(item.get("persona"),dict):
+            continue
+        p=item["persona"]
+        people.append({"id":item.get("id"),"person_id":p.get("id"),"name":" ".join(str(p.get(k) or "") for k in ("nombre","primerApellido","segundoApellido")).strip(),
                        "phone":p.get("telefonoNotificaciones") or p.get("telefonoAlternativo"),
                        "email":p.get("email"),"fit":item.get("ajustePuesto")})
     return {"rows":people,"last":bool(data.get("last")),"page":page}
+
+@router.get("/requirements/{rid}/candidates/{person_id}/cv")
+def cv(rid: str,person_id: int,user: User=Depends(authorized_user),db: Session=Depends(get_db)):
+    ready(db,user)
+    scoped(db,user,rid)
+    row=record(db,user,rid)
+    if not row or not row.offer_id or not row.offer_id.isascii() or not row.offer_id.isdecimal() or person_id<=0:
+        raise HTTPException(409,"No hay una oferta BNE confirmada")
+    try:
+        _,content,_=bne.call("GET",f"{bne.O}/ofertas/{row.offer_id}/postulantes/{person_id}/cv-bne",binary=True)
+    except bne.BneError as exc:
+        if exc.status==404:
+            raise HTTPException(404,"No es postulante de esta oferta") from None
+        raise external_error(exc) from None
+    return Response(content,media_type="application/pdf",headers={"Content-Disposition":"attachment; filename=cv-bne.pdf",
+                    "Cache-Control":"no-store","X-Content-Type-Options":"nosniff"})

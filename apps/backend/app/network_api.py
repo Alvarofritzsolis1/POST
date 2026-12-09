@@ -2247,7 +2247,7 @@ def publication_queue(
             "can_manage": facebook["can_prepare"] or facebook["can_register"],
             "post_url": facebook["post_url"], "facebook_state": facebook["state"],
             "bne_state": bne_post.state if bne_post else None,
-            "last_interaction": bne_post.updated_at if bne_post else (row.updated_at if row.publish_to_facebook or row.return_reason else row.created_at),
+            "last_interaction": max(row.updated_at, bne_post.updated_at) if bne_post else row.updated_at,
             "can_bne": row.state == "published" and row.search_outcome is None,
             "facebook_selected": row.publish_to_facebook or bool(facebook["post_url"]),
         })
