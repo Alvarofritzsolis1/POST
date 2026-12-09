@@ -46,7 +46,7 @@ from .galancito_runtime import infer, record_run
 from .galancito_local import generate_local_text, last_timings, MAX_CONTEXT_CHARS
 from .galancito_escalation import flag_for_human
 from .ai_defect_learning import approved_coaching
-from .galancito_qwen_only import verified_qwen_reply
+from .galancito_qwen_only import verified_qwen_reply, qwen_reply_rejections
 from .galancito_reasoning_policy import can_repair
 from .galancito_historical_recall import recall_older
 
@@ -565,8 +565,12 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                             structured_fragments, prior=prior_question, model_led=True, rejections=rejection_codes)
                         if len(supported) != len(decision.d):
                             rejection_codes.append("unsupported_declaration")
-                        if (not rejection_codes and candidate == decision.r and decision.i != "human"
-                                and verified_qwen_reply(candidate, grounding, timings, facts)):
+                        if candidate != decision.r and not rejection_codes:
+                            rejection_codes.append("reply_not_identical")
+                        if candidate == decision.r and not rejection_codes and decision.i != "human":
+                            rejection_codes.extend(qwen_reply_rejections(candidate, grounding, timings, facts))
+                        if (not rejection_codes and candidate == decision.r and decision.i != "human"):
+                            # The diagnostic gate above is the same gate used by verified_qwen_reply.
                             declarations = proposed
                             body, source, selected_draft, selected_provider = candidate, "ai", candidate, "local_model"
                             strict_verified, failed_ai = True, False
@@ -576,6 +580,9 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                                      validation_codes=rejection_codes)
                     except (RuntimeError, ValueError, OSError) as exc:
                         timings = last_timings.get()
+                        trace["validation_codes"] = ["model_output_length" if timings.get("done_reason") == "length" else
+                                                     "model_schema_or_context" if isinstance(exc, ValueError) else
+                                                     "model_unavailable"]
                         if (isinstance(exc, ValueError) and timings.get("done_reason") == "stop"
                                 and timings.get("response_model") == cfg.galancito_local_model
                                 and timings.get("local_model_calls")):

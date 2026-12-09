@@ -234,6 +234,10 @@ def run(dataset, source_root, *, real_local=False, contextual=False, loopback=Fa
                                     "semantic_owner": stats.get("semantic_owner"),
                                     "delivery_error": stats.get("delivery_error"),
                                     "question_field": stats.get("question_field"),
+                                    "validation_codes": stats.get("validation_codes") or [],
+                                    "done_reason": stats.get("done_reason"),
+                                    "semantic_proposed": stats.get("semantic_proposed"),
+                                    "semantic_supported": stats.get("semantic_supported"),
                                     "guided_followup": stats.get("guided_followup"),
                                     "verified_guidance": stats.get("verified_guidance"),
                                     "fragments": stats.get("fragment_count"), "semantic_updates": stats.get("semantic_updates"),
@@ -332,6 +336,9 @@ def run(dataset, source_root, *, real_local=False, contextual=False, loopback=Fa
                             {"turn": t["turn"], "checks": [k for k, ok in t["checks"].items() if not ok],
                              "runs": [{"reply_origin": x.get("reply_origin"),
                                        "fallback_reason": x.get("fallback_reason"),
+                                       "validation_codes": x.get("validation_codes"),
+                                       "done_reason": x.get("done_reason"),
+                                       "question_field": x.get("question_field"),
                                        "model_draft_selected": x.get("model_draft_selected")}
                                       for x in t["runs"]]}
                             for t in turns if not all(t["checks"].values())]}), file=sys.stderr, flush=True)

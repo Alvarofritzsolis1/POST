@@ -457,3 +457,14 @@ def test_recall_never_rewrites_text_or_includes_contact():
     rows += [row("inbound", "Pinturra exterior"), row("inbound", "Pintura exterior 912345678")]
     fragments = (Fragment("m", utcnow(), "Pintura exterior"),)
     assert relevant_history(rows, fragments) == ["Pinturra exterior"]
+
+
+def test_strict_rejection_telemetry_does_not_relax_final_gate():
+    from app.galancito_qwen_only import qwen_reply_rejections
+    stats = {"response_model":QWEN_2B,"local_model_calls":1,"output_tokens":12,"done_reason":"stop"}
+    assert qwen_reply_rejections("Hola, gracias por escribir.", "Hola", stats, {}) == []
+    assert "incomplete_model_output" in qwen_reply_rejections("Hola, gracias por escribir.", "Hola",
+                                                             {**stats,"done_reason":"length"}, {})
+    assert "final_grounding" in qwen_reply_rejections("El pago es 300000 pesos.", "Hola", stats, {})
+    assert "external_model_used" in qwen_reply_rejections("Hola, gracias por escribir.", "Hola",
+                                                          {**stats,"external_model_calls":1}, {})
