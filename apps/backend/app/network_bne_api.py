@@ -4,7 +4,7 @@ from datetime import date, timedelta
 from .bne_defaults import chile_today, ordinary_hours, salary_code, normalize, has_contact
 from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, Field, ConfigDict, SecretStr
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from .config import settings
@@ -14,6 +14,8 @@ from .network_models import NetworkBnePublication
 from .network_service import can_review_network, requirement_for, lock_org, event
 from .security import authorized_user, administrator
 from . import network_bne as bne
+from . import network_bne_connections as connections
+from .ai_gateway import encryption_ready
 
 router = APIRouter(prefix="/api/v1/network/bne", tags=["BNE TEST"])
 
@@ -23,8 +25,7 @@ def reviewer(db, user):
 
 def ready(db, user):
     reviewer(db,user)
-    if not bne.configured(user.org_id):
-        raise HTTPException(409, "BNE TEST no está configurado para esta organización")
+    return connections.test_ready(db,user.org_id)
 
 def scoped(db, user, rid):
     reviewer(db,user)
@@ -46,7 +47,50 @@ def external_error(exc):
 @router.get("/status")
 def status(user: User = Depends(authorized_user), db: Session = Depends(get_db)):
     reviewer(db,user)
-    return {"configured":bne.configured(user.org_id),"environment":"TEST"}
+    test=connections.find_connection(db,user.org_id,"TEST")
+    return {"configured":bool(test and encryption_ready()) or (not test and bne.configured(user.org_id)),"environment":"TEST"}
+
+class ConnectionInput(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    environment: Literal["TEST","PRODUCTION"]
+    rut: str=Field(min_length=9,max_length=16)
+    consumer_key: SecretStr=Field(min_length=1,max_length=256)
+    consumer_secret: SecretStr=Field(min_length=1,max_length=4096)
+    revision: int=Field(ge=0)
+
+@router.get("/connections")
+def list_connections(response: Response,user: User=Depends(administrator),db: Session=Depends(get_db)):
+    response.headers["Cache-Control"]="no-store"
+    rows=[connections.find_connection(db,user.org_id,env) for env in ("TEST","PRODUCTION")]
+    return {"encryption_ready":encryption_ready(),"connections":[connections.public_view(r) for r in rows if r],
+            "production_publication_allowed":False}
+
+@router.put("/connections")
+def configure_connection(body: ConnectionInput,response: Response,user: User=Depends(administrator),db: Session=Depends(get_db)):
+    response.headers["Cache-Control"]="no-store"
+    return connections.save_connection(db,user,body)
+
+@router.post("/connections/{environment}/verify")
+def verify_connection(environment: Literal["TEST","PRODUCTION"],response: Response,user: User=Depends(administrator),db: Session=Depends(get_db)):
+    response.headers["Cache-Control"]="no-store"
+    row=connections.find_connection(db,user.org_id,environment)
+    if not row:
+        raise HTTPException(404,"Conexión no configurada")
+    revision=row.revision
+    try:
+        company_id,rut,name=connections.identity(connections.stored_client(row,cached=False),row.rut)
+    except bne.BneError as exc:
+        raise connections.safe_error(exc) from None
+    lock_org(db,user)
+    if user.role!="admin":
+        raise HTTPException(403,"Solo el administrador puede verificar BNE")
+    db.refresh(row)
+    if row.revision!=revision or row.company_id!=company_id or row.rut!=rut:
+        raise HTTPException(409,"La conexión cambió durante la verificación")
+    row.verified_at=utcnow()
+    row.company_name=name
+    db.commit()
+    return connections.public_view(row)
 
 @router.get("/defaults")
 def defaults(user: User = Depends(authorized_user), db: Session = Depends(get_db)):
@@ -61,12 +105,12 @@ def defaults(user: User = Depends(authorized_user), db: Session = Depends(get_db
 
 @router.post("/verify")
 def verify(user: User = Depends(administrator), db: Session = Depends(get_db)):
-    ready(db,user)
+    client,company_id=ready(db,user)
     try:
-        result, data, correlation = bne.call("GET", f"/empresa-microservice/empresarios/{settings().bne_company_id}/resumen")
+        result, data, correlation = client.call("GET", f"/empresa-microservice/empresarios/{company_id}/resumen")
     except bne.BneError as exc:
         raise external_error(exc) from None
-    if result != 200 or not isinstance(data,dict):
+    if result != 200 or not isinstance(data,dict) or str(data.get("idEmpresario"))!=str(company_id):
         raise HTTPException(502,"No se pudo verificar la empresa BNE")
     return {"verified":True,"environment":"TEST","correlation_id":correlation}
 
@@ -74,9 +118,9 @@ def verify(user: User = Depends(administrator), db: Session = Depends(get_db)):
 def catalog(name: Literal["regions","communes","occupations","levels","days","contracts","schedules","salary","reasons"],
             region: int | None = Query(None, ge=1),
             user: User = Depends(authorized_user), db: Session = Depends(get_db)):
-    ready(db,user)
+    client,company_id=ready(db,user)
     try:
-        return bne.catalog(name,region)
+        return client.catalog(name,region)
     except bne.BneError as exc:
         raise external_error(exc) from None
 
@@ -163,7 +207,7 @@ def save_draft(rid: str, body: DraftInput, user: User = Depends(authorized_user)
 
 @router.post("/requirements/{rid}/publish")
 def publish(rid: str, body: Offer, user: User = Depends(authorized_user), db: Session = Depends(get_db)):
-    ready(db,user)
+    client,company_id=ready(db,user)
     scoped(db,user,rid)
     if has_contact(body.descripcionOferta+" "+body.tituloOferta):
         raise HTTPException(422,"No incluyas datos de contacto ni enlaces en la oferta BNE")
@@ -178,7 +222,7 @@ def publish(rid: str, body: Offer, user: User = Depends(authorized_user), db: Se
         raise HTTPException(422,"No se permite publicar con fecha de inicio pasada")
     if body.salary_clp < cfg.bne_minimum_salary or body.weekly_hours != ordinary_hours(body.fechaIncorporacion):
         raise HTTPException(422,"Este piloto requiere jornada ordinaria completa y remuneración igual o superior al mínimo general vigente")
-    try: salary_options=bne.catalog("salary")
+    try: salary_options=client.catalog("salary")
     except bne.BneError as exc: raise external_error(exc) from None
     if salary_code(salary_options,body.salary_clp) != body.codigoRangoSalarial:
         raise HTTPException(422,"No se pudo verificar el tramo salarial con el catálogo vigente BNE")
@@ -188,7 +232,7 @@ def publish(rid: str, body: Offer, user: User = Depends(authorized_user), db: Se
         ("days",body.idDiasPublicacion,"id"),("contracts",body.idTipoContrato,"id"),
         ("schedules",body.idTipoJornada,"id"),("salary",body.codigoRangoSalarial,"codigo"),
         ("regions",body.idRegion,"id"),("communes",body.idComuna,"id")]:
-        try: options = bne.catalog(key,body.idRegion if key=="communes" else None)
+        try: options = client.catalog(key,body.idRegion if key=="communes" else None)
         except bne.BneError as exc: raise external_error(exc) from None
         matching=[item for item in options if str(item.get(field)) == str(val)]
         if len(matching)!=1:
@@ -196,6 +240,9 @@ def publish(rid: str, body: Offer, user: User = Depends(authorized_user), db: Se
         if key=="schedules" and normalize(matching[0].get("nombre")) not in {"jornada completa","completa","tiempo completo"}:
             raise HTTPException(422,"Selecciona jornada completa según el catálogo BNE")
     lock_org(db,user)
+    current_client,current_company=ready(db,user)
+    if current_company!=company_id or getattr(current_client,"cache_key",None)!=getattr(client,"cache_key",None):
+        raise HTTPException(409,"La conexión TEST cambió; revisa el aviso antes de enviar.")
     req = scoped(db,user,rid)
     if body.numeroPuestos != req.workers:
         raise HTTPException(422,"Las vacantes deben coincidir con la solicitud vigente")
@@ -214,9 +261,9 @@ def publish(rid: str, body: Offer, user: User = Depends(authorized_user), db: Se
     db.commit() # Durable reservation before the external POST. Never blindly retry.
     payload = body.model_dump(mode="json",exclude={"version","confirmed","salary_clp","weekly_hours","draft_revision"})
     payload["descripcionOferta"] = body.descripcionOferta.strip() + f"\nJornada ordinaria: {body.weekly_hours} horas semanales. Remuneración bruta mensual: ${body.salary_clp} CLP."
-    payload.update(idEmpresario=settings().bne_company_id,practicaProfesional=False,numeroInvitaciones=min(100,body.numeroPuestos*10))
+    payload.update(idEmpresario=company_id,practicaProfesional=False,numeroInvitaciones=min(100,body.numeroPuestos*10))
     try:
-        code,data,corr = bne.call("POST",bne.O+"/ofertas/v2",payload,timeout=60)
+        code,data,corr = client.call("POST",bne.O+"/ofertas/v2",payload,timeout=60)
         row.http_status,row.correlation_id = code,corr
         if code == 201 and isinstance(data,dict) and data.get("idOferta") and data.get("codigoOferta"):
             row.offer_id,row.offer_code = str(data["idOferta"]),str(data["codigoOferta"])
@@ -233,13 +280,13 @@ def publish(rid: str, body: Offer, user: User = Depends(authorized_user), db: Se
 @router.get("/requirements/{rid}/candidates")
 def candidates(rid: str,response: Response,page: int=Query(0,ge=0,le=10000),
                user: User = Depends(authorized_user),db: Session=Depends(get_db)):
-    ready(db,user)
+    client,company_id=ready(db,user)
     scoped(db,user,rid)
     row=record(db,user,rid)
     if not row or not row.offer_id or not row.offer_id.isdecimal():
         raise HTTPException(409,"La oferta no tiene ID confirmado")
     try:
-        _,data,_=bne.call("POST",f"{bne.O}/ofertas/{row.offer_id}/postulantes/busqueda?page={page}&size=20",{})
+        _,data,_=client.call("POST",f"{bne.O}/ofertas/{row.offer_id}/postulantes/busqueda?page={page}&size=20",{})
     except bne.BneError as exc: raise external_error(exc) from None
     if not isinstance(data,dict) or not isinstance(data.get("content"),list):
         raise HTTPException(502,"Respuesta BNE inválida")
@@ -256,13 +303,13 @@ def candidates(rid: str,response: Response,page: int=Query(0,ge=0,le=10000),
 
 @router.get("/requirements/{rid}/candidates/{person_id}/cv")
 def cv(rid: str,person_id: int,user: User=Depends(authorized_user),db: Session=Depends(get_db)):
-    ready(db,user)
+    client,company_id=ready(db,user)
     scoped(db,user,rid)
     row=record(db,user,rid)
     if not row or not row.offer_id or not row.offer_id.isascii() or not row.offer_id.isdecimal() or person_id<=0:
         raise HTTPException(409,"No hay una oferta BNE confirmada")
     try:
-        _,content,_=bne.call("GET",f"{bne.O}/ofertas/{row.offer_id}/postulantes/{person_id}/cv-bne",binary=True)
+        _,content,_=client.call("GET",f"{bne.O}/ofertas/{row.offer_id}/postulantes/{person_id}/cv-bne",binary=True)
     except bne.BneError as exc:
         if exc.status==404:
             raise HTTPException(404,"No es postulante de esta oferta") from None
@@ -277,9 +324,9 @@ class RetireInput(BaseModel):
 
 @router.post("/requirements/{rid}/deactivate")
 def deactivate(rid: str,body: RetireInput,user: User=Depends(authorized_user),db: Session=Depends(get_db)):
-    ready(db,user)
+    client,company_id=ready(db,user)
     scoped(db,user,rid)
-    try: reasons=bne.catalog("reasons")
+    try: reasons=client.catalog("reasons")
     except bne.BneError as exc: raise external_error(exc) from None
     if not any(item.get("id")==body.reason_id for item in reasons):
         raise HTTPException(422,"Motivo de desactivación inválido")
@@ -297,7 +344,7 @@ def deactivate(rid: str,body: RetireInput,user: User=Depends(authorized_user),db
     row.updated_at=utcnow()
     db.commit()
     try:
-        code,_,corr=bne.call("PATCH",f"{bne.O}/ofertas/{row.offer_id}/activar",
+        code,_,corr=client.call("PATCH",f"{bne.O}/ofertas/{row.offer_id}/activar",
                            {"idTipoOferta":0,"activada":"0","idMotivoDesactivacion":body.reason_id})
         row.http_status,row.correlation_id=code,corr
         row.state="deactivated" if code==204 else "close_uncertain"

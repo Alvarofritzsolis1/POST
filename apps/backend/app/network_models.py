@@ -98,6 +98,22 @@ class NetworkRequirement(Record, Base):
     )
 
 
+class NetworkBneConnection(Record, Base):
+    """Encrypted connection, scoped to organization and environment."""
+    __tablename__ = "network_bne_connections"
+    __table_args__ = (UniqueConstraint("org_id", "environment", name="uq_network_bne_connection"),
+                      CheckConstraint("environment IN ('TEST','PRODUCTION')", name="ck_network_bne_environment"))
+    environment: Mapped[str] = mapped_column(String(16))
+    company_id: Mapped[int] = mapped_column(Integer)
+    rut: Mapped[str] = mapped_column(String(16))
+    company_name: Mapped[str] = mapped_column(String(200))
+    encrypted_key: Mapped[str] = mapped_column(Text)
+    encrypted_secret: Mapped[str] = mapped_column(Text)
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    verified_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    actor_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+
+
 class NetworkBnePublication(Record, Base):
     """One BNE offer per requirement; TEST state never implies production."""
     __tablename__ = "network_bne_publications"

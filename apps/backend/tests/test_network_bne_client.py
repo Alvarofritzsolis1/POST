@@ -41,3 +41,23 @@ def test_draft_fields_are_bounded():
     from app.network_bne_api import DraftInput
     with pytest.raises(ValidationError):
         DraftInput.model_validate({"version":1,"draft_revision":0,"fields":{str(i):"x" for i in range(17)}})
+
+def test_production_transport_blocks_offer_operations(monkeypatch):
+    def unexpected(*args,**kwargs):
+        raise AssertionError("Production offer must never reach the network")
+    monkeypatch.setattr(bne,"HTTPSConnection",unexpected)
+    monkeypatch.setattr(bne.time,"sleep",lambda _:None)
+    with pytest.raises(bne.BneError) as e:
+        bne._request("POST",bne.O+"/ofertas/v2",{},environment="PRODUCTION")
+    assert e.value.status==403
+
+def test_connection_identity_requires_matching_rut():
+    from app.network_bne_connections import identity
+    class MockClient:
+        def call(self,method,path):
+            assert method=="GET"
+            if "busqueda-rut" in path:
+                return 200,{"idEmpresario":123,"rut":"76123456-7","razonSocial":"Empresa QA"},"qa"
+            return 200,{"idEmpresario":123,"rut":"99999999-9"},"qa"
+    with pytest.raises(bne.BneError):
+        identity(MockClient(),"76.123.456-7")
