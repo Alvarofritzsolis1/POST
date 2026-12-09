@@ -162,6 +162,10 @@ def memory_text(facts, turns, fragments, prior, evidence, guide, *, model_led=Fa
     fields = {key: val for key, val in facts.items()
               if key not in {"display_name", "turn_changed", "manual_fields", "contact_phone", "contact_email"}
               and val not in (None, "", [], {}, "unknown")}
+    if model_led:
+        # Do not expose contact/name values just to signal that fields are known.
+        fields["name_known"] = facts.get("display_name") not in (None, "", *UNKNOWN_NAMES)
+        fields["name_declined"] = bool(facts.get("name_opt_out"))
     # Preserve complete facts, the prior question and verified reference before
     # optional history/examples. Never cut a JSON field in half.
     budget = 1650
@@ -208,8 +212,8 @@ def memory_text(facts, turns, fragments, prior, evidence, guide, *, model_led=Fa
             break
     if recent:
         add("Historial anterior: " + " | ".join(reversed(recent)))
-    example = next((sample for fragment in reversed(fragments)
-                    if (sample := conversation_example(fragment.text, prior))), "")
+    example = (next((sample for fragment in reversed(fragments)
+                    if (sample := conversation_example(fragment.text, prior))), "") if not model_led else "")
     if example and not model_led:
         add("Ejemplo de práctica, no información de la obra: " + example)
     return "\n".join(lines), len(recent)
@@ -285,7 +289,7 @@ def request_turn(context, fragments, *, revision="", policy="", accepted=(), fac
              + json.dumps([[field, value] for field, value, _ in accepted], ensure_ascii=False)
              + "\n" if accepted else "")
     history = "Ajuste: " + revision + "\n" + context if revision else context + "\n"
-    question = latest_question(fragments)
+    question = latest_question(fragments) if not model_led else None
     if question and (len(fragments) > 1 or accepted or revision):
         focus = "Consulta que debes resolver primero: " + json.dumps(question[:220], ensure_ascii=False) + "\n"
         history = focus + history
@@ -295,8 +299,9 @@ def request_turn(context, fragments, *, revision="", policy="", accepted=(), fac
     response_format = FORMAT
     if model_led:
         # The model owns intent, extraction and next question; no Python-selected q/i.
-        instructions = INSTRUCTIONS + "\n" + CONVERSATION_GUIDANCE
-        instructions += "\nSi solo saluda, usa greeting y responde naturalmente. Nunca fuerces completar la ficha."
+        instructions = (INSTRUCTIONS + "\nResponde al objetivo actual; si cambia de tema, deja la ficha para después. "
+                        "Usa historial para referencias breves. Si solo saluda, usa greeting y responde naturalmente. "
+                        "Los datos del historial no son nuevos. Nunca fuerces completar la ficha.")
         if revision:
             instructions += "\nCorrige el resultado anterior sin alterar la evidencia original."
     elif revision or (not accepted and all(asks_for_explanation(item.text) for item in fragments)):

@@ -193,6 +193,15 @@ _INTERNAL_NAV = (
 )
 
 
+def permitted_navigation_context(role: str) -> str:
+    """Only the already verified navigation destinations, no private records."""
+    if role not in {"admin", "resident"}:
+        return ""
+    destinations = dict.fromkeys(destination for _, destination in _INTERNAL_NAV
+        if role == "admin" or destination.startswith("Red de Obras"))
+    return "; ".join(destinations)[:600]
+
+
 def _navigation_answer(message: str, role: str):
     normalized = key(message)
     if not any(phrase in normalized for phrase in (

@@ -255,7 +255,7 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
     now = utcnow()
     with session_factory.begin() as db:
         pickable = FacebookChatMessage.state.in_(["pending", "pending_human", "ai_pending"])
-        if contextual.enabled(cfg) and not simulated:
+        if (contextual.enabled(cfg) or qwen_only_messenger(cfg)) and not simulated:
             pickable = or_(
                 FacebookChatMessage.state.in_(["pending", "pending_human"]),
                 and_(FacebookChatMessage.state == "ai_pending", or_(
@@ -317,7 +317,6 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                 return True
             job.body = reply
         strict = qwen_only_messenger(cfg) and job.operator_id is None
-        strict_guide = job.body if strict and job.state in {"pending", "ai_pending"} else ""
         if strict:
             # Refusal/handoff/privacy take precedence. No scripted acknowledgement
             # is sent and no refused contact is processed by the model.
@@ -374,7 +373,10 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                     FacebookLeadTrade.lead_id == lead.id, FacebookLeadTrade.active.is_(True))))
                 prior_question = prior_delivered_prompt(db, lead, at=focus.created_at) if focus else ""
                 latest = structured_fragments[-1].text if structured_fragments else ""
-                evidence = retrieve(db, lead.org_id, latest, "messenger") if latest else []
+                retrieval_text = " ".join(part.text for part in structured_fragments)
+                if len(plain(latest).split()) <= 5 and prior_question:
+                    retrieval_text += " " + messenger_prompt_text(prior_question)[:160]
+                evidence = retrieve(db, lead.org_id, retrieval_text, "messenger") if latest else []
                 guide = next((g for g in db.scalars(select(FacebookTradeGuide).where(
                     FacebookTradeGuide.org_id == lead.org_id, FacebookTradeGuide.approved.is_(True)))
                     if key(g.trade) in {key(t) for t in facts["trades"]}), None)
@@ -453,8 +455,6 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                         evidence = evidence or retrieve(db, lead.org_id, topic, "messenger")
                         if not evidence and prior_question and len(plain(topic).split()) <= 5:
                             evidence = retrieve(db, lead.org_id, topic + " " + prior_question, "messenger")
-                if strict:
-                    model_needed = bool(latest)
                 trace["semantic_reasoning_requested"] = semantic_reasoning
                 trace["contextual_turn"] = bool(structured_fragments)
                 trace["fragment_count"] = len(structured_fragments)
@@ -534,7 +534,8 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                         proposed = contextual.reconcile_declarations(supported)
                         candidate = contextual.validated_reply(decision, facts, proposed, grounding,
                             structured_fragments, prior=prior_question, model_led=True)
-                        if (candidate == decision.r and verified_qwen_reply(candidate, grounding, timings, facts)):
+                        if (candidate == decision.r and decision.i != "human"
+                                and verified_qwen_reply(candidate, grounding, timings, facts)):
                             declarations = proposed
                             body, source, selected_draft, selected_provider = candidate, "ai", candidate, "local_model"
                             strict_verified, failed_ai = True, False

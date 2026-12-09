@@ -470,7 +470,8 @@ def ingest_facebook_payload(db, payload, cfg, *, notices=None):
         # automática aún no enviada, incluidas las reglas locales.
         waiting_for_ai = False
         coalesced = None
-        contextual_allowed = contextual.authorized(cfg, lead)
+        contextual_allowed = (contextual.authorized(cfg, lead) or
+            (qwen_only_messenger(cfg) and messenger_model_authorized(cfg, lead, "ollama")))
         for previous in db.scalars(select(FacebookChatMessage).where(
             FacebookChatMessage.lead_id == lead.id,
             FacebookChatMessage.operator_id.is_(None),
@@ -482,6 +483,26 @@ def ingest_facebook_payload(db, payload, cfg, *, notices=None):
                     and aware(previous.updated_at) >= received_at - timedelta(seconds=3)):
                 coalesced = previous
             previous.state = "cancelled"
+        if qwen_only_messenger(cfg):
+            # Enqueue before any legacy answer, question selection or side effect.
+            if not cfg.facebook_ai_enabled or signal or lead.needs_support or lead.ai_paused or lead.ai_consent_state == "declined":
+                continue
+            recent = db.scalar(select(func.count(FacebookChatMessage.id)).where(
+                FacebookChatMessage.lead_id == lead.id,
+                FacebookChatMessage.direction == "outbound",
+                FacebookChatMessage.created_at >= utcnow() - timedelta(hours=24),
+                FacebookChatMessage.state != "cancelled")) or 0
+            if (recent >= 30 or messenger_contact_ai_source(db, lead, cfg) != "ollama"
+                    or not messenger_model_authorized(cfg, lead, "ollama") or private_data(body)):
+                flag_for_human(db, lead, "Qwen exclusivo: revisión pendiente o límite alcanzado")
+                continue
+            if coalesced is not None:
+                coalesced.state, coalesced.updated_at = "ai_pending", received_at
+                coalesced.body, coalesced.ai_generated = "", True
+            else:
+                db.add(FacebookChatMessage(org_id=lead.org_id, lead_id=lead.id, page_id=lead.page_id,
+                    direction="outbound", state="ai_pending", body="", ai_generated=True, updated_at=received_at))
+            continue
         # The first human-handoff turn still needs a brief acknowledgement,
         # even though flag_for_human has already paused automation.
         if cfg.facebook_ai_enabled and (not lead.ai_paused or bool(signal)):
@@ -542,25 +563,6 @@ def ingest_facebook_payload(db, payload, cfg, *, notices=None):
             )) or 0
             reply, use_ai = None, False
             local = small_talk_reply(body, previous_question)
-            if qwen_only_messenger(cfg):
-                # No local courtesy/FAQ/intake branch may prevent an eligible
-                # text turn from reaching Qwen. Preserve handoff and privacy.
-                if signal or lead.needs_support or lead.ai_paused or lead.ai_consent_state == "declined":
-                    continue
-                if (recent >= 30 or not messenger_model_authorized(cfg, lead, "ollama")
-                        or configured_source != "ollama" or (private_data(body) and not phone_ack)):
-                    flag_for_human(db, lead, "Qwen exclusivo: revisión pendiente o límite alcanzado")
-                    continue
-                guide = (direct or contact_fallback or intake or local or "")
-                if coalesced is not None:
-                    coalesced.state, coalesced.updated_at = "ai_pending", received_at
-                    coalesced.body = guide[:550]
-                    coalesced.ai_generated = True
-                else:
-                    db.add(FacebookChatMessage(org_id=lead.org_id, lead_id=lead.id, page_id=lead.page_id,
-                        direction="outbound", state="ai_pending", body=guide[:550],
-                        ai_generated=True, updated_at=received_at))
-                continue
             if signal:
                 if recent < 3 or wants_human(body):
                     reply = (("Ya avisé al equipo para que te atienda una persona. "

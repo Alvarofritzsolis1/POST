@@ -13,7 +13,7 @@ from .galancito_model_config import QWEN_2B
 from .galancito_general import (GENERAL_INSTRUCTIONS, advice_fallback,
                                 external_safe, general_intent, is_complex, safe_generated,
                                 social_reply)
-from .galancito_internal_live import internal_reply
+from .galancito_internal_live import internal_reply, permitted_navigation_context
 from .galancito_flow import grounded_reply
 from .galancito_knowledge_models import Knowledge
 from .galancito_real_learning import GENERAL_COACH_TITLE, GENERAL_COACH_SCOPE
@@ -128,10 +128,14 @@ def general_answer(db: Session, user, message: str,
     cfg = settings()
     if cfg.galancito_local_ai_enabled and cfg.galancito_local_model == QWEN_2B:
         try:
-            previous = "\n".join((history or [])[-3:])[:350]
-            # Minimize prompt prefill latency when no useful prior context exists.
+            hyper = getattr(cfg, "galancito_hyper_power", False)
+            previous = "\n".join((history or [])[-4 if hyper else -3:])[:800 if hyper else 350]
+            # Role-filtered navigation only; no expansion of DB access.
+            navigation = permitted_navigation_context(user.role) if hyper else ""
             prompt = (("Contexto previo del usuario:\n" + previous + "\n")
-                      if previous else "") + "Consulta:\n" + message[:650]
+                      if previous else "") + "Consulta:\n" + message[:900 if hyper else 650]
+            if navigation:
+                prompt += "\nRutas de navegación autorizadas y verificadas (no son datos de una obra): " + navigation
             generated = infer(db, lambda: _general_generate(
                 GENERAL_INSTRUCTIONS + "\n" + _verified_coach(db, user.org_id),
                 prompt, thinking=is_complex(message)))
