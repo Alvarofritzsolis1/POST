@@ -199,3 +199,60 @@ def test_exclusive_omitted_messages_mark_whole_batch_incomplete():
     assert any(not part.complete for part in fragments)
     assert not supported_declarations([Declaration(f="trade", v="gasfiter", e="gasfiter")],
                                       fragments, model_led=True)
+
+
+@pytest.mark.parametrize("finish", ["stop", "length"])
+def test_qwen_truncation_retries_once_without_partial_delivery(network, monkeypatch, finish):
+    enable_messaging(network, monkeypatch)
+    for key, value in {
+        "FACEBOOK_AI_ENABLED": "true", "FACEBOOK_AI_PROVIDER": "ollama",
+        "FACEBOOK_LOCAL_PROCESSING_AUTHORIZED": "true", "GALANCITO_LOCAL_AI_ENABLED": "true",
+        "FACEBOOK_QWEN_ONLY": "true",
+    }.items():
+        monkeypatch.setenv(key, value)
+    settings.cache_clear()
+    calls, sends = [], []
+    text = "Gracias maestro. ¿En qué comuna puedes trabajar?"
+    class Reply:
+        def __init__(self, result): self.result = result
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def read(self, n): return json.dumps(self.result).encode()
+    def open_mock(req, timeout):
+        payload = json.loads(req.data)
+        calls.append(payload["options"]["num_predict"])
+        complete = len(calls) == 2 and finish == "stop"
+        output = json.dumps({"d": {"trade": ["gasfiter"], "experience": "12 años"},
+                             "i": "intake", "q": "area", "r": text}) if complete else '{"d":'
+        return Reply({"model": QWEN_2B, "done_reason": "stop" if complete else "length",
+                      "eval_count": 90, "prompt_eval_count": 200, "message": {"content": output}})
+    monkeypatch.setattr(galancito_local._opener, "open", open_mock)
+    monkeypatch.setattr(galancito_local, "available_memory_mb", lambda: 8192)
+    monkeypatch.setattr("app.facebook_chat_worker.graph_sender_action", lambda *a, **kw: None)
+    monkeypatch.setattr("app.facebook_chat_worker.graph_send",
+                        lambda page, psid, body, token, **kw: sends.append(body) or "test-qwen-repair-mid")
+    assert incoming(network, text="Soy gasfiter, llevo 12 años trabajando", mid="qwen-repair").status_code == 200
+    def age_job():
+        with network["Session"].begin() as db:
+            job = db.scalar(select(FacebookChatMessage).where(FacebookChatMessage.direction == "outbound"))
+            job.updated_at = utcnow() - timedelta(seconds=4)
+    age_job()
+    assert process_chat_next(network["Session"])
+    assert calls == [512] and not sends
+    with network["Session"]() as db:
+        lead = db.scalar(select(FacebookLead))
+        job = db.scalar(select(FacebookChatMessage).where(FacebookChatMessage.direction == "outbound"))
+        assert not lead.specialty and not lead.experience
+        assert job.state == "ai_pending" and job.error == "qwen_repair_once"
+        assert not lead.ai_paused
+    age_job()
+    assert process_chat_next(network["Session"])
+    assert calls == [512, 1024]
+    assert sends == ([text] if finish == "stop" else [])
+    with network["Session"]() as db:
+        lead = db.scalar(select(FacebookLead))
+        job = db.scalar(select(FacebookChatMessage).where(FacebookChatMessage.direction == "outbound"))
+        assert job.state == ("sent" if finish == "stop" else "cancelled")
+        assert (lead.experience == "12 años") is (finish == "stop")
+    assert not process_chat_next(network["Session"])
+    settings.cache_clear()
