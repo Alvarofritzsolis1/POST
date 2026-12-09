@@ -219,11 +219,11 @@ def advice_fallback() -> str:
             "verificados para afirmar que ya se hizo alguna gestión.")
 
 
-def safe_generated(text: str | None, *, question: str = "") -> str | None:
+def safe_generated(text: str | None, *, question: str = "", max_chars: int = 1200) -> str | None:
     """Reject invented system actions, private output and unsupported facts."""
     if not text or not text.strip():
         return None
-    clean = text.strip()[:1200]
+    clean = text.strip()[:min(3200, max_chars)]
     # A procedural list (1. Revisar, 2. Comparar) is not an invented KPI.
     # Normalize its step numbering before enforcing the numeric grounding rule.
     clean = re.sub(r"(?m)^\s*\d{1,2}[.)]\s+", "- ", clean)

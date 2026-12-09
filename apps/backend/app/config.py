@@ -70,9 +70,14 @@ class Settings(BaseSettings):
     galancito_local_ai_enabled: bool = False
     galancito_contextual_messenger_enabled: bool = True
     # 2m preserves warm service after 20s idle; generation limits stay bounded.
-    galancito_keep_alive: Literal["20s", "2m", "5m"] = "2m"
+    galancito_keep_alive: Literal["20s", "2m", "5m", "15m", "30m"] = "2m"
+    # Opt-in until the real VPS acceptance gate is complete. Messenger keeps its bounded path.
+    galancito_hyper_power: bool = False
+    galancito_reasoning_tokens: int = Field(default=1024, ge=512, le=4096)
+    galancito_reasoning_timeout_seconds: int = Field(default=150, ge=60, le=480)
+    galancito_general_tokens: int = Field(default=256, ge=140, le=512)
     galancito_num_predict: int = Field(default=140, ge=40, le=140)
-    galancito_num_ctx: int = Field(default=2048, ge=1024, le=4096)
+    galancito_num_ctx: int = Field(default=2048, ge=1024, le=8192)
     galancito_num_thread: int = Field(default=1, ge=1, le=4)
     galancito_timeout_seconds: float = Field(default=24, ge=1, le=60)
     galancito_memory_reserve_mb: int = Field(default=1536, ge=512, le=8192)

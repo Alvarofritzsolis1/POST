@@ -1,0 +1,35 @@
+# GALANT HYPER INTELLIGENCE MASTER — candidato no desplegable
+
+Base: 2513db32a6f0e804ed9b84b5795b72879d7b0c58. Sin cambio del número oficial: el coordinador de releases lo asignará después de las pruebas. No fusionar este borrador ni desplegar en producción.
+
+## Evidencia del VPS
+6 vCPU / 11 GiB. Qwen3.5 2B Q4_K_M confirmado. Dos rondas, modelo caliente: 2 hilos 8.26 t/s, 3 hilos 11.115 t/s, 4 hilos 13.08 t/s. Tiempo medio 14.54 s frente a 9.195 s. Una consulta corta tardó 19.24 s en frío (14.02 s de carga) y 3.88 s caliente. Problema de proporcionalidad: 256 tokens sin respuesta; 512 incompleta; 1024 completó 585 tokens y 20 días en 72.95 s con 2 CPU. No generalizar un único ejemplo.
+
+## Perfil candidato (no activar antes del gate)
+```ini
+GALANCITO_LOCAL_MODEL=qwen3.5:2b-q4_K_M
+GALANCITO_OLLAMA_CPUS=4
+GALANCITO_OLLAMA_MEM_LIMIT=5g
+GALANCITO_NUM_THREAD=4
+GALANCITO_NUM_CTX=4096
+GALANCITO_KEEP_ALIVE=15m
+GALANCITO_HYPER_POWER=true
+GALANCITO_GENERAL_TOKENS=256
+GALANCITO_REASONING_TOKENS=1024
+GALANCITO_REASONING_TIMEOUT_SECONDS=150
+```
+Mantener 140 tokens para Messenger. 8192 contexto y 2048–4096 generación son experimentales, no habilitar hasta validar memoria, calidad y latencia. Alinear env del VPS y recrear servicios afectados con el flujo de despliegue existente; nunca imprimir el .env. Rollback: recuperar versión/config previa mediante procedimiento existente; no borrar volúmenes. El perfil se mantiene desactivado por defecto.
+
+## Gate de aceptación (todos obligatorios)
+- [ ] CI completa y pruebas de seguridad, frontend, backend y Messenger.
+- [ ] Medir configuración efectiva y modelo real, frío/caliente, p50/p95, tokens/s, errores, carga, memoria y throttling con 4 hilos; comparar 3 y 5 solo en QA.
+- [ ] Evaluar corpus de contratistas anonimizados, campos, lenguaje chileno, cálculo y datos de GALANT; no aceptar pérdida de exactitud.
+- [ ] Contexto 4096/8192 y memoria bajo concurrencia, cero OOM; mantener reserva del host.
+- [ ] Implementar coordinación de recursos de entrenamiento con inferencia sin Docker socket en la API; validar reanudación.
+- [ ] Implementar cola durable/cancelación para análisis profundos y progreso real; no bloquear transacciones ni Messenger; streaming solo de contenido validado, nunca pensamiento privado.
+- [ ] Cálculo determinista y verificación de datos autorizados, memoria contextual y aprendizaje con corpus independiente.
+- [ ] Auditoría de polling, consultas PostgreSQL y navegador; estabilidad del layout (CLS < 0.1), scroll y rutas a 60 FPS como objetivo, no resultado.
+- [ ] Comprobar CI de despliegue, secretos SSH, backup restaurable, migraciones, rollback, versión sincronizada y verificación post-deploy exacta.
+- [ ] Autorizar merge únicamente después de que todas las evidencias estén adjuntas.
+
+Esta primera implementación añade presupuesto interno opt-in, control de truncamiento, telemetría, plazos alineados, y scroll del chat contenido; no afirma completar coordinación, streaming ni los gates restantes.

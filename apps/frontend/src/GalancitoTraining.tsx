@@ -138,8 +138,9 @@ export default function GalancitoTraining({ back, initialProfile = "interno", in
     let mounted = true;
     async function poll() {
       try {
+        if (document.hidden) return;
         const result = await request<Overview>(endpoint);
-        if (mounted) { setData(result); setLoadError(""); }
+        if (mounted) { setData(previous => JSON.stringify(previous) === JSON.stringify(result) ? previous : result); setLoadError(""); }
       } catch (err) {
         if (mounted) setLoadError(errorText(err));
       } finally {

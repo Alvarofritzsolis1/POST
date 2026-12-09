@@ -128,3 +128,6 @@
   .galancito-examples button { padding:7px 10px; }
   .galancito-options { max-height:42dvh; }
 }
+
+/* Reserve the scrollbar width so incoming answers do not move the composer. */
+.galancito-history { scrollbar-gutter: stable; }

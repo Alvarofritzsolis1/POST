@@ -53,6 +53,19 @@ def _verified_coach(db: Session, org_id: str) -> str:
     return ((row.content[:700] if row else "") + "\n" + approved_coaching(db, org_id, "general"))[:1600]
 
 
+def _general_generate(instructions, prompt, *, thinking):
+    cfg = settings()
+    if getattr(cfg, "galancito_hyper_power", False):
+        return generate_local_text(instructions, prompt, max_chars=3200, thinking=thinking, extended=True)
+    return generate_local_text(instructions, prompt, max_chars=1100, thinking=thinking)
+
+
+def _validated_general(text, *, question):
+    if getattr(settings(), "galancito_hyper_power", False):
+        return safe_generated(text, question=question, max_chars=3200)
+    return safe_generated(text, question=question)
+
+
 def general_answer(db: Session, user, message: str,
                    history: list[str] | None = None,
                    *, allow_external: bool = False):
@@ -79,9 +92,9 @@ def general_answer(db: Session, user, message: str,
                           "\nDATOS REALES VERIFICADOS POR EL SERVIDOR (solo lectura):\n" + answer[:900] +
                           "\nAnaliza únicamente estos datos, explica limitaciones y no inventes nuevas cifras.")
                 try:
-                    generated = infer(db, lambda: generate_local_text(
-                        instructions, prompt, max_chars=1100, thinking=True))
-                    grounded = safe_generated(generated, question=message + "\n" + answer)
+                    generated = infer(db, lambda: _general_generate(
+                        instructions, prompt, thinking=True))
+                    grounded = _validated_general(generated, question=message + "\n" + answer)
                     if grounded and grounded_reply(grounded, answer) is not None:
                         return (answer + "\n\nAnálisis orientativo de Qwen (sobre datos verificados):\n" + grounded,
                                 subtype, "verified_reasoning", False)
@@ -111,10 +124,10 @@ def general_answer(db: Session, user, message: str,
             # Minimize prompt prefill latency when no useful prior context exists.
             prompt = (("Contexto previo del usuario:\n" + previous + "\n")
                       if previous else "") + "Consulta:\n" + message[:650]
-            generated = infer(db, lambda: generate_local_text(
+            generated = infer(db, lambda: _general_generate(
                 GENERAL_INSTRUCTIONS + "\n" + _verified_coach(db, user.org_id),
-                prompt, max_chars=1100, thinking=is_complex(message)))
-            answer = safe_generated(generated, question=message)
+                prompt, thinking=is_complex(message)))
+            answer = _validated_general(generated, question=message)
             if answer:
                 return answer, "general_advice", "ollama_2b", False
         except (RuntimeError, TimeoutError, OSError, ValueError):

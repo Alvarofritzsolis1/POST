@@ -28,7 +28,7 @@ from .security import authorized_user
 from .galancito_triage import analyze, quick_reply, private_data, plain
 from .galancito_knowledge import retrieve, exact_answer, evidence_context, public_sources
 from .galancito_local import (last_timings, model_status, installed_model_status,
-                              generate_local_text, interactive_timeout_seconds)
+                              generate_local_text, interactive_timeout_seconds, general_timeout_seconds)
 from .galancito_runtime import infer, record_run
 from .galancito_internal_live import internal_reply
 from .galancito_general import external_safe, is_complex, needs_public_web
@@ -214,7 +214,8 @@ def galancito_status(user: User = Depends(authorized_user), db: Session = Depend
                                     local_status.get("state") == "available" and
                                     local_status.get("loaded") is True),
             "complex_api_available": external_ready(db, user),
-            "reply_timeout_seconds": int(interactive_timeout_seconds(cfg) + 12),
+            "reply_timeout_seconds": int(general_timeout_seconds(cfg) + 12),
+            "hyper_power_enabled": cfg.galancito_hyper_power,
             "external_ai_available": (team_available if selected_team else
                                       available and cfg.galancito_ai_provider == "openai"),
             "ai_team_available": team_available,
@@ -411,7 +412,7 @@ def galancito_chat(body: ChatInput, user: User = Depends(authorized_user),
         # Store timing counters only, never prompts or personal data.
         run = record_run(db, org_id=user.org_id, user_id=user.id, channel="galant_internal",
                          source=source, intent=intent, started=started,
-                         timings=last_timings.get() if source == "ollama_2b" else None)
+                         timings=last_timings.get() if source in {"ollama_2b", "verified_reasoning"} else None)
         conversation_id, history_notice, history_saved = None, None, False
         if body.save_history:
             try:
