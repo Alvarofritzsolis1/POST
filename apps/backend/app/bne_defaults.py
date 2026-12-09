@@ -82,11 +82,11 @@ def requirement_conditions(req,on=None):
     """Extract explicit positive conditions, not inferred salary or invented start."""
     import re
     on=on or chile_today()
-    text=normalize((req.description or "")[:4000])
+    text=(req.description or "")[:4000]
     title=normalize(req.title or "")
     result={}
     # Split clauses and exclude negated/conditional statements conservatively.
-    clauses=[c.strip() for c in re.split(r"[.;\n!?]",text) if c.strip()]
+    clauses=[normalize(c) for c in re.split(r";|[\n!?]|\.(?=\s|$)",text) if c.strip()]
     positive=[c for c in clauses if not re.search(r"\b(no|excepto|quizas|posible|opcional|a confirmar|por confirmar|por definir|no confirmado)\b",c)]
     if not req.start_date_pending:
         result["start"]=req.start_date.isoformat()
@@ -118,16 +118,20 @@ def requirement_conditions(req,on=None):
         if re.search(r"\b(?:sin experiencia|no se requiere experiencia|no requiere experiencia)\b",clause) and not re.search(r"\b(?:pero|aunque|preferible|deseable|excepto)\b",clause):
             experiences.add(0)
     for clause in positive:
+        if re.search(r"\b(?:entre|hasta|deseable|idealmente|preferible)\b|\d\s*(?:[-–]|a|o)\s*\d",clause):
+            continue
         for m in re.finditer(r"\b(\d{1,2})\s*anos?\s+(?:de\s+)?experiencia\b|\bexperiencia\s*(?:minima|requerida|de)?\s*[:=]?\s*(\d{1,2})\s*anos?\b",clause):
             v=int(m[1] or m[2])
             if v<=80: experiences.add(v)
         # Only clearly stated monthly gross pay, never amounts for subcontracted work.
         if re.search(r"\b(?:sueldo|remuneracion)\s+brut[ao]\s+mensual\b",clause) and not re.search(r"\b(?:entre|hasta|desde|aproximado|liquido)\b",clause):
-            for m in re.finditer(r"\b(?:sueldo|remuneracion)\s+brut[ao]\s+mensual\s*[:=]?\s*\$?\s*([0-9]{5,9}|[0-9]{1,3}(?: [0-9]{3}){1,2})\b",clause):
-                v=int(m[1].replace(" ",""))
+            for m in re.finditer(r"\b(?:sueldo|remuneracion)\s+brut[ao]\s+mensual\s*[:=]?\s*\$?\s*([0-9]{1,3}(?:[. ][0-9]{3}){1,2}|[0-9]{5,9})\b",clause):
+                v=int(m[1].replace(" ","").replace(".",""))
                 if 0<v<=100000000: salaries.add(v)
         for kind,pattern in (("obra",r"\bcontrato\s+por\s+(?:obra(?:\s+o\s+faena)?|faena)\b"),("fijo",r"\bcontrato\s+(?:a\s+)?plazo\s+fijo\b"),("indefinido",r"\bcontrato\s+indefinido\b")):
             if re.search(pattern,clause): contracts.add(kind)
+        if len(contracts)==1 and re.search(r"\b(?:o|alternativamente)\s+(?:contrato\s+)?(?:indefinido|plazo fijo|por obra)\b",clause):
+            contracts.add("ambiguous")
     if len(experiences)==1: result["experience"]=next(iter(experiences))
     if len(salaries)==1: result["salary"]=next(iter(salaries))
     if len(contracts)==1: result["contract_kind"]=next(iter(contracts))

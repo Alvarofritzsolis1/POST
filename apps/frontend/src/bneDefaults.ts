@@ -87,7 +87,7 @@ export function autoBneFields(req:Requirement,d:Defaults,options:Record<string,C
  else if(typeof saved.experience==="number")put("experienciaRequerida",String(saved.experience));
  put("idTipoJornada",unique(options.schedules,o=>["jornada completa","completa","tiempo completo"].includes(norm(o.nombre))));
  // BNE requires a duration; choose the shortest supported period covering the worksite's request deadline.
- const duration=req.start_date_pending?14:Math.ceil((Date.parse(req.deadline)-Date.parse(d.today))/86400000)+1;
+ const duration=req.start_date_pending||req.deadline===req.start_date?14:Math.ceil((Date.parse(req.deadline)-Date.parse(d.today))/86400000)+1;
  const days=[1,3,5,7,14,21,28,35,42,49,56,63];
  const wanted=Number.isFinite(duration)&&duration>0?Math.min(63,duration):14;
  const idx=days.findIndex(x=>x>=wanted)+1;

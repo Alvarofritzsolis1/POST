@@ -154,3 +154,13 @@ def test_ambiguous_conditions_do_not_guess():
     req=SimpleNamespace(description="Inicio 15/12/2026; inicio 20/12/2026; contrato indefinido; contrato plazo fijo; 2 años de experiencia; 3 años de experiencia",title="Pintor",specialty="Pintura",start_date_pending=True,start_date=date(2026,12,9))
     result=requirement_conditions(req,date(2026,12,9))
     assert not {"start","contract_kind","experience"}.intersection(result)
+
+def test_bne_explicit_salary_and_experience_range():
+    from types import SimpleNamespace
+    from datetime import date
+    from app.bne_defaults import requirement_conditions
+    req=SimpleNamespace(description="Sueldo bruto mensual $650.000. 2 a 3 años de experiencia.\nInicio 15/12/2026.",title="Carpintero",specialty="Carpintería",start_date_pending=True,start_date=date(2026,12,9))
+    result=requirement_conditions(req,date(2026,12,9))
+    assert result["salary"]==650000
+    assert result["start"]=="2026-12-15"
+    assert "experience" not in result
