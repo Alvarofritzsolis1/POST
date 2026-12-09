@@ -6,12 +6,13 @@
     border-right: 1px solid rgba(105, 169, 210, .18);
     background: linear-gradient(170deg, #09243e 0%, #0b2b48 54%, #091e34 100%);
     box-shadow: 2px 0 14px rgba(7, 33, 55, .08);
-    transition: width 260ms cubic-bezier(.22, 1, .36, 1), box-shadow 260ms ease !important;
+    transition: box-shadow 180ms ease !important;
     will-change: auto;
   }
   .platform.sidebar-collapsed .main,
   .platform.sidebar-collapsed.galant-sidebar-peek .main {
     margin-left: 66px !important;
+    transition: none !important;
   }
   .platform.sidebar-collapsed.galant-sidebar-peek .sidebar {
     width: 250px !important;
@@ -63,4 +64,8 @@
     transition: none !important;
     animation: none !important;
   }
+}
+
+@media screen {
+  html { scrollbar-gutter: stable; }
 }

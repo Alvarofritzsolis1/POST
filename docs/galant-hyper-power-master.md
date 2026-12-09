@@ -33,3 +33,6 @@ Mantener 140 tokens para Messenger. 8192 contexto y 2048–4096 generación son 
 - [ ] Autorizar merge únicamente después de que todas las evidencias estén adjuntas.
 
 Esta primera implementación añade presupuesto interno opt-in, control de truncamiento, telemetría, plazos alineados, y scroll del chat contenido; no afirma completar coordinación, streaming ni los gates restantes.
+
+## Segunda implementación
+Cálculo exacto local para la forma explícita de proporcionalidad usada en la medición (no es un calculador general); HYPER no usa proveedores externos de inferencia; etiqueta de fuente; polling del chat de Red de Obras sin sondeos solapados y sin repetir marcas de lectura en estado estable; eliminar transición geométrica del sidebar y reservar scrollbar. Pendientes: validar navegador real y ampliar cálculo/verificación a casos autorizados.

@@ -115,7 +115,7 @@ export default function GalancitoWidget() {
     // The previous 9-second client deadline cut off requests prematurely.
     // The API advertises the actual Ollama budget, including a margin for
     // database work. Never abort before a permitted model response completes.
-    const limitMs = Math.min(510000, Math.max(30000, (status?.reply_timeout_seconds ?? 36) * 1000));
+    const limitMs = Math.min(510000, Math.max(30000, (status?.reply_timeout_seconds ?? 492) * 1000));
     const deadline = window.setTimeout(() => controller.abort(), limitMs);
     try {
       const reply = await request<Reply>("/network/galancito/chat", {
@@ -221,6 +221,8 @@ export default function GalancitoWidget() {
           {entry.role === "assistant" && entry.source && <small className="galancito-source">
             {({
               verified_local: "Datos comprobados de GALANT",
+              verified_reasoning: "Análisis sobre datos comprobados",
+              local_calculation: "Cálculo local exacto",
               ollama_2b: "Orientación de Qwen3.5 2B",
               ollama_4b: "Orientación de Qwen3.5 4B",
               external_api: "Análisis de API externa",

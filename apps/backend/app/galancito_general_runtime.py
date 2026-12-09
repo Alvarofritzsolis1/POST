@@ -20,6 +20,7 @@ from .galancito_real_learning import GENERAL_COACH_TITLE, GENERAL_COACH_SCOPE
 from .galancito_local import generate_local_text
 from .ai_defect_learning import approved_coaching
 from .galancito_runtime import infer
+from .galancito_exact_tools import proportional_days
 from .galancito_triage import quick_reply
 from .ops_models import Worksite, Contractor
 from .models import Organization
@@ -77,6 +78,13 @@ def general_answer(db: Session, user, message: str,
     social = social_reply(message)
     if social is not None:
         return social, "social_context", "local", False
+    if getattr(settings(), "galancito_hyper_power", False):
+        calculated = proportional_days(message)
+        if calculated is not None:
+            return calculated, "proportional_days", "local_calculation", False
+        # HYPER is a local-only inference profile. Existing external routing remains
+        # available outside it; authenticated public web opt-in is a separate path.
+        allow_external = False
     intent = general_intent(message)
     if intent == "greeting":
         return quick_reply(message), "greeting", "local", False
