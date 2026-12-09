@@ -47,8 +47,7 @@ DATA_TERMS = ("cuantas", "cuantos", "registros", "registradas", "registrados",
               "entrenamiento", "practica bot", "rondas", "obras",
               "contratistas", "trabajadores", "candidatos", "postulantes",
               "donde", "modulo", "menu", "despliegue",
-              "facebook", "documentacion", "documentos", "f30", "asistencia",
-              "cotizaciones", "javiera", "importaciones", "tareas administrativas", "registros ine", "filas ine")
+              "facebook", "documentacion", "documentos", "f30")
 COMPLEX = ("analiza", "compara", "evaluacion", "estrategia", "optimiza",
            "planifica", "investiga", "integracion", "arquitectura",
            "razona", "profundidad", "informe complejo", "riesgos y",

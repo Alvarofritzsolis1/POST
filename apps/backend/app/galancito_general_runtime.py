@@ -15,6 +15,7 @@ from .galancito_general import (GENERAL_INSTRUCTIONS, advice_fallback,
                                 social_reply)
 from .galancito_internal_live import internal_reply, permitted_navigation_context
 from .galancito_module_catalog import module_guide
+from .galancito_module_data import module_query
 from .galancito_flow import grounded_reply
 from .galancito_knowledge_models import Knowledge
 from .galancito_real_learning import GENERAL_COACH_TITLE, GENERAL_COACH_SCOPE
@@ -96,7 +97,8 @@ def general_answer(db: Session, user, message: str,
         module_answer = module_guide(user.role, message)
         if module_answer is not None:
             return module_answer, "navigation", "verified_local", False
-    intent = general_intent(message)
+    intent = ("verified" if getattr(settings(), "galancito_hyper_power", False)
+              and module_query(message) else general_intent(message))
     if intent == "greeting":
         return quick_reply(message), "greeting", "local", False
     if intent == "verified":

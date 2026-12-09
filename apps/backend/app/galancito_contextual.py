@@ -541,7 +541,7 @@ def explicit_trade_retraction(part, value):
     if "?" in part.text or "¿" in part.text or private_data(part.text):
         return False
     for clause in personal_statements(part.text, model_led=True):
-        match = _TRADE_RETRACTION.fullmatch(evidence_cues(clause))
+        match = _TRADE_RETRACTION.fullmatch(re.sub(r"^maestro ", "", evidence_cues(clause)))
         if not match:
             continue
         trade = match.group(1)

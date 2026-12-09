@@ -411,3 +411,14 @@ def test_strict_learning_diagnostics_are_not_quality_grades():
     assert result["verified_deliveries"] == 1
     assert result["validation_rejections"] == {"unknown_reference_area":2}
     assert result["quality_grade"] is None
+
+
+def test_hyper_unpunctuated_trade_correction_keeps_two_literal_declarations():
+    fragment = Fragment("change", utcnow(), "Maestro ya no hago pintura ahora me dedico a carpinteria")
+    proposals = [Declaration(f="trade_remove", v="pintura", e="pintura"),
+                 Declaration(f="trade", v="carpinteria", e="carpinteria")]
+    supported = supported_declarations(proposals, (fragment,), model_led=True)
+    assert {(field, value) for field, value, _ in supported} == {
+        ("trade_remove", "pintura"), ("trade", "carpinteria")}
+    assert not supported_declarations([Declaration(f="trade", v="pintura", e="pintura")],
+                                      (fragment,), model_led=True)

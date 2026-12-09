@@ -57,12 +57,21 @@ def personal_statements(text, *, model_led=False):
             normalized = normalize(clause)
             if normalized and not (PARTIES.search(normalized) or REPORTED.search(normalized)
                                    or UNCERTAIN.search(normalized)):
+                # A narrowly explicit negative-to-positive transition may lack punctuation.
+                # Preserve literal substrings; never split a conditional or third-party clause.
+                if model_led and re.match(r"^(?:maestro )?(?:yo )?(?:ya )?no (?:soy|hago|ofrezco|trabajo (?:de|en))\b", normalized):
+                    pieces = re.split(r"\b(?:y )?ahora\s+(?=(?:me dedico a|hago|soy|trabajo (?:de|en))\b)", clause, flags=re.I)
+                    if len(pieces) == 2 and all(piece.strip() for piece in pieces):
+                        yield from (piece.strip() for piece in pieces)
+                        continue
                 yield clause.strip()
 
 
 def declaration_segments(text, *, model_led=False):
     for clause in personal_statements(text, model_led=model_led):
         normalized = evidence_cues(clause) if model_led else plain(clause)
+        if model_led:
+            normalized = re.sub(r"^maestro ", "", normalized)
         if (normalized and not NEGATED.search(normalized)
                 and not (normalized.startswith("no ") and any(
                     match.start() == 0 for match in trade_mentions(normalized[3:], extra=EXTRA_TRADES)))):
