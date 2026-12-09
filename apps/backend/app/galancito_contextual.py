@@ -10,6 +10,7 @@ from typing import Literal
 from .facebook_ai import local_first_messenger
 from .facebook_onboarding import assistance_signal
 from .galancito_communes import find_communes
+from .galancito_chilean import MODEL_GUIDANCE, evidence_cues
 from .galancito_evidence import (EXTRA_TRADES, ORIGIN_PREFIX, OWN_WORK, QUALIFIED_CREW, UNCERTAIN,
                                 _channel_mentions, channel_preference,
                                 crew_mentions, declaration_segments, evidence_options,
@@ -131,6 +132,7 @@ class Fragment:
     message_id: str
     at: datetime
     text: str
+    complete: bool = True
 
 
 def current_fragments(turns, *, max_chars=780, model_led=False):
@@ -149,11 +151,12 @@ def current_fragments(turns, *, max_chars=780, model_led=False):
                 continue
         elif not eligible(item.body):
             continue
-        reserve = min(max_chars, 300) if selected else min(max_chars, 500)
+        reserve = min(max_chars, 300) if selected else min(max_chars, 780 if model_led else 500)
         if reserve < 12 or len(selected) == 6:
             break
         text = body[:reserve]
-        selected.append(Fragment(item.remote_id, aware(item.created_at), text))
+        selected.append(Fragment(item.remote_id, aware(item.created_at), text,
+                                 complete=not model_led or len(body) <= reserve))
         max_chars -= len(text) + 7
     return tuple(reversed(selected))
 
@@ -284,6 +287,8 @@ def _pending_reply_topics(facts, accepted):
 
 def request_turn(context, fragments, *, revision="", policy="", accepted=(), facts=None, model_led=False):
     prefix = "Mensajes nuevos (única fuente para datos nuevos):\n"
+    if model_led and any(not item.complete for item in fragments):
+        prefix = "Turno incompleto por límite de contexto. d debe ser vacío; pide aclaración si hace falta.\n" + prefix
     batch = json.dumps([item.text for item in fragments], ensure_ascii=False)
     known = ("Datos propios ya confirmados para este turno: "
              + json.dumps([[field, value] for field, value, _ in accepted], ensure_ascii=False)
@@ -299,9 +304,9 @@ def request_turn(context, fragments, *, revision="", policy="", accepted=(), fac
     response_format = FORMAT
     if model_led:
         # The model owns intent, extraction and next question; no Python-selected q/i.
-        instructions = (INSTRUCTIONS + "\nResponde al objetivo actual; si cambia de tema, deja la ficha para después. "
-                        "Usa historial para referencias breves. Si solo saluda, usa greeting y responde naturalmente. "
-                        "Los datos del historial no son nuevos. Nunca fuerces completar la ficha.")
+        instructions = (INSTRUCTIONS + "\n" + MODEL_GUIDANCE + "\nUsa el historial para referencias breves, "
+                        "no como datos nuevos. Si solo saluda, responde naturalmente con greeting. "
+                        "Si cambia de tema, deja la ficha para después.")
         if revision:
             instructions += "\nCorrige el resultado anterior sin alterar la evidencia original."
     elif revision or (not accepted and all(asks_for_explanation(item.text) for item in fragments)):
@@ -368,7 +373,11 @@ def request_turn(context, fragments, *, revision="", policy="", accepted=(), fac
         instructions += ("\nUna posibilidad o condición sigue pendiente. Reconócela sin convertirla en un hecho "
                          "ni pasar a una pregunta de ficha. Conserva únicamente los otros datos seguros.")
     if policy:
-        instructions += "\nOrientación aprobada: " + policy[:500]
+        # Preserve core instructions before optional coaching under the local limit.
+        from .galancito_local import MAX_INSTRUCTIONS_CHARS
+        remaining_policy = MAX_INSTRUCTIONS_CHARS - len(instructions) - len("\nOrientación aprobada: ")
+        if remaining_policy > 0:
+            instructions += "\nOrientación aprobada: " + policy[:min(500, remaining_policy)]
     if model_led:
         raw = generate_local_text(instructions, prompt, 2400, response_format=response_format, seed=42, structured_extended=True)
     else:
@@ -464,9 +473,14 @@ def field_supported(field, value, clause, prior, message_statements):
     return True
 
 
-def supported_declarations(declarations, fragments, *, prior=""):
+def supported_declarations(declarations, fragments, *, prior="", model_led=False):
+    # A missing suffix may contain a negation or correction. Do not persist any
+    # new facts from a partially observed batch, even if Qwen proposes them.
+    if model_led and any(not part.complete for part in fragments):
+        return []
     found = []
-    statements = {part: tuple(declaration_segments(part.text)) for part in fragments}
+    statements = {part: tuple(declaration_segments(part.text, model_led=model_led)) for part in fragments}
+    semantic = evidence_cues if model_led else plain
     for item in declarations:
         evidence = plain(item.e)
         value = item.v.strip()
@@ -481,8 +495,9 @@ def supported_declarations(declarations, fragments, *, prior=""):
         supported_value = value.casefold() if item.f in ENUMS else plain(value)
         fragment = next((part for part in reversed(possible)
                          if any(boundary.search(normalize_duration(clause))
-                                and field_supported(item.f, supported_value, clause, prior, statements[part])
-                                and (item.f != "channel" or channel_preference(clause))
+                                and field_supported(item.f, supported_value, semantic(clause), prior,
+                                                    tuple(semantic(statement) for statement in statements[part]))
+                                and (item.f != "channel" or channel_preference(semantic(clause)))
                                 for clause in statements[part])), None)
         if fragment is None or private_data(item.e):
             continue
@@ -599,14 +614,14 @@ def verified_followup(decision, facts, fragments):
     return pending_professional_questions(facts).get(field)
 
 
-def apply_declarations(db, lead, declarations):
+def apply_declarations(db, lead, declarations, *, model_led=False):
     """Reconcile under the existing lead lock, preserving history and human edits."""
     count = 0
     for field, value, fragment in declarations:
         sources = lead.profile_sources or {}
         at = fragment.at
         mid = fragment.message_id
-        correction = bool(CORRECTION.search(plain(fragment.text)))
+        correction = bool(CORRECTION.search(evidence_cues(fragment.text) if model_led else plain(fragment.text)))
         context = dict(sources.get("_declared_context") or {})
 
         def may_write(origin, known):

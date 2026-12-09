@@ -6,6 +6,7 @@ from .galancito_communes import commune_mentions
 from .galancito_intake import CREW_PERSON_UNIT, WORK_AREA_CUE, role_mentions
 from .galancito_links import trade_mentions
 from .galancito_triage import declaration_text, plain
+from .galancito_chilean import evidence_cues
 
 QUANTITY = (r"\d{1,4}|un[oa]?|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|"
             r"once|doce|trece|catorce|quince|dieci\w+|veint\w+|treinta|cuarenta|cincuenta|"
@@ -45,26 +46,29 @@ CHANNEL_NAMES = {"wsp": "whatsapp", "wa": "whatsapp", "guasap": "whatsapp",
                  "correo": "email", "email": "email", "mail": "email", "correo electronico": "email"}
 
 
-def personal_statements(text):
+def personal_statements(text, *, model_led=False):
     """Preserve the speaker's own statements and explicit corrections."""
+    normalize = evidence_cues if model_led else plain
     for sentence in SENTENCES.split(declaration_text(text)):
         stripped = sentence.strip()
         if re.match(r"si\s+(?!(?:claro|po|obvio|dale|bueno)\b)\w", stripped, re.I) and "," in stripped:
             continue  # A leading condition also governs the clause after the comma.
         for clause in CLAUSES.split(stripped):
-            normalized = plain(clause)
+            normalized = normalize(clause)
             if normalized and not (PARTIES.search(normalized) or REPORTED.search(normalized)
                                    or UNCERTAIN.search(normalized)):
                 yield clause.strip()
 
 
-def declaration_segments(text):
-    for clause in personal_statements(text):
-        normalized = plain(clause)
+def declaration_segments(text, *, model_led=False):
+    for clause in personal_statements(text, model_led=model_led):
+        normalized = evidence_cues(clause) if model_led else plain(clause)
         if (normalized and not NEGATED.search(normalized)
                 and not (normalized.startswith("no ") and any(
                     match.start() == 0 for match in trade_mentions(normalized[3:], extra=EXTRA_TRADES)))):
-            yield normalized
+            # Keep the literal spelling for quotation matching; normalized cues are
+            # only used to reject unsafe attribution and check semantic support.
+            yield plain(clause) if model_led else normalized
 
 
 def location_mentions(value):

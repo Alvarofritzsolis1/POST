@@ -154,3 +154,35 @@ def test_busy_qwen_defers_without_sending_or_pausing(network, monkeypatch):
     assert not process_chat_next(network["Session"])
     assert not sends
     settings.cache_clear()
+
+
+# RC2: spelling aids cannot become a second semantic author or fabricate quotes.
+from app.galancito_chilean import evidence_cues
+from app.galancito_contextual import Declaration, Fragment, supported_declarations
+
+@pytest.mark.parametrize("message, field, value, expected", [
+    ("soi gasfiter", "trade", "gasfiter", True),
+    ("no soi gasfiter", "trade", "gasfiter", False),
+    ("mi ermano es gasfiter", "trade", "gasfiter", False),
+    ("qizas ago pintura", "trade", "pintura", False),
+    ("nose si ago pintura", "trade", "pintura", False),
+    ("travajo en Temuco", "area", "Temuco", True),
+    ("bibo en Temuco", "area", "Temuco", False),
+    ("bibo en Temuco", "origin", "Temuco", True),
+])
+def test_rc2_literal_spelling_and_attribution(message, field, value, expected):
+    fragment = Fragment("synthetic", utcnow(), message)
+    proposal = Declaration(f=field, v=value, e=value)
+    assert bool(supported_declarations([proposal], (fragment,), model_led=True)) is expected
+
+def test_rc2_normalization_preserves_negation_numbers_and_unknown_words():
+    assert evidence_cues("no soi 12 en Zzz") == "no soy 12 en zzz"
+    assert evidence_cues("conosco 5 maestros") == "conozco 5 maestros"
+
+def test_rc2_no_persistence_from_truncated_batch_or_invented_quote():
+    complete = Fragment("a", utcnow(), "soi gasfiter")
+    partial = Fragment("b", utcnow(), "travajo en Temuco", complete=False)
+    proposal = Declaration(f="trade", v="gasfiter", e="gasfiter")
+    assert not supported_declarations([proposal], (complete, partial), model_led=True)
+    assert not supported_declarations([Declaration(f="trade", v="gasfiter", e="soy gasfiter")],
+                                      (complete,), model_led=True)

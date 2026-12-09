@@ -52,3 +52,25 @@ Cuando Qwen está ocupado, Messenger conserva el trabajo en cola, con espera mí
 
 ## Evaluación real del modo exclusivo
 Se añade un corpus sintético independiente de 12 conversaciones y una ejecución real del perfil exclusivo en la evaluación contextual de GitHub, con Meta simulado y modelo verificado. El evaluador exige que todas las entregas correspondan a una inferencia Qwen validada, cero proveedores externos, cobertura de respuestas y exactitud de campos esperados. Casos de atención humana no requieren enviar una respuesta automatizada. La CI focalizada incluye los tres tests nuevos. El gate todavía no cubre VPS real, historial antiguo, todos los módulos, preempción ni corpus amplio del modo exclusivo. No confundir el holdout de la ruta heredada con validación HYPER.
+
+
+## RC2 — comprensión chilena y evaluación por estrato (candidato)
+- Qwen sigue siendo autor de intención, propuesta de ficha y respuesta. Se añade una guía compacta de modismos, negaciones, correcciones, preguntas y ambigüedad. No se corrige al usuario ni se reescribe el mensaje persistido.
+- Normalización acotada de señales gramaticales para verificar evidencia literal en modo exclusivo; no se aplica similitud difusa a nombres, comunas, cifras u oficios. No se extrae una ficha si un fragmento quedó truncado. Las reglas no generan respuestas ni campos por sí solas.
+- Doce conversaciones sintéticas nuevas (24 en total) con expectativas independientes y reporte por categoría. No son un corpus representativo ni prueba de calidad real hasta que CI ejecute Qwen. No usar este holdout como entrenamiento.
+- No cambia el modelo, recursos del VPS, permisos, rutas de envío ni perfil por defecto. El límite de 512 tokens/75 s de Messenger se mantiene hasta medir calidad y latencia; no confundirlo con el presupuesto de chat interno.
+
+### Matriz de alcance y gates pendientes
+| Área | Candidato / siguiente gate |
+|---|---|
+| Lenguaje informal y errores | Guía y verificador RC2; ampliar con datos reales anonimizados y revisar falsos positivos/negativos. |
+| Negación, terceros, incertidumbre, corrección | Casos de regresión; falta retractación explícita segura de campos, conflictos entre mensajes y recuperación histórica. |
+| Memoria | Ficha e historial existentes; falta recuperación híbrida por tenant, procedencia y antigüedad de hechos, borrado/retención y prueba de no contaminación. |
+| Razonamiento | Perfil RC1; medir adaptación por complejidad, 4096/8192 contexto y 512/1024/2048 tokens, con cálculo exacto autorizado. |
+| Herramientas internas | Catálogo de navegación RC1; falta cobertura por módulo, consultas autorizadas y pruebas de aislamiento multiempresa. |
+| Aprendizaje | No entrenar con holdout. Corpus versionado, revisión humana, comparación independiente; LoRA/QLoRA CPU solo si benchmark aislado demuestra viabilidad. No cambiar pesos en producción automáticamente. |
+| Rendimiento | 4 CPU/hilos como candidato, 5 GiB límite y 15 min residencia; medir frío/caliente, cola, p95, RAM, throttling y carga concurrente. No aumentar costo. |
+| Concurrencia y UI | Prioridad de admisión RC1; faltan preempción cooperativa de práctica, cancelación durable, streaming validado, medición navegador/CLS y DB. |
+| Seguridad y despliegue | Cero filtraciones y envíos no autorizados en pruebas, autoría Qwen en toda entrega automática, CI exacta verde, backup/rollback y aprobación antes de merge. |
+
+Metas de evaluación propuestas (no resultados): cero atribuciones de terceros/negaciones a ficha en casos críticos; 100% de autoría Qwen en entregas automáticas; cobertura de respuesta y exactitud por campo y estrato informadas por separado; >=95% de exactitud en corpus independiente suficientemente amplio, sin regresiones críticas; p95 caliente de consultas breves <=10 s como objetivo sujeto a VPS; cero OOM bajo concurrencia. No activar RC2 por defecto ni fusionar este borrador hasta cerrar todos los gates. La investigación profunda final no estuvo disponible al elaborar este incremento; contrastar su informe antes de cerrar el alcance.

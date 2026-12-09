@@ -545,7 +545,7 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                                 policy=policy, facts=facts, model_led=True, revision=repair))
                             timings = last_timings.get()
                         intent = decision.i
-                        supported = contextual.supported_declarations(decision.d, structured_fragments, prior=prior_question)
+                        supported = contextual.supported_declarations(decision.d, structured_fragments, prior=prior_question, model_led=True)
                         proposed = contextual.reconcile_declarations(supported)
                         candidate = contextual.validated_reply(decision, facts, proposed, grounding,
                             structured_fragments, prior=prior_question, model_led=True)
@@ -774,7 +774,7 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                                timings={**timings, **trace, "deferred": True, "graph_calls": graph_calls + int(typing_started)})
                     return True
             if structured_fragments:
-                trace["semantic_updates"] = contextual.apply_declarations(db, current, declarations)
+                trace["semantic_updates"] = contextual.apply_declarations(db, current, declarations, model_led=strict)
                 if trace["semantic_updates"]:
                     trace_unique_requirement(db, current, today=today(), remote_id=structured_fragments[-1].message_id)
                 if not strict and failed_ai and decision and not requires_verified_details:

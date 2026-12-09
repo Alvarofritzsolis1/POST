@@ -340,6 +340,12 @@ def run(dataset, source_root, *, real_local=False, contextual=False, loopback=Fa
     report["checks"] = {key: {"passed": sum(bool(turn["checks"].get(key)) for result in results for turn in result["turns"]),
                               "total": sum(key in turn["checks"] for result in results for turn in result["turns"])}
                         for key in sorted({key for result in results for turn in result["turns"] for key in turn["checks"]})}
+    report["strata"] = {category: {
+        "conversations": len(group), "passed": sum(row["passed"] for row in group),
+        "profile_errors": sum(len(turn["profile_errors"]) for row in group for turn in row["turns"]),
+        "latency": metrics([turn["elapsed_ms"] for row in group for turn in row["turns"]]),
+    } for category in sorted({row["category"] or "uncategorized" for row in results})
+      for group in [[row for row in results if (row["category"] or "uncategorized") == category]]}
     report["profile_fields"] = {
         "checked": sum(len(turn["expected_profile"]) for result in results for turn in result["turns"]),
         "errors": sum(len(turn["profile_errors"]) for result in results for turn in result["turns"])}
