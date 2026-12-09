@@ -301,3 +301,48 @@ def test_exclusive_trade_retraction_preserves_manual_trade_and_clears_primary(ne
         assert lead.specialty == active[0].trade
         assert not apply_declarations(db, lead, [("trade_remove", "carpintería",
             Fragment("c", later + timedelta(seconds=2), "ya no hago carpintería"))], model_led=True)
+
+
+@pytest.mark.parametrize("reply,facts,topic,expected", [
+    ("Entendido. ¿Sigues trabajando en la misma comuna?", {}, "area", "unknown_reference_area"),
+    ("¿Sigues trabajando en la misma comuna?", {"work_communes":["Temuco"]}, "area", None),
+    ("¿Sigues trabajando en la misma comuna?", {"declared_context":{"declared_origin":"Temuco"}}, "area", "unknown_reference_area"),
+    ("¿En qué comuna estás buscando trabajo?", {}, "area", "unconfirmed_employment"),
+    ("¿En qué comuna estás buscando trabajo?", {"interest_type":"employment"}, "area", None),
+    ("¿En qué comuna puedes trabajar?", {}, "area", None),
+    ("Gracias por avisarme, maestro.", {}, "none", None),
+    ("Ya actualicé tu ficha.", {}, "none", "premature_write_claim"),
+    ("¿Sigues con tu cuadrilla?", {}, "team", "unknown_reference_team"),
+    ("¿Cuál es tu nombre?", {"name_opt_out":True}, "name", "protected_question_name"),
+])
+def test_master_no_assumptions(reply, facts, topic, expected):
+    from app.galancito_profile_state import presupposition_codes
+    codes = presupposition_codes(reply, facts, [], question_field=topic)
+    if expected:
+        assert expected in codes
+    else:
+        assert codes == []
+
+def test_master_distinguishes_unknown_false_and_stale():
+    from datetime import date
+    from app.galancito_profile_state import profile_state
+    facts = {"team_available":False, "availability":"mañana",
+             "declaration_dates":{"availability":"2026-12-01"},
+             "field_states":{"experience":"ambiguo"}, "manual_fields":["work_communes"],
+             "work_communes":["Temuco"], "contact_declined":True}
+    result = profile_state(facts, today=date(2026,12,9))
+    assert result["team"] == "known"
+    assert result["availability"] == "stale"
+    assert result["experience"] == "uncertain"
+    assert result["area"] == "protected"
+    assert result["origin"] == "unknown"
+    assert result["contact"] == "declined"
+
+def test_master_rejects_invented_baseline_even_for_clarification():
+    from app.galancito_contextual import Turn, Fragment, validated_reply
+    fragment = Fragment("m", utcnow(), "Maestro ya no hago pintura ahora me dedico a carpinteria")
+    decision = Turn(d=[], i="clarification", q="area", r="¿Sigues trabajando en la misma comuna?")
+    reasons = []
+    assert validated_reply(decision, {}, [], fragment.text, (fragment,), model_led=True,
+                           rejections=reasons) is None
+    assert "unknown_reference_area" in reasons

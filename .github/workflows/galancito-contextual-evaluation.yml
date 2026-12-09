@@ -6,6 +6,10 @@ on:
       - '.github/workflows/galancito-contextual-evaluation.yml'
       - 'apps/backend/app/galancito_contextual.py'
       - 'apps/backend/app/galancito_chilean.py'
+      - 'apps/backend/app/galancito_profile_state.py'
+      - 'apps/backend/app/galancito_module_catalog.py'
+      - 'apps/backend/app/galancito_internal_history.py'
+      - 'apps/backend/app/galancito_internal_live.py'
       - 'apps/backend/app/galancito_qwen_only.py'
       - 'apps/backend/app/galancito_runtime.py'
       - 'apps/backend/app/galancito_local.py'
@@ -117,10 +121,11 @@ jobs:
             --real-local --contextual --ollama-loopback --fresh-local \
             --output "$RUNNER_TEMP/galancito-report/patch.json"
       - name: Validar modo exclusivo de Qwen (autoría y fichas)
-        if: matrix.offset == 0 || matrix.offset == 17
+        if: matrix.offset == 0 || matrix.offset == 17 || matrix.offset == 34
         run: |
           exclusive_offset=0
           if [[ "$GALANCITO_OFFSET" == 17 ]]; then exclusive_offset=12; fi
+          if [[ "$GALANCITO_OFFSET" == 34 ]]; then exclusive_offset=24; fi
           GALANCITO_NUM_CTX=4096 GALANCITO_NUM_THREAD=4 GALANCITO_KEEP_ALIVE=15m \
             python scripts/evaluate_galancito_conversations.py \
               --cases apps/backend/tests/fixtures/galancito_hyper_exclusive.jsonl \
