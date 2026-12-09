@@ -412,3 +412,56 @@ def test_internal_aggregate_queries_are_loaded_only_when_needed(network):
             assert len(statements) == 5
         finally:
             event.remove(engine, "before_cursor_execute", before_select)
+
+
+def test_hyper_module_catalog_respects_role():
+    from app.galancito_module_catalog import MODULES, module_context, module_guide
+    assert len(MODULES) == 16
+    assert len({row[0] for row in MODULES}) == 16
+    assert "Proyecto JAVIERA" in module_guide("admin", "¿Qué módulos existen?")
+    assert "Red de Obras" in module_guide("resident", "¿Qué módulos existen?")
+    assert "INE" not in module_context("resident")
+    assert "no está disponible" in module_guide("resident", "¿Para qué sirve el módulo INE?")
+    assert "asistencia" in module_guide("admin", "¿Para qué sirve el módulo de asistencia?")
+    assert not module_context("administrative")
+
+
+def test_hyper_memory_retrieves_relevant_older_user_questions_only():
+    from app.galancito_internal_history import relevant_questions
+    old = "Cómo organizar los documentos mensuales de contratistas"
+    recent = ["primera consulta", "segunda consulta", "tercera consulta", "cuarta consulta"]
+    turns = [{"role": "user", "text": old},
+             {"role": "assistant", "text": "documentos mensuales de contratistas"},
+             {"role": "user", "text": "otro asunto"}]
+    turns += [{"role": "user", "text": text} for text in recent]
+    result = relevant_questions(turns, "Revisar documentos mensuales de contratistas")
+    assert result == [old, *recent]
+    assert relevant_questions(turns, "consulta") == recent
+
+
+def test_hyper_current_workers_count_respects_permissions(network, monkeypatch):
+    from sqlalchemy import select, func
+    from app.config import settings
+    from app.models import User
+    from app.ops_models import WorkerAssignment
+    monkeypatch.setenv("GALANCITO_HYPER_POWER", "true")
+    settings.cache_clear()
+    try:
+        with network["Session"]() as db:
+            admin = db.scalar(select(User).where(User.email == "admin@network.example.cl"))
+            count = db.scalar(select(func.count(func.distinct(WorkerAssignment.worker_id))).where(
+                WorkerAssignment.org_id == admin.org_id,
+                WorkerAssignment.worksite_id == network["sites"][0],
+                WorkerAssignment.active.is_(True))) or 0
+        for actor in ("admin", "a"):
+            response = network["send"](network[actor], "/galancito/chat", {
+                "message": "¿Cuántos trabajadores activos hay en Brisas de Junquillar?",
+                "area": "interno"})
+            assert response.status_code == 200, response.text
+            if actor == "admin":
+                assert f": {count}." in response.json()["answer"]
+                assert "asistencia efectiva" in response.json()["answer"]
+            else:
+                assert "requiere un perfil autorizado" in response.json()["answer"]
+    finally:
+        settings.cache_clear()

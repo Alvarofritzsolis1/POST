@@ -368,7 +368,7 @@ def galancito_chat(body: ChatInput, user: User = Depends(authorized_user),
         if body.conversation_id and not body.save_history:
             raise HTTPException(422, "Para utilizar memoria guardada debes habilitar el guardado")
         if body.conversation_id:
-            user_context = saved_history.previous_questions(db, user, body.conversation_id)
+            user_context = saved_history.previous_questions(db, user, body.conversation_id, question=body.message)
             if user_context is None:
                 raise HTTPException(404, "Conversación no encontrada")
         else:

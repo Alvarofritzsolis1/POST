@@ -14,6 +14,7 @@ from .galancito_general import (GENERAL_INSTRUCTIONS, advice_fallback,
                                 external_safe, general_intent, is_complex, safe_generated,
                                 social_reply)
 from .galancito_internal_live import internal_reply, permitted_navigation_context
+from .galancito_module_catalog import module_guide
 from .galancito_flow import grounded_reply
 from .galancito_knowledge_models import Knowledge
 from .galancito_real_learning import GENERAL_COACH_TITLE, GENERAL_COACH_SCOPE
@@ -91,6 +92,10 @@ def general_answer(db: Session, user, message: str,
         # HYPER is a local-only inference profile. Existing external routing remains
         # available outside it; authenticated public web opt-in is a separate path.
         allow_external = False
+    if getattr(settings(), "galancito_hyper_power", False):
+        module_answer = module_guide(user.role, message)
+        if module_answer is not None:
+            return module_answer, "navigation", "verified_local", False
     intent = general_intent(message)
     if intent == "greeting":
         return quick_reply(message), "greeting", "local", False
@@ -135,10 +140,17 @@ def general_answer(db: Session, user, message: str,
     if cfg.galancito_local_ai_enabled and cfg.galancito_local_model == QWEN_2B:
         try:
             hyper = getattr(cfg, "galancito_hyper_power", False)
-            previous = "\n".join((history or [])[-4 if hyper else -3:])[:800 if hyper else 350]
+            if hyper:
+                selected = []
+                for past in reversed((history or [])[-6:]):
+                    if len("\n".join([past, *selected])) <= 850:
+                        selected.insert(0, past)
+                previous = "\n".join(selected)
+            else:
+                previous = "\n".join((history or [])[-3:])[:350]
             # Role-filtered navigation only; no expansion of DB access.
-            navigation = permitted_navigation_context(user.role) if hyper else ""
-            prompt = (("Contexto previo del usuario:\n" + previous + "\n")
+            navigation = permitted_navigation_context(user.role, message)[:950] if hyper else ""
+            prompt = (("Contexto previo del usuario (no confirma datos actuales):\n" + previous + "\n")
                       if previous else "") + "Consulta:\n" + message[:900 if hyper else 650]
             if navigation:
                 prompt += "\nRutas de navegación autorizadas y verificadas (no son datos de una obra): " + navigation
