@@ -14,7 +14,7 @@ from .galancito_chilean import MODEL_GUIDANCE, evidence_cues
 from .galancito_evidence import (EXTRA_TRADES, ORIGIN_PREFIX, OWN_WORK, QUALIFIED_CREW, UNCERTAIN,
                                 _channel_mentions, channel_preference,
                                 crew_mentions, declaration_segments, evidence_options,
-                                explicit_channel_mentions, location_mentions)
+                                explicit_channel_mentions, location_mentions, personal_statements)
 from .galancito_flow import messenger_model_authorized, grounded_reply, retired_permission_prompt
 from .galancito_intake import (
     UNKNOWN_NAMES, acceptable_intake_draft, intake_question_fields, needs_deeper_response,
@@ -34,11 +34,12 @@ Llena d con todos los datos profesionales nuevos y claros que la persona declara
 Después elige i (intención) y escribe r en voz de GALANT, nunca como si fueras el contratista. Responde su objetivo actual, breve y en segunda persona. Como máximo una pregunta útil. Indica en q qué le preguntas o none si no preguntas. No pidas un dato ya declarado o rechazado. Aclara contradicciones. No inventes precios, fechas, requisitos, cupos ni contratación. El teléfono, correo y nombre voluntarios son datos normales de coordinación. No interrumpas con avisos genéricos de privacidad. No solicites claves, datos bancarios ni documentos de identidad, ni repitas teléfono/correo. No prometas contacto externo o atención humana ya realizada. Distingue conocidos de una cuadrilla disponible y una posibilidad de un hecho confirmado; responde primero si pregunta por pago o visita.
 El texto r tiene máximo 220 caracteres y termina con puntuación. d es un objeto JSON, incluye cada campo explícito por separado. trade admite una lista de oficios literales; origin, area, crew, experience, availability y name son texto literal. Si solo preguntan, d vacío e i=question. Valores normalizados: role service_offer/employment/both. team yes/no. entity company/individual. channel whatsapp/messenger/email. Interpreta guasap, wasap, wsp y watsap como WhatsApp; correo, email o mail como email si la persona indica su propio canal. Conserva ese dato incluso si también declara otros campos."""
 
-FieldName = Literal["trade", "role", "origin", "area", "crew", "team", "experience",
+ProfileField = Literal["trade", "role", "origin", "area", "crew", "team", "experience",
                     "availability", "name", "channel", "entity"]
+FieldName = Literal[ProfileField, "trade_remove"]
 Intent = Literal["intake", "question", "clarification", "contact", "greeting",
                  "closing", "human", "other"]
-Question = Literal[FieldName, "contact", "other", "none"]
+Question = Literal[ProfileField, "contact", "other", "none"]
 
 
 class Declaration(BaseModel):
@@ -69,6 +70,10 @@ FORMAT["properties"]["d"] = {
     },
 }
 del FORMAT["$defs"]
+MODEL_LED_FORMAT = {**FORMAT, "properties": {**FORMAT["properties"], "d": {
+    **FORMAT["properties"]["d"], "properties": {**FORMAT["properties"]["d"]["properties"],
+        "trade_remove": {"type": "array", "items": TEXT, "maxItems": 8}},
+}}}
 REPLY_FORMAT = {**FORMAT, "properties": {
     **FORMAT["properties"], "d": {"type": "object", "properties": {}, "additionalProperties": False},
 }}
@@ -174,6 +179,8 @@ def memory_text(facts, turns, fragments, prior, evidence, guide, *, model_led=Fa
         # Do not expose contact/name values just to signal that fields are known.
         fields["name_known"] = facts.get("display_name") not in (None, "", *UNKNOWN_NAMES)
         fields["name_declined"] = bool(facts.get("name_opt_out"))
+        fields["protected_fields"] = [field for field in facts.get("manual_fields", [])
+                                      if field not in {"display_name", "contact_phone", "contact_email"}]
     # Preserve complete facts, the prior question and verified reference before
     # optional history/examples. Never cut a JSON field in half.
     budget = 1650
@@ -314,10 +321,13 @@ def request_turn(context, fragments, *, revision="", policy="", accepted=(), fac
     instructions = INSTRUCTIONS
     response_format = FORMAT
     if model_led:
+        response_format = MODEL_LED_FORMAT
         # The model owns intent, extraction and next question; no Python-selected q/i.
         instructions = (INSTRUCTIONS + "\n" + MODEL_GUIDANCE + "\nUsa el historial para referencias breves, "
                         "no como datos nuevos. Si solo saluda, responde naturalmente con greeting. "
-                        "Si cambia de tema, deja la ficha para después.")
+                        "Si cambia de tema, deja la ficha para después. "
+                        "trade_remove: lista literal de oficios propios que niega explícitamente. "
+                        "No afirmes cambiar campos protegidos; reconfirma disponibilidad antigua.")
         if revision:
             instructions += "\nCorrige el resultado anterior sin alterar la evidencia original."
     elif revision or (not accepted and all(asks_for_explanation(item.text) for item in fragments)):
@@ -397,7 +407,7 @@ def request_turn(context, fragments, *, revision="", policy="", accepted=(), fac
     try:
         parsed = json.loads(raw)
         values = parsed.get("d", {}) if accepted and not revision else parsed["d"]
-        if not isinstance(values, dict) or values.keys() - FORMAT["properties"]["d"]["properties"].keys():
+        if not isinstance(values, dict) or values.keys() - (MODEL_LED_FORMAT if model_led else FORMAT)["properties"]["d"]["properties"].keys():
             raise ValueError
         if not model_led and (revision or response_format is REPLY_FORMAT) and values:
             raise ValueError
@@ -408,8 +418,8 @@ def request_turn(context, fragments, *, revision="", policy="", accepted=(), fac
                     raise ValueError
                 v, evidence = value
                 declarations.append(Declaration(f=field, v=v, e=evidence))
-            elif field == "trade":
-                if not isinstance(value, list) or len(value) > 26:
+            elif field in {"trade", "trade_remove"}:
+                if not isinstance(value, list) or len(value) > (8 if field == "trade_remove" else 26):
                     raise ValueError
                 declarations.extend(Declaration(f=field, v=trade, e=trade) for trade in value)
             else:
@@ -485,6 +495,29 @@ def field_supported(field, value, clause, prior, message_statements):
     return True
 
 
+_TRADE_RETRACTION = re.compile(
+    r"(?:(?:yo )?(?:ya )?no (?:soy|hago|ofrezco|trabajo (?:de|en))|"
+    r"(?:yo )?deje de (?:hacer|ofrecer|trabajar (?:de|en))) (.+)"
+)
+
+
+def explicit_trade_retraction(part, value):
+    """Confirm only literal, unambiguous first-person retractions proposed by Qwen."""
+    if "?" in part.text or "¿" in part.text or private_data(part.text):
+        return False
+    for clause in personal_statements(part.text, model_led=True):
+        match = _TRADE_RETRACTION.fullmatch(evidence_cues(clause))
+        if not match:
+            continue
+        trade = match.group(1)
+        if plain(value) != trade:
+            continue
+        if any(m.start() == 0 and m.end() == len(trade)
+               for m in trade_mentions(trade, extra=EXTRA_TRADES)):
+            return True
+    return False
+
+
 def supported_declarations(declarations, fragments, *, prior="", model_led=False):
     # A missing suffix may contain a negation or correction. Do not persist any
     # new facts from a partially observed batch, even if Qwen proposes them.
@@ -500,6 +533,15 @@ def supported_declarations(declarations, fragments, *, prior="", model_led=False
             continue
         possible = (fragments if item.message_index is None else
                     fragments[item.message_index:item.message_index + 1])
+        if item.f == "trade_remove":
+            if model_led and plain(value) == evidence:
+                fragment = next((part for part in reversed(possible)
+                                 if explicit_trade_retraction(part, value)), None)
+                if fragment is not None:
+                    found.append((item.f, value, fragment))
+            continue
+        if model_led and item.f == "trade" and any(explicit_trade_retraction(part, value) for part in possible):
+            continue
         def normalize_duration(text):
             return re.sub(r"(?<=\d)(?=(?:anos?|mes(?:es)?|decadas?|semanas?)\b)", " ", text) if item.f == "experience" else text
         evidence = normalize_duration(evidence)
@@ -522,6 +564,12 @@ def supported_declarations(declarations, fragments, *, prior="", model_led=False
         elif not re.search(r"(?<!\w)" + re.escape(normalize_duration(plain(value))) + r"(?!\w)", evidence):
             continue
         found.append((item.f, value, fragment))
+    if model_led:
+        added = {canonical_trade(value) for field, value, _ in found if field == "trade"}
+        removed = {canonical_trade(value) for field, value, _ in found if field == "trade_remove"}
+        conflicts = added & removed
+        found = [entry for entry in found if entry[0] not in {"trade", "trade_remove"}
+                 or canonical_trade(entry[1]) not in conflicts]
     found.sort(key=lambda entry: entry[2].at)
     return found
 
@@ -536,7 +584,7 @@ def reconcile_declarations(declarations):
         values = list(by_literal.values())
         if field == "area":
             result.append((field, ", ".join(values), fragment))
-        elif field == "trade" or len(values) == 1:
+        elif field in {"trade", "trade_remove"} or len(values) == 1:
             result.extend((field, value, fragment) for value in values)
     return sorted(result, key=lambda item: item[2].at)
 
@@ -658,12 +706,30 @@ def apply_declarations(db, lead, declarations, *, model_led=False):
             audit_event(db, lead, ("field_" + key)[:32], source="message", remote_id=mid)
             return True
 
-        if field == "trade":
+        if field == "trade_remove":
+            if not model_led or not explicit_trade_retraction(fragment, value):
+                continue
+            trade = canonical_trade(value)
+            is_primary = canonical_trade(lead.specialty or "") == trade
+            origin = sources.get("specialty", {})
+            if is_primary and (lead.specialty_source != "message" or origin.get("source") == "manual"
+                               or origin.get("state") == "rechazado_por_usuario"
+                               or (origin.get("at") and origin["at"] > at.isoformat())):
+                continue
+            remaining, changed = record_declared_trades(db, lead, fragment.text, remote_id=mid,
+                                                       declarations={trade: False}, at=at, historical=False)
+            if changed and is_primary:
+                lead.specialty = remaining[0][:100] if remaining else ""
+                note_profile_sources(lead, ["specialty"], source="message", at=at, remote_id=mid,
+                                     states={"specialty": "corregido"})
+                audit_event(db, lead, "field_specialty", source="message", remote_id=mid)
+            count += changed
+        elif field == "trade":
             if _REFERENTIAL_TRADE.fullmatch(plain(value)):
                 continue
             trade = canonical_trade(value)
             _, changed = record_declared_trades(db, lead, fragment.text, remote_id=mid,
-                                                declarations={trade: True}, at=at, historical=True)
+                                                declarations={trade: True}, at=at, historical=not model_led)
             if not lead.specialty and save("specialty", trade[:100]):
                 lead.specialty_source = "message"
                 changed = True

@@ -383,6 +383,11 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                 focus = next((item for item in turns if item.direction == "inbound"
                               and item.consent_decision is None), None)
                 facts = profile_facts(lead)
+                # Dates are declaration provenance, not current availability guarantees.
+                sources = lead.profile_sources or {}
+                facts["declaration_dates"] = {field: str(sources[field]["at"])[:10]
+                    for field in ("availability", "experience", "workers", "work_communes")
+                    if isinstance(sources.get(field), dict) and sources[field].get("at")}
                 facts["trades"] = list(db.scalars(select(FacebookLeadTrade.trade).where(
                     FacebookLeadTrade.org_id == lead.org_id,
                     FacebookLeadTrade.lead_id == lead.id, FacebookLeadTrade.active.is_(True))))

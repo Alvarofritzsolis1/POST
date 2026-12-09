@@ -256,3 +256,48 @@ def test_qwen_truncation_retries_once_without_partial_delivery(network, monkeypa
         assert (lead.experience == "12 años") is (finish == "stop")
     assert not process_chat_next(network["Session"])
     settings.cache_clear()
+
+
+@pytest.mark.parametrize("message,accepted", [
+    ("ya no hago pintura", True),
+    ("no soi pintor", True),
+    ("dejé de hacer pintura", True),
+    ("mi ermano ya no hace pintura", False),
+    ("quizás deje de hacer pintura", False),
+    ("¿ya no hago pintura?", False),
+    ("soy pintor", False),
+])
+def test_exclusive_trade_retraction_requires_explicit_own_statement(message, accepted):
+    from app.galancito_contextual import Fragment, Declaration, supported_declarations
+    value = "pintor" if "pintor" in message else "pintura"
+    fragment = Fragment("test", utcnow(), message)
+    declaration = Declaration(f="trade_remove", v=value, e=value)
+    assert bool(supported_declarations([declaration], (fragment,), model_led=True)) is accepted
+
+
+def test_exclusive_trade_retraction_preserves_manual_trade_and_clears_primary(network, monkeypatch):
+    from app.galancito_contextual import Fragment, apply_declarations
+    from app.galancito_links import record_manual_trade
+    from app.facebook_crm_models import FacebookLeadTrade
+    enable_messaging(network, monkeypatch)
+    assert incoming(network, text="Hola", mid="rc22-memory").status_code == 200
+    now = utcnow()
+    with network["Session"].begin() as db:
+        lead = db.scalar(select(FacebookLead))
+        lead.specialty = ""
+        apply_declarations(db, lead, [("trade", "pintura", Fragment("a", now, "hago pintura"))], model_led=True)
+        db.flush()
+        assert lead.specialty_source == "message"
+        assert lead.specialty
+        record_manual_trade(db, lead, "carpintería", None)
+        db.flush()
+        later = now + timedelta(seconds=2)
+        assert apply_declarations(db, lead, [("trade_remove", "pintura",
+            Fragment("b", later, "ya no hago pintura"))], model_led=True)
+        db.flush()
+        active = list(db.scalars(select(FacebookLeadTrade).where(
+            FacebookLeadTrade.lead_id == lead.id, FacebookLeadTrade.active.is_(True))))
+        assert len(active) == 1 and active[0].source == "manual"
+        assert lead.specialty == active[0].trade
+        assert not apply_declarations(db, lead, [("trade_remove", "carpintería",
+            Fragment("c", later + timedelta(seconds=2), "ya no hago carpintería"))], model_led=True)
