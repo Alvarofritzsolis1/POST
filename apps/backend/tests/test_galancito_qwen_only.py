@@ -537,7 +537,7 @@ def test_repair_focus_does_not_confuse_information_with_profile(message, expecte
     fragments = (Fragment("m", utcnow(), message),)
     assert repair_goal(fragments) == expected
     _, _, schema = repair_contract(fragments, "")
-    if expected == "information" or message == "Mejor por wasap":
+    if expected in {"information", "uncertain"} or message == "Mejor por wasap":
         assert schema["properties"]["q"]["enum"] == ["none"]
     else:
         assert "area" in schema["properties"]["q"]["enum"]
@@ -725,15 +725,25 @@ def test_declarative_retry_normalizes_only_valid_question_metadata(monkeypatch):
     assert error.value.code == "repair_shape"
 
 
-def test_declarative_retry_uses_json_string_grammar_and_checks_decoded_reply(monkeypatch):
+@pytest.mark.parametrize("message", [
+    "¿Cuánto pagan?",
+    "mejor por wasap",
+    "Maestro ya no hago pintura ahora me dedico a carpinteria",
+    "qizas ago pintura si consigo pega",
+])
+def test_declarative_retry_uses_json_string_grammar_and_checks_decoded_reply(monkeypatch, message):
     from app import galancito_contextual as ctx
-    fragments = (ctx.Fragment("m", utcnow(), "¿Cuánto pagan?"),)
+    fragments = (ctx.Fragment("m", utcnow(), message),)
     def generate(instructions, prompt, *args, **kwargs):
         properties = kwargs["response_format"]["properties"]
         assert properties["r"]["type"] == "string"
         assert "pattern" not in properties["r"]
         assert properties["q"]["enum"] == ["none"]
-        assert 'Hola maestro, ¿en qué te puedo ayudar?' not in instructions
+        assert "escribe siempre \"none\"" in instructions
+        assert "solicitudes de información" in instructions
+        assert "una pregunta útil" not in instructions
+        assert "pide aclaración" not in instructions
+        assert "¿" not in instructions
         return '{"d":[],"i":"question","q":"none","r":"No tengo un monto confirmado."}'
     monkeypatch.setattr(ctx, "generate_local_text", generate)
     result = ctx.request_turn("", fragments, model_led=True, expanded_budget=True)
