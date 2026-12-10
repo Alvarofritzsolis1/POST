@@ -555,7 +555,7 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                                       "no inventes datos, conserva únicamente declaraciones explícitas y no repitas preguntas.") if previous_retry in (QWEN_REPAIR, QWEN_BUSY_AFTER_REPAIR) else ""
                             decision = infer(db, lambda: contextual.request_turn(context, structured_fragments,
                                 policy=policy, facts=facts, model_led=True, revision=repair,
-                                expanded_budget=previous_retry in (QWEN_REPAIR, QWEN_BUSY_AFTER_REPAIR)))
+                                expanded_budget=previous_retry in (QWEN_REPAIR, QWEN_BUSY_AFTER_REPAIR), prior=prior_question))
                             timings = last_timings.get()
                         intent = decision.i
                         supported = contextual.supported_declarations(decision.d, structured_fragments, prior=prior_question, model_led=True)
@@ -565,6 +565,13 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                             structured_fragments, prior=prior_question, model_led=True, rejections=rejection_codes)
                         if len(supported) != len(decision.d):
                             rejection_codes.append("unsupported_declaration")
+                            # Field names only, never user text. Identify which
+                            # proposal failed independently for the next audit.
+                            for item in decision.d:
+                                if not contextual.supported_declarations([item], structured_fragments,
+                                        prior=prior_question, model_led=True):
+                                    rejection_codes.append("unsupported_" + item.f)
+                        rejection_codes = list(dict.fromkeys(rejection_codes))
                         if candidate != decision.r and not rejection_codes:
                             rejection_codes.append("reply_not_identical")
                         if candidate == decision.r and not rejection_codes and decision.i != "human":

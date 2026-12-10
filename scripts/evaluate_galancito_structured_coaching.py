@@ -17,13 +17,15 @@ def compare_reports(base, candidate):
                 for idx, turn in enumerate(row["turns"])
                 for key, value in turn["checks"].items()}
     a, b = checks(base), checks(candidate)
-    if not a or a.keys() != b.keys():
-        raise ValueError("Los dos brazos no evaluaron exactamente las mismas comprobaciones")
-    losses = [list(key) for key in a if a[key] and not b[key]]
-    wins = [list(key) for key in a if not a[key] and b[key]]
-    return {"checks":len(a), "improvements": wins, "regressions": losses,
+    same_checks = bool(a) and a.keys() == b.keys()
+    missing_candidate = sorted(set(a) - set(b))
+    missing_baseline = sorted(set(b) - set(a))
+    losses = [list(key) for key in a if a[key] and not b.get(key, False)]
+    wins = [list(key) for key in a if not a[key] and b.get(key, False)]
+    return {"checks":len(a), "same_checks":same_checks, "missing_candidate_checks":missing_candidate,
+            "missing_baseline_checks":missing_baseline, "improvements": wins, "regressions": losses,
             "baseline_passed":base["passed"], "candidate_passed":candidate["passed"],
-            "technical_gate": bool(base["real_model_verified"] and candidate["real_model_verified"]
+            "technical_gate": bool(same_checks and base["real_model_verified"] and candidate["real_model_verified"]
                 and base["qwen_only_gate"] and candidate["qwen_only_gate"]
                 and candidate["passed"] == candidate["conversations"] and not losses),
             "promotion_authorized":False,

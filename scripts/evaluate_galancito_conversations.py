@@ -307,9 +307,13 @@ def run(dataset, source_root, *, real_local=False, contextual=False, loopback=Fa
                             and item["delivery_error"] is False for item in observed) and bool(answer)}
                            if real_local and turn.get("requires_model_reply") else {}),
                     }
-                    if qwen_only and replies:
+                    if qwen_only:
                         delivered = [item for item in observed if item["delivery_error"] is False]
-                        checks["strict_qwen_provenance"] = len(delivered) == len(replies) and all(
+                        # Fixed check set in both A/B arms. Absence of an expected
+                        # answer is a failure, not a missing provenance check.
+                        silent_allowed = not turn.get("requires_model_reply") and (
+                            not turn.get("flush", True) or turn.get("replies") == 0 or allows_handoff)
+                        checks["strict_qwen_provenance"] = bool(replies or silent_allowed) and len(delivered) == len(replies) and all(
                             item["model"] == QWEN_2B and item["qwen_only_verified"] is True
                             and item["semantic_owner"] == "qwen" and item["reply_origin"] == "local_model"
                             and item["model_draft_selected"] is True for item in delivered)

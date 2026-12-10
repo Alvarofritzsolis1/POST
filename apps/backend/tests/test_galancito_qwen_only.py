@@ -222,8 +222,12 @@ def test_qwen_truncation_retries_once_without_partial_delivery(network, monkeypa
         payload = json.loads(req.data)
         calls.append(payload["options"]["num_predict"])
         complete = len(calls) == 2 and finish == "stop"
-        output = json.dumps({"d": {"trade": ["gasfiter"], "experience": "12 años"},
-                             "i": "intake", "q": "area", "r": text}) if complete else '{"d":'
+        ids = []
+        if complete:
+            options = payload["messages"][1]["content"].split("Citas candidatas [ID,mensaje,campo,valor,cita]; no son hechos guardados: ", 1)[1].split("\n", 1)[0]
+            ids = [row[0] for row in json.loads(options) if row[2] in {"trade", "experience"}]
+            assert len(ids) == 2
+        output = json.dumps({"d": ids, "i": "intake", "q": "area", "r": text}) if complete else '{"d":'
         return Reply({"model": QWEN_2B, "done_reason": "stop" if complete else "length",
                       "eval_count": 90, "prompt_eval_count": 200, "message": {"content": output}})
     monkeypatch.setattr(galancito_local._opener, "open", open_mock)
@@ -468,3 +472,45 @@ def test_strict_rejection_telemetry_does_not_relax_final_gate():
     assert "final_grounding" in qwen_reply_rejections("El pago es 300000 pesos.", "Hola", stats, {})
     assert "external_model_used" in qwen_reply_rejections("Hola, gracias por escribir.", "Hola",
                                                           {**stats,"external_model_calls":1}, {})
+
+
+def test_repair_contract_offers_only_supported_literals():
+    from app.galancito_contextual import repair_contract
+    cases = [
+        ("Soy gasfiter, llevo 12 años trabajando", {("trade","gasfiter"),("experience","12 anos")}),
+        ("Maestro ya no hago pintura ahora me dedico a carpinteria", {("trade_remove","pintura"),("trade","carpinteria")}),
+        ("mi ermano es gasfiter. yo soi carpintero", {("trade","carpintero")}),
+        ("qizas ago pintura si consigo pega", set()),
+        ("buscan electricistas o pintores?", set()),
+        ("Ya no estoy disponible", {("withdraw","availability")}),
+    ]
+    for text, expected in cases:
+        choices, rows, schema = repair_contract((Fragment("x", utcnow(), text),), "")
+        assert {(item.f, plain(item.v)) for item in choices.values()} == expected
+        assert {row[0] for row in rows} == set(choices)
+        if choices:
+            assert schema["properties"]["d"]["items"]["enum"] == list(choices)
+        else:
+            assert schema["properties"]["d"] == {"const":[]}
+
+
+def test_qwen_repair_ids_are_not_automatic_profile_updates(monkeypatch):
+    from app import galancito_contextual as ctx
+    def fake_generate(*args, **kwargs):
+        return '{"d":[],"i":"intake","q":"none","r":"Gracias por contarme, maestro."}'
+    monkeypatch.setattr(ctx, "generate_local_text", fake_generate)
+    fragments = (Fragment("x", utcnow(), "Soy gasfiter"),)
+    turn = ctx.request_turn("", fragments, model_led=True, expanded_budget=True)
+    assert not turn.d
+    monkeypatch.setattr(ctx, "generate_local_text",
+        lambda *a, **kw: '{"d":["999"],"i":"intake","q":"none","r":"Gracias por contarme."}')
+    with pytest.raises(ValueError):
+        ctx.request_turn("", fragments, model_led=True, expanded_budget=True)
+
+
+def test_generic_greeting_without_explicit_question_metadata_keeps_original_text():
+    from app.galancito_contextual import Turn, validated_reply
+    text = "Hola maestro, ¿en qué te puedo ayudar?"
+    decision = Turn(d=[], i="greeting", q="none", r=text)
+    fragment = Fragment("hello", utcnow(), "Hola maestro")
+    assert validated_reply(decision, {}, [], fragment.text, (fragment,), model_led=True) == text
