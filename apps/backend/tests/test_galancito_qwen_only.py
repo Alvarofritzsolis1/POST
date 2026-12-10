@@ -476,6 +476,7 @@ def test_strict_rejection_telemetry_does_not_relax_final_gate():
 
 def test_repair_contract_offers_only_supported_literals():
     from app.galancito_contextual import repair_contract
+    from app.galancito_triage import plain
     cases = [
         ("Soy gasfiter, llevo 12 años trabajando", {("trade","gasfiter"),("experience","12 anos")}),
         ("Maestro ya no hago pintura ahora me dedico a carpinteria", {("trade_remove","pintura"),("trade","carpinteria")}),
@@ -514,3 +515,10 @@ def test_generic_greeting_without_explicit_question_metadata_keeps_original_text
     decision = Turn(d=[], i="greeting", q="none", r=text)
     fragment = Fragment("hello", utcnow(), "Hola maestro")
     assert validated_reply(decision, {}, [], fragment.text, (fragment,), model_led=True) == text
+
+
+def test_repair_preserves_original_accented_evidence():
+    from app.galancito_contextual import repair_contract
+    choices, _, _ = repair_contract((Fragment("x", utcnow(), "Llevo 12 años trabajando."),), "")
+    assert any(item.f == "experience" and item.v == "12 años" and item.e == "12 años"
+               for item in choices.values())

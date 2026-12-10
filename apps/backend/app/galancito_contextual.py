@@ -339,6 +339,19 @@ _START_CANDIDATE = re.compile(
     r"inmediat\w*|ahora|(?:\d{1,3}|una|dos|tres) (?:dias?|semanas?))\b")
 
 
+def _original_literal(text, normalized):
+    """Recover original accent and case of an evidence span without inventing text."""
+    target = plain(normalized).split()
+    if not target:
+        return ""
+    words = list(re.finditer(r"[^\W_]+", text, flags=re.UNICODE))
+    normalized_words = [plain(word[0]) for word in words]
+    for start in range(len(words) - len(target) + 1):
+        if normalized_words[start:start + len(target)] == target:
+            return text[words[start].start():words[start + len(target) - 1].end()]
+    return ""
+
+
 def repair_evidence_options(fragments, *, prior=""):
     """Offer a bounded vocabulary of already supportable literal proposals.
 
@@ -352,8 +365,10 @@ def repair_evidence_options(fragments, *, prior=""):
     def offer(index, field, value, evidence=None):
         if len(choices) >= 22 or not value:
             return
-        evidence = evidence or value
-        if len(value) > 100 or len(evidence) > 160 or private_data(evidence):
+        evidence = _original_literal(fragments[index].text, evidence or value)
+        if field not in ENUMS and field != "withdraw":
+            value = _original_literal(fragments[index].text, value)
+        if not evidence or not value or len(value) > 100 or len(evidence) > 160 or private_data(evidence):
             return
         key = (index, field, plain(value))
         if key in seen:
