@@ -567,3 +567,28 @@ def test_tentative_misspelling_requires_explicit_uncertainty():
     assert ctx.validated_reply(decision, {}, [], fragments[0].text, fragments, model_led=True) == decision.r
     bad = ctx.Turn(d=[], i="other", q="none", r="Perfecto, eres pintor.")
     assert ctx.validated_reply(bad, {}, [], fragments[0].text, fragments, model_led=True) is None
+
+
+@pytest.mark.parametrize("message,focus,fields", [
+    ("Somos 4 personas en la cuadrilla.", "exact_crew", {"crew"}),
+    ("Mejor les respondo por guasap.", "channel", {"channel"}),
+    ("Maestro ya no hago pintura ahora me dedico a carpinteria", "trade_change", {"trade_remove", "trade"}),
+])
+def test_repair_profile_focus_keeps_explicit_data_and_avoids_repetition(message, focus, fields):
+    from app import galancito_contextual as ctx
+    fragments = (ctx.Fragment("m", utcnow(), message),)
+    choices, _, schema = ctx.repair_contract(fragments, "")
+    assert {item.f for item in choices.values()} == fields
+    assert ctx.repair_focus(fragments, choices) == focus
+    assert schema["properties"]["q"]["enum"] == ["none"]
+
+
+def test_repair_trade_change_does_not_choose_ids_for_the_model(monkeypatch):
+    from app import galancito_contextual as ctx
+    fragments = (ctx.Fragment("m", utcnow(), "Maestro ya no hago pintura ahora me dedico a carpinteria"),)
+    def generate(*args, **kwargs):
+        assert "selecciona AMBOS IDs" in args[0]
+        return '{"d":[],"i":"intake","q":"none","r":"Gracias por contarme."}'
+    monkeypatch.setattr(ctx, "generate_local_text", generate)
+    turn = ctx.request_turn("", fragments, model_led=True, expanded_budget=True)
+    assert turn.d == []
