@@ -600,7 +600,7 @@ Ficha: unknown=sin dato, uncertain=dudoso, stale=antiguo, protected=manual, decl
                 "closing": "Agradece y despídete sin abrir otra pregunta.",
             }
             if goal in focus_notes:
-                instructions += "\\nObjetivo de este reintento: " + focus_notes[goal]
+                instructions += "\nObjetivo de este reintento: " + focus_notes[goal]
         elif revision:
             instructions += "\nCorrige el resultado anterior sin alterar la evidencia original."
     elif revision or (not accepted and all(asks_for_explanation(item.text) for item in fragments)):

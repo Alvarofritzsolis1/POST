@@ -120,7 +120,7 @@ def generate_local_text(instructions: str, data: str,
                         max_chars: int = 550, *, thinking: bool = False,
                         seed: int | None = None, response_format: dict | None = None,
                         extended: bool = False, structured_extended: bool = False,
-                        structured_retry: bool = False) -> str:
+                        structured_retry: bool = False, structured_phase: str | None = None) -> str:
     """Synchronous bounded chat with a single small model, no external APIs."""
     last_timings.set({})
     cfg = settings()
@@ -148,7 +148,8 @@ def generate_local_text(instructions: str, data: str,
     try:
         return _generate(instructions, data, max_chars, cfg, thinking=thinking, seed=seed,
                          response_format=response_format, extended=extended,
-                         structured_extended=structured_extended, structured_retry=structured_retry)
+                         structured_extended=structured_extended, structured_retry=structured_retry,
+                         structured_phase=structured_phase)
     finally:
         _slot.release()
 
@@ -165,7 +166,7 @@ def training_timeout_seconds(tokens: int, *, thinking: bool = False) -> int:
 
 def _generate(instructions, data, max_chars, cfg, *, url=None, seed=None, allow_training=False,
               thinking=False, response_format=None, extended=False, structured_extended=False,
-              structured_retry=False):
+              structured_retry=False, structured_phase=None):
     structured_extended = bool(structured_extended and not allow_training and response_format is not None and
                                (getattr(cfg, "facebook_qwen_only", False) or getattr(cfg, "galancito_hyper_power", False)))
     extended = bool(extended and not allow_training and response_format is None and getattr(cfg, "galancito_hyper_power", False))
@@ -192,7 +193,7 @@ def _generate(instructions, data, max_chars, cfg, *, url=None, seed=None, allow_
     }
     if extended:
         payload["options"]["num_predict"] = cfg.galancito_reasoning_tokens if thinking else cfg.galancito_general_tokens
-    budget = structured_budget(extended=structured_extended, retry=structured_retry)
+    budget = structured_budget(extended=structured_extended, retry=structured_retry, phase=structured_phase)
     if response_format is not None:
         payload["format"] = response_format
         payload["options"].update(temperature=0, num_predict=budget.tokens)
@@ -246,6 +247,7 @@ def _generate(instructions, data, max_chars, cfg, *, url=None, seed=None, allow_
                       "reasoning_enabled": bool(thinking),
                       "generation_budget": payload["options"]["num_predict"],
                       "structured_retry": bool(structured_extended and structured_retry),
+                      "structured_phase": structured_phase,
                       "inference_timeout_seconds": timeout,
                       "done_reason": result.get("done_reason") if result.get("done_reason") in ("stop", "length") else None,
                       "response_model": reported_model if isinstance(reported_model, str) else None})

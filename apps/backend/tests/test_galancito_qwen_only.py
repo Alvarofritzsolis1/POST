@@ -221,13 +221,13 @@ def test_qwen_truncation_retries_once_without_partial_delivery(network, monkeypa
     def open_mock(req, timeout):
         payload = json.loads(req.data)
         calls.append(payload["options"]["num_predict"])
-        complete = len(calls) == 2 and finish == "stop"
-        ids = []
-        if complete:
-            options = payload["messages"][1]["content"].split("Citas candidatas [ID,mensaje,campo,valor,cita]; no son hechos guardados: ", 1)[1].split("\n", 1)[0]
-            ids = [row[0] for row in json.loads(options) if row[2] in {"trade", "experience"}]
-            assert len(ids) == 2
-        output = json.dumps({"d": ids, "i": "intake", "q": "area", "r": text}) if complete else '{"d":'
+        complete = len(calls) >= 2 and finish == "stop"
+        if complete and calls[-1] == 128:
+            output = json.dumps({"ids": payload["format"]["properties"]["ids"]["items"]["enum"]})
+        elif complete:
+            output = json.dumps({"i": "intake", "q": "area", "r": text})
+        else:
+            output = '{"d":'
         return Reply({"model": QWEN_2B, "done_reason": "stop" if complete else "length",
                       "eval_count": 90, "prompt_eval_count": 200, "message": {"content": output}})
     monkeypatch.setattr(galancito_local._opener, "open", open_mock)
@@ -251,7 +251,7 @@ def test_qwen_truncation_retries_once_without_partial_delivery(network, monkeypa
         assert not lead.ai_paused
     age_job()
     assert process_chat_next(network["Session"])
-    assert calls == [512, 1024]
+    assert calls == ([512, 128, 256] if finish == "stop" else [512, 128])
     assert sends == ([text] if finish == "stop" else [])
     with network["Session"]() as db:
         lead = db.scalar(select(FacebookLead))
@@ -626,3 +626,70 @@ def test_declarative_repair_has_no_redundant_question_metadata(monkeypatch):
         json.dumps({"d":list(choices),"i":"intake","r":"Gracias por indicarme las comunas donde trabajas."}))
     turn = ctx.request_turn("", fragments, model_led=True, expanded_budget=True)
     assert len(turn.d) == 2 and turn.q == "none"
+
+
+def test_split_repair_selects_then_authors_with_aggregated_provenance(monkeypatch):
+    from app import galancito_split_repair as split
+    from app.galancito_local import last_timings
+    from app.galancito_contextual import Fragment
+    fragments = (Fragment("m", utcnow(), "Ya no hago pintura ahora me dedico a carpintería"),)
+    calls = []
+    reply = "Entiendo el cambio de oficio, maestro."
+    def generate(instructions, prompt, max_chars, **kwargs):
+        phase = kwargs["structured_phase"]
+        calls.append(phase)
+        last_timings.set({"response_model": QWEN_2B, "done_reason": "stop",
+                          "local_model_calls": 1, "output_tokens": 20, "input_tokens": 100})
+        if phase == "evidence":
+            assert kwargs["response_format"]["properties"]["ids"]["items"]["enum"] == ["1"]
+            return '{"ids":["1"]}'
+        assert "trade_remove" in prompt and "carpintería" in prompt
+        return json.dumps({"i":"intake","r":reply})
+    monkeypatch.setattr(split, "generate_local_text", generate)
+    result = split.request_split_repair("", fragments)
+    assert calls == ["evidence","reply"]
+    assert {item.f for item in result.d} == {"trade_remove","trade"}
+    assert result.r == reply and result.q == "none"
+    assert last_timings.get()["local_model_calls"] == 2
+    assert last_timings.get()["output_tokens"] == 40
+    assert last_timings.get()["input_tokens"] == 200
+    assert last_timings.get()["split_phases"]["evidence"]["model"] == QWEN_2B
+
+
+def test_split_repair_without_citations_skips_extraction_and_preserves_reply(monkeypatch):
+    from app import galancito_split_repair as split
+    from app.galancito_local import last_timings
+    from app.galancito_contextual import Fragment
+    def generate(*args, **kwargs):
+        assert kwargs["structured_phase"] == "reply"
+        last_timings.set({"response_model":QWEN_2B,"done_reason":"stop","local_model_calls":1,"output_tokens":15})
+        return '{"i":"question","r":"No tengo un monto confirmado."}'
+    monkeypatch.setattr(split, "generate_local_text", generate)
+    result = split.request_split_repair("", (Fragment("m", utcnow(), "¿Cuánto pagan?"),))
+    assert not result.d and result.r == "No tengo un monto confirmado." and result.q == "none"
+    assert last_timings.get()["local_model_calls"] == 1
+
+
+def test_split_repair_rejects_unknown_evidence_and_never_authors_after_failure(monkeypatch):
+    from app import galancito_split_repair as split
+    from app.galancito_local import last_timings
+    from app.galancito_contextual import Fragment
+    calls = []
+    def generate(*args, **kwargs):
+        calls.append(kwargs["structured_phase"])
+        last_timings.set({"response_model":QWEN_2B,"done_reason":"stop","local_model_calls":1,"output_tokens":15})
+        return '{"ids":["999"]}'
+    monkeypatch.setattr(split, "generate_local_text", generate)
+    with pytest.raises(ValueError):
+        split.request_split_repair("", (Fragment("m", utcnow(), "Soy gasfiter"),))
+    assert calls == ["evidence"]
+
+
+def test_split_repair_budget_remains_inside_original_retry_deadline():
+    from app.galancito_reasoning_policy import structured_budget
+    selection = structured_budget(extended=True, retry=True, phase="evidence")
+    reply = structured_budget(extended=True, retry=True, phase="reply")
+    assert selection.tokens == 128 and reply.tokens == 256
+    assert selection.timeout + reply.timeout <= structured_budget(extended=True, retry=True).timeout
+    with pytest.raises(ValueError):
+        structured_budget(extended=False, retry=True, phase="evidence")

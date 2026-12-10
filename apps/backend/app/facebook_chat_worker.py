@@ -48,6 +48,7 @@ from .galancito_escalation import flag_for_human
 from .ai_defect_learning import approved_coaching
 from .galancito_qwen_only import verified_qwen_reply, qwen_reply_rejections
 from .galancito_reasoning_policy import can_repair
+from .galancito_split_repair import request_split_repair
 from .galancito_historical_recall import recall_older
 
 DRAFT_LEASE = timedelta(seconds=150)
@@ -553,9 +554,12 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                             policy = messenger_prompt_text(approved_coaching(db, org_id, "messenger"))
                             repair = ("La salida anterior no superó la validación. Responde al objetivo actual, "
                                       "no inventes datos, conserva únicamente declaraciones explícitas y no repitas preguntas.") if previous_retry in (QWEN_REPAIR, QWEN_BUSY_AFTER_REPAIR) else ""
-                            decision = infer(db, lambda: contextual.request_turn(context, structured_fragments,
-                                policy=policy, facts=facts, model_led=True, revision=repair,
-                                expanded_budget=previous_retry in (QWEN_REPAIR, QWEN_BUSY_AFTER_REPAIR), prior=prior_question))
+                            if repair:
+                                decision = infer(db, lambda: request_split_repair(
+                                    context, structured_fragments, policy=policy, facts=facts, prior=prior_question))
+                            else:
+                                decision = infer(db, lambda: contextual.request_turn(context, structured_fragments,
+                                    policy=policy, facts=facts, model_led=True, prior=prior_question))
                             timings = last_timings.get()
                         intent = decision.i
                         supported = contextual.supported_declarations(decision.d, structured_fragments, prior=prior_question, model_led=True)
