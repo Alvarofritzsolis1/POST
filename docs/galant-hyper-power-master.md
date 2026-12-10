@@ -135,3 +135,7 @@ RC2.14 5fae926: 8/9 workflows aprobados, último bloque heredado en curso al con
 La revisión `d5fe130` recuperó 23/30 conversaciones exclusivas (12/12, 7/12 y 4/6), frente a 20/30 con el patrón de gramática. Los bloques exclusivos registraron P95 de 14,9 s, 15,1 s y 26,1 s en GitHub Actions. Seis casos pendientes terminaron en `repair_question` y uno en `tentative_claim`. En el A/B, el candidato pasó 5/6 frente a 3/6 de la base, con cero regresiones comparativas y promoción bloqueada. [Evaluación de d5fe130](https://github.com/Alvarofritzsolis1/POST/actions/runs/48635476978).
 
 El reintento declarativo usa instrucciones propias para responder sin formular preguntas. Los casos de incertidumbre sin consulta explícita usan ese mismo contrato y piden reconocer qué queda pendiente de confirmar. La generación usa cadenas JSON estándar y el parser sigue rechazando interrogaciones, incluidas las escapadas. Se conservan la autoría de Qwen y la selección por evidencia. La efectividad con el modelo real y la latencia en el VPS siguen pendientes.
+
+## Retiro del experimento de dos fases
+
+Se retiró el experimento de RC2.12 tras verificar que sus únicas llamadas estaban en sus pruebas. El reintento activo conserva su contrato, presupuesto y validadores. La implementación experimental queda disponible en el historial de Git.
