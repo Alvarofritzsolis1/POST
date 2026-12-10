@@ -522,3 +522,48 @@ def test_repair_preserves_original_accented_evidence():
     choices, _, _ = repair_contract((Fragment("x", utcnow(), "Llevo 12 años trabajando."),), "")
     assert any(item.f == "experience" and item.v == "12 años" and item.e == "12 años"
                for item in choices.values())
+
+
+@pytest.mark.parametrize("message,expected", [
+    ("y cuanto pagan x m2?", "information"),
+    ("buscan electricistas o pintores?", "information"),
+    ("¿Cuál es la tarifa?", "information"),
+    ("qizas ago pintura si consigo pega", "uncertain"),
+    ("Soy gasfiter, llevo 12 años trabajando", None),
+    ("Mejor por wasap", None),
+])
+def test_repair_focus_does_not_confuse_information_with_profile(message, expected):
+    from app.galancito_contextual import Fragment, repair_goal, repair_contract
+    fragments = (Fragment("m", utcnow(), message),)
+    assert repair_goal(fragments) == expected
+    _, _, schema = repair_contract(fragments, "")
+    if expected == "information":
+        assert schema["properties"]["q"]["enum"] == ["none"]
+    else:
+        assert "area" in schema["properties"]["q"]["enum"]
+
+
+def test_direct_query_repair_rejects_repeated_question_and_keeps_qwen_text(monkeypatch):
+    from app import galancito_contextual as ctx
+    fragments = (ctx.Fragment("m", utcnow(), "y cuanto pagan x m2?"),)
+    def generate(*args, **kwargs):
+        assert "PRIORIDAD DEL REINTENTO" in args[0]
+        assert kwargs["response_format"]["properties"]["q"]["enum"] == ["none"]
+        return '{"d":[],"i":"question","q":"none","r":"Por ahora no tengo un valor confirmado."}'
+    monkeypatch.setattr(ctx, "generate_local_text", generate)
+    turn = ctx.request_turn("", fragments, model_led=True, expanded_budget=True)
+    assert not turn.d and turn.r == "Por ahora no tengo un valor confirmado."
+    monkeypatch.setattr(ctx, "generate_local_text",
+        lambda *a, **kw: '{"d":[],"i":"question","q":"none","r":"¿Cuánto pagan?"}')
+    with pytest.raises(ValueError):
+        ctx.request_turn("", fragments, model_led=True, expanded_budget=True)
+
+
+def test_tentative_misspelling_requires_explicit_uncertainty():
+    from app import galancito_contextual as ctx
+    fragments = (ctx.Fragment("m", utcnow(), "qizas ago pintura"),)
+    assert ctx.has_tentative_claim(fragments, model_led=True)
+    decision = ctx.Turn(d=[], i="other", q="none", r="Gracias, cuando tengas claro qué harás nos cuentas.")
+    assert ctx.validated_reply(decision, {}, [], fragments[0].text, fragments, model_led=True) == decision.r
+    bad = ctx.Turn(d=[], i="other", q="none", r="Perfecto, eres pintor.")
+    assert ctx.validated_reply(bad, {}, [], fragments[0].text, fragments, model_led=True) is None
