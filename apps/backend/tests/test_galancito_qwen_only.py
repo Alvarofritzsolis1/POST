@@ -489,7 +489,9 @@ def test_repair_contract_offers_only_supported_literals():
         choices, rows, schema = repair_contract((Fragment("x", utcnow(), text),), "")
         assert {(item.f, plain(item.v)) for item in choices.values()} == expected
         assert {row[0] for row in rows} == set(choices)
-        if choices:
+        if {item.f for item in choices.values()} == {"trade_remove", "trade"}:
+            assert schema["properties"]["d"]["enum"] == [[], list(choices)]
+        elif choices:
             assert schema["properties"]["d"]["items"]["enum"] == list(choices)
         else:
             assert schema["properties"]["d"] == {"const":[]}
@@ -537,8 +539,9 @@ def test_repair_focus_does_not_confuse_information_with_profile(message, expecte
     fragments = (Fragment("m", utcnow(), message),)
     assert repair_goal(fragments) == expected
     _, _, schema = repair_contract(fragments, "")
-    if expected == "information":
-        assert schema["properties"]["q"]["enum"] == ["none"]
+    if expected in {"information", "uncertain"} or message == "Mejor por wasap":
+        assert "q" not in schema["properties"]
+        assert "q" not in schema["required"]
     else:
         assert "area" in schema["properties"]["q"]["enum"]
 
@@ -547,8 +550,8 @@ def test_direct_query_repair_rejects_repeated_question_and_keeps_qwen_text(monke
     from app import galancito_contextual as ctx
     fragments = (ctx.Fragment("m", utcnow(), "y cuanto pagan x m2?"),)
     def generate(*args, **kwargs):
-        assert "PRIORIDAD DEL REINTENTO" in args[0]
-        assert kwargs["response_format"]["properties"]["q"]["enum"] == ["none"]
+        assert "consulta de pago o vacantes" in args[0]
+        assert "q" not in kwargs["response_format"]["properties"]
         return '{"d":[],"i":"question","q":"none","r":"Por ahora no tengo un valor confirmado."}'
     monkeypatch.setattr(ctx, "generate_local_text", generate)
     turn = ctx.request_turn("", fragments, model_led=True, expanded_budget=True)
@@ -580,15 +583,46 @@ def test_repair_profile_focus_keeps_explicit_data_and_avoids_repetition(message,
     choices, _, schema = ctx.repair_contract(fragments, "")
     assert {item.f for item in choices.values()} == fields
     assert ctx.repair_focus(fragments, choices) == focus
-    assert schema["properties"]["q"]["enum"] == ["none"]
+    assert "q" not in schema["properties"]
 
 
 def test_repair_trade_change_does_not_choose_ids_for_the_model(monkeypatch):
     from app import galancito_contextual as ctx
     fragments = (ctx.Fragment("m", utcnow(), "Maestro ya no hago pintura ahora me dedico a carpinteria"),)
     def generate(*args, **kwargs):
-        assert "selecciona AMBOS IDs" in args[0]
+        assert "selecciona ambos IDs juntos" in args[0]
         return '{"d":[],"i":"intake","q":"none","r":"Gracias por contarme."}'
     monkeypatch.setattr(ctx, "generate_local_text", generate)
     turn = ctx.request_turn("", fragments, model_led=True, expanded_budget=True)
     assert turn.d == []
+
+
+def test_repair_trade_change_is_an_atomic_model_selection(monkeypatch):
+    from app import galancito_contextual as ctx
+    fragments = (ctx.Fragment("m", utcnow(), "Ya no hago pintura ahora me dedico a carpintería"),)
+    choices, _, schema = ctx.repair_contract(fragments, "")
+    ids = list(choices)
+    assert len(ids) == 2
+    assert schema["properties"]["d"]["enum"] == [[], ids]
+    def response(selected):
+        return json.dumps({"d":selected,"i":"intake","r":"Entiendo el cambio de oficio, maestro."})
+    monkeypatch.setattr(ctx, "generate_local_text", lambda *a, **kw: response(ids[:1]))
+    with pytest.raises(ValueError):
+        ctx.request_turn("", fragments, model_led=True, expanded_budget=True)
+    monkeypatch.setattr(ctx, "generate_local_text", lambda *a, **kw: response(ids))
+    turn = ctx.request_turn("", fragments, model_led=True, expanded_budget=True)
+    assert {item.f for item in turn.d} == {"trade_remove","trade"}
+    assert turn.q == "none"
+    assert turn.r == "Entiendo el cambio de oficio, maestro."
+
+
+def test_declarative_repair_has_no_redundant_question_metadata(monkeypatch):
+    from app import galancito_contextual as ctx
+    fragments = (ctx.Fragment("m", utcnow(), "Trabajo en Temuco y Padre Las Casas."),)
+    choices, _, schema = ctx.repair_contract(fragments, "")
+    assert ctx.repair_focus(fragments, choices) == "area"
+    assert "q" not in schema["required"]
+    monkeypatch.setattr(ctx, "generate_local_text", lambda *a, **kw:
+        json.dumps({"d":list(choices),"i":"intake","r":"Gracias por indicarme las comunas donde trabajas."}))
+    turn = ctx.request_turn("", fragments, model_led=True, expanded_budget=True)
+    assert len(turn.d) == 2 and turn.q == "none"
