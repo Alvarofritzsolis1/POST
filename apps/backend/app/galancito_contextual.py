@@ -518,14 +518,12 @@ def repair_wire_contract(fragments, prior):
     """Wire format for Ollama; keep the original independent evidence objects.
 
     A two-operation replacement is a single choice on the wire, never an
-    automatic profile update. A declarative grammar excludes question marks.
-    The application still checks the decoded output, including escaped marks.
+    automatic profile update. Declarative replies are checked after JSON
+    decoding so the wire schema can use Ollama's standard string grammar.
     """
     choices, rows, schema = repair_contract(fragments, prior)
     goal = repair_focus(fragments, choices)
     properties = dict(schema["properties"])
-    if goal in _NO_QUESTION_REPAIR:
-        properties["r"] = {**properties["r"], "pattern": r"^[^?¿]{1,220}$"}
     if goal == "trade_change":
         groups = {"1": list(choices.values())}
         properties["d"] = {"type": "array", "items": {"type": "string", "enum": ["1"]}, "maxItems": 1}

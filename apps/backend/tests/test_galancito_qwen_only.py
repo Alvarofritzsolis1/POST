@@ -725,15 +725,14 @@ def test_declarative_retry_normalizes_only_valid_question_metadata(monkeypatch):
     assert error.value.code == "repair_shape"
 
 
-def test_declarative_wire_grammar_matches_parser_and_prompt(monkeypatch):
+def test_declarative_retry_uses_json_string_grammar_and_checks_decoded_reply(monkeypatch):
     from app import galancito_contextual as ctx
-    import re
     fragments = (ctx.Fragment("m", utcnow(), "¿Cuánto pagan?"),)
     def generate(instructions, prompt, *args, **kwargs):
-        rule = kwargs["response_format"]["properties"]["r"]["pattern"]
-        assert re.fullmatch(rule, "No tengo un monto confirmado.")
-        assert not re.fullmatch(rule, "¿Cuánto pagan?")
-        assert not re.fullmatch(rule, "Cuánto pagan?")
+        properties = kwargs["response_format"]["properties"]
+        assert properties["r"]["type"] == "string"
+        assert "pattern" not in properties["r"]
+        assert properties["q"]["enum"] == ["none"]
         assert 'Hola maestro, ¿en qué te puedo ayudar?' not in instructions
         return '{"d":[],"i":"question","q":"none","r":"No tengo un monto confirmado."}'
     monkeypatch.setattr(ctx, "generate_local_text", generate)
