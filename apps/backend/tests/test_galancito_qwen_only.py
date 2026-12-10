@@ -587,7 +587,7 @@ def test_repair_trade_change_does_not_choose_ids_for_the_model(monkeypatch):
     from app import galancito_contextual as ctx
     fragments = (ctx.Fragment("m", utcnow(), "Maestro ya no hago pintura ahora me dedico a carpinteria"),)
     def generate(*args, **kwargs):
-        assert "selecciona AMBOS IDs" in args[0]
+        assert "selecciona el ID conjunto 1" in args[0]
         return '{"d":[],"i":"intake","q":"none","r":"Gracias por contarme."}'
     monkeypatch.setattr(ctx, "generate_local_text", generate)
     turn = ctx.request_turn("", fragments, model_led=True, expanded_budget=True)
@@ -664,15 +664,20 @@ def test_split_repair_budget_remains_inside_original_retry_deadline():
 def test_repair_rejects_partial_explicit_trade_change_without_selecting_for_qwen(monkeypatch):
     from app import galancito_contextual as ctx
     fragments = (ctx.Fragment("m", utcnow(), "Ya no hago pintura ahora me dedico a carpintería"),)
-    choices, _, _ = ctx.repair_contract(fragments, "")
-    ids = list(choices)
-    assert len(ids) == 2
+    choices, groups, rows, schema = ctx.repair_wire_contract(fragments, "")
+    assert len(choices) == 2 and list(groups) == ["1"]
+    assert {row[0] for row in rows} == {"1"}
+    assert schema["properties"]["d"]["items"]["enum"] == ["1"]
     def answer(selected):
         return json.dumps({"d":selected,"i":"intake","q":"none","r":"Entiendo el cambio de oficio, maestro."})
-    monkeypatch.setattr(ctx, "generate_local_text", lambda *a, **kw: answer(ids[:1]))
-    with pytest.raises(ValueError):
+    monkeypatch.setattr(ctx, "generate_local_text", lambda *a, **kw: answer(["2"]))
+    with pytest.raises(ctx.TurnContractError) as error:
         ctx.request_turn("", fragments, model_led=True, expanded_budget=True)
-    monkeypatch.setattr(ctx, "generate_local_text", lambda *a, **kw: answer(ids))
+    assert error.value.code == "repair_unknown_id"
+    monkeypatch.setattr(ctx, "generate_local_text", lambda *a, **kw: answer(["1","1"]))
+    with pytest.raises(ctx.TurnContractError):
+        ctx.request_turn("", fragments, model_led=True, expanded_budget=True)
+    monkeypatch.setattr(ctx, "generate_local_text", lambda *a, **kw: answer(["1"]))
     result = ctx.request_turn("", fragments, model_led=True, expanded_budget=True)
     assert {item.f for item in result.d} == {"trade_remove", "trade"}
     monkeypatch.setattr(ctx, "generate_local_text", lambda *a, **kw: answer([]))
@@ -718,3 +723,24 @@ def test_declarative_retry_normalizes_only_valid_question_metadata(monkeypatch):
     with pytest.raises(ctx.TurnContractError) as error:
         ctx.request_turn("", fragments, model_led=True, expanded_budget=True)
     assert error.value.code == "repair_shape"
+
+
+def test_declarative_wire_grammar_matches_parser_and_prompt(monkeypatch):
+    from app import galancito_contextual as ctx
+    import re
+    fragments = (ctx.Fragment("m", utcnow(), "¿Cuánto pagan?"),)
+    def generate(instructions, prompt, *args, **kwargs):
+        rule = kwargs["response_format"]["properties"]["r"]["pattern"]
+        assert re.fullmatch(rule, "No tengo un monto confirmado.")
+        assert not re.fullmatch(rule, "¿Cuánto pagan?")
+        assert not re.fullmatch(rule, "Cuánto pagan?")
+        assert 'Hola maestro, ¿en qué te puedo ayudar?' not in instructions
+        return '{"d":[],"i":"question","q":"none","r":"No tengo un monto confirmado."}'
+    monkeypatch.setattr(ctx, "generate_local_text", generate)
+    result = ctx.request_turn("", fragments, model_led=True, expanded_budget=True)
+    assert result.r == "No tengo un monto confirmado."
+    monkeypatch.setattr(ctx, "generate_local_text", lambda *a, **kw:
+        r'{"d":[],"i":"question","q":"none","r":"Cuánto pagan\u003f"}')
+    with pytest.raises(ctx.TurnContractError) as error:
+        ctx.request_turn("", fragments, model_led=True, expanded_budget=True)
+    assert error.value.code == "repair_question"

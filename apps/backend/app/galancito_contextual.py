@@ -514,6 +514,29 @@ def repair_contract(fragments, prior):
     return selected, rows, schema
 
 
+def repair_wire_contract(fragments, prior):
+    """Wire format for Ollama; keep the original independent evidence objects.
+
+    A two-operation replacement is a single choice on the wire, never an
+    automatic profile update. A declarative grammar excludes question marks.
+    The application still checks the decoded output, including escaped marks.
+    """
+    choices, rows, schema = repair_contract(fragments, prior)
+    goal = repair_focus(fragments, choices)
+    properties = dict(schema["properties"])
+    if goal in _NO_QUESTION_REPAIR:
+        properties["r"] = {**properties["r"], "pattern": r"^[^?¿]{1,220}$"}
+    if goal == "trade_change":
+        groups = {"1": list(choices.values())}
+        properties["d"] = {"type": "array", "items": {"type": "string", "enum": ["1"]}, "maxItems": 1}
+        # Shared ID explicitly denotes the complete replacement; still expose
+        # both literal sources independently to the model.
+        rows = [["1", *row[1:]] for row in rows]
+    else:
+        groups = {identifier: [item] for identifier, item in choices.items()}
+    return choices, groups, rows, {**schema, "properties": properties}
+
+
 class TurnContractError(ValueError):
     """Content-free diagnostic for a rejected turn, safe for run telemetry."""
     CODES = frozenset({"repair_shape", "repair_unknown_id", "repair_question", "repair_partial_trade",
@@ -527,12 +550,13 @@ class TurnContractError(ValueError):
 def request_turn(context, fragments, *, revision="", policy="", accepted=(), facts=None, model_led=False,
                  expanded_budget=False, prior=""):
     repair_choices = None
+    repair_groups = None
     repair_schema = None
     prefix = "Mensajes nuevos (única fuente para datos nuevos):\n"
     if model_led and any(not item.complete for item in fragments):
         prefix = "Turno incompleto por límite de contexto. d debe ser vacío; pide aclaración si hace falta.\n" + prefix
     if model_led and expanded_budget:
-        repair_choices, rows, repair_schema = repair_contract(fragments, prior)
+        repair_choices, repair_groups, rows, repair_schema = repair_wire_contract(fragments, prior)
         prefix = ("Citas candidatas [ID,mensaje,campo,valor,cita]; no son hechos guardados: " +
                   json.dumps(rows, ensure_ascii=False) + "\n" + prefix)
     batch = json.dumps([item.text for item in fragments], ensure_ascii=False)
@@ -576,10 +600,15 @@ Ficha: unknown=sin dato, uncertain=dudoso, stale=antiguo, protected=manual, decl
 Devuelve JSON con d (lista de IDs como cadenas), i (intención del autor), r (tu respuesta), q (tema de TU pregunta). En d selecciona todas y sólo las citas candidatas que sean hechos propios explícitos de esta intervención, o retiros propios explícitos; nunca terceros, negaciones de oficio como alta, dudas, hipótesis o avisos. No inventes IDs. Si no hay datos claros, d=[]. Un retiro y un alta de oficio distintos pueden coexistir. No copies citas de ejemplo.
 i: greeting saludo, closing despedida, intake declara datos, question consulta, clarification ambigüedad, contact contacto, human solicita persona, other otro. r máximo 220 caracteres; una pregunta útil como máximo. q=none si no hay pregunta; q=other para pregunta general o aclaración no profesional; trade,role,area,origin,crew,team,experience,availability,name,channel,entity,contact si es ese campo. Ejemplo de saludo: {"d":[],"i":"greeting","r":"Hola maestro, ¿en qué te puedo ayudar?","q":"other"}. Si agradece y se despide, q=none y sin interrogación. No preguntes datos conocidos, rechazados o recién seleccionados. No supongas la misma comuna, cuadrilla, oficio ni modalidad; origen no es zona laboral. No confirmes montos, vacantes, contratación, fechas ni cambios ya guardados sin evidencia. No pidas datos privados, repitas contactos ni prometas derivación realizada. Si hay incertidumbre, deja el dato pendiente y pide aclaración pertinente. Respeta la ficha manual."""
             goal = repair_focus(fragments, repair_choices)
+            if goal in _NO_QUESTION_REPAIR:
+                instructions = instructions.replace(
+                    'Ejemplo de saludo: {"d":[],"i":"greeting","r":"Hola maestro, ¿en qué te puedo ayudar?","q":"other"}.',
+                    'Ejemplo de formato declarativo: {"d":[],"i":"other","r":"Gracias por escribir, maestro.","q":"none"}.')
             if goal == "trade_change":
                 instructions = ("PRIORIDAD: es un cambio explícito de oficio. Revisa las dos citas candidatas: "
                                 "una retira el oficio anterior y la otra añade el nuevo. Si ambas representan "
-                                "lo que dijo el maestro, selecciona AMBOS IDs en d, no sólo el retiro. "
+                                "lo que dijo el maestro, selecciona el ID conjunto 1 en d. Ambas filas comparten ese ID. "
+                                "Si no corresponde, d=[]; no selecciones una operación aislada. "
                                 "Reconoce el cambio con tus palabras, sin afirmar que ya se guardó. "
                                 "No preguntes de nuevo su oficio ni supongas comuna, dirección o cuadrilla. "
                                 "q=none; r sin interrogación.\n" + instructions)
@@ -700,7 +729,7 @@ i: greeting saludo, closing despedida, intake declara datos, question consulta, 
         if repair_choices is not None:
             if not isinstance(parsed, dict) or set(parsed) != {"d", "i", "q", "r"} or not isinstance(parsed["d"], list):
                 raise TurnContractError("repair_shape")
-            if any(not isinstance(identifier, str) or identifier not in repair_choices for identifier in parsed["d"]):
+            if any(not isinstance(identifier, str) or identifier not in repair_groups for identifier in parsed["d"]):
                 raise TurnContractError("repair_unknown_id")
             reply = parsed["r"]
             if not isinstance(reply, str):
@@ -716,9 +745,9 @@ i: greeting saludo, closing despedida, intake declara datos, question consulta, 
                     raise TurnContractError("repair_shape")
                 parsed["q"] = "none"
             ids = list(dict.fromkeys(parsed["d"]))
-            if goal == "trade_change" and ids and set(ids) != set(repair_choices):
+            if goal == "trade_change" and len(parsed["d"]) > 1:
                 raise TurnContractError("repair_partial_trade")
-            return Turn.model_validate({**parsed, "d": [repair_choices[identifier] for identifier in ids]})
+            return Turn.model_validate({**parsed, "d": [item for identifier in ids for item in repair_groups[identifier]]})
         values = parsed.get("d", {}) if accepted and not revision else parsed["d"]
         if not isinstance(values, dict) or values.keys() - (MODEL_LED_FORMAT if model_led else FORMAT)["properties"]["d"]["properties"].keys():
             raise ValueError
