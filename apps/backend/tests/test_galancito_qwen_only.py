@@ -686,3 +686,35 @@ def test_strict_declarative_reply_does_not_fail_only_for_unused_question_metadat
     assert ctx.validated_reply(decision, {}, [], fragments[0].text, fragments, model_led=True) == decision.r
     bad = ctx.Turn(d=[], i="greeting", q="none", r="Hola, ¿en qué te puedo ayudar")
     assert ctx.validated_reply(bad, {}, [], fragments[0].text, fragments, model_led=True) is None
+
+
+@pytest.mark.parametrize("raw,code", [
+    ('not json', "invalid_json"),
+    ('{"d":[],"i":"intake","r":"Gracias."}', "repair_shape"),
+    ('{"d":["999"],"i":"intake","q":"none","r":"Gracias."}', "repair_unknown_id"),
+    ('{"d":[],"i":"question","q":"none","r":"¿Cuánto pagan?"}', "repair_question"),
+    ('{"d":[],"i":"question","q":"none","r":42}', "repair_reply_type"),
+])
+def test_retry_contract_reports_only_allowlisted_error_codes(monkeypatch, raw, code):
+    from app import galancito_contextual as ctx
+    monkeypatch.setattr(ctx, "generate_local_text", lambda *args, **kwargs: raw)
+    fragments = (ctx.Fragment("m", utcnow(), "¿Cuánto pagan?"),)
+    with pytest.raises(ctx.TurnContractError) as error:
+        ctx.request_turn("", fragments, model_led=True, expanded_budget=True)
+    assert error.value.code == code
+    assert str(error.value) == "Esquema de turno inválido"
+
+
+def test_declarative_retry_normalizes_only_valid_question_metadata(monkeypatch):
+    from app import galancito_contextual as ctx
+    fragments = (ctx.Fragment("m", utcnow(), "¿Cuánto pagan?"),)
+    reply = "No tengo un monto confirmado para darte."
+    monkeypatch.setattr(ctx, "generate_local_text", lambda *a, **kw:
+        json.dumps({"d":[],"i":"question","q":"trade","r":reply}))
+    result = ctx.request_turn("", fragments, model_led=True, expanded_budget=True)
+    assert result.q == "none" and result.r == reply and not result.d
+    monkeypatch.setattr(ctx, "generate_local_text", lambda *a, **kw:
+        json.dumps({"d":[],"i":"question","q":"invented","r":reply}))
+    with pytest.raises(ctx.TurnContractError) as error:
+        ctx.request_turn("", fragments, model_led=True, expanded_budget=True)
+    assert error.value.code == "repair_shape"

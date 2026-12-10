@@ -514,6 +514,16 @@ def repair_contract(fragments, prior):
     return selected, rows, schema
 
 
+class TurnContractError(ValueError):
+    """Content-free diagnostic for a rejected turn, safe for run telemetry."""
+    CODES = frozenset({"repair_shape", "repair_unknown_id", "repair_question", "repair_partial_trade",
+                       "repair_reply_type", "invalid_json", "invalid_schema"})
+
+    def __init__(self, code):
+        self.code = code if code in self.CODES else "invalid_schema"
+        super().__init__("Esquema de turno inválido")
+
+
 def request_turn(context, fragments, *, revision="", policy="", accepted=(), facts=None, model_led=False,
                  expanded_budget=False, prior=""):
     repair_choices = None
@@ -576,7 +586,8 @@ i: greeting saludo, closing despedida, intake declara datos, question consulta, 
             elif goal == "exact_crew":
                 instructions = ("PRIORIDAD: la cita candidata contiene la cantidad exacta declarada por el autor. "
                                 "Si corresponde a su cuadrilla, selecciona el ID de crew, que conserva el total; "
-                                "no basta reconocer que tiene equipo. Agradece el dato en tus propias palabras. "
+                                "no basta reconocer que tiene equipo. Habla al maestro en segunda persona; "
+                                "no copies su frase ni hables como integrante de su cuadrilla. Agradece el dato. "
                                 "No preguntes de nuevo por la cantidad. q=none; r sin interrogación.\n" + instructions)
             elif goal == "channel":
                 instructions = ("PRIORIDAD: la cita candidata expresa una preferencia de canal. Si es propia y "
@@ -592,9 +603,9 @@ i: greeting saludo, closing despedida, intake declara datos, question consulta, 
                                 + instructions)
             elif goal == "uncertain":
                 instructions = ("PRIORIDAD DEL REINTENTO: la persona expresa una posibilidad, no un hecho confirmado. "
-                                "Reconoce explícitamente que está pendiente de confirmar; no conviertas la posibilidad "
-                                "en oficio, cuadrilla o disponibilidad. Puedes agradecer y dejar el dato pendiente sin "
-                                "preguntar por la ficha. Si preguntas, que sea sólo para aclarar esa posibilidad.\n"
+                                "Reconoce explícitamente que sigue pendiente de confirmar, sin afirmar que ejerce el oficio. "
+                                "Puedes agradecer y reconocer la incertidumbre con una frase declarativa, sin interrogación. "
+                                "No pidas datos de ficha.\n"
                                 + instructions)
         elif revision:
             instructions += "\nCorrige el resultado anterior sin alterar la evidencia original."
@@ -682,17 +693,31 @@ i: greeting saludo, closing despedida, intake declara datos, question consulta, 
     else:
         raw = generate_local_text(instructions, prompt, 1200, response_format=response_format, seed=42)
     try:
-        parsed = json.loads(raw)
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError:
+            raise TurnContractError("invalid_json") from None
         if repair_choices is not None:
             if not isinstance(parsed, dict) or set(parsed) != {"d", "i", "q", "r"} or not isinstance(parsed["d"], list):
-                raise ValueError
+                raise TurnContractError("repair_shape")
             if any(not isinstance(identifier, str) or identifier not in repair_choices for identifier in parsed["d"]):
-                raise ValueError
-            if repair_focus(fragments, repair_choices) in _NO_QUESTION_REPAIR and (parsed["q"] != "none" or not isinstance(parsed["r"], str) or "?" in parsed["r"] or "¿" in parsed["r"]):
-                raise ValueError
+                raise TurnContractError("repair_unknown_id")
+            reply = parsed["r"]
+            if not isinstance(reply, str):
+                raise TurnContractError("repair_reply_type")
+            goal = repair_focus(fragments, repair_choices)
+            if goal in _NO_QUESTION_REPAIR:
+                if "?" in reply or "¿" in reply:
+                    raise TurnContractError("repair_question")
+                # Do not reject an otherwise valid declarative reply merely
+                # because the model returned redundant, incongruent q metadata.
+                # Reject unknown q types/values rather than laundering malformed output.
+                if not isinstance(parsed["q"], str) or parsed["q"] not in MODEL_LED_FORMAT["properties"]["q"]["enum"]:
+                    raise TurnContractError("repair_shape")
+                parsed["q"] = "none"
             ids = list(dict.fromkeys(parsed["d"]))
-            if repair_focus(fragments, repair_choices) == "trade_change" and ids and set(ids) != set(repair_choices):
-                raise ValueError("Cambio de oficio incompleto")
+            if goal == "trade_change" and ids and set(ids) != set(repair_choices):
+                raise TurnContractError("repair_partial_trade")
             return Turn.model_validate({**parsed, "d": [repair_choices[identifier] for identifier in ids]})
         values = parsed.get("d", {}) if accepted and not revision else parsed["d"]
         if not isinstance(values, dict) or values.keys() - (MODEL_LED_FORMAT if model_led else FORMAT)["properties"]["d"]["properties"].keys():
@@ -720,8 +745,10 @@ i: greeting saludo, closing despedida, intake declara datos, question consulta, 
             else:
                 declarations.append(Declaration(f=field, v=value, e=value))
         return Turn.model_validate({**parsed, "d": declarations})
+    except TurnContractError:
+        raise
     except (ValidationError, ValueError, KeyError, TypeError):
-        raise ValueError("Esquema de turno inválido") from None
+        raise TurnContractError("invalid_schema") from None
 
 
 def explicit_channel_declarations(fragments):

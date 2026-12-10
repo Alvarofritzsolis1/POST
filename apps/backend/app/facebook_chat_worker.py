@@ -593,7 +593,8 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                         if (isinstance(exc, ValueError) and timings.get("done_reason") == "stop"
                                 and timings.get("response_model") == cfg.galancito_local_model
                                 and timings.get("local_model_calls")):
-                            trace.update(validation_rejected=True, validation_codes=["invalid_schema"])
+                            code = exc.code if isinstance(exc, contextual.TurnContractError) else "invalid_schema"
+                            trace.update(validation_rejected=True, validation_codes=[code])
             trace["qwen_only_verified"] = strict_verified
         elif structured_fragments:
             grounding = context + "\n" + "\n".join(item.text for item in structured_fragments)
