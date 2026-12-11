@@ -1,6 +1,6 @@
 """Explicit opt-in GALANT internal memory, separate from Facebook and practice.
 
-Retains only a bounded 16-turn window for at most 30 days. A user can delete
+Retains a bounded 16-turn window (48 with HYPER) for 30 days after activity. A user can delete
 their own history; another user in the same organization cannot view it.
 """
 from datetime import timedelta
@@ -9,12 +9,15 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from .galancito_knowledge_models import InternalConversation
-from .galancito_triage import private_data
+from .galancito_triage import private_data, plain
+from .config import settings
 from .models import utcnow
 
 HISTORY_DAYS = 30
 MAX_CONVERSATIONS = 20
 MAX_TURNS = 16
+HYPER_MAX_TURNS = 48
+_MEMORY_STOP = frozenset("como que para con por los las del una uno este eso esta quiero puedes dime cual cuales galant".split())
 SAFE_INTENTS = {"overview", "navigation", "version", "publications", "training", "help",
                 "metrics", "external_unavailable", "no_sites", "greeting", "general_advice"}
 REDACTED = "Esta consulta no se almacenó por contener datos potencialmente privados."
@@ -65,10 +68,40 @@ def erase(db: Session, user, chat_id: str) -> bool:
     return True
 
 
-def previous_questions(db: Session, user, chat_id: str):
+def relevant_questions(turns, question):
+    """At most two relevant older prompts plus four recent user prompts.
+    Assistant answers are not factual memory. Site resolution still sees the last four.
+    """
+    questions = [turn["text"] for turn in turns
+                 if turn.get("role") == "user" and isinstance(turn.get("text"), str)
+                 and not private_data(turn["text"])]
+    recent = questions[-4:]
+    tokens = {word for word in plain(question).split()
+              if len(word) > 2 and word not in _MEMORY_STOP}
+    scored = []
+    for idx, old in enumerate(questions[:-4]):
+        if old in recent:
+            continue
+        overlap = len(tokens & set(plain(old).split()))
+        if overlap >= 2:
+            scored.append((overlap, idx, old))
+    picked = []
+    for _, idx, old in sorted(scored, reverse=True):
+        if old not in [entry[1] for entry in picked]:
+            picked.append((idx, old))
+        if len(picked) == 2:
+            break
+    return [old for _, old in sorted(picked)] + recent
+
+
+def previous_questions(db: Session, user, chat_id: str, *, question=""):
     row = _owned(db, user, chat_id)
+    if row is None:
+        return None
+    if settings().galancito_hyper_power:
+        return relevant_questions(row.turns or [], question)
     return [turn["text"] for turn in (row.turns or [])
-            if turn.get("role") == "user"][-4:] if row else None
+            if turn.get("role") == "user"][-4:]
 
 
 def record(db: Session, user, *, chat_id: str | None,
@@ -108,7 +141,8 @@ def record(db: Session, user, *, chat_id: str | None,
          "run_id": run_id, "reportable": stored_reportable,
          "question": question_copy},
     ])
-    row.turns = turns[-MAX_TURNS:]
+    limit = HYPER_MAX_TURNS if settings().galancito_hyper_power else MAX_TURNS
+    row.turns = turns[-limit:]
     row.updated_at = now
     row.expires_at = now + timedelta(days=HISTORY_DAYS)
     db.flush()

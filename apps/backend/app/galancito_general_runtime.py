@@ -13,13 +13,16 @@ from .galancito_model_config import QWEN_2B
 from .galancito_general import (GENERAL_INSTRUCTIONS, advice_fallback,
                                 external_safe, general_intent, is_complex, safe_generated,
                                 social_reply)
-from .galancito_internal_live import internal_reply
+from .galancito_internal_live import internal_reply, permitted_navigation_context
+from .galancito_module_catalog import module_guide
+from .galancito_module_data import module_query
 from .galancito_flow import grounded_reply
 from .galancito_knowledge_models import Knowledge
 from .galancito_real_learning import GENERAL_COACH_TITLE, GENERAL_COACH_SCOPE
 from .galancito_local import generate_local_text
 from .ai_defect_learning import approved_coaching
 from .galancito_runtime import infer
+from .galancito_exact_tools import proportional_days
 from .galancito_triage import quick_reply
 from .ops_models import Worksite, Contractor
 from .models import Organization
@@ -53,6 +56,25 @@ def _verified_coach(db: Session, org_id: str) -> str:
     return ((row.content[:700] if row else "") + "\n" + approved_coaching(db, org_id, "general"))[:1600]
 
 
+def _general_infer(db, generate):
+    if getattr(settings(), "galancito_hyper_power", False):
+        return infer(db, generate, yield_to_messenger=True)
+    return infer(db, generate)
+
+
+def _general_generate(instructions, prompt, *, thinking):
+    cfg = settings()
+    if getattr(cfg, "galancito_hyper_power", False):
+        return generate_local_text(instructions, prompt, max_chars=3200, thinking=thinking, extended=True)
+    return generate_local_text(instructions, prompt, max_chars=1100, thinking=thinking)
+
+
+def _validated_general(text, *, question):
+    if getattr(settings(), "galancito_hyper_power", False):
+        return safe_generated(text, question=question, max_chars=3200)
+    return safe_generated(text, question=question)
+
+
 def general_answer(db: Session, user, message: str,
                    history: list[str] | None = None,
                    *, allow_external: bool = False):
@@ -64,7 +86,19 @@ def general_answer(db: Session, user, message: str,
     social = social_reply(message)
     if social is not None:
         return social, "social_context", "local", False
-    intent = general_intent(message)
+    if getattr(settings(), "galancito_hyper_power", False):
+        calculated = proportional_days(message)
+        if calculated is not None:
+            return calculated, "proportional_days", "local_calculation", False
+        # HYPER is a local-only inference profile. Existing external routing remains
+        # available outside it; authenticated public web opt-in is a separate path.
+        allow_external = False
+    if getattr(settings(), "galancito_hyper_power", False):
+        module_answer = module_guide(user.role, message)
+        if module_answer is not None:
+            return module_answer, "navigation", "verified_local", False
+    intent = ("verified" if getattr(settings(), "galancito_hyper_power", False)
+              and module_query(message) else general_intent(message))
     if intent == "greeting":
         return quick_reply(message), "greeting", "local", False
     if intent == "verified":
@@ -79,9 +113,9 @@ def general_answer(db: Session, user, message: str,
                           "\nDATOS REALES VERIFICADOS POR EL SERVIDOR (solo lectura):\n" + answer[:900] +
                           "\nAnaliza únicamente estos datos, explica limitaciones y no inventes nuevas cifras.")
                 try:
-                    generated = infer(db, lambda: generate_local_text(
-                        instructions, prompt, max_chars=1100, thinking=True))
-                    grounded = safe_generated(generated, question=message + "\n" + answer)
+                    generated = _general_infer(db, lambda: _general_generate(
+                        instructions, prompt, thinking=True))
+                    grounded = _validated_general(generated, question=message + "\n" + answer)
                     if grounded and grounded_reply(grounded, answer) is not None:
                         return (answer + "\n\nAnálisis orientativo de Qwen (sobre datos verificados):\n" + grounded,
                                 subtype, "verified_reasoning", False)
@@ -107,14 +141,25 @@ def general_answer(db: Session, user, message: str,
     cfg = settings()
     if cfg.galancito_local_ai_enabled and cfg.galancito_local_model == QWEN_2B:
         try:
-            previous = "\n".join((history or [])[-3:])[:350]
-            # Minimize prompt prefill latency when no useful prior context exists.
-            prompt = (("Contexto previo del usuario:\n" + previous + "\n")
-                      if previous else "") + "Consulta:\n" + message[:650]
-            generated = infer(db, lambda: generate_local_text(
+            hyper = getattr(cfg, "galancito_hyper_power", False)
+            if hyper:
+                selected = []
+                for past in reversed((history or [])[-6:]):
+                    if len("\n".join([past, *selected])) <= 850:
+                        selected.insert(0, past)
+                previous = "\n".join(selected)
+            else:
+                previous = "\n".join((history or [])[-3:])[:350]
+            # Role-filtered navigation only; no expansion of DB access.
+            navigation = permitted_navigation_context(user.role, message)[:950] if hyper else ""
+            prompt = (("Contexto previo del usuario (no confirma datos actuales):\n" + previous + "\n")
+                      if previous else "") + "Consulta:\n" + message[:900 if hyper else 650]
+            if navigation:
+                prompt += "\nRutas de navegación autorizadas y verificadas (no son datos de una obra): " + navigation
+            generated = _general_infer(db, lambda: _general_generate(
                 GENERAL_INSTRUCTIONS + "\n" + _verified_coach(db, user.org_id),
-                prompt, max_chars=1100, thinking=is_complex(message)))
-            answer = safe_generated(generated, question=message)
+                prompt, thinking=is_complex(message)))
+            answer = _validated_general(generated, question=message)
             if answer:
                 return answer, "general_advice", "ollama_2b", False
         except (RuntimeError, TimeoutError, OSError, ValueError):

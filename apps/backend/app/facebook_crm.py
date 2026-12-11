@@ -25,7 +25,7 @@ from . import galancito_contextual as contextual
 from .db import get_db, SessionLocal
 from .facebook_ai import (AD_INSTRUCTIONS, REPLY_INSTRUCTIONS, generate_text,
                           messenger_ai_source, messenger_contact_ai_source, verified_ad_copy, local_first_messenger, messenger_external_fallback_enabled,
-                          generate_triage_note)
+                          generate_triage_note, qwen_only_messenger)
 from .ai_gateway import orchestrated_text, AIServiceError
 from .galancito_hybrid import select_response
 from .facebook_availability_reply import availability_reply
@@ -419,7 +419,8 @@ def ingest_facebook_payload(db, payload, cfg, *, notices=None):
         phone_ack = confirmed_phone_reply(lead, body, previous_question) if not historical and not audio_received else None
         changed = False
         intake_body = professional_message(body)
-        if consent is None and not audio_received and not private_data(intake_body):
+        if (not qwen_only_messenger(cfg) and consent is None and not audio_received
+                and not private_data(intake_body)):
             if aliases is None:
                 aliases = approved_trade_aliases(db, lead.org_id)
             changed = apply_messenger_message(
@@ -452,7 +453,7 @@ def ingest_facebook_payload(db, payload, cfg, *, notices=None):
         if signal:
             flag_for_human(db, lead, signal)
         earlier = reply_turns.get(lead.id)
-        if (earlier and consent is None and not signal and not phone_ack and not identity_reply(body)
+        if (not qwen_only_messenger(cfg) and earlier and consent is None and not signal and not phone_ack and not identity_reply(body)
                 and (needs_deeper_response(earlier[1]) or is_worksite_question(earlier[1]))
                 and not (needs_deeper_response(body) or is_worksite_question(body))
                 and declared_relative_start(body) is None):
@@ -469,7 +470,8 @@ def ingest_facebook_payload(db, payload, cfg, *, notices=None):
         # automática aún no enviada, incluidas las reglas locales.
         waiting_for_ai = False
         coalesced = None
-        contextual_allowed = contextual.authorized(cfg, lead)
+        contextual_allowed = (contextual.authorized(cfg, lead) or
+            (qwen_only_messenger(cfg) and messenger_model_authorized(cfg, lead, "ollama")))
         for previous in db.scalars(select(FacebookChatMessage).where(
             FacebookChatMessage.lead_id == lead.id,
             FacebookChatMessage.operator_id.is_(None),
@@ -481,6 +483,26 @@ def ingest_facebook_payload(db, payload, cfg, *, notices=None):
                     and aware(previous.updated_at) >= received_at - timedelta(seconds=3)):
                 coalesced = previous
             previous.state = "cancelled"
+        if qwen_only_messenger(cfg):
+            # Enqueue before any legacy answer, question selection or side effect.
+            if not cfg.facebook_ai_enabled or signal or lead.needs_support or lead.ai_paused or lead.ai_consent_state == "declined":
+                continue
+            recent = db.scalar(select(func.count(FacebookChatMessage.id)).where(
+                FacebookChatMessage.lead_id == lead.id,
+                FacebookChatMessage.direction == "outbound",
+                FacebookChatMessage.created_at >= utcnow() - timedelta(hours=24),
+                FacebookChatMessage.state != "cancelled")) or 0
+            if (recent >= 30 or messenger_contact_ai_source(db, lead, cfg) != "ollama"
+                    or not messenger_model_authorized(cfg, lead, "ollama") or private_data(body)):
+                flag_for_human(db, lead, "Qwen exclusivo: revisión pendiente o límite alcanzado")
+                continue
+            if coalesced is not None:
+                coalesced.state, coalesced.updated_at = "ai_pending", received_at
+                coalesced.body, coalesced.ai_generated = "", True
+            else:
+                db.add(FacebookChatMessage(org_id=lead.org_id, lead_id=lead.id, page_id=lead.page_id,
+                    direction="outbound", state="ai_pending", body="", ai_generated=True, updated_at=received_at))
+            continue
         # The first human-handoff turn still needs a brief acknowledgement,
         # even though flag_for_human has already paused automation.
         if cfg.facebook_ai_enabled and (not lead.ai_paused or bool(signal)):
@@ -1207,7 +1229,7 @@ def _replay_declared_profile(db, lead):
         elif item.direction == "inbound":
             at = aware(item.created_at)
             prior = previous_question if question_at and timedelta(0) <= at - question_at <= timedelta(hours=24) else ""
-            if item.consent_decision is None:
+            if item.consent_decision is None and not qwen_only_messenger(settings()):
                 apply_messenger_message(db, lead, item.body or "", prior,
                                         remote_id=item.remote_id, at=at,
                                         replay=True, aliases=aliases, recovery=recovery)

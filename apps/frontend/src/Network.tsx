@@ -1842,13 +1842,17 @@ function ConversationView({
   const clientKey = useRef(crypto.randomUUID()),
     scroll = useRef<HTMLDivElement>(null),
     first = useRef(true);
+  const lastMarkedRead = useRef<string | null>(null);
+  const visibleConversation = useRef(id);
+  visibleConversation.current = id;
   const refresh = useCallback(async () => {
     const [next, f] = await Promise.all([
       net<Messages>("/conversations/" + id + "/messages"),
       net<Attachment[]>("/attachments?conversation_id=" + id),
     ]);
-    setData((old) =>
-      old && old.rows.length > 50
+    if (visibleConversation.current !== id) return;
+    setData((old) => {
+      const merged = old && old.rows.length > 50
         ? {
             ...next,
             rows: [
@@ -1856,20 +1860,26 @@ function ConversationView({
               ...next.rows,
             ],
           }
-        : next,
-    );
-    setFiles(f);
+        : next;
+      return JSON.stringify(old) === JSON.stringify(merged) ? old : merged;
+    });
+    setFiles(old => JSON.stringify(old) === JSON.stringify(f) ? old : f);
     const last = next.rows.at(-1);
-    if (last && !document.hidden)
+    const readKey = last ? `${id}:${last.id}` : null;
+    if (last && readKey !== lastMarkedRead.current && !document.hidden) {
       await change("/conversations/" + id + "/read?last_message_id=" + last.id);
+      if (visibleConversation.current === id) lastMarkedRead.current = readKey;
+    }
   }, [id]);
   useEffect(() => {
     let active = true;
+    let polling = false;
     const update = () => {
-      if (!document.hidden)
-        void refresh().catch((err) => {
-          if (active) setError(errorText(err));
-        });
+      if (document.hidden || polling) return;
+      polling = true;
+      void refresh().catch((err) => {
+        if (active) setError(errorText(err));
+      }).finally(() => { polling = false; });
     };
     update();
     const timer = window.setInterval(update, 4000);

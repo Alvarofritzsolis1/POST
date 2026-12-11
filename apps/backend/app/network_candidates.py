@@ -952,10 +952,6 @@ def _reply_mode(lead: FacebookLead) -> str:
     return "unavailable"
 
 
-def _can_message(lead: FacebookLead) -> bool:
-    return _reply_mode(lead) != "unavailable"
-
-
 def _operator(db: Session, operator_id: str | None, org_id: str) -> dict:
     operator = db.get(User, operator_id) if operator_id else None
     if operator is None or operator.org_id != org_id:

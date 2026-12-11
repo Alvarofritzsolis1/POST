@@ -13,7 +13,10 @@ from .galancito_training_models import TrainingRound
 from .models import User
 from .network_models import NetworkRequirement, NetworkFacebookPost, NetworkCandidateFollowUp
 from .network_service import assigned_sites, key, today
-from .ops_models import ContractorWorksite, MonthlyDocument, Worksite
+from .ops_models import ContractorWorksite, MonthlyDocument, Worksite, WorkerAssignment
+from .config import settings
+from .galancito_module_catalog import module_context, module_guide
+from .galancito_module_data import module_query, aggregate_module
 from .version import SOURCE_COMMIT, VERSION
 
 
@@ -193,6 +196,18 @@ _INTERNAL_NAV = (
 )
 
 
+def permitted_navigation_context(role: str, message: str = "") -> str:
+    """Only the already verified navigation destinations, no private records."""
+    if role not in {"admin", "resident"}:
+        return ""
+    destinations = dict.fromkeys(destination for _, destination in _INTERNAL_NAV
+        if role == "admin" or destination.startswith("Red de Obras"))
+    legacy = "; ".join(destinations)[:600]
+    if settings().galancito_hyper_power:
+        return module_context(role, message) + "; Rutas: " + legacy
+    return legacy
+
+
 def _navigation_answer(message: str, role: str):
     normalized = key(message)
     if not any(phrase in normalized for phrase in (
@@ -229,6 +244,10 @@ def internal_reply(db: Session, user: User, message: str, history: list[str] | N
     if any(part in normalized for part in ("contrasena", "clave secreta", "token de acceso",
                                            "credenciales", "exporta datos privados", "rut de", "password")):
         return "No puedo entregar contraseñas, credenciales ni información personal por el chat.", "permission"
+    if settings().galancito_hyper_power:
+        catalog_answer = module_guide(user.role, message)
+        if catalog_answer is not None:
+            return catalog_answer, "navigation"
     navigation = _navigation_answer(message, user.role)
     if navigation is not None:
         return navigation
@@ -274,6 +293,20 @@ def internal_reply(db: Session, user: User, message: str, history: list[str] | N
     ids = [site_id for site_id, _ in sites]
     label = (", ".join(site_name for _, site_name in sites[:3])
              + (" y otras" if len(sites) > 3 else "")) if named else "las obras autorizadas"
+    if settings().galancito_hyper_power and (module := module_query(message)):
+        period = _requested_month(message)
+        date_filter = bool(re.search(r"\b(?:hoy|ayer|semana|ano|20\d{2}|mes)\b", normalized))
+        return aggregate_module(db, user, module, ids, label, period, named=named, date_filter=date_filter)
+    if settings().galancito_hyper_power and re.search(r"\b(?:cuantos trabajadores activos|cantidad de trabajadores activos|numero de trabajadores activos)\b", normalized):
+        if user.role != "admin":
+            return "La consulta de trabajadores requiere un perfil autorizado de administración.", "permission"
+        if _requested_month(message):
+            return "Esta consulta solo verifica asignaciones activas actuales, no un período histórico.", "workers"
+        total = db.scalar(select(func.count(func.distinct(WorkerAssignment.worker_id))).where(
+            WorkerAssignment.org_id == user.org_id, WorkerAssignment.worksite_id.in_(ids),
+            WorkerAssignment.active.is_(True))) or 0
+        return (f"Trabajadores distintos con asignación activa en {label}: {total}. "
+                "No equivale a asistencia efectiva ni acredita contratos vigentes."), "workers"
     if any(word in normalized for word in ("postulant", "candidat", "ficha", "mejor opcion", "mas compatible")):
         return _candidate_reply(db, user, message, ids)
     if any(word in normalized for word in ("contratista", "cotizac", "documento", "documentacion", "liquidac", "f30", "finiquito")):

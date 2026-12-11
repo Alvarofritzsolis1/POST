@@ -17,6 +17,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 from .config import settings
 from .galancito_model_config import QWEN_2B
+from .galancito_reasoning_policy import structured_budget
 
 MODEL = QWEN_2B
 INTERNAL_URL = "http://galancito-ollama:11434/api/chat"
@@ -108,14 +109,26 @@ def interactive_timeout_seconds(cfg) -> float:
     return max(24.0, min(float(cfg.galancito_timeout_seconds), 60.0))
 
 
+def general_timeout_seconds(cfg) -> float:
+    """Bounded internal-chat deadline, separate from Messenger."""
+    if getattr(cfg, "galancito_hyper_power", False):
+        return max(interactive_timeout_seconds(cfg), float(cfg.galancito_reasoning_timeout_seconds))
+    return interactive_timeout_seconds(cfg)
+
+
 def generate_local_text(instructions: str, data: str,
                         max_chars: int = 550, *, thinking: bool = False,
-                        seed: int | None = None, response_format: dict | None = None) -> str:
+                        seed: int | None = None, response_format: dict | None = None,
+                        extended: bool = False, structured_extended: bool = False,
+                        structured_retry: bool = False) -> str:
     """Synchronous bounded chat with a single small model, no external APIs."""
     last_timings.set({})
-    if not 1 <= max_chars <= 1200:
-        raise ValueError("Longitud de respuesta de Galancito inválida")
     cfg = settings()
+    extended = bool(extended and getattr(cfg, "galancito_hyper_power", False) and response_format is None)
+    structured_extended = bool(structured_extended and response_format is not None and
+                               (getattr(cfg, "facebook_qwen_only", False) or getattr(cfg, "galancito_hyper_power", False)))
+    if not 1 <= max_chars <= (3200 if extended else 2400 if structured_extended else 1200):
+        raise ValueError("Longitud de respuesta de Galancito inválida")
     memory = available_memory_mb()
     pressured = memory is not None and memory < cfg.galancito_memory_reserve_mb
     if pressured:
@@ -133,7 +146,9 @@ def generate_local_text(instructions: str, data: str,
         last_timings.set({"queue_ms": 0, "busy": True})
         raise RuntimeError("Galancito está ocupado")
     try:
-        return _generate(instructions, data, max_chars, cfg, thinking=thinking, seed=seed, response_format=response_format)
+        return _generate(instructions, data, max_chars, cfg, thinking=thinking, seed=seed,
+                         response_format=response_format, extended=extended,
+                         structured_extended=structured_extended, structured_retry=structured_retry)
     finally:
         _slot.release()
 
@@ -149,7 +164,11 @@ def training_timeout_seconds(tokens: int, *, thinking: bool = False) -> int:
 
 
 def _generate(instructions, data, max_chars, cfg, *, url=None, seed=None, allow_training=False,
-              thinking=False, response_format=None):
+              thinking=False, response_format=None, extended=False, structured_extended=False,
+              structured_retry=False):
+    structured_extended = bool(structured_extended and not allow_training and response_format is not None and
+                               (getattr(cfg, "facebook_qwen_only", False) or getattr(cfg, "galancito_hyper_power", False)))
+    extended = bool(extended and not allow_training and response_format is None and getattr(cfg, "galancito_hyper_power", False))
     payload = {
         "model": getattr(cfg, "galancito_local_model", MODEL) if allow_training else cfg.galancito_local_model,
         "messages": [
@@ -171,9 +190,12 @@ def _generate(instructions, data, max_chars, cfg, *, url=None, seed=None, allow_
             "temperature": 0.2,
         },
     }
+    if extended:
+        payload["options"]["num_predict"] = cfg.galancito_reasoning_tokens if thinking else cfg.galancito_general_tokens
+    budget = structured_budget(extended=structured_extended, retry=structured_retry)
     if response_format is not None:
         payload["format"] = response_format
-        payload["options"].update(temperature=0, num_predict=300)
+        payload["options"].update(temperature=0, num_predict=budget.tokens)
     if seed is not None:
         payload["options"]["seed"] = seed
     request = Request(
@@ -182,10 +204,18 @@ def _generate(instructions, data, max_chars, cfg, *, url=None, seed=None, allow_
     )
     started = time.perf_counter()
     record_model_attempt(external=False)
+    if allow_training:
+        timeout = training_timeout_seconds(cfg.galancito_num_predict, thinking=thinking)
+    elif structured_extended:
+        timeout = budget.timeout
+    elif extended and thinking:
+        timeout = general_timeout_seconds(cfg)
+    elif response_format is not None:
+        timeout = max(45, interactive_timeout_seconds(cfg))
+    else:
+        timeout = interactive_timeout_seconds(cfg)
     try:
-        with _opener.open(request, timeout=(training_timeout_seconds(cfg.galancito_num_predict, thinking=thinking)
-                                            if allow_training else max(45, interactive_timeout_seconds(cfg))
-                                            if response_format is not None else interactive_timeout_seconds(cfg))) as response:
+        with _opener.open(request, timeout=timeout) as response:
             from .provider_payload import bounded_json_object
             result = bounded_json_object(response, 100000)
     except HTTPError as exc:
@@ -214,6 +244,11 @@ def _generate(instructions, data, max_chars, cfg, *, url=None, seed=None, allow_
                       "eval_count": result.get("eval_count", 0),
                       "prompt_eval_count": result.get("prompt_eval_count", 0),
                       "reasoning_enabled": bool(thinking),
+                      "generation_budget": payload["options"]["num_predict"],
+                      "structured_retry": bool(structured_extended and structured_retry),
+                      "structured_phase": None,
+                      "inference_timeout_seconds": timeout,
+                      "done_reason": result.get("done_reason") if result.get("done_reason") in ("stop", "length") else None,
                       "response_model": reported_model if isinstance(reported_model, str) else None})
     record_model_tokens(result.get("prompt_eval_count"), result.get("eval_count"))
     if (isinstance(reported_model, str)
@@ -232,6 +267,8 @@ def _generate(instructions, data, max_chars, cfg, *, url=None, seed=None, allow_
         raise RuntimeError("Galancito local no devolvió contenido útil")
     if response_format is not None and (len(clean) > max_chars or result.get("done_reason") == "length"):
         raise RuntimeError("Galancito local devolvió JSON incompleto")
+    if extended and (result.get("done_reason") == "length" or len(clean) > max_chars):
+        raise RuntimeError("Galancito local agotó el presupuesto de respuesta")
     return clean[:max_chars]
 
 

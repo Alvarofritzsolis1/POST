@@ -28,6 +28,7 @@ from .galancito_general import GENERAL_INSTRUCTIONS
 from .galancito_model_config import QWEN_2B
 from .galancito_knowledge_api import KnowledgeInput, create
 from .galancito_knowledge_models import Knowledge, AssistantRun
+from .galancito_supervised_diagnostics import strict_diagnostics
 from .galancito_local import generate_local_text, last_timings
 from .galancito_memory import aware
 from .galancito_runtime import infer
@@ -325,6 +326,8 @@ def plan(days: int = Query(default=30, ge=1, le=90),
                 Knowledge.status == "approved")))
         channels[channel] = summary
     return {"days": days, "source": "human_reviewed_production", "channels": channels,
+            "strict_messenger_diagnostics": strict_diagnostics(db, user.org_id, since),
+            "strict_replay_verified": False,
             "disclaimer": "Resultados por casos reales revisados, no porcentaje representativo ni entrenamiento de pesos."}
 
 
@@ -335,6 +338,10 @@ def replay(body: ReplayInput, user: User = Depends(administrator),
     original_run = _linked_original_run(db, user, evidence, original_run)
     diagnosis = diagnostic_route(original_run, body.criterion)
     channel = evidence["channel"]
+    # Existing replay evaluates free-text authoring, not the strict structured turn.
+    # Never promote a policy as if it had passed the exclusive path.
+    if channel == "messenger" and original_run is not None and (original_run.timings or {}).get("semantic_owner") == "qwen":
+        raise HTTPException(409, "Esta respuesta requiere evaluación del flujo estructurado exclusivo; el ensayo anterior no reproduce la ficha ni sus validadores.")
     if body.criterion not in POLICIES[channel]:
         raise HTTPException(422, "Criterio incompatible con la conversación")
     review = db.scalar(select(AIResponseReview).where(

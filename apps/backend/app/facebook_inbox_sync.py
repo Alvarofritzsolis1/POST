@@ -14,12 +14,12 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from sqlalchemy import select, text as sql_text
+from sqlalchemy import func, select, text as sql_text
 
 from .config import settings
 from . import galancito_contextual as contextual
 from .db import SessionLocal
-from .facebook_ai import messenger_contact_ai_source, local_first_messenger
+from .facebook_ai import messenger_contact_ai_source, local_first_messenger, qwen_only_messenger
 from .facebook_availability_reply import availability_reply
 from .facebook_worksite_reply import is_worksite_question, worksite_reply, application_reply, digital_help_reply
 from .facebook_crm_models import FacebookChatMessage, FacebookLead
@@ -138,6 +138,7 @@ def sync_page_inbox(*, page_id: str, page_token: str, org_id: str,
         # insertion when a new message arrives during reconciliation.
         if db.bind.dialect.name == "postgresql":
             db.execute(sql_text("SELECT pg_advisory_xact_lock(2075003)"))
+        cfg = settings()
         leads = {}
         latest_new = {}
         aliases = approved_trade_aliases(db, org_id)
@@ -177,7 +178,7 @@ def sync_page_inbox(*, page_id: str, page_token: str, org_id: str,
                 flag_for_human(db, lead, "Prefirió atención humana y no autorizó IA")
             changed = False
             intake_body = professional_message(body)
-            if decision is None and not private_data(intake_body):
+            if not qwen_only_messenger(cfg) and decision is None and not private_data(intake_body):
                 changed = apply_messenger_message(
                     db, lead, intake_body, prior, remote_id=mid, at=timestamp,
                     historical=not fresh, aliases=aliases,
@@ -198,7 +199,7 @@ def sync_page_inbox(*, page_id: str, page_token: str, org_id: str,
                 )):
                     pending.state = "cancelled"
                 preceding = latest_new.get(psid)
-                if (preceding and decision is None and not phone_ack and not identity_reply(body)
+                if (not qwen_only_messenger(cfg) and preceding and decision is None and not phone_ack and not identity_reply(body)
                         and not wants_human(body)
                         and (needs_deeper_response(preceding[1]) or is_worksite_question(preceding[1]))
                         and not (needs_deeper_response(body) or is_worksite_question(body))
@@ -233,6 +234,22 @@ def sync_page_inbox(*, page_id: str, page_token: str, org_id: str,
                         "pending", "pending_human", "ai_pending", "drafting", "sending", "sent", "uncertain"]),
                 ).limit(1))
                 if later:
+                    continue
+                if qwen_only_messenger(cfg):
+                    if lead.needs_support or lead.ai_paused or lead.ai_consent_state == "declined" or wants_human(body):
+                        continue
+                    recent = db.scalar(select(func.count(FacebookChatMessage.id)).where(
+                        FacebookChatMessage.lead_id == lead.id,
+                        FacebookChatMessage.direction == "outbound",
+                        FacebookChatMessage.created_at >= utcnow() - timedelta(hours=24),
+                        FacebookChatMessage.state != "cancelled")) or 0
+                    if (recent >= 30 or messenger_contact_ai_source(db, lead, cfg) != "ollama"
+                            or not messenger_model_authorized(cfg, lead, "ollama")):
+                        flag_for_human(db, lead, "Qwen exclusivo: revisión pendiente o límite alcanzado")
+                        continue
+                    db.add(FacebookChatMessage(org_id=org_id, lead_id=lead.id, page_id=page_id,
+                        direction="outbound", state="ai_pending", body="", ai_generated=True))
+                    queued += 1
                     continue
                 follow_up = availability_reply(db, lead, body, prior, timestamp)
                 if not follow_up and (lead.needs_support or lead.ai_consent_state == "declined"):

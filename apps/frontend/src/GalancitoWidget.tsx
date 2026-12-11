@@ -86,7 +86,8 @@ export default function GalancitoWidget() {
   const [error, setError] = useState("");
   const [feedbackBusy, setFeedbackBusy] = useState(false);
   const [feedbackNotice, setFeedbackNotice] = useState("");
-  const end = useRef<HTMLDivElement | null>(null);
+  const historyPane = useRef<HTMLDivElement | null>(null);
+  const followTail = useRef(true);
 
   useEffect(() => {
     if (!open) return;
@@ -95,13 +96,15 @@ export default function GalancitoWidget() {
   }, [open]);
 
   useEffect(() => {
-    if (open) end.current?.scrollIntoView({behavior: "smooth", block: "nearest"});
-  }, [open, history]);
+    const pane = historyPane.current;
+    if (open && pane && followTail.current) pane.scrollTop = pane.scrollHeight;
+  }, [open, history, busy]);
 
   async function send(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const question = message.trim();
     if (busy || question.length < 2) return;
+    followTail.current = true;
     setMessage("");
     setError("");
     setLastFailed("");
@@ -112,7 +115,7 @@ export default function GalancitoWidget() {
     // The previous 9-second client deadline cut off requests prematurely.
     // The API advertises the actual Ollama budget, including a margin for
     // database work. Never abort before a permitted model response completes.
-    const limitMs = Math.min(75000, Math.max(30000, (status?.reply_timeout_seconds ?? 36) * 1000));
+    const limitMs = Math.min(510000, Math.max(30000, (status?.reply_timeout_seconds ?? 492) * 1000));
     const deadline = window.setTimeout(() => controller.abort(), limitMs);
     try {
       const reply = await request<Reply>("/network/galancito/chat", {
@@ -204,7 +207,7 @@ export default function GalancitoWidget() {
           title="Nueva conversación" aria-label="Nueva conversación"><RotateCcw size={16}/></button>
         <button className="galancito-close" type="button" onClick={() => setOpen(false)} aria-label="Cerrar Galancito"><X size={19}/></button>
       </header>
-      <div className="galancito-history" role="log" aria-label="Conversación con Galancito" aria-live="polite">
+      <div className="galancito-history" ref={historyPane} onScroll={(e) => { const el = e.currentTarget; followTail.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }} role="log" aria-label="Conversación con Galancito" aria-live="polite">
         {!history.length && <div className="galancito-greeting">
           <MessageCircle size={24}/>
           <b>¡Hola! ¿Qué necesitas revisar?</b>
@@ -218,6 +221,8 @@ export default function GalancitoWidget() {
           {entry.role === "assistant" && entry.source && <small className="galancito-source">
             {({
               verified_local: "Datos comprobados de GALANT",
+              verified_reasoning: "Análisis sobre datos comprobados",
+              local_calculation: "Cálculo local exacto",
               ollama_2b: "Orientación de Qwen3.5 2B",
               ollama_4b: "Orientación de Qwen3.5 4B",
               external_api: "Análisis de API externa",
@@ -243,7 +248,7 @@ export default function GalancitoWidget() {
         </div>)}
         {feedbackNotice && <p role="status" className="galancito-feedback-notice">{feedbackNotice}</p>}
         {busy && <p className="galancito-thinking"><Sparkles size={14}/> Galancito está consultando y preparando la respuesta… </p>}
-        <div ref={end}/>
+
       </div>
       {settingsOpen && <div className="galancito-options" id="galancito-options" aria-label="Opciones de Galancito">
         <div className="galancito-options-head">
