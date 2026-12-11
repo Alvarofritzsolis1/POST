@@ -40,7 +40,7 @@ def test_contact_and_catalog_bounds():
 def test_draft_fields_are_bounded():
     from app.network_bne_api import DraftInput
     with pytest.raises(ValidationError):
-        DraftInput.model_validate({"version":1,"draft_revision":0,"fields":{str(i):"x" for i in range(18)}})
+        DraftInput.model_validate({"version":1,"draft_revision":0,"fields":{str(i):"x" for i in range(19)}})
 
 def test_production_transport_blocks_offer_operations(monkeypatch):
     def unexpected(*args,**kwargs):
@@ -167,3 +167,18 @@ def test_bne_explicit_salary_and_experience_range():
     assert result["salary"]==650000
     assert result["start"]=="2026-12-15"
     assert "experience" not in result
+
+
+def test_bne_employment_intent_is_required_and_internal():
+    from datetime import date
+    data=dict(version=1,draft_revision=0,confirmed=True,catalog_environment="TEST",
+              salary_clp=600000,weekly_hours=42,tituloOferta="Carpintero",descripcionOferta="Carpintería en interiores",
+              idOcupacion=1,idNivelCargo=1,experienciaRequerida=0,fechaInicioPublicacion=date(2026,12,11),
+              idDiasPublicacion=1,idTipoContrato=1,idTipoJornada=1,codigoRangoSalarial="S02",
+              fechaIncorporacion=date(2026,12,11),idRegion=1,idComuna=1,numeroPuestos=1)
+    for invalid in (None,"contractor",""):
+        with pytest.raises(ValidationError):
+            Offer.model_validate({**data,**({"search_kind":invalid} if invalid is not None else {})})
+    for kind in ("plant","direct_worksite"):
+        offer=Offer.model_validate({**data,"search_kind":kind})
+        assert "search_kind" not in offer.model_dump(exclude={"search_kind"})
