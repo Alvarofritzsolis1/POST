@@ -45,7 +45,7 @@ function occupation(options:Choice[]|undefined,specialty:string){
  return firstExact(options,[specialty,...(aliases[trade?.id||norm(specialty)]||[])]);
 }
 export function incompatibleLevel(name:string,manual:boolean):boolean{
- return manual&&/ejecutiv|gerent|directiv|direccion|jefatura|supervisor|alta gerencia|administrativ|secretari|oficinista/.test(norm(name));
+ return manual&&/ejecutiv|gerent|directiv|direccion|jefatura|supervisor|alta gerencia|administrativ|secretari|oficinista|profesional/.test(norm(name));
 }
 function operationalLevel(options:Choice[]|undefined):string|undefined{
  const choices=(options||[]).filter(o=>!incompatibleLevel(o.nombre,true));

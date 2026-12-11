@@ -1,4 +1,4 @@
-"""Encrypted web configuration. Production allows identity and public catalog reads only."""
+"""Encrypted web configuration. Separate production identity and scoped offer operations."""
 from collections import OrderedDict
 import time
 import re
@@ -50,11 +50,12 @@ def bounded_put(cache,key,value,limit):
         cache.popitem(last=False)
 
 class Client:
-    def __init__(self, environment, key, secret, cache_key=None):
+    def __init__(self, environment, key, secret, cache_key=None, production_operations=False):
         self.environment=environment
         self.key=key
         self.secret=secret
         self.cache_key=cache_key
+        self.production_operations=production_operations
         self.token=None
         self.expires=0
 
@@ -85,16 +86,20 @@ class Client:
                 raise bne.BneError(429)
             token=self.get_token()
             try:
+                if self.production_operations:
+                    return bne._request(method,path,body,token,timeout,binary,self.environment,production_operations=True)
                 return bne._request(method,path,body,token,timeout,binary,self.environment)
             except bne.BneError as exc:
-                if exc.status!=401:
+                if exc.status!=401 or (self.production_operations and method!="GET"):
                     raise
+                if self.production_operations:
+                    return bne._request(method,path,body,self.get_token(True),timeout,binary,self.environment,production_operations=True)
                 return bne._request(method,path,body,self.get_token(True),timeout,binary,self.environment)
 
     def catalog(self,name,region=None):
         path=(f"/localizacion-maestra-microservice/regiones/{region}/comunas"
               if name=="communes" and type(region) is int and region>0 else bne.CATALOGS.get(name))
-        if not path or (self.environment!="TEST" and name=="reasons"):
+        if not path or (self.environment!="TEST" and name=="reasons" and not self.production_operations):
             raise bne.BneError(400)
         key=(self.cache_key,path)
         with bne._lock:
@@ -170,12 +175,12 @@ def identity(client,rut):
 def public_view(row):
     return {"environment":row.environment,"company_id":row.company_id,"rut":row.rut,
             "company_name":row.company_name,"revision":row.revision,"verified_at":row.verified_at,
-            "publication_allowed":row.environment=="TEST","configured":True}
+            "publication_allowed":row.environment=="PRODUCTION" and encryption_ready(),"configured":True}
 
-def stored_client(row, cached=True):
+def stored_client(row, cached=True, production_operations=False):
     try:
         return Client(row.environment,decrypt_key(row.encrypted_key),decrypt_key(row.encrypted_secret),
-                      (row.org_id,row.id,row.environment,row.revision) if cached else None)
+                      (row.org_id,row.id,row.environment,row.revision) if cached else None,production_operations=production_operations)
     except AIServiceError:
         raise HTTPException(503,"No se pueden leer las credenciales cifradas") from None
 
@@ -189,6 +194,14 @@ def test_ready(db,org_id):
         from .config import settings
         return bne,settings().bne_company_id
     raise HTTPException(409,"Configura una conexión TEST antes de enviar ofertas de prueba")
+
+def production_ready(db,org_id):
+    row=find_connection(db,org_id,"PRODUCTION")
+    if not row or not row.verified_at:
+        raise HTTPException(409,"Vincula y verifica las credenciales de producción BNE")
+    if not encryption_ready():
+        raise HTTPException(503,"Cifrado de credenciales no disponible")
+    return stored_client(row,production_operations=True),row.company_id
 
 def save_connection(db,user,body):
     if not encryption_ready():
