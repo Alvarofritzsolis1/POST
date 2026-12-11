@@ -361,7 +361,7 @@ def publish(rid: str, body: Offer, user: User = Depends(authorized_user), db: Se
     if body.fechaInicioPublicacion < chile_today():
         raise HTTPException(422,"No se permite publicar con fecha de inicio pasada")
     if body.salary_clp < cfg.bne_minimum_salary or body.weekly_hours != ordinary_hours(body.fechaIncorporacion):
-        raise HTTPException(422,"Este piloto requiere jornada ordinaria completa y remuneración igual o superior al mínimo general vigente")
+        raise HTTPException(422,"Verifica la jornada ordinaria completa y la remuneración mínima vigente")
     try: salary_options=client.catalog("salary")
     except bne.BneError as exc: raise external_error(exc) from None
     if salary_code(salary_options,body.salary_clp) != body.codigoRangoSalarial:
@@ -397,6 +397,9 @@ def publish(rid: str, body: Offer, user: User = Depends(authorized_user), db: Se
         raise HTTPException(409,"Ya existe una oferta confirmada; no se permite repetir el envío")
     if row.draft_revision != body.draft_revision:
         raise HTTPException(409,"Otro usuario modificó el borrador. Recarga antes de enviar.")
+    # A commercial classification cannot be bypassed by changing only the publish payload.
+    if (row.draft_data or {}).get("search_kind")=="contractor":
+        raise HTTPException(409,"Guarda primero la clasificación de trabajador de planta si corresponde a una vacante laboral real")
     row.draft_data = {k:str(v) for k,v in body.model_dump(mode="json",exclude={"version","confirmed","draft_revision"}).items()}
     if row.draft_data.get("search_kind")=="direct_worksite":
         row.draft_data["search_kind"]="plant"

@@ -175,7 +175,7 @@ def identity(client,rut):
 def public_view(row):
     return {"environment":row.environment,"company_id":row.company_id,"rut":row.rut,
             "company_name":row.company_name,"revision":row.revision,"verified_at":row.verified_at,
-            "publication_allowed":row.environment=="PRODUCTION" and encryption_ready(),"configured":True}
+            "publication_allowed":bool(row.environment=="PRODUCTION" and row.verified_at and encryption_ready()),"configured":True}
 
 def stored_client(row, cached=True, production_operations=False):
     try:
