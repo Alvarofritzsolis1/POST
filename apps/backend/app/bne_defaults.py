@@ -76,7 +76,7 @@ def manual_trade(specialty,title=""):
     return any(term in s for term in _TRADE_TERMS)
 
 def managerial_level(value):
-    return any(word in normalize(value) for word in ("ejecutivo","gerente","directivo","direccion","jefatura","supervisor","alta gerencia"))
+    return any(word in normalize(value) for word in ("ejecutivo","gerente","directivo","direccion","jefatura","supervisor","alta gerencia","administrativ","secretari","oficinista"))
 
 def requirement_conditions(req,on=None):
     """Extract explicit positive conditions, not inferred salary or invented start."""

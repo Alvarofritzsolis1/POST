@@ -139,6 +139,9 @@ def test_explicit_requirement_conditions_and_manual_role():
     assert result["start"]=="2026-12-09"
     assert result["experience"]==2 and result["contract_kind"]=="obra"
     assert result["manual_trade"] and managerial_level("Ejecutivo")
+    assert managerial_level("Administrativo")
+    assert managerial_level("Personal administrativo")
+    assert not managerial_level("Operario")
     assert not manual_trade("Carpintería","Supervisor de carpintería")
     req.description="Fecha por confirmar; no inicio inmediato; sin experiencia"
     result=requirement_conditions(req,date(2026,12,9))
