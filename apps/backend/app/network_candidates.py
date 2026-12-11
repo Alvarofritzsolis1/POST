@@ -23,7 +23,7 @@ from .models import User, utcnow
 from .ops_models import OpsChange, Worksite
 from .security import authorized_user, administrator
 from .facebook_contact_removal import remove_contact
-from .network_service import requirement_for, capacity_view, event, today, lock_org, actor_name, notify, can_review_network, assigned_sites, require_site
+from .network_service import requirement_for, capacity_view, event, today, lock_org, actor_name, notify, can_review_network, assigned_sites, require_site, peak_workers
 from .account_permissions import effective_permissions
 from .network_models import (
     NetworkMember,
@@ -152,19 +152,11 @@ def _commitment_conflict(lead, requirement, others):
         return False
     if not lead.workers or requirement.start_date_pending or any(row.start_date_pending for row in others):
         return True
-    # Inclusive dates. Check the peak demand; separate commitments may never overlap each other.
-    staffing = {}
-    for other in others:
-        start = max(requirement.start_date, other.start_date).toordinal()
-        release = min(requirement.end_date, other.end_date).toordinal() + 1
-        staffing[start] = staffing.get(start, 0) + other.workers
-        staffing[release] = staffing.get(release, 0) - other.workers
-    committed = 0
-    for day in sorted(staffing):
-        committed += staffing[day]
-        if committed + requirement.workers > lead.workers:
-            return True
-    return False
+    committed = peak_workers(
+        requirement.start_date, requirement.end_date,
+        ((other.start_date, other.end_date, other.workers) for other in others),
+    )
+    return committed + requirement.workers > lead.workers
 
 
 def _review_tracking(record, *, show_review, blockers):
@@ -387,11 +379,13 @@ def requirement_candidates(
     matches = list(db.scalars(
         select(NetworkMatch).join(
             NetworkCapacity, NetworkMatch.capacity_id == NetworkCapacity.id
-        ).where(
+        ).join(NetworkRequirement, NetworkMatch.requirement_id == NetworkRequirement.id).where(
             NetworkMatch.org_id == user.org_id,
             NetworkMatch.requirement_id == requirement.id,
             NetworkMatch.active.is_(True),
             NetworkCapacity.expires_on >= today(),
+            NetworkRequirement.open_for_recruitment(today()),
+            NetworkRequirement.start_date_pending.is_(False),
         ).order_by(NetworkMatch.score.desc()).limit(60)
     ))
     capacities = []
@@ -1208,7 +1202,7 @@ def contractors_directory(
     if site:
         requests = db.scalars(select(NetworkRequirement).where(
             NetworkRequirement.org_id == user.org_id, NetworkRequirement.site_id == site.id,
-            NetworkRequirement.state == "published", NetworkRequirement.search_outcome.is_(None),
+            NetworkRequirement.open_for_recruitment(today()),
         ).order_by(NetworkRequirement.created_at.desc(), NetworkRequirement.id))
         requests = list(requests)
         for request in requests:

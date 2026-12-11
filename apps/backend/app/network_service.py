@@ -581,23 +581,36 @@ def capacity_view(db, user, cap):
     }
 
 
-def committed_workers(db, cap, start, end):
-    return (
-        db.scalar(
-            select(func.coalesce(func.sum(NetworkAward.workers), 0)).where(
-                NetworkAward.capacity_id == cap.id,
-                NetworkAward.state.notin_(["revoked", "completed"]),
-                NetworkAward.start_date <= end,
-                NetworkAward.end_date >= start,
-            )
-        )
-        or 0
+def peak_workers(start, end, reservations):
+    changes = {}
+    for reserved_start, reserved_end, workers in reservations:
+        first_day = max(start, reserved_start).toordinal()
+        release_day = min(end, reserved_end).toordinal() + 1
+        if first_day < release_day:
+            changes[first_day] = changes.get(first_day, 0) + workers
+            changes[release_day] = changes.get(release_day, 0) - workers
+    current = peak = 0
+    for day in sorted(changes):
+        current += changes[day]
+        peak = max(peak, current)
+    return peak
+
+
+def committed_workers(db, cap, start, end, *, exclude_award_id=None):
+    query = select(NetworkAward.start_date, NetworkAward.end_date, NetworkAward.workers).where(
+        NetworkAward.capacity_id == cap.id,
+        NetworkAward.state.notin_(["revoked", "completed"]),
+        NetworkAward.start_date <= end,
+        NetworkAward.end_date >= start,
     )
+    if exclude_award_id is not None:
+        query = query.where(NetworkAward.id != exclude_award_id)
+    return peak_workers(start, end, db.execute(query))
 
 
 def match_score(db, req, cap):
     if (
-        req.state != "published"
+        not req.open_for_recruitment(today())
         or req.start_date_pending
         or cap.state != "published"
         or req.site_id == cap.site_id
@@ -660,8 +673,8 @@ def rebuild_matches(db, user):
         db.scalars(
             select(NetworkRequirement).where(
                 NetworkRequirement.org_id == user.org_id,
-                NetworkRequirement.state == "published",
-                NetworkRequirement.search_outcome.is_(None),
+                NetworkRequirement.open_for_recruitment(today()),
+                NetworkRequirement.start_date_pending.is_(False),
             )
         )
     )

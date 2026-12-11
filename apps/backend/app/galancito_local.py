@@ -223,9 +223,10 @@ def _generate(instructions, data, max_chars, cfg, *, url=None, seed=None, allow_
             raise RuntimeError(f"Ollama de práctica respondió HTTP {exc.code}") from None
         raise RuntimeError("Galancito local no disponible") from None
     except (TimeoutError, URLError, OSError) as exc:
-        if allow_training and (isinstance(exc, TimeoutError)
-                              or isinstance(getattr(exc, "reason", None), TimeoutError)):
-            raise RuntimeError("Tiempo de espera agotado en Ollama de práctica") from None
+        if isinstance(exc, TimeoutError) or isinstance(getattr(exc, "reason", None), TimeoutError):
+            last_timings.set({**last_timings.get(), "model_error_type": "timeout"})
+            if allow_training:
+                raise RuntimeError("Tiempo de espera agotado en Ollama de práctica") from None
         raise RuntimeError("Galancito local no disponible") from None
     except ValueError:
         raise RuntimeError("Galancito local no disponible") from None
@@ -257,6 +258,7 @@ def _generate(instructions, data, max_chars, cfg, *, url=None, seed=None, allow_
     msg = result.get("message")
     content = msg.get("content") if isinstance(msg, dict) else None
     if not isinstance(content, str):
+        last_timings.set({**last_timings.get(), "model_error_type": "empty_output"})
         raise RuntimeError("Galancito local no devolvió una respuesta")
     # La salida de modelos de razonamiento no se entrega al usuario.
     content = re.sub(r"<think>.*?</think>", "", content, flags=re.DOTALL | re.IGNORECASE)
@@ -264,6 +266,7 @@ def _generate(instructions, data, max_chars, cfg, *, url=None, seed=None, allow_
         raise RuntimeError("Galancito local devolvió razonamiento no público")
     clean = content.strip()
     if not clean:
+        last_timings.set({**last_timings.get(), "model_error_type": "empty_output"})
         raise RuntimeError("Galancito local no devolvió contenido útil")
     if response_format is not None and (len(clean) > max_chars or result.get("done_reason") == "length"):
         raise RuntimeError("Galancito local devolvió JSON incompleto")

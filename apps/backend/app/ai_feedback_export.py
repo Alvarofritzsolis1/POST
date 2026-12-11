@@ -1,13 +1,14 @@
 """Read-only, tenant-scoped evidence export for Red de Obras diagnostics."""
 import re
 import hashlib
+from collections import Counter
 from pathlib import Path
-from datetime import timedelta
+from datetime import timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
-from sqlalchemy import select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from .db import get_db
@@ -118,6 +119,49 @@ def safe_text(value, names):
         return [safe_text(item, names) for item in value if isinstance(item, str)]
     return value
 
+def provider_error_codes(error):
+    patterns = (("http", r"HTTP (\d{3})"), ("meta", r"código Meta (\d+)"), ("subcode", r"subcódigo (\d+)"))
+    return {label: int(match[1]) for label, pattern in patterns if (match := re.search(pattern, error))}
+
+
+def publication_refresh_health(db, org_id, jobs):
+    failures = {}
+    for job in jobs:
+        if job["action"] != "refresh" or job["state"] != "failed":
+            continue
+        record_id = job["post_record_id"]
+        entry = failures.setdefault(record_id, {"failed_attempts": 0})
+        entry["failed_attempts"] += 1
+        entry["last_failure_codes"] = job.get("error_codes", {})
+    if not failures:
+        return []
+
+    job = FacebookPostJob
+    partition = {"partition_by": job.post_record_id}
+    latest = select(
+        job.post_record_id, job.state, job.updated_at,
+        func.max(case((job.state == "done", job.updated_at))).over(**partition).label("last_success_at"),
+        func.row_number().over(**partition, order_by=(job.updated_at.desc(), job.id.desc())).label("position"),
+    ).where(
+        job.org_id == org_id, job.action == "refresh", job.post_record_id.in_(failures),
+    ).subquery()
+    rows = db.execute(select(
+        latest.c.post_record_id, latest.c.state, latest.c.updated_at, latest.c.last_success_at,
+        NetworkFacebookPost.state.label("publication_state"),
+    ).join(NetworkFacebookPost, NetworkFacebookPost.id == latest.c.post_record_id).where(
+        latest.c.position == 1, NetworkFacebookPost.org_id == org_id,
+    ).order_by(latest.c.updated_at.desc(), latest.c.post_record_id))
+    return [{
+        "post_record_id": row.post_record_id,
+        **failures[row.post_record_id],
+        "publication_state": row.publication_state,
+        "last_attempt_state": row.state,
+        "last_attempt_at": row.updated_at.replace(tzinfo=row.updated_at.tzinfo or timezone.utc),
+        "last_success_at": (row.last_success_at.replace(tzinfo=row.last_success_at.tzinfo or timezone.utc)
+                            if row.last_success_at else None),
+    } for row in rows]
+
+
 def selection(model, org_id, date_field, since):
     stmt = select(model).where(model.org_id == org_id)
     if model in (AssistantRun, AIResponseReview, AIRealPracticeTrial):
@@ -128,7 +172,8 @@ def selection(model, org_id, date_field, since):
         stmt = stmt.where(model.scope.in_(("red_obras", "messenger")))
     if since is not None and model not in (AIConnection, FacebookTradeGuide, Knowledge):
         stmt = stmt.where(getattr(model, date_field) >= since)
-    return stmt.order_by(getattr(model, date_field))
+    record_id = model.post_record_id if model is FacebookPostSnapshot else model.id
+    return stmt.order_by(getattr(model, date_field), record_id)
 
 @router.get("/red-obras/feedback-export")
 def feedback_export(days: int = Query(default=0, ge=0, le=90),
@@ -178,7 +223,7 @@ def feedback_export(days: int = Query(default=0, ge=0, le=90),
                 error = getattr(row, "error", None) or getattr(row, "last_error", None)
                 item["error_recorded"] = bool(error)
                 if error:
-                    item["error_codes"] = {label: int(match.group(1)) for label, pattern in (("http", r"HTTP (\d{3})"), ("meta", r"código Meta (\d+)"), ("subcode", r"subcódigo (\d+)")) if (match := re.search(pattern, error))}
+                    item["error_codes"] = provider_error_codes(error)
             if model is AssistantRun:
                 item["timings"] = safe_timings(row.timings)
             if model is TrainingRound:
@@ -223,9 +268,15 @@ def feedback_export(days: int = Query(default=0, ge=0, le=90),
                 "runs_with_trace_v2": sum(row["timings"].get("trace_version", 0) >= 2 for row in messenger_runs),
                 "profile_sources_linked": sum(bool(v["message_id"]) for row in result["leads"] for v in row["field_provenance"].values()),
                 "profile_sources_recorded": sum(v["source_message_recorded"] for row in result["leads"] for v in row["field_provenance"].values())}
+    refresh_health = publication_refresh_health(db, user.org_id, result["publication_jobs"])
+    red_obras_fallbacks = Counter(
+        row["timings"].get("fallback_reason", "unrecorded") for row in result["runs"]
+        if row["channel"] == "red_obras" and row["source"] == "fallback"
+    )
     findings = {
         "messages_with_recorded_error": sum(row["error_recorded"] for row in result["messages"]),
         "failed_outbound_messages": sum(row["direction"] == "outbound" and row["state"] == "failed" for row in result["messages"]),
+        "publications_with_failed_refreshes": len(refresh_health),
         "failed_publication_jobs": sum(row["state"] == "failed" for row in result["publication_jobs"]),
         "failed_publication_refreshes": sum(row["state"] == "failed" and row["action"] == "refresh" for row in result["publication_jobs"]),
         "leads_missing_profile_fields": sum(bool(row["profile_completion"]["missing"]) for row in result["leads"]),
@@ -244,6 +295,8 @@ def feedback_export(days: int = Query(default=0, ge=0, le=90),
         "scope": "red_obras", "include_text": include_text,
         "counts": {key: len(rows) for key, rows in result.items()},
         "findings": findings,
+        "publication_refresh_health": refresh_health,
+        "red_obras_fallback_reasons": dict(red_obras_fallbacks),
         "coverage": coverage,
         "runtime_configuration": runtime,
         "orchestration": {"enabled": policy.enabled, "fallback_enabled": policy.fallback_enabled, "review_enabled": policy.review_enabled} if policy else None,

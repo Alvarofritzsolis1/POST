@@ -41,7 +41,7 @@ from .galancito_internal_analysis import local_analysis_available, local_advice
 from .ai_gateway import AIServiceError, orchestration_available, orchestrated_text
 from .ai_global_lightning import sync_org as sync_org_global_lightning
 from .ai_models import AIOrchestration
-from .galancito_flow import safe_ai_reply, grounded_reply
+from .galancito_flow import grounding_rejection, safe_ai_reply
 
 router = APIRouter(prefix="/api/v1/network/galancito", tags=["Galancito"])
 
@@ -471,17 +471,18 @@ def galancito_chat(body: ChatInput, user: User = Depends(authorized_user),
     if sync_org_global_lightning(db, user.org_id):
         db.commit()
     # Los datos se obtienen solo del módulo Red de Obras de la organización.
+    day = today()
     titles: list[str] = []
     live: dict = {}
     if user.role in {"admin", "resident", "supervisor", "analyst", "administrative"}:
         reqs = list(db.scalars(select(NetworkRequirement).where(
             NetworkRequirement.org_id == user.org_id,
-            NetworkRequirement.state == "published",
-            NetworkRequirement.end_date >= today(),
+            NetworkRequirement.open_for_recruitment(day),
         ).order_by(NetworkRequirement.created_at.desc()).limit(4)))
         titles = [r.title[:100] for r in reqs]
         live["necesidades_publicadas"] = [{"title": r.title[:80], "specialty": r.specialty,
-            "workers": r.workers, "estimated_start": str(r.start_date)} for r in reqs[:3]]
+            "workers": r.workers, "estimated_start": None if r.start_date_pending else str(r.start_date),
+            "start_date_pending": r.start_date_pending} for r in reqs[:3]]
     # Operational aggregates stay internal, scoped to an authorized org role.
     # Never read contractor files, employee records or private chat histories.
     if user.role in {"admin", "supervisor", "analyst"} and not quick_reply(text, titles=titles):
@@ -505,10 +506,10 @@ def galancito_chat(body: ChatInput, user: User = Depends(authorized_user),
     stats = {
         "needs": db.scalar(select(func.count(NetworkRequirement.id)).where(
             NetworkRequirement.org_id == user.org_id,
-            NetworkRequirement.state == "published")) or 0,
+            NetworkRequirement.open_for_recruitment(day))) or 0,
         "urgent": db.scalar(select(func.count(NetworkRequirement.id)).where(
             NetworkRequirement.org_id == user.org_id,
-            NetworkRequirement.state == "published",
+            NetworkRequirement.open_for_recruitment(day),
             NetworkRequirement.priority.in_(["high", "urgent"]))) or 0,
         "capacities": db.scalar(select(func.count(NetworkCapacity.id)).where(
             NetworkCapacity.org_id == user.org_id,
@@ -521,13 +522,22 @@ def galancito_chat(body: ChatInput, user: User = Depends(authorized_user),
             NetworkAward.state != "revoked")) or 0,
         "matches": db.scalar(select(func.count(NetworkMatch.id)).where(
             NetworkMatch.org_id == user.org_id,
-            NetworkMatch.active.is_(True))) or 0,
+            NetworkMatch.active.is_(True),
+            NetworkMatch.requirement_id.in_(select(NetworkRequirement.id).where(
+                NetworkRequirement.org_id == user.org_id,
+                NetworkRequirement.open_for_recruitment(day),
+                NetworkRequirement.start_date_pending.is_(False),
+            )),
+            NetworkMatch.capacity_id.in_(select(NetworkCapacity.id).where(
+                NetworkCapacity.org_id == user.org_id,
+                NetworkCapacity.expires_on >= day,
+            )))) or 0,
     }
     top_trades = db.execute(select(
         NetworkRequirement.specialty, func.count(NetworkRequirement.id)
     ).where(
         NetworkRequirement.org_id == user.org_id,
-        NetworkRequirement.state == "published",
+        NetworkRequirement.open_for_recruitment(day),
     ).group_by(NetworkRequirement.specialty).order_by(
         func.count(NetworkRequirement.id).desc()).limit(6)).all()
     stats["by_specialty"] = "; ".join(
@@ -601,6 +611,8 @@ def galancito_chat(body: ChatInput, user: User = Depends(authorized_user),
         external_provider = use_team or (use_legacy and cfg.galancito_ai_provider != "ollama")
         if external_provider:
             context = "Consulta general pública sin registros internos de GALANT:\n" + text[:650]
+        inference_started = perf_counter()
+        failure = None
         try:
             generated = infer(db, lambda: (
                 orchestrated_text(db, user.org_id, task="red_obras",
@@ -608,15 +620,25 @@ def galancito_chat(body: ChatInput, user: User = Depends(authorized_user),
                                   max_output_tokens=240)
                 if use_team else generate_internal_text(INSTRUCTIONS, context, 650)),
                 org_id=user.org_id if use_team else None)
-        except (RuntimeError, AIServiceError, TimeoutError, OSError):
-            # Degraded inference must not produce an HTTP 500 for a read-only
-            # chat. Keep the deterministic answer when the model is unavailable.
+        except (RuntimeError, AIServiceError, TimeoutError, OSError) as exc:
             generated = None
-        if generated and private_data(generated):
-            generated = None
-        if generated:
-            generated = grounded_reply(generated, context)
-        if generated:
-            return result(safe_ai_reply(generated), "ai", last_timings.get())
-    return result(_local_reply(text, body.area, titles, guides, stats),
-                  "fallback" if use_model else "local", last_timings.get() if use_model else None)
+            inference = last_timings.get()
+            failure = ("timeout" if isinstance(exc, TimeoutError)
+                       else inference.get("model_error_type")
+                       or ("busy" if inference.get("busy") else "inference_error"))
+        timings = {**last_timings.get(), "inference_ms": round((perf_counter() - inference_started) * 1000),
+                   "ai_route": "team" if use_team else cfg.galancito_ai_provider}
+        validation_started = perf_counter()
+        if not failure:
+            if not generated or not generated.strip():
+                failure = "empty_output"
+            elif private_data(generated):
+                failure = "private_output"
+            else:
+                failure = grounding_rejection(generated, context)
+        timings["validation_ms"] = round((perf_counter() - validation_started) * 1000)
+        if not failure:
+            return result(safe_ai_reply(generated), "ai", timings)
+        return result(_local_reply(text, body.area, titles, guides, stats), "fallback",
+                      {**timings, "fallback_reason": failure})
+    return result(_local_reply(text, body.area, titles, guides, stats), "local")
