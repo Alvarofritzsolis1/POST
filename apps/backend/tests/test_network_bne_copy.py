@@ -33,3 +33,22 @@ def test_busy_fallback(monkeypatch):
 
 def test_do_not_change_negation():
     assert not copy.grounded_copy("Carpintería interior.", "Carpintería interior sin pintura.")
+
+
+def test_offer_two_fields_one_model_call(monkeypatch):
+    calls=[]
+    def local(*a,**k):
+        calls.append(k)
+        return '{"title":"Carpintería interior","description":"Carpintería en interiores."}'
+    monkeypatch.setattr(copy,"infer",lambda db,fn,**kw:fn())
+    monkeypatch.setattr(copy,"generate_local_text",local)
+    out=copy.suggest_offer(None,title="CARPINTERIA INTERIOR",description="CARPINTERIA EN INTERIORES")
+    assert len(calls)==1 and calls[0]["response_format"]==copy.OFFER_SCHEMA
+    assert out["title_source"]=="ia" and out["source"]=="ia"
+
+def test_offer_rejects_title_invention_and_invalid_json(monkeypatch):
+    monkeypatch.setattr(copy,"infer",lambda *a,**k:'{"title":"Carpintería supervisor","description":"Carpintería con bono."}')
+    out=copy.suggest_offer(None,title="CARPINTERIA INTERIOR",description="CARPINTERIA EN INTERIORES")
+    assert out["title_source"]==out["source"]=="original"
+    monkeypatch.setattr(copy,"infer",lambda *a,**k:'invalid json')
+    assert copy.suggest_offer(None,title="CARPINTERIA INTERIOR",description="CARPINTERIA EN INTERIORES")["source"]=="original"

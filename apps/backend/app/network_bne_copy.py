@@ -67,3 +67,47 @@ def suggest_copy(db, *, description: str, site_name: str = "") -> dict:
         return {"suggestion": candidate, "source": "ia", "message": "Propuesta de Galancito local. Revisa antes de aplicar."}
     return {"suggestion": fallback, "source": "automatico" if fallback != description else "original",
             "message": "No se encontró una mejora segura. Se conserva el contenido original."}
+
+
+# Single local call for two editorial fields; the old copy endpoint remains compatible.
+OFFER_SCHEMA = {"type": "object", "properties": {"title": {"type": "string", "maxLength": 100},
+                "description": {"type": "string", "maxLength": 220}},
+                "required": ["title", "description"], "additionalProperties": False}
+
+
+def title_safe(candidate: str, original: str, site_name: str = "") -> bool:
+    # For a title accept only a spelling/case/punctuation correction; never remove facts.
+    return (3 <= len(candidate) <= 100 and public_input(candidate, site_name)
+            and re.findall(r"\w+", plain(candidate)) == re.findall(r"\w+", plain(original)))
+
+
+def suggest_offer(db, *, title: str, description: str, site_name: str = "") -> dict:
+    import json
+    if not 3 <= len(title) <= 100 or not 10 <= len(description) <= 1800 or not (
+        public_input(title, site_name) and public_input(description, site_name)
+    ):
+        raise ValueError("Revisa el título y los datos privados o de contacto antes de usar IA.")
+    result = {"title": title, "suggestion": description, "source": "original",
+              "title_source": "original", "message": "Texto original conservado."}
+    if CONDITIONS.search(plain(description)) or CONDITIONS.search(plain(title)) or len(description)>500:
+        result["message"] = "La oferta contiene condiciones o texto extenso. Revísala manualmente para conservar sus datos."
+        return result
+    try:
+        raw = infer(db, lambda: generate_local_text(
+            INSTRUCTIONS + "\nDevuelve un objeto JSON con title y description, cada uno fiel a su campo original.",
+            json.dumps({"title": title, "description": description}, ensure_ascii=False),
+            max_chars=550, thinking=False, response_format=OFFER_SCHEMA), yield_to_messenger=True)
+        parsed = json.loads(raw)
+    except (RuntimeError, ValueError, TypeError):
+        result["message"] = "IA local ocupada, no disponible o respuesta inválida. Se conserva el original."
+        return result
+    if not isinstance(parsed, dict):
+        return result
+    proposed_title, proposed_text = parsed.get("title"), parsed.get("description")
+    if isinstance(proposed_title, str) and title_safe(proposed_title, title, site_name) and proposed_title != title:
+        result.update(title=proposed_title, title_source="ia")
+    if isinstance(proposed_text, str) and grounded_copy(proposed_text, description, site_name) and proposed_text != description:
+        result.update(suggestion=proposed_text, source="ia")
+    if "ia" in (result["source"], result["title_source"]):
+        result["message"] = "Propuesta de IA local. Comprueba ambos campos antes de aplicar."
+    return result

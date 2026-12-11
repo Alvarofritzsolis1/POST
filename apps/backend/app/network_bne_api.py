@@ -18,7 +18,7 @@ from .security import authorized_user, administrator
 from . import network_bne as bne
 from . import network_bne_connections as connections
 from .ai_gateway import encryption_ready
-from .network_bne_copy import suggest_copy
+from .network_bne_copy import suggest_copy, suggest_offer
 
 router = APIRouter(prefix="/api/v1/network/bne", tags=["BNE TEST"])
 
@@ -249,6 +249,7 @@ def draft(rid: str, user: User = Depends(authorized_user), db: Session = Depends
 class BneCopyInput(BaseModel):
     model_config=ConfigDict(extra="forbid")
     description: str = Field(min_length=10,max_length=1800)
+    title: str | None = Field(default=None,min_length=3,max_length=100)
     version: int = Field(ge=0)
 
 @router.post("/requirements/{rid}/copy-suggestion")
@@ -261,6 +262,8 @@ def copy_suggestion(rid: str,body: BneCopyInput,user: User=Depends(authorized_us
     if not site or site.org_id!=user.org_id:
         raise HTTPException(404,"Obra no encontrada")
     try:
+        if body.title is not None:
+            return suggest_offer(db,title=body.title,description=body.description,site_name=site.name)
         return suggest_copy(db,description=body.description,site_name=site.name)
     except ValueError as exc:
         raise HTTPException(422,str(exc)) from None
