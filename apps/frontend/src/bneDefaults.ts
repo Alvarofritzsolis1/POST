@@ -2,7 +2,7 @@ import type {Requirement} from "./networkApi";
 import {tradeFor} from "./networkRecruitmentCatalog";
 export type Choice={id:number;codigo?:string;nombre:string};
 export type Defaults={salary:number;hours:number;today:string;suggested_start:string};
-export type Preparation={public_location:string;location:{commune:string;region:string}|null;site_hint:{commune:string;region:string}|null;location_source:string;defaults:Record<string,string|number>;revision:number;can_remember:boolean;conditions?:{start?:string;start_source?:string;experience?:number;salary?:number;contract_kind?:string;manual_trade:boolean}};
+export type Preparation={editorial?:{title:string;description:string;original_title:string;original_description:string}|null;public_location:string;location:{commune:string;region:string}|null;site_hint:{commune:string;region:string}|null;location_source:string;defaults:Record<string,string|number>;revision:number;can_remember:boolean;conditions?:{start?:string;start_source?:string;experience?:number;salary?:number;contract_kind?:string;manual_trade:boolean}};
 const norm=(s:string)=>s.slice(0,256).normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim();
 function unique(options:Choice[]|undefined,match:(o:Choice)=>boolean):string|undefined{
  const list=(options||[]).filter(match);return list.length===1?String(list[0].id):undefined;

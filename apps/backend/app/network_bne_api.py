@@ -18,7 +18,7 @@ from .security import authorized_user, administrator
 from . import network_bne as bne
 from . import network_bne_connections as connections
 from .ai_gateway import encryption_ready
-from .network_bne_copy import suggest_copy, suggest_offer
+from .network_bne_copy import suggest_copy, suggest_offer, initial_offer
 
 router = APIRouter(prefix="/api/v1/network/bne", tags=["BNE"])
 
@@ -154,7 +154,8 @@ def preparation(rid: str,user: User=Depends(authorized_user),db: Session=Depends
         location=location_hint(area)
     # A private site name is not proof of a commune; never include it in the public copy.
     hint=location_hint(site.name) if site and site.org_id==user.org_id and not location and not public and not area else None
-    return {"public_location":public or area,"location":location,"site_hint":hint,
+    editorial=initial_offer(req.title[:100],req.public_summary or ("Se requiere personal para labores de "+req.specialty+"."),req.specialty,site.name) if site and site.org_id==user.org_id else None
+    return {"editorial":editorial,"public_location":public or area,"location":location,"site_hint":hint,
             "location_source":"solicitud" if public else "obra guardada" if saved and saved.location else "zona pública de obra" if area else "",
             "defaults":(saved.specialties or {}).get(req.specialty_key,{}) if saved else {},
             "conditions":requirement_conditions(req),
@@ -271,6 +272,9 @@ def copy_suggestion(rid: str,body: BneCopyInput,user: User=Depends(authorized_us
         raise HTTPException(404,"Obra no encontrada")
     try:
         if body.title is not None:
+            seed=initial_offer(body.title,body.description,req.specialty,site.name)
+            if seed:
+                return {"title":seed["title"],"suggestion":seed["description"],"source":"automatico","title_source":"automatico","message":"Redacción preparada a partir de las labores indicadas. Revisa antes de aplicar."}
             return suggest_offer(db,title=body.title,description=body.description,site_name=site.name)
         return suggest_copy(db,description=body.description,site_name=site.name)
     except ValueError as exc:
@@ -330,7 +334,9 @@ def save_draft(rid: str, body: DraftInput, user: User = Depends(authorized_user)
         raise HTTPException(422,"Ambiente de catálogo inválido")
     if has_contact(body.fields.get("tituloOferta","")+" "+body.fields.get("descripcionOferta","")):
         raise HTTPException(422,"No guardes información de contacto en el aviso público")
-    row.draft_data=body.fields
+    row.draft_data={**body.fields}
+    if row.draft_data.get("search_kind")=="direct_worksite":
+        row.draft_data["search_kind"]="plant"
     row.draft_requirement_version=req.version
     row.draft_revision+=1
     row.actor_id=user.id
@@ -392,6 +398,8 @@ def publish(rid: str, body: Offer, user: User = Depends(authorized_user), db: Se
     if row.draft_revision != body.draft_revision:
         raise HTTPException(409,"Otro usuario modificó el borrador. Recarga antes de enviar.")
     row.draft_data = {k:str(v) for k,v in body.model_dump(mode="json",exclude={"version","confirmed","draft_revision"}).items()}
+    if row.draft_data.get("search_kind")=="direct_worksite":
+        row.draft_data["search_kind"]="plant"
     row.draft_requirement_version = req.version
     row.draft_revision += 1
     row.state, row.actor_id, row.updated_at = "sending", user.id, utcnow()
