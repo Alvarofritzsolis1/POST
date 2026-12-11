@@ -139,3 +139,9 @@ El reintento declarativo usa instrucciones propias para responder sin formular p
 ## Retiro del experimento de dos fases
 
 Se retiró el experimento de RC2.12 tras verificar que sus únicas llamadas estaban en sus pruebas. El reintento activo conserva su contrato, presupuesto y validadores. La implementación experimental queda disponible en el historial de Git.
+
+## Dos casos pendientes de la evaluación exclusiva
+
+El commit `5799005` obtuvo 28/30 en la evaluación exclusiva y 6/6 en el candidato A/B. Los reintentos pendientes fueron rechazados por falta de reconocimiento de incertidumbre y falta de respaldo de una respuesta a un cambio de oficio. [Resultados](https://github.com/Alvarofritzsolis1/POST/actions/runs/48645980080).
+
+El reintento de incertidumbre orienta al modelo a expresar una condición explícita. El de cambio de oficio distingue la selección de evidencia de la respuesta al contratista. El diagnóstico registra el motivo concreto de rechazo de respaldo sin incluir texto del contratista. Se requieren nuevas pruebas con Qwen real para confirmar el resultado.

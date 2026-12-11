@@ -569,6 +569,40 @@ def test_tentative_misspelling_requires_explicit_uncertainty():
     assert ctx.validated_reply(bad, {}, [], fragments[0].text, fragments, model_led=True) is None
 
 
+def test_uncertain_retry_requests_a_conditional_acknowledgment(monkeypatch):
+    from app import galancito_contextual as ctx
+    message = "qizas ago pintura si consigo pega"
+    fragments = (ctx.Fragment("m", utcnow(), message),)
+    reply = "Entiendo, lo de pintura queda pendiente de confirmar."
+
+    def generate(instructions, *args, **kwargs):
+        assert "señal explícita de incertidumbre" in instructions
+        assert "por confirmar" in instructions
+        return json.dumps({"d": [], "i": "other", "q": "none", "r": reply})
+
+    monkeypatch.setattr(ctx, "generate_local_text", generate)
+    decision = ctx.request_turn("", fragments, model_led=True, expanded_budget=True)
+    assert decision.d == []
+    assert ctx.validated_reply(decision, {}, [], message, fragments, model_led=True) == reply
+
+
+@pytest.mark.parametrize("reply,code", [
+    ("Entiendo, cambio a carpintería, maestro.", None),
+    ("Entiendo el cambio de oficio. Consulta el formulario.", "grounding_unsupported_topic"),
+    ("Entiendo, elegiste el cambio número 1.", "grounding_unsupported_number"),
+    ("Entiendo el cambio. Revisa https://example.com/.", "grounding_unsupported_url"),
+])
+def test_trade_change_reply_keeps_grounding_guards(reply, code):
+    from app import galancito_contextual as ctx
+    message = "Ya no hago pintura ahora me dedico a carpintería."
+    fragments = (ctx.Fragment("m", utcnow(), message),)
+    decision = ctx.Turn(d=[], i="intake", q="none", r=reply)
+    rejected = []
+    result = ctx.validated_reply(decision, {}, [], message, fragments, model_led=True, rejections=rejected)
+    assert result == (None if code else reply)
+    assert rejected == ([code] if code else [])
+
+
 @pytest.mark.parametrize("message,focus,fields", [
     ("Somos 4 personas en la cuadrilla.", "exact_crew", {"crew"}),
     ("Mejor les respondo por guasap.", "channel", {"channel"}),
@@ -588,6 +622,7 @@ def test_repair_trade_change_does_not_choose_ids_for_the_model(monkeypatch):
     fragments = (ctx.Fragment("m", utcnow(), "Maestro ya no hago pintura ahora me dedico a carpinteria"),)
     def generate(*args, **kwargs):
         assert "selecciona el ID conjunto 1" in args[0]
+        assert "Los IDs son solo para d" in args[0]
         return '{"d":[],"i":"intake","q":"none","r":"Gracias por contarme."}'
     monkeypatch.setattr(ctx, "generate_local_text", generate)
     turn = ctx.request_turn("", fragments, model_led=True, expanded_budget=True)

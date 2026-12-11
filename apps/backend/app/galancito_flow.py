@@ -129,28 +129,35 @@ def safe_ai_reply(draft: str) -> str:
     return galancito_prefix(clean)
 
 
-def grounded_reply(draft: str, supplied: str) -> str | None:
-    """Bounded guard, not a general proof of factuality: reject new numbers/URLs."""
+def grounding_rejection(draft: str, supplied: str) -> str | None:
+    """Return a content-free reason for a rejected draft."""
     text = _plain(draft)
     reference = _plain(supplied)
     if retired_permission_prompt(draft) or retired_privacy_warning(draft):
-        return None
+        return "grounding_retired_prompt"
     referenced_topics = (r"\b(?:prestamos?|bancos?|creditos?)\b", r"\bformularios?\b")
     if any(re.search(topic, text) and not re.search(topic, reference) for topic in referenced_topics):
-        return None
+        return "grounding_unsupported_topic"
     if re.search(r"\b(?:ya estas contratado|te contratamos|te adjudicamos|contratacion garantizada|ingreso garantizado)\b", text):
-        return None
+        return "grounding_employment_claim"
     if re.search(r"(?<!no )\b(?:tenemos (?:un )?(?:cupos?|vacantes?)|"
                  r"te conseguimos (?:una )?(?:pega|vacante)|"
                  r"tu ficha (?:ya )?(?:esta|quedo) (?:aprobada|verificada)|"
                  r"te confirmo (?:el cupo|la contratacion))\b", text):
-        return None
+        return "grounding_commercial_claim"
     if set(re.findall(r"\d+", _NUMBERED_MENU.sub(" ", draft))) - set(re.findall(r"\d+", supplied)):
-        return None
+        return "grounding_unsupported_number"
     if any(url not in supplied for url in re.findall(r"https?://\S+", draft)):
-        return None
+        return "grounding_unsupported_url"
     if re.search(r"\b(?:envia|manda|adjunta|sube|entrega)(?:me|nos)?\s+(?:tu |una |el |la )?"
                  r"(?:rut|cedula|contrasena|clave unica|documento de identidad)\b", text):
+        return "grounding_sensitive_request"
+    return None
+
+
+def grounded_reply(draft: str, supplied: str) -> str | None:
+    """Reject unsupported details and sanitize the remaining draft."""
+    if grounding_rejection(draft, supplied):
         return None
     return safe_ai_reply(draft)
 

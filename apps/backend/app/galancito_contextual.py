@@ -15,7 +15,7 @@ from .galancito_evidence import (EXTRA_TRADES, ORIGIN_PREFIX, OWN_WORK, QUALIFIE
                                 _channel_mentions, channel_preference,
                                 crew_mentions, declaration_segments, evidence_options,
                                 explicit_channel_mentions, location_mentions, personal_statements)
-from .galancito_flow import messenger_model_authorized, grounded_reply, retired_permission_prompt
+from .galancito_flow import messenger_model_authorized, grounded_reply, grounding_rejection, retired_permission_prompt
 from .galancito_intake import (
     UNKNOWN_NAMES, acceptable_intake_draft, intake_question_fields, needs_deeper_response,
     pending_professional_questions, role_mentions, small_talk_reply,
@@ -608,7 +608,8 @@ No repitas el mensaje, inventes datos, afirmes que hubo cambios en la ficha ni p
                                 "una retira el oficio anterior y la otra añade el nuevo. Si ambas representan "
                                 "lo que dijo el maestro, selecciona el ID conjunto 1 en d. Ambas filas comparten ese ID. "
                                 "Si no corresponde, d=[]; no selecciones una operación aislada. "
-                                "Reconoce el cambio con tus palabras, sin afirmar que ya se guardó. "
+                                "En r agradece el aviso o reconoce el cambio con tus palabras, sin afirmar que ya se guardó. "
+                                "Los IDs son solo para d. No menciones IDs, números, enlaces ni el formulario en r. "
                                 "No preguntes de nuevo su oficio ni supongas comuna, dirección o cuadrilla. "
                                 "q=none; r sin interrogación.\n" + instructions)
             elif goal == "exact_crew":
@@ -632,7 +633,8 @@ No repitas el mensaje, inventes datos, afirmes que hubo cambios en la ficha ni p
             elif goal == "uncertain":
                 instructions = ("PRIORIDAD DEL REINTENTO: la persona expresa una posibilidad, no un hecho confirmado. "
                                 "Reconoce explícitamente que sigue pendiente de confirmar, sin afirmar que ejerce el oficio. "
-                                "Explica con tus palabras qué queda pendiente de confirmar, sin hacer preguntas. "
+                                "Usa una señal explícita de incertidumbre en r, como «queda pendiente», «por confirmar» o "
+                                "«cuando tengas claro». Redacta con tus palabras y mantenlo condicional. "
                                 "No pidas datos de ficha.\n"
                                 + instructions)
         elif revision:
@@ -1046,7 +1048,8 @@ def validated_reply(decision, facts, declarations, context, fragments, *, prior=
         return reject("intake_validation")
     grounded = grounded_reply(reply, context)
     if not grounded:
-        return reject("grounding")
+        reason = grounding_rejection(reply, context) if model_led else None
+        return reject(reason or "grounding")
     if model_led and grounded != decision.r:
         return reject("grounding_rewrote_reply")
     return grounded
