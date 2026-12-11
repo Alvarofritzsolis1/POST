@@ -829,3 +829,39 @@ def test_reference_in_short_followup_gets_previous_exchange():
     context, _ = ctx.memory_text({}, history, (fragment,), "", [], None, model_led=True)
     assert '["Persona", "¿Qué es una cuadrilla?"]' in context
     assert "equipo que iría a la obra" in context
+
+
+def test_exclusive_explains_a_trade_term_before_returning_to_intake(monkeypatch):
+    from app import galancito_contextual as ctx
+
+    part = ctx.Fragment("message", utcnow(), "hola, qué significa cuadrilla?")
+
+    def generate(instructions, prompt, *_args, **kwargs):
+        assert "Explica el término" in instructions
+        assert "qué significa cuadrilla?" in prompt
+        assert kwargs["response_format"]["properties"]["q"]["enum"] == ["none"]
+        return '{"d":[],"i":"question","q":"none","r":"Es el grupo de trabajadores que va junto a una obra."}'
+
+    monkeypatch.setattr(ctx, "generate_local_text", generate)
+    turn = ctx.request_turn("", (part,), model_led=True)
+    assert not turn.d and turn.q == "none"
+    assert ctx.validated_reply(turn, {}, [], part.text, (part,), model_led=True) == turn.r
+
+
+def test_exclusive_reexplains_the_previous_exchange_on_informal_followup(monkeypatch):
+    from app import galancito_contextual as ctx
+
+    part = ctx.Fragment("message", utcnow(), "no cacho eso, cómo así?")
+    context = ('Último intercambio anterior (contexto, no hechos nuevos): '
+               '[["Persona","Qué significa cuadrilla"],["GALANT","Es un equipo de trabajo."]]')
+
+    def generate(instructions, prompt, *_args, **kwargs):
+        assert "reformula tu explicación" in instructions
+        assert "Es un equipo de trabajo" in prompt
+        assert kwargs["response_format"]["properties"]["q"]["enum"] == ["none"]
+        return '{"d":[],"i":"question","q":"none","r":"Es el grupo de personas que va a trabajar contigo."}'
+
+    monkeypatch.setattr(ctx, "generate_local_text", generate)
+    turn = ctx.request_turn(context, (part,), model_led=True)
+    assert not turn.d and turn.q == "none"
+    assert ctx.validated_reply(turn, {}, [], context, (part,), model_led=True) == turn.r
