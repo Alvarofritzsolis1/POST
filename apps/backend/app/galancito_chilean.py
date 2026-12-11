@@ -14,7 +14,9 @@ _CUES = {
     "bibo": "vivo", "bibimos": "vivimos", "ermano": "hermano",
     "ermana": "hermana", "conosco": "conozco", "conosemos": "conocemos",
     "qizas": "quizas", "talvez": "tal vez", "nose si": "no se si",
-    "me ekivoque": "me equivoque", "kise decir": "quise decir",
+    "me ekivoque": "me equivoque", "me equiboke": "me equivoque",
+    "me equivoke": "me equivoque", "kise decir": "quise decir",
+    "me muebo": "me muevo",
 }
 _PATTERN = re.compile(r"(?<!\w)(?:" + "|".join(
     re.escape(cue) for cue in sorted(_CUES, key=len, reverse=True)) + r")(?!\w)")

@@ -17,7 +17,7 @@ from .galancito_evidence import (EXTRA_TRADES, ORIGIN_PREFIX, OWN_WORK, QUALIFIE
                                 explicit_channel_mentions, location_mentions, personal_statements)
 from .galancito_flow import messenger_model_authorized, grounded_reply, grounding_rejection, retired_permission_prompt
 from .galancito_intake import (
-    UNKNOWN_NAMES, acceptable_intake_draft, intake_question_fields, needs_deeper_response,
+    UNKNOWN_NAMES, WORK_AREA_CUE, acceptable_intake_draft, intake_question_fields, needs_deeper_response,
     pending_professional_questions, role_mentions, small_talk_reply,
 )
 from .galancito_links import audit_event, canonical_trade, record_declared_trades, trade_mentions
@@ -45,12 +45,15 @@ Intent = Literal["intake", "question", "clarification", "contact", "greeting",
 Question = Literal[ProfileField, "contact", "other", "none"]
 
 
+MAX_MODEL_FRAGMENTS = 12
+
+
 class Declaration(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     f: FieldName
     v: str = Field(min_length=1, max_length=100)
     e: str = Field(min_length=1, max_length=160)
-    message_index: int | None = Field(default=None, ge=0, lt=6)
+    message_index: int | None = Field(default=None, ge=0, lt=MAX_MODEL_FRAGMENTS)
 
 
 class Turn(BaseModel):
@@ -151,8 +154,10 @@ class Fragment:
     complete: bool = True
 
 
-def current_fragments(turns, *, max_chars=780, model_led=False, window_limited=False):
+def current_fragments(turns, *, max_chars=None, model_led=False, window_limited=False):
     """Only unanswered inbound messages may supply new profile evidence."""
+    remaining = (1100 if model_led else 780) if max_chars is None else max_chars
+    fragment_limit = MAX_MODEL_FRAGMENTS if model_led else 6
     selected = []
     for item in turns:
         if item.direction == "outbound":
@@ -167,19 +172,51 @@ def current_fragments(turns, *, max_chars=780, model_led=False, window_limited=F
                 continue
         elif not eligible(item.body):
             continue
-        reserve = min(max_chars, 300) if selected else min(max_chars, 780 if model_led else 500)
-        if reserve < 12 or len(selected) == 6:
+        reserve = min(remaining, 300 if selected else 780 if model_led else 500)
+        if reserve < 12 or len(selected) == fragment_limit:
             if model_led and selected:
                 selected[-1] = replace(selected[-1], complete=False)
             break
         text = body[:reserve]
         selected.append(Fragment(item.remote_id, aware(item.created_at), text,
                                  complete=not model_led or len(body) <= reserve))
-        max_chars -= len(text) + 7
+        remaining -= len(text) + 7
     else:
         if model_led and window_limited and selected:
             selected[-1] = replace(selected[-1], complete=False)
     return tuple(reversed(selected))
+
+
+def uses_thread_context(fragments):
+    if len(fragments) >= 3:
+        return True
+    return bool(fragments and re.search(
+        r"^\s*(?:y )?(?:eso|ahi|aca|lo de antes|lo que te dije|como te dije|"
+        r"entonces|no cacho|no entendi|como asi|a que te refieres)\b",
+        evidence_cues(fragments[-1].text),
+    ))
+
+
+def adjacent_exchange(turns):
+    """Read up to the last delivered exchange in this contact's own thread."""
+    exchange = []
+    for item in turns:
+        if not exchange and (item.direction != "outbound" or retired_permission_prompt(item.body)):
+            continue
+        if exchange and item.direction != "inbound":
+            break
+        if item.consent_decision is not None or private_data(item.body):
+            if not exchange:
+                break
+            continue
+        text = messenger_prompt_text(item.body).strip()
+        if not text or private_data(text):
+            break
+        exchange.append(["GALANT" if item.direction == "outbound" else "Persona", text[:180]])
+        if len(exchange) == 2:
+            break
+    return list(reversed(exchange))
+
 
 
 def memory_text(facts, turns, fragments, prior, evidence, guide, *, model_led=False, older_recall=()):
@@ -230,6 +267,9 @@ def memory_text(facts, turns, fragments, prior, evidence, guide, *, model_led=Fa
             packed = trial
     add("Ficha acumulada: " + json.dumps(packed, ensure_ascii=False))
     if model_led:
+        if uses_thread_context(fragments) and (exchange := adjacent_exchange(turns)):
+            add("Último intercambio anterior (contexto, no hechos nuevos): " +
+                json.dumps(exchange, ensure_ascii=False))
         if evidence and (text := messenger_prompt_text(evidence_context(evidence[:1]))):
             add("Referencia de GALANT: " + text[:450])
         if guide and guide.explanation and (text := messenger_prompt_text(guide.explanation)):
@@ -308,8 +348,13 @@ def asks_for_explanation(text):
         r"\b(?:que significa|como asi|a que te refieres)\b", plain(text)))
 
 
-def latest_question(fragments):
+def latest_question(fragments, *, marked=False):
     for fragment in reversed(fragments):
+        if marked and "?" in fragment.text:
+            question = fragment.text.rsplit("?", 1)[0].rsplit("?", 1)[-1]
+            question = re.split(r"[¿.!;\n]", question)[-1].strip()
+            if question:
+                return question
         questions = re.findall(r"¿([^?]+)(?:\?|$)", fragment.text)
         if questions:
             return questions[-1].strip()
@@ -353,6 +398,18 @@ def _original_literal(text, normalized):
     return ""
 
 
+def location_statement(clause, part, previous):
+    """Complete a place-only message after an explicit first-person cue."""
+    if previous is None or evidence_cues(part.text) != clause or "?" in part.text or "¿" in part.text:
+        return clause
+    hint = evidence_cues(previous.text)
+    if (previous.complete and "?" not in previous.text and "¿" not in previous.text
+            and (ORIGIN_PREFIX.fullmatch(hint) or WORK_AREA_CUE.fullmatch(hint))
+            and any(match.span() == (0, len(clause)) for match, _, _ in location_mentions(clause))):
+        return hint + " " + clause
+    return clause
+
+
 def repair_evidence_options(fragments, *, prior=""):
     """Offer a bounded vocabulary of already supportable literal proposals.
 
@@ -394,7 +451,8 @@ def repair_evidence_options(fragments, *, prior=""):
     for index, part in enumerate(fragments):
         for literal in declaration_segments(part.text, model_led=True):
             semantic = evidence_cues(literal)
-            for match, _, purpose in location_mentions(semantic):
+            previous = fragments[index - 1] if index else None
+            for match, _, purpose in location_mentions(location_statement(semantic, part, previous)):
                 if purpose:
                     offer(index, purpose, match[0])
             catalog = list(trade_mentions(literal, extra=EXTRA_TRADES))
@@ -482,11 +540,25 @@ def repair_profile_focus(choices):
     return None
 
 
+_EXPLICIT_CORRECTION = re.compile(r"\b(?:corrijo|me equivoque|quise decir|en realidad|correccion)\b")
+
+
 def repair_focus(fragments, choices):
-    return repair_goal(fragments) or repair_profile_focus(choices)
+    goal = repair_goal(fragments)
+    if goal:
+        return goal
+    if (len(choices) == 1 and fragments
+            and _EXPLICIT_CORRECTION.search(evidence_cues(fragments[-1].text))):
+        entry = next(iter(choices.values()))
+        if entry.f == "area" and entry.message_index == len(fragments) - 1:
+            return "area_correction"
+    if choices and all(item.f in {"area", "origin"} for item in choices.values()) and not latest_question(fragments):
+        if any(plain(commune) != plain(item.v) for item in choices.values() for commune in find_communes(item.v)):
+            return "colloquial_location"
+    return repair_profile_focus(choices)
 
 
-_NO_QUESTION_REPAIR = frozenset({"information", "trade_change", "channel", "exact_crew", "uncertain"})
+_NO_QUESTION_REPAIR = frozenset({"information", "trade_change", "channel", "exact_crew", "uncertain", "area_correction", "colloquial_location"})
 
 
 def repair_contract(fragments, prior):
@@ -524,11 +596,13 @@ def repair_wire_contract(fragments, prior):
     choices, rows, schema = repair_contract(fragments, prior)
     goal = repair_focus(fragments, choices)
     properties = dict(schema["properties"])
-    if goal == "trade_change":
+    distinct_location_roles = (goal == "colloquial_location" and len(choices) == 2
+                               and {item.f for item in choices.values()} == {"area", "origin"})
+    if goal == "trade_change" or distinct_location_roles:
         groups = {"1": list(choices.values())}
         properties["d"] = {"type": "array", "items": {"type": "string", "enum": ["1"]}, "maxItems": 1}
-        # Shared ID explicitly denotes the complete replacement; still expose
-        # both literal sources independently to the model.
+        # The shared ID selects two compatible facts as a unit. Preserve
+        # the independent literal sources on both rows.
         rows = [["1", *row[1:]] for row in rows]
     else:
         groups = {identifier: [item] for identifier, item in choices.items()}
@@ -553,8 +627,20 @@ def request_turn(context, fragments, *, revision="", policy="", accepted=(), fac
     prefix = "Mensajes nuevos (única fuente para datos nuevos):\n"
     if model_led and any(not item.complete for item in fragments):
         prefix = "Turno incompleto por límite de contexto. d debe ser vacío; pide aclaración si hace falta.\n" + prefix
-    if model_led and expanded_budget:
-        repair_choices, repair_groups, rows, repair_schema = repair_wire_contract(fragments, prior)
+    if model_led:
+        new_text = " ".join(evidence_cues(part.text) for part in fragments)
+        focused = fragments and (
+            repair_goal(fragments) == "uncertain"
+            or _EXPLICIT_CORRECTION.search(evidence_cues(fragments[-1].text))
+            or any(plain(commune) != match[0] for match, commune, _ in location_mentions(new_text))
+        )
+        if expanded_budget or focused:
+            choices, groups, rows, schema = repair_wire_contract(fragments, prior)
+            focus = repair_focus(fragments, choices)
+            if (expanded_budget or focus in {"area_correction", "colloquial_location"}
+                    or (focus == "uncertain" and not choices)):
+                repair_choices, repair_groups, repair_schema = choices, groups, schema
+    if repair_choices is not None:
         prefix = ("Citas candidatas [ID,mensaje,campo,valor,cita]; no son hechos guardados: " +
                   json.dumps(rows, ensure_ascii=False) + "\n" + prefix)
     batch = json.dumps([item.text for item in fragments], ensure_ascii=False)
@@ -562,10 +648,12 @@ def request_turn(context, fragments, *, revision="", policy="", accepted=(), fac
              + json.dumps([[field, value] for field, value, _ in accepted], ensure_ascii=False)
              + "\n" if accepted else "")
     history = "Ajuste: " + revision + "\n" + context if revision else context + "\n"
-    question = latest_question(fragments) if not model_led else None
-    if question and (len(fragments) > 1 or accepted or revision):
-        focus = "Consulta que debes resolver primero: " + json.dumps(question[:220], ensure_ascii=False) + "\n"
-        history = focus + history
+    thread_context = model_led and uses_thread_context(fragments)
+    question = latest_question(fragments, marked=thread_context) if not model_led or thread_context else None
+    if question and (thread_context or len(fragments) > 1 or accepted or revision):
+        label = ("Última pregunta detectada (si sigue pendiente): " if thread_context
+                 else "Consulta que debes resolver primero: ")
+        history = label + json.dumps(question[:220], ensure_ascii=False) + "\n" + history
     remaining = MAX_CONTEXT_CHARS - len(known + prefix + batch) - 1
     if model_led:
         if remaining < 0:
@@ -630,13 +718,43 @@ No repitas el mensaje, inventes datos, afirmes que hubo cambios en la ficha ni p
                                 "No preguntes por el oficio, no repitas la consulta del autor, ni inventes cupos o montos. "
                                 "q=none; r sin signos de interrogación. Conserva sólo citas propias verificadas si existen.\n"
                                 + instructions)
-            elif goal == "uncertain":
-                instructions = ("PRIORIDAD DEL REINTENTO: la persona expresa una posibilidad, no un hecho confirmado. "
-                                "Reconoce explícitamente que sigue pendiente de confirmar, sin afirmar que ejerce el oficio. "
-                                "Usa una señal explícita de incertidumbre en r, como «queda pendiente», «por confirmar» o "
-                                "«cuando tengas claro». Redacta con tus palabras y mantenlo condicional. "
-                                "No pidas datos de ficha.\n"
-                                + instructions)
+            elif goal == "uncertain" and not repair_choices:
+                instructions = (
+                    "Eres Galancito. La persona considera una posibilidad. Responde en chileno natural "
+                    "con una señal explícita de incertidumbre, como «queda pendiente» o «por confirmar». "
+                    "No confirmes oficio, disponibilidad ni datos de ficha. No hagas preguntas. "
+                    'Devuelve JSON. Ejemplo para «tal vez haga gasfitería»: '
+                    '{"d":[],"i":"clarification","q":"none","r":"Entiendo, por ahora queda pendiente de confirmar."} '
+                    "Redacta una frase propia que mantenga ese sentido."
+                )
+                if revision:
+                    instructions += " La respuesta anterior no dejó clara la condición. Expresa que el oficio queda por confirmar."
+            elif goal == "area_correction":
+                instructions = (
+                    "Eres Galancito. El último mensaje corrige explícitamente la comuna de trabajo. "
+                    "Lee la cita candidata del último mensaje. Si corresponde a su comuna de trabajo, "
+                    "selecciona su ID en d. La corrección reemplaza la zona anterior. No infieras dónde vive. "
+                    "Redacta un reconocimiento breve, sin afirmar que ya modificaste la ficha y sin preguntar. "
+                    'Devuelve JSON con d, i="intake", q="none" y r. Ejemplo de respuesta: '
+                    '{"d":["1"],"i":"intake","q":"none","r":"Gracias por aclarar en qué comuna trabajas."} '
+                    "Usa el ID real de la cita y responde con tus palabras."
+                )
+                if revision:
+                    instructions += " Reconoce la corrección en una frase declarativa."
+            elif goal == "colloquial_location":
+                instructions = (
+                    "Eres Galancito. Lee todos los mensajes nuevos en orden; una frase puede seguir en el mensaje siguiente. "
+                    "Selecciona los IDs de las comunas que la persona declaró. area es dónde trabaja, origin es de dónde viene. "
+                    "Las citas conservan el nombre tal como la persona lo escribió; no inventes otra comuna. "
+                    "Agradece o reconoce el dato en una frase declarativa, sin decir que guardaste nada. "
+                    'Devuelve JSON con d (lista de IDs), i="intake", q="none" y r (tu respuesta).'
+                )
+                if len(repair_choices) == 2 and len(repair_groups) == 1:
+                    instructions = (
+                        "Las dos citas expresan datos distintos: procedencia y zona de trabajo. "
+                        'Si son declaraciones propias, selecciona el ID compartido con d=["1"] para las dos. '
+                        + instructions
+                    )
         elif revision:
             instructions += "\nCorrige el resultado anterior sin alterar la evidencia original."
     elif revision or (not accepted and all(asks_for_explanation(item.text) for item in fragments)):
@@ -717,6 +835,15 @@ No repitas el mensaje, inventes datos, afirmes que hubo cambios en la ficha ni p
                     instructions += "\nOrientación aprobada: " + "\n".join(selected)
             else:
                 instructions += "\nOrientación aprobada: " + policy[:min(500, remaining_policy)]
+    if thread_context and (repair_choices is None or goal not in _NO_QUESTION_REPAIR):
+        instructions = (
+            "Sigue el hilo: lee el lote en orden como un solo turno y contrástalo con el último intercambio "
+            "y la ficha. Una corrección explícita más reciente prevalece. Responde primero la última consulta "
+            "pendiente, aunque antes haya entregado muchos datos. Si ya respondió lo necesario, reconoce o "
+            "resume brevemente lo pertinente y da el siguiente paso verificable sin reabrir la ficha. "
+            "Si falta algo para entender, indica lo que sí entendiste y pregunta sólo por el punto ambiguo. "
+            "El historial ayuda a interpretar referencias, pero nunca confirma datos nuevos.\n" + instructions
+        )
     if model_led:
         raw = generate_local_text(instructions, prompt, 2400, response_format=response_format, seed=42,
                                   structured_extended=True, structured_retry=expanded_budget)
@@ -791,12 +918,13 @@ def explicit_channel_declarations(fragments):
     return result if len({value for _, value, _ in result}) <= 1 else []
 
 
-def field_supported(field, value, clause, prior, message_statements):
+def field_supported(field, value, clause, prior, message_statements, *, model_led=False):
     """A literal quotation also has to support the role of its value."""
     if field in {"origin", "area"}:
         places = set(find_communes(value))
         if places:
-            supported = {commune for _, commune, purpose in location_mentions(clause) if purpose == field}
+            supported = {commune for match, commune, purpose in location_mentions(clause)
+                         if purpose == field and (not model_led or match[0] != "san pedro")}
             return places.issubset(supported)
         return field == "origin" and any(value in clause[cue.end():] for cue in ORIGIN_PREFIX.finditer(clause))
     if field == "crew":
@@ -878,6 +1006,7 @@ def supported_declarations(declarations, fragments, *, prior="", model_led=False
     found = []
     statements = {part: tuple(declaration_segments(part.text, model_led=model_led)) for part in fragments}
     semantic = evidence_cues if model_led else plain
+    previous = dict(zip(fragments[1:], fragments[:-1]))
     for item in declarations:
         evidence = plain(item.e)
         value = item.v.strip()
@@ -907,8 +1036,13 @@ def supported_declarations(declarations, fragments, *, prior="", model_led=False
         supported_value = value.casefold() if item.f in ENUMS else plain(value)
         fragment = next((part for part in reversed(possible)
                          if any(boundary.search(normalize_duration(clause))
-                                and field_supported(item.f, supported_value, semantic(clause), prior,
-                                                    tuple(semantic(statement) for statement in statements[part]))
+                                and field_supported(
+                                    item.f, supported_value,
+                                    location_statement(semantic(clause), part, previous.get(part))
+                                    if model_led and item.f in {"area", "origin"} else semantic(clause),
+                                    prior, tuple(semantic(statement) for statement in statements[part]),
+                                    model_led=model_led,
+                                )
                                 and (item.f != "channel" or channel_preference(semantic(clause)))
                                 for clause in statements[part])), None)
         if fragment is None or private_data(item.e):
@@ -985,7 +1119,7 @@ def validated_reply(decision, facts, declarations, context, fragments, *, prior=
             return None
     if UNCONFIRMED_ACTION.search(normalized_reply) or SPECULATIVE_CLAIM.search(normalized_reply):
         return reject("unsupported_claim")
-    question_text = latest_question(fragments)
+    question_text = latest_question(fragments, marked=model_led and uses_thread_context(fragments))
     if (not declarations and not question_text and has_tentative_claim(fragments, model_led=model_led)
             and not PENDING_CONFIRMATION.search(normalized_reply)
             and not (model_led and re.search(r"\b(?:cuando (?:tengas claro|sepas|decidas|puedas confirmar)|"
@@ -1072,8 +1206,7 @@ def apply_declarations(db, lead, declarations, *, model_led=False):
         at = fragment.at
         mid = fragment.message_id
         # "ahora" alone is not proof of a correction of every field.
-        correction = bool(re.search(r"\b(?:corrijo|me equivoque|quise decir|en realidad|correccion)\b",
-                                    evidence_cues(fragment.text))) if model_led else bool(CORRECTION.search(plain(fragment.text)))
+        correction = bool(_EXPLICIT_CORRECTION.search(evidence_cues(fragment.text))) if model_led else bool(CORRECTION.search(plain(fragment.text)))
         context = dict(sources.get("_declared_context") or {})
 
         def may_write(origin, known):
