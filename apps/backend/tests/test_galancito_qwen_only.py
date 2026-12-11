@@ -862,6 +862,6 @@ def test_exclusive_reexplains_the_previous_exchange_on_informal_followup(monkeyp
         return '{"d":[],"i":"question","q":"none","r":"Es el grupo de personas que va a trabajar contigo."}'
 
     monkeypatch.setattr(ctx, "generate_local_text", generate)
-    turn = ctx.request_turn(context, (part,), model_led=True)
+    turn = ctx.request_turn(context, (part,), model_led=True, previous_reply="Es un equipo de trabajo.")
     assert not turn.d and turn.q == "none"
     assert ctx.validated_reply(turn, {}, [], context, (part,), model_led=True) == turn.r

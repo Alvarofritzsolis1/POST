@@ -197,22 +197,6 @@ def uses_thread_context(fragments):
     ))
 
 
-_ADJACENT_EXCHANGE = "Último intercambio anterior (contexto, no hechos nuevos): "
-
-
-def previous_reply_from_context(context):
-    for line in context.splitlines():
-        if not line.startswith(_ADJACENT_EXCHANGE):
-            continue
-        try:
-            speaker, reply = json.loads(line.removeprefix(_ADJACENT_EXCHANGE))[-1]
-        except (IndexError, TypeError, ValueError):
-            return ""
-        if speaker == "GALANT" and isinstance(reply, str):
-            return reply
-    return ""
-
-
 def adjacent_exchange(turns):
     """Read up to the last delivered exchange in this contact's own thread."""
     exchange = []
@@ -235,7 +219,8 @@ def adjacent_exchange(turns):
 
 
 
-def memory_text(facts, turns, fragments, prior, evidence, guide, *, model_led=False, older_recall=()):
+def memory_text(facts, turns, fragments, prior, evidence, guide, *, model_led=False, older_recall=(),
+                previous_exchange=None):
     fields = {key: val for key, val in facts.items()
               if key not in {"display_name", "turn_changed", "manual_fields", "contact_phone", "contact_email"}
               and val not in (None, "", [], {}, "unknown")}
@@ -283,8 +268,11 @@ def memory_text(facts, turns, fragments, prior, evidence, guide, *, model_led=Fa
             packed = trial
     add("Ficha acumulada: " + json.dumps(packed, ensure_ascii=False))
     if model_led:
-        if uses_thread_context(fragments) and (exchange := adjacent_exchange(turns)):
-            add(_ADJACENT_EXCHANGE + json.dumps(exchange, ensure_ascii=False))
+        if uses_thread_context(fragments):
+            exchange = adjacent_exchange(turns) if previous_exchange is None else previous_exchange
+            if exchange:
+                add("Último intercambio anterior (contexto, no hechos nuevos): " +
+                    json.dumps(exchange, ensure_ascii=False))
         if evidence and (text := messenger_prompt_text(evidence_context(evidence[:1]))):
             add("Referencia de GALANT: " + text[:450])
         if guide and guide.explanation and (text := messenger_prompt_text(guide.explanation)):
@@ -640,18 +628,16 @@ class TurnContractError(ValueError):
 
 
 def request_turn(context, fragments, *, revision="", policy="", accepted=(), facts=None, model_led=False,
-                 expanded_budget=False, prior=""):
+                 expanded_budget=False, prior="", previous_reply=""):
     repair_choices = None
     repair_groups = None
     repair_schema = None
     goal = None
-    previous_reply = ""
     prefix = "Mensajes nuevos (única fuente para datos nuevos):\n"
     if model_led and any(not item.complete for item in fragments):
         prefix = "Turno incompleto por límite de contexto. d debe ser vacío; pide aclaración si hace falta.\n" + prefix
     if model_led:
         new_text = " ".join(evidence_cues(part.text) for part in fragments)
-        previous_reply = previous_reply_from_context(context)
         explain_previous = (fragments and previous_reply
                             and re.fullmatch(r"(?:no cacho|no entendi)(?: eso)?(?: como asi)?|como asi|a que te refieres",
                                              evidence_cues(fragments[-1].text)))
