@@ -18,6 +18,7 @@ from .security import authorized_user, administrator
 from . import network_bne as bne
 from . import network_bne_connections as connections
 from .ai_gateway import encryption_ready
+from .network_bne_copy import suggest_copy, suggest_offer
 
 router = APIRouter(prefix="/api/v1/network/bne", tags=["BNE TEST"])
 
@@ -245,11 +246,34 @@ def draft(rid: str, user: User = Depends(authorized_user), db: Session = Depends
         db.commit()
     return view(row)
 
+class BneCopyInput(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    description: str = Field(min_length=10,max_length=1800)
+    title: str | None = Field(default=None,min_length=3,max_length=100)
+    version: int = Field(ge=0)
+
+@router.post("/requirements/{rid}/copy-suggestion")
+def copy_suggestion(rid: str,body: BneCopyInput,user: User=Depends(authorized_user),db: Session=Depends(get_db)):
+    req=scoped(db,user,rid)
+    row=record(db,user,rid)
+    if req.state!="published" or req.search_outcome or req.version!=body.version or row is None or row.state not in {"draft","rejected"}:
+        raise HTTPException(409,"La solicitud o el borrador cambió. Actualiza antes de redactar.")
+    site=db.get(Worksite,req.site_id)
+    if not site or site.org_id!=user.org_id:
+        raise HTTPException(404,"Obra no encontrada")
+    try:
+        if body.title is not None:
+            return suggest_offer(db,title=body.title,description=body.description,site_name=site.name)
+        return suggest_copy(db,description=body.description,site_name=site.name)
+    except ValueError as exc:
+        raise HTTPException(422,str(exc)) from None
+
 class Offer(BaseModel):
     model_config = ConfigDict(extra="forbid")
     version: int = Field(ge=1)
     draft_revision: int = Field(ge=0)
     catalog_environment: Literal["TEST"] = "TEST"
+    search_kind: Literal["plant","direct_worksite"]
     salary_clp: int = Field(gt=0,le=100000000)
     weekly_hours: int = Field(gt=0,le=45)
     confirmed: Literal[True]
@@ -271,13 +295,13 @@ class Offer(BaseModel):
 DRAFT_FIELDS = {"tituloOferta","descripcionOferta","idOcupacion","idNivelCargo","experienciaRequerida",
                 "fechaInicioPublicacion","idDiasPublicacion","idTipoContrato","idTipoJornada",
                 "codigoRangoSalarial","fechaIncorporacion","idRegion","idComuna","numeroPuestos",
-                "salary_clp","weekly_hours","catalog_environment"}
+                "salary_clp","weekly_hours","catalog_environment","search_kind"}
 
 class DraftInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     version: int = Field(ge=1)
     draft_revision: int = Field(ge=0)
-    fields: dict[str, str] = Field(max_length=17)
+    fields: dict[str, str] = Field(max_length=18)
 
 @router.put("/requirements/{rid}/draft")
 def save_draft(rid: str, body: DraftInput, user: User = Depends(authorized_user), db: Session = Depends(get_db)):
@@ -290,6 +314,8 @@ def save_draft(rid: str, body: DraftInput, user: User = Depends(authorized_user)
         raise HTTPException(409,"La solicitud o el borrador cambió. Recarga los datos.")
     if any(k not in DRAFT_FIELDS or len(v)>(1800 if k=="descripcionOferta" else 100) for k,v in body.fields.items()):
         raise HTTPException(422,"Campos de borrador inválidos")
+    if body.fields.get("search_kind","") not in {"","plant","direct_worksite","contractor"}:
+        raise HTTPException(422,"Tipo de búsqueda inválido")
     if body.fields.get("catalog_environment","TEST") not in {"TEST","PRODUCTION","NONE"}:
         raise HTTPException(422,"Ambiente de catálogo inválido")
     if has_contact(body.fields.get("tituloOferta","")+" "+body.fields.get("descripcionOferta","")):
@@ -359,7 +385,7 @@ def publish(rid: str, body: Offer, user: User = Depends(authorized_user), db: Se
     row.state, row.actor_id, row.updated_at = "sending", user.id, utcnow()
     event(db,user,"requirement",rid,None,{"bne_state":"sending"},"Envío BNE TEST confirmado")
     db.commit() # Durable reservation before the external POST. Never blindly retry.
-    payload = body.model_dump(mode="json",exclude={"version","confirmed","salary_clp","weekly_hours","draft_revision","catalog_environment"})
+    payload = body.model_dump(mode="json",exclude={"version","confirmed","salary_clp","weekly_hours","draft_revision","catalog_environment","search_kind"})
     # BNE documents ISO-8601 timestamps with Chilean local offset for publication.
     from datetime import datetime, time
     from zoneinfo import ZoneInfo
