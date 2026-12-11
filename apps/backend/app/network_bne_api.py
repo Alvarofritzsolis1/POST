@@ -18,6 +18,7 @@ from .security import authorized_user, administrator
 from . import network_bne as bne
 from . import network_bne_connections as connections
 from .ai_gateway import encryption_ready
+from .network_bne_copy import suggest_copy
 
 router = APIRouter(prefix="/api/v1/network/bne", tags=["BNE TEST"])
 
@@ -244,6 +245,25 @@ def draft(rid: str, user: User = Depends(authorized_user), db: Session = Depends
         event(db,user,"requirement",rid,None,{"bne_state":"draft"},"Canal BNE seleccionado")
         db.commit()
     return view(row)
+
+class BneCopyInput(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    description: str = Field(min_length=10,max_length=1800)
+    version: int = Field(ge=0)
+
+@router.post("/requirements/{rid}/copy-suggestion")
+def copy_suggestion(rid: str,body: BneCopyInput,user: User=Depends(authorized_user),db: Session=Depends(get_db)):
+    req=scoped(db,user,rid)
+    row=record(db,user,rid)
+    if req.state!="published" or req.search_outcome or req.version!=body.version or row is None or row.state not in {"draft","rejected"}:
+        raise HTTPException(409,"La solicitud o el borrador cambió. Actualiza antes de redactar.")
+    site=db.get(Worksite,req.site_id)
+    if not site or site.org_id!=user.org_id:
+        raise HTTPException(404,"Obra no encontrada")
+    try:
+        return suggest_copy(db,description=body.description,site_name=site.name)
+    except ValueError as exc:
+        raise HTTPException(422,str(exc)) from None
 
 class Offer(BaseModel):
     model_config = ConfigDict(extra="forbid")
