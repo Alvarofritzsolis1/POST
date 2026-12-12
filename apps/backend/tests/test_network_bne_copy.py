@@ -52,3 +52,13 @@ def test_offer_rejects_title_invention_and_invalid_json(monkeypatch):
     assert out["title_source"]==out["source"]=="original"
     monkeypatch.setattr(copy,"infer",lambda *a,**k:'invalid json')
     assert copy.suggest_offer(None,title="CARPINTERIA INTERIOR",description="CARPINTERIA EN INTERIORES")["source"]=="original"
+
+
+def test_initial_offer_uses_exact_public_title_only():
+    result=copy.initial_offer("Carpinteria en interiores","Se requiere personal para labores de Carpintería.","Carpintería")
+    assert result["title"]=="Carpintero/a de interiores"
+    assert "carpintería en interiores" in result["description"]
+    assert "puertas" not in result["description"]
+    assert copy.initial_offer("Carpinteria en interiores","Instalación de puertas y marcos","Carpintería") is None
+    assert copy.initial_offer("Carpinteria en interiores","Se requiere personal para labores de Carpintería.","Carpintería","Carpinteria en interiores") is None
+    assert copy.initial_offer("Carpinteria en interiores y techos","Se requiere personal para labores de Carpintería.","Carpintería") is None

@@ -2,7 +2,7 @@ import type {Requirement} from "./networkApi";
 import {tradeFor} from "./networkRecruitmentCatalog";
 export type Choice={id:number;codigo?:string;nombre:string};
 export type Defaults={salary:number;hours:number;today:string;suggested_start:string};
-export type Preparation={public_location:string;location:{commune:string;region:string}|null;site_hint:{commune:string;region:string}|null;location_source:string;defaults:Record<string,string|number>;revision:number;can_remember:boolean;conditions?:{start?:string;start_source?:string;experience?:number;salary?:number;contract_kind?:string;manual_trade:boolean}};
+export type Preparation={editorial?:{title:string;description:string;original_title:string;original_description:string}|null;public_location:string;location:{commune:string;region:string}|null;site_hint:{commune:string;region:string}|null;location_source:string;defaults:Record<string,string|number>;revision:number;can_remember:boolean;conditions?:{start?:string;start_source?:string;experience?:number;salary?:number;contract_kind?:string;manual_trade:boolean}};
 const norm=(s:string)=>s.slice(0,256).normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim();
 function unique(options:Choice[]|undefined,match:(o:Choice)=>boolean):string|undefined{
  const list=(options||[]).filter(match);return list.length===1?String(list[0].id):undefined;
@@ -45,15 +45,15 @@ function occupation(options:Choice[]|undefined,specialty:string){
  return firstExact(options,[specialty,...(aliases[trade?.id||norm(specialty)]||[])]);
 }
 export function incompatibleLevel(name:string,manual:boolean):boolean{
- return manual&&/ejecutiv|gerent|directiv|direccion|jefatura|supervisor|alta gerencia|administrativ|secretari|oficinista/.test(norm(name));
+ return manual&&/ejecutiv|gerent|directiv|direccion|jefatura|supervisor|alta gerencia|administrativ|secretari|oficinista|profesional/.test(norm(name));
 }
 function operationalLevel(options:Choice[]|undefined):string|undefined{
  const choices=(options||[]).filter(o=>!incompatibleLevel(o.nombre,true));
  return firstExact(choices,["Operario","Operativo","Trabajador","Trabajadores","Operarios","Maestro","Personal operativo","Trabajador no calificado","Trabajador calificado","Obrero"])
    ||unique(choices,o=>/^(trabajador(?:es)?(?: as)? |operario(?:s)? |operativo )/.test(norm(o.nombre)));
 }
-function contractChoice(options:Choice[]|undefined,kind:string|undefined){
- const names:Record<string,string[]>={obra:["Contrato por obra o faena","Por obra o faena","Obra o faena","Contrato por obra","Contrato por faena"],fijo:["Contrato a plazo fijo","Contrato plazo fijo","Plazo fijo"],indefinido:["Contrato indefinido","Indefinido"]};
+export function contractChoice(options:Choice[]|undefined,kind:string|undefined){
+ const names:Record<string,string[]>={obra:["Contrato por obra o faena","Por obra o faena","Obra o faena","Contrato por obra","Contrato por faena","Contrato por obra o faena determinada","Por obra o faena determinada","Obra o faena determinada"],fijo:["Contrato a plazo fijo","Contrato plazo fijo","Plazo fijo"],indefinido:["Contrato indefinido","Indefinido"]};
  return firstExact(options,names[kind||""]||[]);
 }
 function regionMatch(options:Choice[]|undefined,region:string){
@@ -82,7 +82,8 @@ export function autoBneFields(req:Requirement,d:Defaults,options:Record<string,C
  put("idOcupacion",label("occupations",saved.occupation)||occupation(options.occupations,req.specialty));
  const rememberedLevel=typeof saved.level==="string"&&!incompatibleLevel(saved.level,!!conditions?.manual_trade)?label("levels",saved.level):undefined;
  put("idNivelCargo",rememberedLevel||(conditions?.manual_trade?operationalLevel(options.levels):undefined));
- put("idTipoContrato",contractChoice(options.contracts,conditions?.contract_kind)||label("contracts",saved.contract));
+ // Default to obra/faena for a new draft, but never override an explicit employment condition.
+ put("idTipoContrato",contractChoice(options.contracts,conditions?.contract_kind||"obra"));
  if(typeof conditions?.experience==="number")put("experienciaRequerida",String(conditions.experience));
  else if(typeof saved.experience==="number")put("experienciaRequerida",String(saved.experience));
  put("idTipoJornada",unique(options.schedules,o=>["jornada completa","completa","tiempo completo"].includes(norm(o.nombre))));

@@ -1263,21 +1263,34 @@ def test_bne_web_credentials_admin_only_encrypted_and_separate(network,monkeypat
     data={"environment":"PRODUCTION","rut":"76123456-7","consumer_key":"synthetic-key","consumer_secret":"synthetic-secret","revision":0}
     assert n["send"](n["a"],"/bne/connections",data,"PUT").status_code==403
     assert n["admin"].get(ROOT+"/bne/connections").status_code==200
+    assert n["admin"].get(ROOT+"/bne/status").json()["production_publication_allowed"] is False
+    test=n["send"](n["admin"],"/bne/connections",{**data,"environment":"TEST","consumer_key":"synthetic-test-key"},"PUT")
+    assert test.status_code==200,test.text
+    assert test.json()["company_id"]==101
+    assert test.json()["publication_allowed"] is False
+    status=n["admin"].get(ROOT+"/bne/status").json()
+    assert status["configured"] is False and status["production_publication_allowed"] is False
     result=n["send"](n["admin"],"/bne/connections",data,"PUT")
     assert result.status_code==200,result.text
     assert result.json()["company_id"]==202
-    assert result.json()["publication_allowed"] is False
+    assert result.json()["publication_allowed"] is True
     assert "synthetic" not in result.text
-    assert n["admin"].get(ROOT+"/bne/status").json()["configured"] is False
+    status=n["admin"].get(ROOT+"/bne/status").json()
+    assert status["configured"] is True and status["production_publication_allowed"] is True
+    assert status["environment"]=="PRODUCTION"
     assert n["send"](n["admin"],"/bne/connections",data,"PUT").status_code==409
-    test=n["send"](n["admin"],"/bne/connections",{**data,"environment":"TEST"},"PUT")
-    assert test.status_code==200,test.text
-    assert test.json()["company_id"]==101
-    assert n["admin"].get(ROOT+"/bne/status").json()["configured"] is True
     with n["Session"]() as db:
         rows=list(db.scalars(select(NetworkBneConnection)))
         assert len(rows)==2
         assert all("synthetic" not in row.encrypted_key and "synthetic" not in row.encrypted_secret for row in rows)
+        prod=next(row for row in rows if row.environment=="PRODUCTION")
+        prod_client,prod_id=connections.production_ready(db,prod.org_id)
+        test_client,test_id=connections.test_ready(db,prod.org_id)
+        assert (prod_id,test_id)==(202,101)
+        assert prod_client.environment=="PRODUCTION" and prod_client.production_operations
+        assert test_client.environment=="TEST" and not test_client.production_operations
+        assert prod_client.key=="synthetic-key" and test_client.key=="synthetic-test-key"
+        assert prod_client.cache_key!=test_client.cache_key
     outsider=n["login"]("outside@network.example.cl")
     assert outsider.get(ROOT+"/bne/connections").json()["connections"]==[]
     assert "synthetic" not in n["admin"].get(ROOT+"/bne/connections").text

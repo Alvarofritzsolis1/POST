@@ -111,3 +111,42 @@ def suggest_offer(db, *, title: str, description: str, site_name: str = "") -> d
     if "ia" in (result["source"], result["title_source"]):
         result["message"] = "Propuesta de IA local. Comprueba ambos campos antes de aplicar."
     return result
+
+
+# Known public activity labels. Only expand an exact label, never infer extra tasks.
+PUBLIC_ROLES = {
+    "carpinteria en interiores": ("Carpintero/a de interiores", "trabajos de carpintería en interiores"),
+    "carpinteria en exterior": ("Carpintero/a de exteriores", "trabajos de carpintería en exteriores"),
+    "carpinteria en exteriores": ("Carpintero/a de exteriores", "trabajos de carpintería en exteriores"),
+    "pintura en interiores": ("Pintor/a de interiores", "trabajos de pintura en interiores"),
+    "pintura en exteriores": ("Pintor/a de exteriores", "trabajos de pintura en exteriores"),
+    "pintura en exterior": ("Pintor/a de exteriores", "trabajos de pintura en exteriores"),
+    "pintura exterior": ("Pintor/a de exteriores", "trabajos de pintura en exteriores"),
+    "pintura interior": ("Pintor/a de interiores", "trabajos de pintura en interiores"),
+    "carpinteria": ("Carpintero/a", "trabajos de carpintería"),
+    "pintura": ("Pintor/a", "trabajos de pintura"),
+    "gasfiteria": ("Gásfiter", "trabajos de gasfitería"),
+    "electricidad": ("Electricista", "trabajos de electricidad"),
+    "enfierradura": ("Enfierrador/a", "trabajos de enfierradura"),
+    "moldajes": ("Maestro/a de moldajes", "trabajos de moldajes"),
+    "albanileria": ("Albañil", "trabajos de albañilería"),
+    "soldadura": ("Soldador/a", "trabajos de soldadura"),
+}
+
+def initial_offer(title: str, description: str, specialty: str, site_name: str = "") -> dict | None:
+    """Improve an exact generic employment draft without inventing facts or using AI."""
+    if not all(public_input(v, site_name) for v in (title, description, specialty)):
+        return None
+    key = plain(title).strip(" .")
+    role = PUBLIC_ROLES.get(key)
+    if not role:
+        return None
+    generic = "se requiere personal para labores de " + plain(specialty).strip(" .")
+    if plain(description).strip(" .") not in {generic, key}:
+        return None
+    new_title, activity = role
+    proposed = "Buscamos personal para realizar " + activity + "."
+    if not public_input(new_title, site_name) or not public_input(proposed, site_name):
+        return None
+    return {"title": new_title, "description": proposed, "original_title": title,
+            "original_description": description}

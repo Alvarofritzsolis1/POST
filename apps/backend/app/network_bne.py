@@ -1,4 +1,4 @@
-"""BNE integration manual v1.1. Offer operations TEST only; no secret or candidate data in logs."""
+"""BNE integration manual v1.1. Offer operations scoped to authorized environment; no secret or candidate data in logs."""
 from __future__ import annotations
 import json
 import time
@@ -42,7 +42,7 @@ def configured(org_id):
     return bool(cfg.bne_enabled and cfg.bne_org_id == org_id and cfg.bne_company_id > 0
                 and cfg.bne_consumer_key and cfg.bne_consumer_secret)
 
-def _request(method, path, body=None, bearer="", timeout=30, binary=False, environment="TEST"):
+def _request(method, path, body=None, bearer="", timeout=30, binary=False, environment="TEST", production_operations=False):
     global _next
     correlation = str(uuid4())
     if not path.startswith("/") or path.startswith("//") or any(c in path for c in ("\r","\n","#")):
@@ -63,7 +63,8 @@ def _request(method, path, body=None, bearer="", timeout=30, binary=False, envir
         lookup = re.fullmatch(r"/empresa-microservice/empresarios/busqueda-rut\?rut=[0-9]{7,8}-[0-9K]", path)
         summary = re.fullmatch(r"/empresa-microservice/empresarios/[0-9]{1,10}/resumen", path)
         catalog_read = path in {value for key,value in CATALOGS.items() if key!="reasons"} or re.fullmatch(r"/localizacion-maestra-microservice/regiones/[0-9]{1,10}/comunas",path)
-        if not ((method == "POST" and path == TOKEN) or (method == "GET" and (lookup or summary or catalog_read))):
+        offer_operation = production_operations and ((method=="POST" and (path==O+"/ofertas/v2" or re.fullmatch(re.escape(O)+r"/ofertas/[0-9]{1,20}/postulantes/busqueda\?page=[0-9]{1,5}&size=20",path))) or (method=="GET" and (path==CATALOGS["reasons"] or re.fullmatch(re.escape(O)+r"/ofertas/[0-9]{1,20}/postulantes/[0-9]{1,20}/cv-bne",path))) or (method=="PATCH" and re.fullmatch(re.escape(O)+r"/ofertas/[0-9]{1,20}/activar",path)))
+        if not ((method == "POST" and path == TOKEN) or (method == "GET" and (lookup or summary or catalog_read)) or offer_operation):
             raise BneError(403, correlation)
         conn = HTTPSConnection("api.bne.cl", timeout=timeout, context=_tls)
     elif environment == "TEST":

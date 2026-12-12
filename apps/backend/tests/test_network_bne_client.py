@@ -171,7 +171,7 @@ def test_bne_explicit_salary_and_experience_range():
 
 def test_bne_employment_intent_is_required_and_internal():
     from datetime import date
-    data=dict(version=1,draft_revision=0,confirmed=True,catalog_environment="TEST",
+    data=dict(version=1,draft_revision=0,confirmed=True,catalog_environment="PRODUCTION",
               salary_clp=600000,weekly_hours=42,tituloOferta="Carpintero",descripcionOferta="Carpintería en interiores",
               idOcupacion=1,idNivelCargo=1,experienciaRequerida=0,fechaInicioPublicacion=date(2026,12,11),
               idDiasPublicacion=1,idTipoContrato=1,idTipoJornada=1,codigoRangoSalarial="S02",
@@ -182,3 +182,28 @@ def test_bne_employment_intent_is_required_and_internal():
     for kind in ("plant","direct_worksite"):
         offer=Offer.model_validate({**data,"search_kind":kind})
         assert "search_kind" not in offer.model_dump(exclude={"search_kind"})
+
+
+def test_real_offer_transport_is_scoped(monkeypatch):
+    calls=[]
+    class Reply:
+        status=201
+        def read(self,size): return b'{"idOferta":12,"codigoOferta":"real"}'
+    class Connection:
+        def __init__(self,host,**kwargs): assert host=="api.bne.cl"
+        def request(self,method,path,**kwargs): calls.append((method,path))
+        def getresponse(self): return Reply()
+        def close(self): pass
+    monkeypatch.setattr(bne,"HTTPSConnection",Connection)
+    monkeypatch.setattr(bne.time,"sleep",lambda _:None)
+    assert bne._request("POST",bne.O+"/ofertas/v2",{},environment="PRODUCTION",production_operations=True)[0]==201
+    with pytest.raises(bne.BneError):
+        bne._request("POST",bne.O+"/ofertas/otro",{},environment="PRODUCTION",production_operations=True)
+    assert calls==[("POST",bne.O+"/ofertas/v2")]
+
+def test_historical_environment_never_inferred_from_current_connection():
+    from types import SimpleNamespace
+    from app.network_bne_api import offer_environment
+    assert offer_environment(SimpleNamespace(draft_data=None))=="TEST"
+    assert offer_environment(SimpleNamespace(draft_data={"catalog_environment":"TEST"}))=="TEST"
+    assert offer_environment(SimpleNamespace(draft_data={"catalog_environment":"PRODUCTION"}))=="PRODUCTION"

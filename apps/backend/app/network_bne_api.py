@@ -1,4 +1,4 @@
-"""Scoped TEST pilot. No live production publication, no persistent candidate profiles."""
+"""Scoped real BNE employment publication; historical TEST offers retain their environment."""
 from __future__ import annotations
 from datetime import date, timedelta
 from .bne_defaults import chile_today, ordinary_hours, salary_code, normalize, has_contact, requirement_conditions, manual_trade, managerial_level
@@ -18,17 +18,21 @@ from .security import authorized_user, administrator
 from . import network_bne as bne
 from . import network_bne_connections as connections
 from .ai_gateway import encryption_ready
-from .network_bne_copy import suggest_copy, suggest_offer
+from .network_bne_copy import suggest_copy, suggest_offer, initial_offer
 
-router = APIRouter(prefix="/api/v1/network/bne", tags=["BNE TEST"])
+router = APIRouter(prefix="/api/v1/network/bne", tags=["BNE"])
 
 def reviewer(db, user):
     if not can_review_network(db, user):
         raise HTTPException(403, "Sin permiso de gestión de avisos")
 
-def ready(db, user):
+def ready(db, user, environment="PRODUCTION"):
     reviewer(db,user)
-    return connections.test_ready(db,user.org_id)
+    if environment=="PRODUCTION":
+        return connections.production_ready(db,user.org_id)
+    if environment=="TEST":
+        return connections.test_ready(db,user.org_id)
+    raise HTTPException(409,"Ambiente BNE inválido")
 
 def scoped(db, user, rid):
     reviewer(db,user)
@@ -38,24 +42,28 @@ def record(db, user, rid):
     return db.scalar(select(NetworkBnePublication).where(
         NetworkBnePublication.org_id == user.org_id, NetworkBnePublication.requirement_id == rid))
 
+def offer_environment(row):
+    # Historical sends predate the stored environment and were exclusively TEST.
+    return "PRODUCTION" if (row.draft_data or {}).get("catalog_environment")=="PRODUCTION" else "TEST"
+
 def view(row):
     return {"state":row.state,"offer_id":row.offer_id,"offer_code":row.offer_code,
             "draft_data":row.draft_data,"draft_revision":row.draft_revision,"draft_requirement_version":row.draft_requirement_version,
-            "http_status":row.http_status,"updated_at":row.updated_at,"environment":"TEST"}
+            "http_status":row.http_status,"updated_at":row.updated_at,"environment":offer_environment(row)}
 
 def external_error(exc):
     # No raw upstream bodies: may contain contact details.
-    return HTTPException(429 if exc.status == 429 else 502, f"BNE TEST respondió HTTP {exc.status}. Revisa credenciales, permisos o conexión.")
+    return HTTPException(429 if exc.status == 429 else 502, f"BNE respondió HTTP {exc.status}. Revisa credenciales, permisos o conexión.")
 
 @router.get("/status")
 def status(user: User = Depends(authorized_user), db: Session = Depends(get_db)):
     reviewer(db,user)
     test=connections.find_connection(db,user.org_id,"TEST")
     prod=connections.find_connection(db,user.org_id,"PRODUCTION")
-    return {"configured":bool(test and encryption_ready()) or (not test and bne.configured(user.org_id)),"environment":"TEST",
+    return {"configured":bool(prod and prod.verified_at and encryption_ready()),"environment":"PRODUCTION",
             "production_verified_at":prod.verified_at if prod and encryption_ready() else None,
             "test_verified_at":test.verified_at if test and encryption_ready() else None,
-            "production_publication_allowed":False}
+            "production_publication_allowed":bool(prod and prod.verified_at and encryption_ready())}
 
 class ConnectionInput(BaseModel):
     model_config=ConfigDict(extra="forbid")
@@ -70,7 +78,7 @@ def list_connections(response: Response,user: User=Depends(administrator),db: Se
     response.headers["Cache-Control"]="no-store"
     rows=[connections.find_connection(db,user.org_id,env) for env in ("TEST","PRODUCTION")]
     return {"encryption_ready":encryption_ready(),"connections":[connections.public_view(r) for r in rows if r],
-            "production_publication_allowed":False}
+            "production_publication_allowed":any(r and r.environment=="PRODUCTION" and r.verified_at for r in rows) and encryption_ready()}
 
 @router.put("/connections")
 def configure_connection(body: ConnectionInput,response: Response,user: User=Depends(administrator),db: Session=Depends(get_db)):
@@ -119,12 +127,12 @@ def verify(user: User = Depends(administrator), db: Session = Depends(get_db)):
         raise external_error(exc) from None
     if result != 200 or not isinstance(data,dict) or str(data.get("idEmpresario"))!=str(company_id):
         raise HTTPException(502,"No se pudo verificar la empresa BNE")
-    return {"verified":True,"environment":"TEST","correlation_id":correlation}
+    return {"verified":True,"environment":"PRODUCTION","correlation_id":correlation}
 
 def catalog_client(db,user,environment):
     reviewer(db,user)
     if environment=="TEST":
-        return ready(db,user)[0]
+        return ready(db,user,"TEST")[0]
     row=connections.find_connection(db,user.org_id,"PRODUCTION")
     if not row:
         raise HTTPException(409,"Configura BNE antes de consultar catálogos oficiales")
@@ -146,7 +154,8 @@ def preparation(rid: str,user: User=Depends(authorized_user),db: Session=Depends
         location=location_hint(area)
     # A private site name is not proof of a commune; never include it in the public copy.
     hint=location_hint(site.name) if site and site.org_id==user.org_id and not location and not public and not area else None
-    return {"public_location":public or area,"location":location,"site_hint":hint,
+    editorial=initial_offer(req.title[:100],req.public_summary or ("Se requiere personal para labores de "+req.specialty+"."),req.specialty,site.name) if site and site.org_id==user.org_id else None
+    return {"editorial":editorial,"public_location":public or area,"location":location,"site_hint":hint,
             "location_source":"solicitud" if public else "obra guardada" if saved and saved.location else "zona pública de obra" if area else "",
             "defaults":(saved.specialties or {}).get(req.specialty_key,{}) if saved else {},
             "conditions":requirement_conditions(req),
@@ -212,9 +221,9 @@ def remember_worksite(rid: str,body: WorksiteDefaultsInput,user: User=Depends(ad
 
 @router.get("/catalog/{name}")
 def catalog(name: Literal["regions","communes","occupations","levels","days","contracts","schedules","salary","reasons"],
-            region: int | None = Query(None, ge=1), environment: Literal["TEST","PRODUCTION"]="TEST",
+            region: int | None = Query(None, ge=1), environment: Literal["TEST","PRODUCTION"]="PRODUCTION",
             user: User = Depends(authorized_user), db: Session = Depends(get_db)):
-    client=catalog_client(db,user,environment)
+    client=ready(db,user,environment)[0] if name=="reasons" else catalog_client(db,user,environment)
     try:
         return client.catalog(name,region)
     except bne.BneError as exc:
@@ -263,6 +272,9 @@ def copy_suggestion(rid: str,body: BneCopyInput,user: User=Depends(authorized_us
         raise HTTPException(404,"Obra no encontrada")
     try:
         if body.title is not None:
+            seed=initial_offer(body.title,body.description,req.specialty,site.name)
+            if seed:
+                return {"title":seed["title"],"suggestion":seed["description"],"source":"automatico","title_source":"automatico","message":"Redacción preparada a partir de las labores indicadas. Revisa antes de aplicar."}
             return suggest_offer(db,title=body.title,description=body.description,site_name=site.name)
         return suggest_copy(db,description=body.description,site_name=site.name)
     except ValueError as exc:
@@ -272,7 +284,7 @@ class Offer(BaseModel):
     model_config = ConfigDict(extra="forbid")
     version: int = Field(ge=1)
     draft_revision: int = Field(ge=0)
-    catalog_environment: Literal["TEST"] = "TEST"
+    catalog_environment: Literal["PRODUCTION"]
     search_kind: Literal["plant","direct_worksite"]
     salary_clp: int = Field(gt=0,le=100000000)
     weekly_hours: int = Field(gt=0,le=45)
@@ -310,6 +322,8 @@ def save_draft(rid: str, body: DraftInput, user: User = Depends(authorized_user)
     row=record(db,user,rid)
     if not row or row.state not in {"draft","rejected"} or req.state!="published" or req.search_outcome:
         raise HTTPException(409,"El borrador ya no está disponible")
+    if row.offer_id:
+        raise HTTPException(409,"La oferta ya tiene ID confirmado; no se permite cambiar su ambiente")
     if req.version!=body.version or row.draft_revision!=body.draft_revision:
         raise HTTPException(409,"La solicitud o el borrador cambió. Recarga los datos.")
     if any(k not in DRAFT_FIELDS or len(v)>(1800 if k=="descripcionOferta" else 100) for k,v in body.fields.items()):
@@ -320,7 +334,9 @@ def save_draft(rid: str, body: DraftInput, user: User = Depends(authorized_user)
         raise HTTPException(422,"Ambiente de catálogo inválido")
     if has_contact(body.fields.get("tituloOferta","")+" "+body.fields.get("descripcionOferta","")):
         raise HTTPException(422,"No guardes información de contacto en el aviso público")
-    row.draft_data=body.fields
+    row.draft_data={**body.fields}
+    if row.draft_data.get("search_kind")=="direct_worksite":
+        row.draft_data["search_kind"]="plant"
     row.draft_requirement_version=req.version
     row.draft_revision+=1
     row.actor_id=user.id
@@ -331,7 +347,7 @@ def save_draft(rid: str, body: DraftInput, user: User = Depends(authorized_user)
 
 @router.post("/requirements/{rid}/publish")
 def publish(rid: str, body: Offer, user: User = Depends(authorized_user), db: Session = Depends(get_db)):
-    client,company_id=ready(db,user)
+    client,company_id=ready(db,user,body.catalog_environment)
     initial_req=scoped(db,user,rid)
     if has_contact(body.descripcionOferta+" "+body.tituloOferta):
         raise HTTPException(422,"No incluyas datos de contacto ni enlaces en la oferta BNE")
@@ -345,12 +361,12 @@ def publish(rid: str, body: Offer, user: User = Depends(authorized_user), db: Se
     if body.fechaInicioPublicacion < chile_today():
         raise HTTPException(422,"No se permite publicar con fecha de inicio pasada")
     if body.salary_clp < cfg.bne_minimum_salary or body.weekly_hours != ordinary_hours(body.fechaIncorporacion):
-        raise HTTPException(422,"Este piloto requiere jornada ordinaria completa y remuneración igual o superior al mínimo general vigente")
+        raise HTTPException(422,"Verifica la jornada ordinaria completa y la remuneración mínima vigente")
     try: salary_options=client.catalog("salary")
     except bne.BneError as exc: raise external_error(exc) from None
     if salary_code(salary_options,body.salary_clp) != body.codigoRangoSalarial:
         raise HTTPException(422,"No se pudo verificar el tramo salarial con el catálogo vigente BNE")
-    # Validate all coded inputs against the actual TEST catalog, not example IDs.
+    # Validate all coded inputs against the actual production catalog, not example IDs.
     for key,val,field in [
         ("occupations",body.idOcupacion,"id"),("levels",body.idNivelCargo,"id"),
         ("days",body.idDiasPublicacion,"id"),("contracts",body.idTipoContrato,"id"),
@@ -366,9 +382,9 @@ def publish(rid: str, body: Offer, user: User = Depends(authorized_user), db: Se
         if key=="schedules" and normalize(matching[0].get("nombre")) not in {"jornada completa","completa","tiempo completo"}:
             raise HTTPException(422,"Selecciona jornada completa según el catálogo BNE")
     lock_org(db,user)
-    current_client,current_company=ready(db,user)
+    current_client,current_company=ready(db,user,body.catalog_environment)
     if current_company!=company_id or getattr(current_client,"cache_key",None)!=getattr(client,"cache_key",None):
-        raise HTTPException(409,"La conexión TEST cambió; revisa el aviso antes de enviar.")
+        raise HTTPException(409,"La conexión de producción cambió; revisa el aviso antes de enviar.")
     req = scoped(db,user,rid)
     if body.numeroPuestos != req.workers:
         raise HTTPException(422,"Las vacantes deben coincidir con la solicitud vigente")
@@ -377,13 +393,20 @@ def publish(rid: str, body: Offer, user: User = Depends(authorized_user), db: Se
     row = record(db,user,rid)
     if row is None or row.state not in {"draft","rejected"}:
         raise HTTPException(409,"No hay borrador disponible o ya existe un envío. Revisa BNE antes de repetir.")
+    if row.offer_id:
+        raise HTTPException(409,"Ya existe una oferta confirmada; no se permite repetir el envío")
     if row.draft_revision != body.draft_revision:
         raise HTTPException(409,"Otro usuario modificó el borrador. Recarga antes de enviar.")
+    # A commercial classification cannot be bypassed by changing only the publish payload.
+    if (row.draft_data or {}).get("search_kind")=="contractor":
+        raise HTTPException(409,"Guarda primero la clasificación de trabajador de planta si corresponde a una vacante laboral real")
     row.draft_data = {k:str(v) for k,v in body.model_dump(mode="json",exclude={"version","confirmed","draft_revision"}).items()}
+    if row.draft_data.get("search_kind")=="direct_worksite":
+        row.draft_data["search_kind"]="plant"
     row.draft_requirement_version = req.version
     row.draft_revision += 1
     row.state, row.actor_id, row.updated_at = "sending", user.id, utcnow()
-    event(db,user,"requirement",rid,None,{"bne_state":"sending"},"Envío BNE TEST confirmado")
+    event(db,user,"requirement",rid,None,{"bne_state":"sending"},"Envío BNE PRODUCCIÓN confirmado")
     db.commit() # Durable reservation before the external POST. Never blindly retry.
     payload = body.model_dump(mode="json",exclude={"version","confirmed","salary_clp","weekly_hours","draft_revision","catalog_environment","search_kind"})
     # BNE documents ISO-8601 timestamps with Chilean local offset for publication.
@@ -405,18 +428,18 @@ def publish(rid: str, body: Offer, user: User = Depends(authorized_user), db: Se
         row.http_status,row.correlation_id = exc.status,exc.correlation
         row.state = "rejected" if exc.status in {400,401,403,422,429} else "uncertain"
     row.updated_at = utcnow()
-    event(db,user,"requirement",rid,None,{"bne_state":row.state},"Resultado BNE TEST")
+    event(db,user,"requirement",rid,None,{"bne_state":row.state},"Resultado BNE PRODUCCIÓN")
     db.commit()
     return view(row)
 
 @router.get("/requirements/{rid}/candidates")
 def candidates(rid: str,response: Response,page: int=Query(0,ge=0,le=10000),
                user: User = Depends(authorized_user),db: Session=Depends(get_db)):
-    client,_company_id=ready(db,user)
     scoped(db,user,rid)
     row=record(db,user,rid)
-    if not row or not row.offer_id or not row.offer_id.isdecimal():
+    if not row or not row.offer_id or not row.offer_id.isascii() or not row.offer_id.isdecimal():
         raise HTTPException(409,"La oferta no tiene ID confirmado")
+    client,_company_id=ready(db,user,offer_environment(row))
     try:
         _,data,_=client.call("POST",f"{bne.O}/ofertas/{row.offer_id}/postulantes/busqueda?page={page}&size=20",{})
     except bne.BneError as exc: raise external_error(exc) from None
@@ -435,11 +458,11 @@ def candidates(rid: str,response: Response,page: int=Query(0,ge=0,le=10000),
 
 @router.get("/requirements/{rid}/candidates/{person_id}/cv")
 def cv(rid: str,person_id: int,user: User=Depends(authorized_user),db: Session=Depends(get_db)):
-    client,_company_id=ready(db,user)
     scoped(db,user,rid)
     row=record(db,user,rid)
     if not row or not row.offer_id or not row.offer_id.isascii() or not row.offer_id.isdecimal() or person_id<=0:
         raise HTTPException(409,"No hay una oferta BNE confirmada")
+    client,_company_id=ready(db,user,offer_environment(row))
     try:
         _,content,_=client.call("GET",f"{bne.O}/ofertas/{row.offer_id}/postulantes/{person_id}/cv-bne",binary=True)
     except bne.BneError as exc:
@@ -456,8 +479,12 @@ class RetireInput(BaseModel):
 
 @router.post("/requirements/{rid}/deactivate")
 def deactivate(rid: str,body: RetireInput,user: User=Depends(authorized_user),db: Session=Depends(get_db)):
-    client,_company_id=ready(db,user)
     scoped(db,user,rid)
+    initial=record(db,user,rid)
+    if not initial or not initial.offer_id:
+        raise HTTPException(409,"No hay oferta BNE confirmada")
+    environment=offer_environment(initial)
+    client,company_id=ready(db,user,environment)
     try: reasons=client.catalog("reasons")
     except bne.BneError as exc: raise external_error(exc) from None
     if not any(item.get("id")==body.reason_id for item in reasons):
@@ -467,6 +494,9 @@ def deactivate(rid: str,body: RetireInput,user: User=Depends(authorized_user),db
     row=record(db,user,rid)
     if not row or not row.offer_id or not row.offer_id.isascii() or not row.offer_id.isdecimal():
         raise HTTPException(409,"No hay oferta BNE confirmada")
+    current_client,current_company=ready(db,user,environment)
+    if offer_environment(row)!=environment or current_company!=company_id or getattr(current_client,"cache_key",None)!=getattr(client,"cache_key",None):
+        raise HTTPException(409,"La conexión o el ambiente de la oferta cambió")
     if row.state=="deactivated":
         return view(row)
     if row.state not in {"pending_validation","review_text","close_uncertain","close_rejected"}:
@@ -484,6 +514,6 @@ def deactivate(rid: str,body: RetireInput,user: User=Depends(authorized_user),db
         row.http_status,row.correlation_id=exc.status,exc.correlation
         row.state="close_rejected" if exc.status in {400,401,403,422,429} else "close_uncertain"
     row.updated_at=utcnow()
-    event(db,user,"requirement",req.id,None,{"bne_state":row.state},"Retiro BNE TEST")
+    event(db,user,"requirement",req.id,None,{"bne_state":row.state},"Retiro BNE "+environment)
     db.commit()
     return view(row)
