@@ -403,8 +403,12 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                     FacebookTradeGuide.org_id == lead.org_id, FacebookTradeGuide.approved.is_(True)))
                     if key(g.trade) in {key(t) for t in facts["trades"]}), None)
                 older_recall = recall_older(db, lead, turns, structured_fragments)
+                previous_exchange = (contextual.adjacent_exchange(turns)
+                                     if contextual.uses_thread_context(structured_fragments) else [])
+                previous_reply = previous_exchange[-1][1] if previous_exchange else ""
                 context, count = contextual.memory_text(facts, turns, structured_fragments,
-                    prior_question, evidence, guide, model_led=True, older_recall=older_recall)
+                    prior_question, evidence, guide, model_led=True, older_recall=older_recall,
+                    previous_exchange=previous_exchange)
                 # Only public, tenant-scoped references already permitted by the
                 # worksite service; never send arbitrary DB records to Qwen.
                 if focus and worksite_details_question(latest):
@@ -555,7 +559,8 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                                       "no inventes datos, conserva únicamente declaraciones explícitas y no repitas preguntas.") if previous_retry in (QWEN_REPAIR, QWEN_BUSY_AFTER_REPAIR) else ""
                             decision = infer(db, lambda: contextual.request_turn(context, structured_fragments,
                                 policy=policy, facts=facts, model_led=True, revision=repair,
-                                expanded_budget=previous_retry in (QWEN_REPAIR, QWEN_BUSY_AFTER_REPAIR), prior=prior_question))
+                                expanded_budget=previous_retry in (QWEN_REPAIR, QWEN_BUSY_AFTER_REPAIR),
+                                prior=prior_question, previous_reply=previous_reply))
                             timings = last_timings.get()
                         intent = decision.i
                         supported = contextual.supported_declarations(decision.d, structured_fragments, prior=prior_question, model_led=True)

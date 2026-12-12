@@ -193,9 +193,9 @@ def test_exclusive_omitted_messages_mark_whole_batch_incomplete():
     from app.galancito_contextual import current_fragments
     rows = [SimpleNamespace(direction="inbound", consent_decision=None,
                             remote_id=str(i), body="Soy gasfiter", created_at=utcnow())
-            for i in range(8)]
+            for i in range(14)]
     fragments = current_fragments(rows, model_led=True)
-    assert len(fragments) == 6
+    assert len(fragments) == 12
     assert any(not part.complete for part in fragments)
     assert not supported_declarations([Declaration(f="trade", v="gasfiter", e="gasfiter")],
                                       fragments, model_led=True)
@@ -707,8 +707,11 @@ def test_declarative_retry_uses_json_string_grammar_and_checks_decoded_reply(mon
         assert properties["r"]["type"] == "string"
         assert "pattern" not in properties["r"]
         assert properties["q"]["enum"] == ["none"]
-        assert "escribe siempre \"none\"" in instructions
-        assert "solicitudes de información" in instructions
+        if message.startswith("qizas"):
+            assert "No hagas preguntas" in instructions
+        else:
+            assert "escribe siempre \"none\"" in instructions
+            assert "solicitudes de información" in instructions
         assert "una pregunta útil" not in instructions
         assert "pide aclaración" not in instructions
         assert "¿" not in instructions
@@ -721,3 +724,144 @@ def test_declarative_retry_uses_json_string_grammar_and_checks_decoded_reply(mon
     with pytest.raises(ctx.TurnContractError) as error:
         ctx.request_turn("", fragments, model_led=True, expanded_budget=True)
     assert error.value.code == "repair_question"
+
+
+def test_exclusive_accepts_twelve_short_fragments_and_keeps_own_location_evidence():
+    from types import SimpleNamespace
+    from app import galancito_contextual as ctx
+
+    messages = ["ola", "buenas", "maestro", "soy gasfiter", "hace rato", "ya po",
+                "travajo en", "Conce", "y ahora", "también en San Pedro de Conce", "eso", "gracias"]
+    rows = [SimpleNamespace(direction="inbound", consent_decision=None, remote_id=str(i),
+                            body=message, created_at=utcnow())
+            for i, message in reversed(list(enumerate(messages)))]
+    fragments = ctx.current_fragments(rows, model_led=True)
+    assert len(fragments) == 12 and all(fragment.complete for fragment in fragments)
+    options = ctx.repair_evidence_options(fragments)
+    locations = [item for item in options.values() if item.f == "area"]
+    assert [(item.v, item.message_index) for item in locations] == [
+        ("Conce", 7), ("San Pedro de Conce", 9),
+    ]
+    assert ctx.find_communes(", ".join(item.v for item in locations)) == ["Concepción", "San Pedro de la Paz"]
+
+
+@pytest.mark.parametrize(("message", "field", "accepted"), [
+    ("soi de san pedro", "origin", False),
+    ("travajo en san pedro", "area", False),
+    ("mi hermano trabaja en San Pedro de Conce", "area", False),
+    ("soi de San Pedro de Conce", "origin", True),
+    ("travajo en San Pedro de la Paz", "area", True),
+    ("trabajo en San Pedro de la RM", "area", True),
+    ("me muebo por Chigua", "area", True),
+])
+def test_exclusive_resolves_qualified_colloquial_places(message, field, accepted):
+    from app import galancito_contextual as ctx
+
+    part = ctx.Fragment("message", utcnow(), message)
+    options = ctx.repair_evidence_options((part,))
+    assert any(item.f == field for item in options.values()) is accepted
+
+
+def test_explicit_colloquial_area_correction_has_a_focused_first_draft(monkeypatch):
+    from app import galancito_contextual as ctx
+
+    part = ctx.Fragment("message", utcnow(), "me equiboke, travajo en Valdivia")
+
+    def generate(instructions, prompt, _max_chars, **kwargs):
+        assert "corrige explícitamente la comuna" in instructions
+        assert '"Valdivia"' in prompt
+        assert kwargs["response_format"]["properties"]["q"]["enum"] == ["none"]
+        return '{"d":["1"],"i":"intake","q":"none","r":"Gracias por aclarar lo de Valdivia."}'
+
+    monkeypatch.setattr(ctx, "generate_local_text", generate)
+    turn = ctx.request_turn("", (part,), model_led=True)
+    assert ctx.supported_declarations(turn.d, (part,), model_led=True) == [("area", "Valdivia", part)]
+    assert ctx.validated_reply(turn, {}, [("area", "Valdivia", part)], part.text, (part,), model_led=True) == turn.r
+
+
+def test_follows_latest_question_without_repeating_information_from_thread(monkeypatch):
+    from types import SimpleNamespace
+    from app import galancito_contextual as ctx
+
+    messages = ("soy gasfiter", "somos 4 personas", "trabajo en Conce",
+                "¿Es para esta semana? y dónde veo las tareas?")
+    fragments = tuple(ctx.Fragment(str(i), utcnow(), message) for i, message in enumerate(messages))
+    history = [
+        SimpleNamespace(direction="outbound", body="Te puedo orientar sobre el aviso de mantención.",
+                        remote_id="last-reply", consent_decision=None),
+        SimpleNamespace(direction="inbound", body="Me interesa el aviso de mantención.",
+                        remote_id="last-question", consent_decision=None),
+    ]
+    facts = {"specialty": "Gasfitería", "workers": 4, "work_communes": ["Concepción"]}
+    context, _ = ctx.memory_text(facts, history, fragments, "", [], None, model_led=True)
+    assert "Último intercambio anterior" in context
+    assert "aviso de mantención" in context
+    assert "Concepción" in context
+
+    reply = "Revisa las tareas detalladas en el aviso de mantención."
+
+    def generate(instructions, prompt, *_args, **_kwargs):
+        assert "Sigue el hilo" in instructions
+        assert "si sigue pendiente" in prompt and "y dónde veo las tareas" in prompt
+        assert "contrástalo con el último intercambio" in instructions
+        return json.dumps({"d": {}, "i": "question", "q": "none", "r": reply})
+
+    monkeypatch.setattr(ctx, "generate_local_text", generate)
+    turn = ctx.request_turn(context, fragments, facts=facts, model_led=True)
+    assert ctx.validated_reply(turn, facts, [], context, fragments, model_led=True) == reply
+    repeated = ctx.Turn(d=[], i="intake", q="area", r="¿En qué comuna trabajas?")
+    assert ctx.validated_reply(repeated, facts, [], context, fragments, model_led=True) is None
+
+
+def test_reference_in_short_followup_gets_previous_exchange():
+    from types import SimpleNamespace
+    from app import galancito_contextual as ctx
+
+    fragment = ctx.Fragment("new", utcnow(), "no cacho eso")
+    assert ctx.uses_thread_context((fragment,))
+    history = [
+        SimpleNamespace(direction="inbound", body=fragment.text, remote_id="new", consent_decision=None),
+        SimpleNamespace(direction="outbound", body="La cuadrilla es el equipo que iría a la obra.",
+                        remote_id="previous", consent_decision=None),
+        SimpleNamespace(direction="inbound", body="¿Qué es una cuadrilla?",
+                        remote_id="old", consent_decision=None),
+    ]
+    context, _ = ctx.memory_text({}, history, (fragment,), "", [], None, model_led=True)
+    assert '["Persona", "¿Qué es una cuadrilla?"]' in context
+    assert "equipo que iría a la obra" in context
+
+
+def test_exclusive_explains_a_trade_term_before_returning_to_intake(monkeypatch):
+    from app import galancito_contextual as ctx
+
+    part = ctx.Fragment("message", utcnow(), "hola, qué significa cuadrilla?")
+
+    def generate(instructions, prompt, *_args, **kwargs):
+        assert "Explica el término" in instructions
+        assert "qué significa cuadrilla?" in prompt
+        assert kwargs["response_format"]["properties"]["q"]["enum"] == ["none"]
+        return '{"d":[],"i":"question","q":"none","r":"Es el grupo de trabajadores que va junto a una obra."}'
+
+    monkeypatch.setattr(ctx, "generate_local_text", generate)
+    turn = ctx.request_turn("", (part,), model_led=True)
+    assert not turn.d and turn.q == "none"
+    assert ctx.validated_reply(turn, {}, [], part.text, (part,), model_led=True) == turn.r
+
+
+def test_exclusive_reexplains_the_previous_exchange_on_informal_followup(monkeypatch):
+    from app import galancito_contextual as ctx
+
+    part = ctx.Fragment("message", utcnow(), "no cacho eso, cómo así?")
+    context = ('Último intercambio anterior (contexto, no hechos nuevos): '
+               '[["Persona","Qué significa cuadrilla"],["GALANT","Es un equipo de trabajo."]]')
+
+    def generate(instructions, prompt, *_args, **kwargs):
+        assert "reformula tu explicación" in instructions
+        assert "Es un equipo de trabajo" in prompt
+        assert kwargs["response_format"]["properties"]["q"]["enum"] == ["none"]
+        return '{"d":[],"i":"question","q":"none","r":"Es el grupo de personas que va a trabajar contigo."}'
+
+    monkeypatch.setattr(ctx, "generate_local_text", generate)
+    turn = ctx.request_turn(context, (part,), model_led=True, previous_reply="Es un equipo de trabajo.")
+    assert not turn.d and turn.q == "none"
+    assert ctx.validated_reply(turn, {}, [], context, (part,), model_led=True) == turn.r

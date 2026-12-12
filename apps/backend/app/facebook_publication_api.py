@@ -22,6 +22,7 @@ from .facebook_crm_models import FacebookLead
 from .models import AuditEvent, User, utcnow
 from .network_models import NetworkFacebookPost, NetworkRequirement, NetworkMember
 from .security import administrator
+from .network_service import today
 
 router = APIRouter(prefix="/api/v1/network/facebook/publications", tags=["Facebook · publicaciones"])
 
@@ -155,7 +156,7 @@ def interactions_inbox(user: User = Depends(administrator),
     # comentarista, nunca en una inferencia del título del anuncio.
     opportunities = list(db.scalars(select(NetworkRequirement).where(
         NetworkRequirement.org_id == user.org_id,
-        NetworkRequirement.state == "published",
+        NetworkRequirement.open_for_recruitment(today()),
     ).order_by(NetworkRequirement.updated_at.desc()).limit(150)))
     opportunities_by_id = {need.id: need for need in opportunities}
     author_index: dict[tuple[str, str], list[tuple]] = {}

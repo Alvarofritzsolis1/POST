@@ -1171,6 +1171,8 @@ def matches(
         .where(
             NetworkMatch.org_id == user.org_id,
             NetworkMatch.active.is_(True),
+            NetworkRequirement.open_for_recruitment(today()),
+            NetworkRequirement.start_date_pending.is_(False),
             NetworkCapacity.expires_on >= today(),
         )
     )
@@ -1924,14 +1926,8 @@ def revise_award(
         )
     if row.capacity_id:
         cap = capacity_for(db, user, row.capacity_id)
-        reservations = db.scalar(
-            select(func.coalesce(func.sum(NetworkAward.workers), 0)).where(
-                NetworkAward.capacity_id == cap.id,
-                NetworkAward.id != row.id,
-                NetworkAward.state.notin_(["revoked", "completed"]),
-                NetworkAward.start_date <= body.end_date,
-                NetworkAward.end_date >= body.start_date,
-            )
+        reservations = committed_workers(
+            db, cap, body.start_date, body.end_date, exclude_award_id=row.id
         )
         if (
             reservations + row.workers > cap.workers
@@ -2429,7 +2425,8 @@ def overview(
         r for r in views
         if r["state"] == "published" and r["allocation_state"] not in {"completed", "cancelled"}
     ]
-    active = [r for r in open_work if not r["search_closed"]]
+    recruiting_ids = {r.id for r in reqs if r.open_for_recruitment(today())}
+    active = [r for r in open_work if r["id"] in recruiting_ids]
     parts = [i for r in open_work for i in r["items"]]
     relevant_awards = [a for i in parts for a in i["awards"]]
     capacities_q = select(NetworkCapacity).where(

@@ -18,6 +18,7 @@ from sqlalchemy import (
     UniqueConstraint,
     false,
 )
+from sqlalchemy.ext.hybrid import hybrid_method
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .db import Base
@@ -96,6 +97,14 @@ class NetworkRequirement(Record, Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow
     )
+
+    @hybrid_method
+    def open_for_recruitment(self, on: date):
+        return self.state == "published" and self.search_outcome is None and self.end_date >= on
+
+    @open_for_recruitment.expression
+    def open_for_recruitment(cls, on: date):
+        return (cls.state == "published") & cls.search_outcome.is_(None) & (cls.end_date >= on)
 
 
 class NetworkBneConnection(Record, Base):

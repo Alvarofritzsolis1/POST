@@ -10,6 +10,10 @@ _COMMUNES = {plain(name): name for name in
 _ALIASES = {
     "conce": "Concepción", "talcawano": "Talcahuano", "talca huano": "Talcahuano",
     "stgo": "Santiago", "pto montt": "Puerto Montt", "valpo": "Valparaíso",
+    "san pedro de conce": "San Pedro de la Paz", "san pedro de concepcion": "San Pedro de la Paz",
+    "san pedro del biobio": "San Pedro de la Paz", "san pedro del bio bio": "San Pedro de la Paz",
+    "san pedro de la rm": "San Pedro", "san pedro region metropolitana": "San Pedro",
+    "chigua": "Chiguayante",
 }
 _NAMES = {**_COMMUNES, **_ALIASES}
 _PATTERN = re.compile(r"\b(?:" + "|".join(

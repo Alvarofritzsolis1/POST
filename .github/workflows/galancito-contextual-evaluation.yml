@@ -6,6 +6,8 @@ on:
       - '.github/workflows/galancito-contextual-evaluation.yml'
       - 'apps/backend/app/galancito_contextual.py'
       - 'apps/backend/app/galancito_chilean.py'
+      - 'apps/backend/app/galancito_communes.py'
+      - 'apps/backend/tests/fixtures/galancito_chileno_conversaciones.jsonl'
       - 'apps/backend/app/galancito_profile_state.py'
       - 'apps/backend/app/galancito_withdrawal.py'
       - 'apps/backend/app/galancito_historical_recall.py'
@@ -140,6 +142,14 @@ jobs:
               --real-local --contextual --fresh-local --ollama-loopback --qwen-only \
               --offset "$exclusive_offset" --limit 12 \
               --output "$RUNNER_TEMP/galancito-report/hyper-exclusive.json"
+      - name: Validar conversación informal, mensajes juntos y comunas
+        if: matrix.offset == 204
+        run: |
+          GALANCITO_NUM_CTX=4096 GALANCITO_NUM_THREAD=4 GALANCITO_KEEP_ALIVE=15m \
+            python scripts/evaluate_galancito_conversations.py \
+              --cases apps/backend/tests/fixtures/galancito_chileno_conversaciones.jsonl \
+              --real-local --contextual --fresh-local --ollama-loopback --qwen-only \
+              --output "$RUNNER_TEMP/galancito-report/chilean.json"
       - name: Comparación estructurada A/B sin promoción automática
         if: matrix.offset == 51
         run: |
@@ -158,6 +168,7 @@ jobs:
             ${{ runner.temp }}/galancito-report/fresh-local.json
             ${{ runner.temp }}/galancito-report/patch.json
             ${{ runner.temp }}/galancito-report/hyper-exclusive.json
+            ${{ runner.temp }}/galancito-report/chilean.json
             ${{ runner.temp }}/galancito-report/structured-coaching.json
           retention-days: 14
       - name: Verificar criterios de aceptación del bloque
