@@ -1,6 +1,7 @@
 import React from "react"
 import {createRoot} from "react-dom/client"
 import App from "./App"
+import VercelDiagnostic from "./VercelDiagnostic"
 import "./styles.css"
 import "./premium.css"
 import "./operations.css"
@@ -17,5 +18,5 @@ import "./galant-sidebar-auto.css"
 window.scrollTo({top:0,left:0,behavior:"instant"})
 
 createRoot(document.getElementById("root")!).render(
-  <React.StrictMode><App/></React.StrictMode>
+  <React.StrictMode>{import.meta.env.MODE === "vercel-diagnostic" || window.location.hostname.endsWith(".vercel.app") ? <VercelDiagnostic/> : <App/>}</React.StrictMode>
 )
