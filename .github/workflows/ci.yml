@@ -37,7 +37,7 @@ jobs:
     defaults: {run: {working-directory: apps/backend}}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with: {python-version: "3.12"}
       - name: Instalar dependencias backend
         run: python -m pip install -r requirements-dev.txt
@@ -85,7 +85,7 @@ jobs:
     defaults: {run: {working-directory: apps/backend}}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with: {python-version: "3.12"}
       - name: Construir imagen REAL del backend con OCR y LibreOffice
         working-directory: .
@@ -163,7 +163,7 @@ jobs:
     defaults: {run: {working-directory: apps/backend}}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with: {python-version: "3.12"}
       - name: Instalar dependencias del backend
         run: python -m pip install -r requirements-dev.txt
@@ -198,7 +198,7 @@ jobs:
     defaults: {run: {working-directory: apps/backend}}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with: {python-version: "3.12"}
       # Pruebas sintéticas que no requieren OCR, LibreOffice ni datos reales.
       # Si falla un caso aquí, no ocultarlo bajo problemas de apt.
@@ -211,7 +211,7 @@ jobs:
     defaults: {run: {working-directory: apps/backend}}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with: {python-version: "3.12"}
       - run: python -m pip install -r requirements-dev.txt
       # El motor HTML -> PDF usa PyMuPDF, no LibreOffice. Cada PDF se
@@ -238,7 +238,7 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm run build
       - run: npm run test:logic
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with: {python-version: "3.12"}
       - name: QA visor PDF multipágina con Chromium y datos sintéticos
         run: |
@@ -518,7 +518,7 @@ jobs:
           PY
           docker compose -p galant-post-qa --env-file .env.qa -f docker-compose.preview.yml -f docker-compose.qa.yml restart api worker frontend proxy
           python3 scripts/qa_stack_smoke.py --verify-only
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with: {python-version: "3.12"}
       - name: Install Chromium without a second system-wide apt upgrade
         run: |
