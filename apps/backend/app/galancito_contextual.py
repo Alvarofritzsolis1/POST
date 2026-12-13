@@ -614,6 +614,13 @@ def repair_wire_contract(fragments, prior):
         rows = [["1", *row[1:]] for row in rows]
     else:
         groups = {identifier: [item] for identifier, item in choices.items()}
+    if goal == "colloquial_location":
+        # Keep standard JSON string grammar (Ollama compatibility), but make
+        # the no-question decision precede generation of the actual reply.
+        properties = {key: properties[key] for key in ("d", "i", "q", "r")}
+        properties["r"] = {**properties["r"], "maxLength": 120,
+            "description": "Una sola frase afirmativa de reconocimiento, sin preguntas ni peticiones de datos."}
+        schema = {**schema, "required": ["d", "i", "q", "r"]}
     return choices, groups, rows, {**schema, "properties": properties}
 
 
@@ -665,7 +672,14 @@ def request_turn(context, fragments, *, revision="", policy="", accepted=(), fac
     history = "Ajuste: " + revision + "\n" + context if revision else context + "\n"
     thread_context = model_led and uses_thread_context(fragments)
     question = latest_question(fragments, marked=thread_context) if not model_led or thread_context else None
-    if goal == "explain_previous":
+    if goal == "colloquial_location" and repair_choices:
+        # The literal candidates were independently supported in the complete
+        # new batch. Old intake questions can distract a small local model;
+        # they are not new evidence. Keep the current turn and candidate IDs.
+        history = "Turno de ubicación: las citas candidatas son propuestas, no cambios guardados.\n"
+        if revision:
+            history += "Reintento: la respuesta anterior no cumplió el contrato declarativo.\n"
+    elif goal == "explain_previous":
         history = "Respuesta de GALANT que debes explicar con palabras más simples: " + json.dumps(previous_reply, ensure_ascii=False)
     elif question and (thread_context or len(fragments) > 1 or accepted or revision):
         label = ("Última pregunta detectada (si sigue pendiente): " if thread_context
@@ -776,11 +790,15 @@ No repitas el mensaje, inventes datos, afirmes que hubo cambios en la ficha ni p
                     instructions += " Reconoce la corrección en una frase declarativa."
             elif goal == "colloquial_location":
                 instructions = (
-                    "Eres Galancito. Lee todos los mensajes nuevos en orden; una frase puede seguir en el mensaje siguiente. "
-                    "Selecciona los IDs de las comunas que la persona declaró. area es dónde trabaja, origin es de dónde viene. "
-                    "Las citas conservan el nombre tal como la persona lo escribió; no inventes otra comuna. "
-                    "Agradece o reconoce el dato en una frase declarativa, sin decir que guardaste nada. "
-                    'Devuelve JSON con d (lista de IDs), i="intake", q="none" y r (tu respuesta).'
+                    "Eres Galancito. Tarea: reconocer una declaración de lugar, NO continuar la entrevista. "
+                    "Lee los mensajes completos en orden: una frase de trabajo o procedencia puede continuar en el mensaje siguiente. "
+                    "Elige en d solo los IDs de citas que correspondan a hechos propios explícitos; si no corresponden, d=[]. "
+                    "area es dónde trabaja y origin de dónde viene; respeta la distinción y no inventes otra comuna. "
+                    "Escribe q=none antes de r. En r, redacta UNA frase afirmativa breve, en segunda persona. "
+                    "No hagas ninguna pregunta, ni siquiera sobre otro dato de ficha; no uses signos de interrogación, "
+                    "no solicites oficio, cuadrilla, nombre ni comuna. No afirmes que ya guardaste cambios. "
+                    'Ejemplo de estilo de r: "Gracias por contarme dónde trabajas, maestro." '
+                    'Devuelve únicamente JSON con d, i, q, r. Si seleccionas datos propios, i="intake".'
                 )
                 if len(repair_choices) == 2 and len(repair_groups) == 1:
                     instructions = (
@@ -788,6 +806,9 @@ No repitas el mensaje, inventes datos, afirmes que hubo cambios en la ficha ni p
                         'Si son declaraciones propias, selecciona el ID compartido con d=["1"] para las dos. '
                         + instructions
                     )
+                if revision:
+                    instructions += (" Reintento obligatorio: termina r inmediatamente después del reconocimiento. "
+                                     "No agregues una segunda frase, pregunta o invitación a entregar datos.")
         elif revision:
             instructions += "\nCorrige el resultado anterior sin alterar la evidencia original."
     elif revision or (not accepted and all(asks_for_explanation(item.text) for item in fragments)):
