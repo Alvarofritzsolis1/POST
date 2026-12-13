@@ -521,6 +521,45 @@ class TrackingInput(BaseModel):
     stage: Literal["received","reviewed","shortlisted","contacted","interviewed","approved","documents","entered","discarded"]
     note: str=Field(default="",max_length=1000)
 
+@router.post("/requirements/{rid}/sync-candidates")
+def sync_candidates(rid: str,response: Response,page: int=Query(0,ge=0,le=10000),
+                    user: User=Depends(authorized_user),db: Session=Depends(get_db)):
+    """One bounded, read-only upstream page per call; persist only candidate IDs."""
+    req=scoped(db,user,rid)
+    row=record(db,user,rid)
+    if not row or not row.offer_id or not row.offer_id.isascii() or not row.offer_id.isdecimal() or req.state!="published" or req.search_outcome is not None or row.state in {"deactivated","cancelled","closing","close_uncertain","rejected"}:
+        raise HTTPException(409,"No existe una búsqueda BNE activa")
+    env,offer=offer_environment(row),row.offer_id
+    client,_=ready(db,user,env)
+    try:
+        _,data,_=client.call("POST",f"{bne.O}/ofertas/{offer}/postulantes/busqueda?page={page}&size=20",{})
+    except bne.BneError as exc: raise external_error(exc) from None
+    if not isinstance(data,dict) or not isinstance(data.get("content"),list) or len(data["content"])>20 or type(data.get("last")) is not bool:
+        raise HTTPException(502,"Página de candidatos BNE inválida")
+    ids=set()
+    for item in data["content"]:
+        if not isinstance(item,dict) or not isinstance(item.get("persona"),dict):
+            raise HTTPException(502,"Candidato BNE inválido")
+        pid=item["persona"].get("id")
+        if type(pid) is not int or not 0<pid<10**20:
+            raise HTTPException(502,"Identificador BNE inválido")
+        ids.add(str(pid))
+    lock_org(db,user)
+    req=scoped(db,user,rid)
+    row=record(db,user,rid)
+    if not row or (offer_environment(row),row.offer_id)!=(env,offer) or req.state!="published" or req.search_outcome is not None or row.state in {"deactivated","cancelled","closing","close_uncertain","rejected"}:
+        raise HTTPException(409,"La búsqueda cambió durante la consulta")
+    new=0
+    for pid in sorted(ids):
+        scope=(user.org_id,rid,env,offer,pid)
+        if db.scalar(tracking_query(scope).limit(1)) is None:
+            db.add(NetworkBneTracking(org_id=user.org_id,requirement_id=rid,environment=env,offer_id=offer,
+                    person_id=pid,revision=1,stage="received",note="Registro inicial desde consulta BNE autorizada",actor_id=user.id))
+            new+=1
+    db.commit()
+    response.headers["Cache-Control"]="no-store, private"
+    return {"new":new,"seen":len(ids),"page":page,"last":data["last"]}
+
 @router.get("/requirements/{rid}/candidates/{person_id}/tracking")
 def candidate_tracking(rid: str,person_id: int,response: Response,page: int=Query(0,ge=0,le=10000),
                        user: User=Depends(authorized_user),db: Session=Depends(get_db)):

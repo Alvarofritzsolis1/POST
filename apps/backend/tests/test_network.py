@@ -1314,3 +1314,43 @@ def test_bne_preparation_reuses_public_area_of_worksite(network):
     assert n["a"].get(path).status_code==403
     outsider=n["login"]("outside@network.example.cl")
     assert outsider.get(path).status_code in {403,404}
+
+
+def test_bne_tracking_sync_is_scoped_idempotent_and_offline(network,monkeypatch):
+    from app import network_bne_api as api
+    from app.network_models import NetworkBnePublication, NetworkBneTracking, NetworkRequirement
+    n=network
+    req=requirement(n)
+    rid=req["id"]
+    with n["Session"].begin() as db:
+        row=db.get(NetworkRequirement,rid)
+        db.add(NetworkBnePublication(org_id=row.org_id,requirement_id=rid,offer_id="123",state="pending_validation",
+              actor_id=row.created_by,draft_data={"catalog_environment":"TEST"}))
+    class Client:
+        def call(self,method,path,body=None):
+            assert method=="POST" and path.endswith("/postulantes/busqueda?page=0&size=20")
+            return 200,{"content":[{"persona":{"id":42}},{"persona":{"id":42}}],"last":True},"qa"
+    monkeypatch.setattr(api,"ready",lambda *args:(Client(),1))
+    root=f"/bne/requirements/{rid}"
+    assert n["send"](n["b"],root+"/sync-candidates?page=0",{}).status_code==403
+    first=n["send"](n["admin"],root+"/sync-candidates?page=0",{})
+    assert first.status_code==200,first.text
+    assert first.json()["new"]==1
+    assert n["send"](n["admin"],root+"/sync-candidates?page=0",{}).json()["new"]==0
+    path=root+"/candidates/42/tracking"
+    def unavailable(*args):
+        raise AssertionError("Local history must not call BNE")
+    monkeypatch.setattr(api,"ready",unavailable)
+    assert n["admin"].get(ROOT+path).json()["stage"]=="received"
+    assert n["b"].get(ROOT+path).status_code==403
+    result=n["send"](n["admin"],path,{"revision":1,"stage":"reviewed","note":"CV revisado"},"PUT")
+    assert result.status_code==200,result.text
+    assert result.json()["revision"]==2
+    assert n["send"](n["admin"],path,{"revision":1,"stage":"reviewed","note":"Conflicto"},"PUT").status_code==409
+    assert n["send"](n["admin"],path,{"revision":2,"stage":"entered","note":"Salto"},"PUT").status_code==422
+    summary=n["admin"].get(ROOT+root+"/tracking-summary")
+    assert summary.status_code==200,summary.text
+    assert summary.json()["counts"]["reviewed"]==1
+    assert summary.json()["tracked"]==1
+    with n["Session"]() as db:
+        assert len(list(db.scalars(select(NetworkBneTracking).where(NetworkBneTracking.requirement_id==rid))))==2
