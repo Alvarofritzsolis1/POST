@@ -594,6 +594,28 @@ def repair_contract(fragments, prior):
     return selected, rows, schema
 
 
+def explicit_split_location(fragments, choices):
+    """One independently supported place completing an own-location fragment.
+
+    Detect a missing extraction, never synthesize a model decision or reply.
+    Keep ambiguous names, third-party claims, questions and truncated turns out.
+    """
+    if len(choices)!=1 or len(fragments)<2 or not all(part.complete for part in fragments):
+        return None
+    identifier, item = next(iter(choices.items()))
+    if item.f not in {"area","origin"} or item.message_index!=len(fragments)-1:
+        return None
+    part, previous = fragments[-1], fragments[-2]
+    semantic=evidence_cues(part.text)
+    if location_statement(semantic,part,previous)==semantic:
+        return None
+    if len(find_communes(item.v))!=1 or latest_question(fragments):
+        return None
+    if not supported_declarations([item],fragments,model_led=True):
+        return None
+    return identifier
+
+
 def repair_wire_contract(fragments, prior):
     """Wire format for Ollama; keep the original independent evidence objects.
 
@@ -627,7 +649,7 @@ def repair_wire_contract(fragments, prior):
 class TurnContractError(ValueError):
     """Content-free diagnostic for a rejected turn, safe for run telemetry."""
     CODES = frozenset({"repair_shape", "repair_unknown_id", "repair_question", "repair_partial_trade",
-                       "repair_reply_type", "invalid_json", "invalid_schema"})
+                       "repair_reply_type", "repair_missing_location", "invalid_json", "invalid_schema"})
 
     def __init__(self, code):
         self.code = code if code in self.CODES else "invalid_schema"
@@ -639,6 +661,7 @@ def request_turn(context, fragments, *, revision="", policy="", accepted=(), fac
     repair_choices = None
     repair_groups = None
     repair_schema = None
+    split_location_id = None
     goal = None
     prefix = "Mensajes nuevos (única fuente para datos nuevos):\n"
     if model_led and any(not item.complete for item in fragments):
@@ -662,6 +685,14 @@ def request_turn(context, fragments, *, revision="", policy="", accepted=(), fac
             if (expanded_budget or goal in {"area_correction", "colloquial_location"}
                     or (goal in {"uncertain", "term_explanation", "explain_previous"} and not choices)):
                 repair_choices, repair_groups, repair_schema = choices, groups, schema
+                if goal=="colloquial_location":
+                    split_location_id=explicit_split_location(fragments,choices)
+                    if split_location_id is not None and expanded_budget:
+                        # The prior attempt omitted or mishandled independently
+                        # supported evidence. Retry must return an evidence ID.
+                        # Never insert a missing ID after decoding.
+                        repair_schema={**schema,"properties":{**schema["properties"],
+                            "d":{**schema["properties"]["d"],"minItems":1}}}
     if repair_choices is not None:
         prefix = ("Citas candidatas [ID,mensaje,campo,valor,cita]; no son hechos guardados: " +
                   json.dumps(rows, ensure_ascii=False) + "\n" + prefix)
@@ -806,6 +837,20 @@ No repitas el mensaje, inventes datos, afirmes que hubo cambios en la ficha ni p
                         'Si son declaraciones propias, selecciona el ID compartido con d=["1"] para las dos. '
                         + instructions
                     )
+                if split_location_id is not None:
+                    item=repair_choices[split_location_id]
+                    # Give the small model a concrete mapping to the actual
+                    # current evidence; the ID still has to come from Qwen.
+                    instructions = (
+                        "PRIORIDAD: completa la extracción antes de redactar. "
+                        "Los dos últimos mensajes forman una declaración propia de lugar. "
+                        f"El ID {split_location_id} es la cita literal {json.dumps(item.v,ensure_ascii=False)} "
+                        f"del campo {item.f}; la frase anterior establece su sentido. "
+                        f"Si reconoces la declaración explícita, escribe d=[{json.dumps(split_location_id)}], "
+                        'i="intake", q="none". No respondas con d vacío a un dato explícito. '
+                        "El nombre literal no debe reemplazarse por el nombre normalizado en d. "
+                        "Después escribe r con un reconocimiento propio breve, sin preguntar.\n"
+                        + instructions)
                 if revision:
                     instructions += (" Reintento obligatorio: termina r inmediatamente después del reconocimiento. "
                                      "No agregues una segunda frase, pregunta o invitación a entregar datos.")
@@ -926,6 +971,10 @@ No repitas el mensaje, inventes datos, afirmes que hubo cambios en la ficha ni p
                     raise TurnContractError("repair_shape")
                 parsed["q"] = "none"
             ids = list(dict.fromkeys(parsed["d"]))
+            if split_location_id is not None and split_location_id not in ids:
+                # A valid sounding acknowledgment must not mask lost evidence.
+                # Existing bounded repair handles this rejection; no local write.
+                raise TurnContractError("repair_missing_location")
             if goal == "trade_change" and len(parsed["d"]) > 1:
                 raise TurnContractError("repair_partial_trade")
             return Turn.model_validate({**parsed, "d": [item for identifier in ids for item in repair_groups[identifier]]})
