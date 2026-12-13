@@ -1,11 +1,13 @@
 """Scoped real BNE employment publication; historical TEST offers retain their environment."""
 from __future__ import annotations
-from datetime import date, timedelta
+from datetime import date, timedelta, timezone
+import base64
+import binascii
 from .bne_defaults import chile_today, ordinary_hours, salary_code, normalize, has_contact, requirement_conditions, manual_trade, managerial_level
 from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field, ConfigDict, SecretStr
-from sqlalchemy import select
+from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 from .config import settings
 from .db import get_db
@@ -460,6 +462,12 @@ def candidates(rid: str,response: Response,page: int=Query(0,ge=0,le=10000),
                        "employer_signature":item.get("firmaEmpleador"),
                        "worker_signature":item.get("firmaTrabajador"),
                        "contract_step":item.get("pasoContrato"),"contract_state":item.get("estadoRel")})
+    for person in people:
+        pid=person.get("person_id")
+        if type(pid) is int and 0<pid<10**20:
+            tracked=db.scalar(tracking_query((user.org_id,rid,offer_environment(row),row.offer_id,str(pid))).limit(1))
+            person["local_stage"]=tracked.stage if tracked else "received"
+            person["last_activity_at"]=tracked.created_at if tracked else None
     return {"rows":people,"last":bool(data.get("last")),"page":page,"total":data.get("totalElements")}
 
 # Local stages are intentionally independent from BNE's read-only selection status.
@@ -471,12 +479,16 @@ BNE_TRANSITIONS = {
     "documents":{"entered","discarded"}, "entered":set(), "discarded":{"reviewed"},
 }
 
-def tracking_scope(db,user,rid,person_id,page):
+def tracking_scope(db,user,rid,person_id,page,*,local=False):
     scoped(db,user,rid)
     row=record(db,user,rid)
     if not row or not row.offer_id or not row.offer_id.isascii() or not row.offer_id.isdecimal() or not 0<person_id<10**20:
         raise HTTPException(409,"Oferta o postulante no confirmado")
     env=offer_environment(row)
+    scope=(user.org_id,rid,env,row.offer_id,str(person_id))
+    # Existing local history remains available even when BNE is temporarily unavailable.
+    if local and db.scalar(tracking_query(scope).limit(1)) is not None:
+        return scope
     client,_=ready(db,user,env)
     try:
         _,data,_=client.call("POST",f"{bne.O}/ofertas/{row.offer_id}/postulantes/busqueda?page={page}&size=20",{})
@@ -486,7 +498,7 @@ def tracking_scope(db,user,rid,person_id,page):
         raise HTTPException(502,"Respuesta BNE inválida")
     if not any(isinstance(i,dict) and isinstance(i.get("persona"),dict) and i["persona"].get("id")==person_id for i in data["content"]):
         raise HTTPException(409,"La página cambió o el postulante no pertenece a esta oferta. Actualiza los candidatos.")
-    return (user.org_id,rid,env,row.offer_id,str(person_id))
+    return scope
 
 def tracking_query(scope):
     org,rid,env,offer,person=scope
@@ -498,6 +510,7 @@ def tracking_query(scope):
 def tracking_view(db,scope):
     rows=list(db.scalars(tracking_query(scope).limit(100)))
     return {"stage":rows[0].stage if rows else "received","revision":rows[0].revision if rows else 0,
+            "history_truncated":len(rows)==100,
             "history":[{"revision":r.revision,"stage":r.stage,"note":r.note,
                         "actor":actor_name(db,r.actor_id),"at":r.created_at} for r in reversed(rows)],
             "chat_mode":"internal_only"}
@@ -511,14 +524,14 @@ class TrackingInput(BaseModel):
 @router.get("/requirements/{rid}/candidates/{person_id}/tracking")
 def candidate_tracking(rid: str,person_id: int,response: Response,page: int=Query(0,ge=0,le=10000),
                        user: User=Depends(authorized_user),db: Session=Depends(get_db)):
-    scope=tracking_scope(db,user,rid,person_id,page)
+    scope=tracking_scope(db,user,rid,person_id,page,local=True)
     response.headers["Cache-Control"]="no-store, private"
     return tracking_view(db,scope)
 
 @router.put("/requirements/{rid}/candidates/{person_id}/tracking")
 def update_candidate_tracking(rid: str,person_id: int,body: TrackingInput,response: Response,page: int=Query(0,ge=0,le=10000),
                               user: User=Depends(authorized_user),db: Session=Depends(get_db)):
-    scope=tracking_scope(db,user,rid,person_id,page)
+    scope=tracking_scope(db,user,rid,person_id,page,local=True)
     lock_org(db,user)
     req=scoped(db,user,rid)
     row=record(db,user,rid)
@@ -534,8 +547,10 @@ def update_candidate_tracking(rid: str,person_id: int,body: TrackingInput,respon
         raise HTTPException(422,"Transición de etapa no permitida")
     if body.stage==stage and not note:
         raise HTTPException(422,"Escribe una nota o cambia la etapa")
-    if body.stage in {"approved","entered"} and body.stage!=stage and not note:
-        raise HTTPException(422,"Registra evidencia de aprobación o ingreso")
+    if body.stage=="approved" and body.stage!=stage and user.id!=req.created_by:
+        raise HTTPException(403,"La aprobación final corresponde al autor del requerimiento de obra")
+    if body.stage in {"approved","entered","discarded"} and body.stage!=stage and not note:
+        raise HTTPException(422,"Registra el motivo o la evidencia de gestión")
     db.add(NetworkBneTracking(org_id=scope[0],requirement_id=rid,environment=scope[2],offer_id=scope[3],
                              person_id=scope[4],revision=revision+1,stage=body.stage,note=note,actor_id=user.id))
     db.flush()
@@ -562,6 +577,74 @@ def candidate_documents(rid: str,person_id: int,response: Response,
     return {"rows":[{"id":d.get("id"),"type":d.get("tipoDocumento"),"name":d.get("nombre")}
                     for d in data if isinstance(d,dict)]}
 
+
+DOCUMENT_FORMATS={
+    "pdf":("application/pdf",b"%PDF-"),
+    "doc":("application/msword",b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"),
+    "docx":("application/vnd.openxmlformats-officedocument.wordprocessingml.document",b"PK\x03\x04"),
+    "jpg":("image/jpeg",b"\xff\xd8\xff"),
+}
+
+def decode_bne_document(data,document_id,person_id):
+    # The documented BNE response carries duplicated base64. Never echo raw JSON.
+    if not isinstance(data,dict) or data.get("id")!=document_id or data.get("idPersona")!=person_id:
+        raise HTTPException(502,"Identidad del adjunto no confirmada")
+    ext=data.get("extension")
+    if not isinstance(ext,str) or ext.lower().lstrip(".") not in DOCUMENT_FORMATS:
+        raise HTTPException(415,"Formato de documento no admitido")
+    ext=ext.lower().lstrip(".")
+    encoded=data.get("archivo")
+    if not isinstance(encoded,str) or len(encoded)>4*1024*1024:
+        raise HTTPException(502,"Tamaño de documento inválido")
+    try: content=base64.b64decode(encoded,validate=True)
+    except (ValueError,binascii.Error): raise HTTPException(502,"Documento BNE inválido") from None
+    media,magic=DOCUMENT_FORMATS[ext]
+    if len(content)>3*1024*1024 or not content.startswith(magic):
+        raise HTTPException(502,"El contenido no coincide con el documento informado")
+    return content,media,ext
+
+@router.get("/requirements/{rid}/candidates/{person_id}/documents/{document_id}")
+def download_candidate_document(rid: str,person_id: int,document_id: int,
+                                user: User=Depends(authorized_user),db: Session=Depends(get_db)):
+    scoped(db,user,rid)
+    row=record(db,user,rid)
+    if not row or not row.offer_id or not row.offer_id.isascii() or not row.offer_id.isdecimal() or not 0<person_id<10**20 or not 0<document_id<10**20:
+        raise HTTPException(409,"Oferta o adjunto no confirmado")
+    client,_=ready(db,user,offer_environment(row))
+    try:
+        _,data,_=client.call("GET",f"{bne.O}/ofertas/{row.offer_id}/postulantes/{person_id}/documentos/{document_id}")
+    except bne.BneError as exc:
+        if exc.status==404: raise HTTPException(404,"Documento no encontrado") from None
+        raise external_error(exc) from None
+    content,media,ext=decode_bne_document(data,document_id,person_id)
+    return Response(content,media_type=media,headers={"Content-Disposition":f"attachment; filename=bne-documento-{document_id}.{ext}",
+                    "Cache-Control":"no-store, private","X-Content-Type-Options":"nosniff"})
+
+@router.get("/requirements/{rid}/tracking-summary")
+def tracking_summary(rid: str,response: Response,user: User=Depends(authorized_user),db: Session=Depends(get_db)):
+    req=scoped(db,user,rid)
+    row=record(db,user,rid)
+    if not row or not row.offer_id:
+        raise HTTPException(409,"Oferta BNE sin confirmar")
+    filters=(NetworkBneTracking.org_id==user.org_id,NetworkBneTracking.requirement_id==rid,
+             NetworkBneTracking.environment==offer_environment(row),NetworkBneTracking.offer_id==row.offer_id)
+    latest=select(NetworkBneTracking.person_id.label("person"),func.max(NetworkBneTracking.revision).label("rev")).where(*filters).group_by(NetworkBneTracking.person_id).subquery()
+    records=db.scalars(select(NetworkBneTracking).join(latest,(NetworkBneTracking.person_id==latest.c.person)&(NetworkBneTracking.revision==latest.c.rev)).where(*filters))
+    counts={stage:0 for stage in BNE_STAGES}
+    stale24=stale48=0
+    now=utcnow()
+    if now.tzinfo is None: now=now.replace(tzinfo=timezone.utc)
+    for item in records:
+        counts[item.stage]+=1
+        at=item.created_at
+        if at.tzinfo is None: at=at.replace(tzinfo=timezone.utc)
+        if item.stage not in {"entered","discarded"}:
+            hours=(now-at).total_seconds()/3600
+            stale24+=int(24<=hours<48)
+            stale48+=int(hours>=48)
+    response.headers["Cache-Control"]="no-store, private"
+    return {"counts":counts,"tracked":sum(counts.values()),"required":req.workers,
+            "reported_entries":counts["entered"],"stale24":stale24,"stale48":stale48}
 
 @router.get("/requirements/{rid}/candidates/{person_id}/cv")
 def cv(rid: str,person_id: int,user: User=Depends(authorized_user),db: Session=Depends(get_db)):
