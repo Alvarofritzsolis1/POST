@@ -9,6 +9,7 @@ from .db import SessionLocal
 from .models import Document, utcnow
 from .pipeline import process_document
 from .control_scheduler import calendar_tick
+from .network_bne_sync import run_one as bne_sync_tick
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("galant.post.worker")
@@ -72,6 +73,7 @@ def main() -> None:
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
     next_calendar_check = 0.0
+    next_bne_check = 0.0
     while not stopping:
         try:
             if time.monotonic() >= next_calendar_check:
@@ -81,6 +83,9 @@ def main() -> None:
                     logger.info("Calendario: %d solicitudes generadas", created)
                 next_calendar_check = time.monotonic() + 300
             if not process_next():
+                if settings().bne_auto_sync_enabled and time.monotonic() >= next_bne_check:
+                    next_bne_check = time.monotonic() + 60
+                    bne_sync_tick(SessionLocal)
                 time.sleep(settings().worker_poll_seconds)
         except Exception:
             logger.exception("Falla transitoria en worker")

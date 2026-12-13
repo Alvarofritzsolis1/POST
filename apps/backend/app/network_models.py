@@ -169,6 +169,23 @@ class NetworkBneTracking(Record, Base):
     actor_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
 
 
+class NetworkBneSyncState(Record, Base):
+    """Explicit per-offer polling policy and durable cursor, no candidate PII."""
+    __tablename__ = "network_bne_sync_state"
+    __table_args__ = (UniqueConstraint("org_id","requirement_id",name="uq_network_bne_sync_requirement"),)
+    requirement_id: Mapped[str] = mapped_column(ForeignKey("network_requirements.id"),index=True)
+    environment: Mapped[str] = mapped_column(String(16))
+    offer_id: Mapped[str] = mapped_column(String(40))
+    enabled: Mapped[bool] = mapped_column(Boolean,default=False)
+    actor_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    page: Mapped[int] = mapped_column(Integer,default=0)
+    due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),default=utcnow,index=True)
+    last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True),nullable=True)
+    status: Mapped[str] = mapped_column(String(32),default="idle")
+    failures: Mapped[int] = mapped_column(Integer,default=0)
+    lease: Mapped[str | None] = mapped_column(String(36),nullable=True)
+
+
 class NetworkItem(Record, Base):
     __tablename__ = "network_items"
     __table_args__ = (CheckConstraint("quantity > 0", name="ck_network_item_positive"),)

@@ -12,13 +12,14 @@ from sqlalchemy.orm import Session
 from .config import settings
 from .db import get_db
 from .models import User, utcnow
-from .network_models import NetworkBnePublication, NetworkBneWorksiteDefaults, NetworkBneTracking
+from .network_models import NetworkBnePublication, NetworkBneWorksiteDefaults, NetworkBneTracking, NetworkBneSyncState
 from .ops_models import Worksite
 from .bne_worksite import location_hint
 from .network_service import can_review_network, requirement_for, lock_org, event, actor_name
 from .security import authorized_user, administrator
 from . import network_bne as bne
 from . import network_bne_connections as connections
+from . import network_bne_sync as intake
 from .ai_gateway import encryption_ready
 from .network_bne_copy import suggest_copy, suggest_offer, initial_offer
 
@@ -520,6 +521,45 @@ class TrackingInput(BaseModel):
     revision: int=Field(ge=0)
     stage: Literal["received","reviewed","shortlisted","contacted","interviewed","approved","documents","entered","discarded"]
     note: str=Field(default="",max_length=1000)
+
+class AutoSyncInput(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    enabled: bool
+
+@router.get("/requirements/{rid}/auto-sync")
+def auto_sync_status(rid: str,response: Response,user: User=Depends(authorized_user),db: Session=Depends(get_db)):
+    scoped(db,user,rid)
+    state=db.scalar(select(NetworkBneSyncState).where(NetworkBneSyncState.org_id==user.org_id,NetworkBneSyncState.requirement_id==rid))
+    response.headers["Cache-Control"]="no-store, private"
+    return intake.view(state,settings().bne_auto_sync_enabled)
+
+@router.put("/requirements/{rid}/auto-sync")
+def configure_auto_sync(rid: str,body: AutoSyncInput,response: Response,user: User=Depends(administrator),db: Session=Depends(get_db)):
+    lock_org(db,user)
+    req=scoped(db,user,rid)
+    row=record(db,user,rid)
+    state=db.scalar(select(NetworkBneSyncState).where(NetworkBneSyncState.org_id==user.org_id,NetworkBneSyncState.requirement_id==rid).with_for_update())
+    if body.enabled:
+        if not settings().bne_auto_sync_enabled:
+            raise HTTPException(409,"Recepción autónoma deshabilitada en el servidor")
+        if not intake.active(req,row):
+            raise HTTPException(409,"No hay búsqueda BNE activa")
+        env=offer_environment(row)
+        connection=connections.find_connection(db,user.org_id,env)
+        if not connection or not connection.verified_at or not encryption_ready():
+            raise HTTPException(409,"Se requiere conexión BNE cifrada y verificada")
+        if not state:
+            state=NetworkBneSyncState(org_id=user.org_id,requirement_id=rid,environment=env,offer_id=row.offer_id,actor_id=user.id)
+            db.add(state)
+        if (state.environment,state.offer_id)!=(env,row.offer_id):
+            raise HTTPException(409,"La oferta cambió; requiere conciliación de recepción")
+        state.enabled=True;state.actor_id=user.id;state.page=0
+        state.due_at=utcnow();state.status="scheduled";state.failures=0;state.lease=None
+    elif state:
+        state.enabled=False;state.status="paused";state.lease=None
+    db.commit()
+    response.headers["Cache-Control"]="no-store, private"
+    return intake.view(state,settings().bne_auto_sync_enabled)
 
 @router.post("/requirements/{rid}/sync-candidates")
 def sync_candidates(rid: str,response: Response,page: int=Query(0,ge=0,le=10000),
