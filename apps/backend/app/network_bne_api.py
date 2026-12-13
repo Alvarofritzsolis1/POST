@@ -1,22 +1,25 @@
 """Scoped real BNE employment publication; historical TEST offers retain their environment."""
 from __future__ import annotations
-from datetime import date, timedelta
+from datetime import date, timedelta, timezone
+import base64
+import binascii
 from .bne_defaults import chile_today, ordinary_hours, salary_code, normalize, has_contact, requirement_conditions, manual_trade, managerial_level
 from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field, ConfigDict, SecretStr
-from sqlalchemy import select
+from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 from .config import settings
 from .db import get_db
 from .models import User, utcnow
-from .network_models import NetworkBnePublication, NetworkBneWorksiteDefaults
+from .network_models import NetworkBnePublication, NetworkBneWorksiteDefaults, NetworkBneTracking, NetworkBneSyncState
 from .ops_models import Worksite
 from .bne_worksite import location_hint
-from .network_service import can_review_network, requirement_for, lock_org, event
+from .network_service import can_review_network, requirement_for, lock_org, event, actor_name
 from .security import authorized_user, administrator
 from . import network_bne as bne
 from . import network_bne_connections as connections
+from . import network_bne_sync as intake
 from .ai_gateway import encryption_ready
 from .network_bne_copy import suggest_copy, suggest_offer, initial_offer
 
@@ -453,8 +456,274 @@ def candidates(rid: str,response: Response,page: int=Query(0,ge=0,le=10000),
         p=item["persona"]
         people.append({"id":item.get("id"),"person_id":p.get("id"),"name":" ".join(str(p.get(k) or "") for k in ("nombre","primerApellido","segundoApellido")).strip(),
                        "phone":p.get("telefonoNotificaciones") or p.get("telefonoAlternativo"),
-                       "email":p.get("email"),"fit":item.get("ajustePuesto")})
-    return {"rows":people,"last":bool(data.get("last")),"page":page}
+                       "email":p.get("email"),"fit":item.get("ajustePuesto"),
+                       "bne_stage":item.get("etapaPostulacion"),"bne_rating":item.get("puntuacion"),
+                       "bne_saved":item.get("guardado"),"bne_discarded":item.get("tieneDescarte"),
+                       "contract_started":bool(item.get("idContrato")),
+                       "employer_signature":item.get("firmaEmpleador"),
+                       "worker_signature":item.get("firmaTrabajador"),
+                       "contract_step":item.get("pasoContrato"),"contract_state":item.get("estadoRel")})
+    for person in people:
+        pid=person.get("person_id")
+        if type(pid) is int and 0<pid<10**20:
+            tracked=db.scalar(tracking_query((user.org_id,rid,offer_environment(row),row.offer_id,str(pid))).limit(1))
+            person["local_stage"]=tracked.stage if tracked else "received"
+            person["last_activity_at"]=tracked.created_at if tracked else None
+    return {"rows":people,"last":bool(data.get("last")),"page":page,"total":data.get("totalElements")}
+
+# Local stages are intentionally independent from BNE's read-only selection status.
+BNE_STAGES = ("received","reviewed","shortlisted","contacted","interviewed","approved","documents","entered","discarded")
+BNE_TRANSITIONS = {
+    "received":{"reviewed","discarded"}, "reviewed":{"shortlisted","discarded"},
+    "shortlisted":{"contacted","discarded"}, "contacted":{"interviewed","discarded"},
+    "interviewed":{"approved","discarded"}, "approved":{"documents","discarded"},
+    "documents":{"entered","discarded"}, "entered":set(), "discarded":{"reviewed"},
+}
+
+def tracking_scope(db,user,rid,person_id,page,*,local=False):
+    scoped(db,user,rid)
+    row=record(db,user,rid)
+    if not row or not row.offer_id or not row.offer_id.isascii() or not row.offer_id.isdecimal() or not 0<person_id<10**20:
+        raise HTTPException(409,"Oferta o postulante no confirmado")
+    env=offer_environment(row)
+    scope=(user.org_id,rid,env,row.offer_id,str(person_id))
+    # Existing local history remains available even when BNE is temporarily unavailable.
+    if local and db.scalar(tracking_query(scope).limit(1)) is not None:
+        return scope
+    client,_=ready(db,user,env)
+    try:
+        _,data,_=client.call("POST",f"{bne.O}/ofertas/{row.offer_id}/postulantes/busqueda?page={page}&size=20",{})
+    except bne.BneError as exc:
+        raise external_error(exc) from None
+    if not isinstance(data,dict) or not isinstance(data.get("content"),list):
+        raise HTTPException(502,"Respuesta BNE inválida")
+    if not any(isinstance(i,dict) and isinstance(i.get("persona"),dict) and i["persona"].get("id")==person_id for i in data["content"]):
+        raise HTTPException(409,"La página cambió o el postulante no pertenece a esta oferta. Actualiza los candidatos.")
+    return scope
+
+def tracking_query(scope):
+    org,rid,env,offer,person=scope
+    return select(NetworkBneTracking).where(
+        NetworkBneTracking.org_id==org,NetworkBneTracking.requirement_id==rid,
+        NetworkBneTracking.environment==env,NetworkBneTracking.offer_id==offer,
+        NetworkBneTracking.person_id==person).order_by(NetworkBneTracking.revision.desc())
+
+def tracking_view(db,scope):
+    rows=list(db.scalars(tracking_query(scope).limit(100)))
+    return {"stage":rows[0].stage if rows else "received","revision":rows[0].revision if rows else 0,
+            "history_truncated":len(rows)==100,
+            "history":[{"revision":r.revision,"stage":r.stage,"note":r.note,
+                        "actor":actor_name(db,r.actor_id),"at":r.created_at} for r in reversed(rows)],
+            "chat_mode":"internal_only"}
+
+class TrackingInput(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    revision: int=Field(ge=0)
+    stage: Literal["received","reviewed","shortlisted","contacted","interviewed","approved","documents","entered","discarded"]
+    note: str=Field(default="",max_length=1000)
+
+class AutoSyncInput(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    enabled: bool
+
+@router.get("/requirements/{rid}/auto-sync")
+def auto_sync_status(rid: str,response: Response,user: User=Depends(authorized_user),db: Session=Depends(get_db)):
+    scoped(db,user,rid)
+    state=db.scalar(select(NetworkBneSyncState).where(NetworkBneSyncState.org_id==user.org_id,NetworkBneSyncState.requirement_id==rid))
+    response.headers["Cache-Control"]="no-store, private"
+    return intake.view(state,settings().bne_auto_sync_enabled)
+
+@router.put("/requirements/{rid}/auto-sync")
+def configure_auto_sync(rid: str,body: AutoSyncInput,response: Response,user: User=Depends(administrator),db: Session=Depends(get_db)):
+    lock_org(db,user)
+    req=scoped(db,user,rid)
+    row=record(db,user,rid)
+    state=db.scalar(select(NetworkBneSyncState).where(NetworkBneSyncState.org_id==user.org_id,NetworkBneSyncState.requirement_id==rid).with_for_update())
+    if body.enabled:
+        if not settings().bne_auto_sync_enabled:
+            raise HTTPException(409,"Recepción autónoma deshabilitada en el servidor")
+        if not intake.active(req,row):
+            raise HTTPException(409,"No hay búsqueda BNE activa")
+        env=offer_environment(row)
+        connection=connections.find_connection(db,user.org_id,env)
+        if not connection or not connection.verified_at or not encryption_ready():
+            raise HTTPException(409,"Se requiere conexión BNE cifrada y verificada")
+        if not state:
+            state=NetworkBneSyncState(org_id=user.org_id,requirement_id=rid,environment=env,offer_id=row.offer_id,actor_id=user.id)
+            db.add(state)
+        if (state.environment,state.offer_id)!=(env,row.offer_id):
+            raise HTTPException(409,"La oferta cambió; requiere conciliación de recepción")
+        state.enabled=True;state.actor_id=user.id;state.page=0
+        state.due_at=utcnow();state.status="scheduled";state.failures=0;state.lease=None
+    elif state:
+        state.enabled=False;state.status="paused";state.lease=None
+    db.commit()
+    response.headers["Cache-Control"]="no-store, private"
+    return intake.view(state,settings().bne_auto_sync_enabled)
+
+@router.post("/requirements/{rid}/sync-candidates")
+def sync_candidates(rid: str,response: Response,page: int=Query(0,ge=0,le=10000),
+                    user: User=Depends(authorized_user),db: Session=Depends(get_db)):
+    """One bounded, read-only upstream page per call; persist only candidate IDs."""
+    req=scoped(db,user,rid)
+    row=record(db,user,rid)
+    if not row or not row.offer_id or not row.offer_id.isascii() or not row.offer_id.isdecimal() or req.state!="published" or req.search_outcome is not None or row.state in {"deactivated","cancelled","closing","close_uncertain","rejected"}:
+        raise HTTPException(409,"No existe una búsqueda BNE activa")
+    env,offer=offer_environment(row),row.offer_id
+    client,_=ready(db,user,env)
+    try:
+        _,data,_=client.call("POST",f"{bne.O}/ofertas/{offer}/postulantes/busqueda?page={page}&size=20",{})
+    except bne.BneError as exc: raise external_error(exc) from None
+    if not isinstance(data,dict) or not isinstance(data.get("content"),list) or len(data["content"])>20 or type(data.get("last")) is not bool:
+        raise HTTPException(502,"Página de candidatos BNE inválida")
+    ids=set()
+    for item in data["content"]:
+        if not isinstance(item,dict) or not isinstance(item.get("persona"),dict):
+            raise HTTPException(502,"Candidato BNE inválido")
+        pid=item["persona"].get("id")
+        if type(pid) is not int or not 0<pid<10**20:
+            raise HTTPException(502,"Identificador BNE inválido")
+        ids.add(str(pid))
+    lock_org(db,user)
+    req=scoped(db,user,rid)
+    row=record(db,user,rid)
+    if not row or (offer_environment(row),row.offer_id)!=(env,offer) or req.state!="published" or req.search_outcome is not None or row.state in {"deactivated","cancelled","closing","close_uncertain","rejected"}:
+        raise HTTPException(409,"La búsqueda cambió durante la consulta")
+    new=0
+    for pid in sorted(ids):
+        scope=(user.org_id,rid,env,offer,pid)
+        if db.scalar(tracking_query(scope).limit(1)) is None:
+            db.add(NetworkBneTracking(org_id=user.org_id,requirement_id=rid,environment=env,offer_id=offer,
+                    person_id=pid,revision=1,stage="received",note="Registro inicial desde consulta BNE autorizada",actor_id=user.id))
+            new+=1
+    db.commit()
+    response.headers["Cache-Control"]="no-store, private"
+    return {"new":new,"seen":len(ids),"page":page,"last":data["last"]}
+
+@router.get("/requirements/{rid}/candidates/{person_id}/tracking")
+def candidate_tracking(rid: str,person_id: int,response: Response,page: int=Query(0,ge=0,le=10000),
+                       user: User=Depends(authorized_user),db: Session=Depends(get_db)):
+    scope=tracking_scope(db,user,rid,person_id,page,local=True)
+    response.headers["Cache-Control"]="no-store, private"
+    return tracking_view(db,scope)
+
+@router.put("/requirements/{rid}/candidates/{person_id}/tracking")
+def update_candidate_tracking(rid: str,person_id: int,body: TrackingInput,response: Response,page: int=Query(0,ge=0,le=10000),
+                              user: User=Depends(authorized_user),db: Session=Depends(get_db)):
+    scope=tracking_scope(db,user,rid,person_id,page,local=True)
+    lock_org(db,user)
+    req=scoped(db,user,rid)
+    row=record(db,user,rid)
+    if not row or (offer_environment(row),row.offer_id)!=scope[2:4] or req.state in {"deleted","archived"} or req.search_outcome is not None:
+        raise HTTPException(409,"La oferta cambió o el requerimiento está cerrado")
+    current=db.scalar(tracking_query(scope).limit(1))
+    revision=current.revision if current else 0
+    stage=current.stage if current else "received"
+    if body.revision!=revision:
+        raise HTTPException(409,"El seguimiento cambió. Actualiza antes de guardar.")
+    note=body.note.strip()
+    if body.stage!=stage and body.stage not in BNE_TRANSITIONS[stage]:
+        raise HTTPException(422,"Transición de etapa no permitida")
+    if body.stage==stage and not note:
+        raise HTTPException(422,"Escribe una nota o cambia la etapa")
+    if body.stage=="approved" and body.stage!=stage and user.id!=req.created_by:
+        raise HTTPException(403,"La aprobación final corresponde al autor del requerimiento de obra")
+    if body.stage in {"approved","entered","discarded"} and body.stage!=stage and not note:
+        raise HTTPException(422,"Registra el motivo o la evidencia de gestión")
+    db.add(NetworkBneTracking(org_id=scope[0],requirement_id=rid,environment=scope[2],offer_id=scope[3],
+                             person_id=scope[4],revision=revision+1,stage=body.stage,note=note,actor_id=user.id))
+    db.flush()
+    result=tracking_view(db,scope)
+    db.commit()
+    response.headers["Cache-Control"]="no-store, private"
+    return result
+
+@router.get("/requirements/{rid}/candidates/{person_id}/documents")
+def candidate_documents(rid: str,person_id: int,response: Response,
+                        user: User=Depends(authorized_user),db: Session=Depends(get_db)):
+    scoped(db,user,rid)
+    row=record(db,user,rid)
+    if not row or not row.offer_id or not row.offer_id.isascii() or not row.offer_id.isdecimal() or not 0<person_id<10**20:
+        raise HTTPException(409,"Oferta o postulante no confirmado")
+    client,_=ready(db,user,offer_environment(row))
+    try:
+        _,data,_=client.call("GET",f"{bne.O}/ofertas/{row.offer_id}/postulantes/{person_id}/documentos")
+    except bne.BneError as exc:
+        if exc.status==404: raise HTTPException(404,"No es postulante de esta oferta") from None
+        raise external_error(exc) from None
+    if not isinstance(data,list): raise HTTPException(502,"Respuesta BNE inválida")
+    response.headers["Cache-Control"]="no-store, private"
+    return {"rows":[{"id":d.get("id"),"type":d.get("tipoDocumento"),"name":d.get("nombre")}
+                    for d in data if isinstance(d,dict)]}
+
+
+DOCUMENT_FORMATS={
+    "pdf":("application/pdf",b"%PDF-"),
+    "doc":("application/msword",b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"),
+    "docx":("application/vnd.openxmlformats-officedocument.wordprocessingml.document",b"PK\x03\x04"),
+    "jpg":("image/jpeg",b"\xff\xd8\xff"),
+}
+
+def decode_bne_document(data,document_id,person_id):
+    # The documented BNE response carries duplicated base64. Never echo raw JSON.
+    if not isinstance(data,dict) or data.get("id")!=document_id or data.get("idPersona")!=person_id:
+        raise HTTPException(502,"Identidad del adjunto no confirmada")
+    ext=data.get("extension")
+    if not isinstance(ext,str) or ext.lower().lstrip(".") not in DOCUMENT_FORMATS:
+        raise HTTPException(415,"Formato de documento no admitido")
+    ext=ext.lower().lstrip(".")
+    encoded=data.get("archivo")
+    if not isinstance(encoded,str) or len(encoded)>4*1024*1024:
+        raise HTTPException(502,"Tamaño de documento inválido")
+    try: content=base64.b64decode(encoded,validate=True)
+    except (ValueError,binascii.Error): raise HTTPException(502,"Documento BNE inválido") from None
+    media,magic=DOCUMENT_FORMATS[ext]
+    if len(content)>3*1024*1024 or not content.startswith(magic):
+        raise HTTPException(502,"El contenido no coincide con el documento informado")
+    return content,media,ext
+
+@router.get("/requirements/{rid}/candidates/{person_id}/documents/{document_id}")
+def download_candidate_document(rid: str,person_id: int,document_id: int,
+                                user: User=Depends(authorized_user),db: Session=Depends(get_db)):
+    scoped(db,user,rid)
+    row=record(db,user,rid)
+    if not row or not row.offer_id or not row.offer_id.isascii() or not row.offer_id.isdecimal() or not 0<person_id<10**20 or not 0<document_id<10**20:
+        raise HTTPException(409,"Oferta o adjunto no confirmado")
+    client,_=ready(db,user,offer_environment(row))
+    try:
+        _,data,_=client.call("GET",f"{bne.O}/ofertas/{row.offer_id}/postulantes/{person_id}/documentos/{document_id}")
+    except bne.BneError as exc:
+        if exc.status==404: raise HTTPException(404,"Documento no encontrado") from None
+        raise external_error(exc) from None
+    content,media,ext=decode_bne_document(data,document_id,person_id)
+    return Response(content,media_type=media,headers={"Content-Disposition":f"attachment; filename=bne-documento-{document_id}.{ext}",
+                    "Cache-Control":"no-store, private","X-Content-Type-Options":"nosniff"})
+
+@router.get("/requirements/{rid}/tracking-summary")
+def tracking_summary(rid: str,response: Response,user: User=Depends(authorized_user),db: Session=Depends(get_db)):
+    req=scoped(db,user,rid)
+    row=record(db,user,rid)
+    if not row or not row.offer_id:
+        raise HTTPException(409,"Oferta BNE sin confirmar")
+    filters=(NetworkBneTracking.org_id==user.org_id,NetworkBneTracking.requirement_id==rid,
+             NetworkBneTracking.environment==offer_environment(row),NetworkBneTracking.offer_id==row.offer_id)
+    latest=select(NetworkBneTracking.person_id.label("person"),func.max(NetworkBneTracking.revision).label("rev")).where(*filters).group_by(NetworkBneTracking.person_id).subquery()
+    records=db.scalars(select(NetworkBneTracking).join(latest,(NetworkBneTracking.person_id==latest.c.person)&(NetworkBneTracking.revision==latest.c.rev)).where(*filters))
+    counts={stage:0 for stage in BNE_STAGES}
+    stale24=stale48=0
+    now=utcnow()
+    if now.tzinfo is None: now=now.replace(tzinfo=timezone.utc)
+    for item in records:
+        counts[item.stage]+=1
+        at=item.created_at
+        if at.tzinfo is None: at=at.replace(tzinfo=timezone.utc)
+        if item.stage not in {"entered","discarded"}:
+            hours=(now-at).total_seconds()/3600
+            stale24+=int(24<=hours<48)
+            stale48+=int(hours>=48)
+    response.headers["Cache-Control"]="no-store, private"
+    return {"counts":counts,"tracked":sum(counts.values()),"required":req.workers,
+            "reported_entries":counts["entered"],"stale24":stale24,"stale48":stale48}
 
 @router.get("/requirements/{rid}/candidates/{person_id}/cv")
 def cv(rid: str,person_id: int,user: User=Depends(authorized_user),db: Session=Depends(get_db)):

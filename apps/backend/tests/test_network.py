@@ -885,9 +885,11 @@ def test_migration_from_existing_schema_is_additive_and_reopen_preserves_data(ne
             (u.id, u.email, u.password_hash, u.role) for u in db.scalars(select(User))
         } == original_users
         assert {(s.id, s.name) for s in db.scalars(select(Worksite))} == original_sites
-        assert set(db.scalars(select(SchemaVersion.version))) == {"0.6.0-rc1", "0.7.0", "8.1.0", "13.1.0_documentary_configuration", "16.0.0", "16.0.1_excel_pdf_reviews", "16.6.0_independent_documental", "20.0.0_excel_master_workspace", "20.1.0_network_facebook", "20.2.0_network_facebook_tests", "20.3.0_network_facebook_optin", "20.5.0-ine", "20.7.0_facebook_crm", "20.7.1_galancito_consent", "20.7.4_galancito_followup", "20.7.5_galancito_learning", "20.8.0_ai_control_center", "20.8.1_ai_collaboration", "20.8.7_global_lightning", "20.8.8_galancito_intake", "20.9.0_galancito_links", "20.9.1_galancito_memory", "20.9.4_facebook_contact_sheet", "20.9.7_facebook_publications", "20.9.8_facebook_interactions", "20.9.10_galancito_training", "20.9.9_network_candidates", "20.9.14_galancito_internal_conversation", "20.9.19_ai_quality_review", "20.9.21_real_defect_learning", "20.9.23_max_power_master", "20.9.27_social_posters", "20.9.31_network_quick_copy", "20.9.32_employee_count", "javiera_quality_checks_20261129", "resident_chat_notes", "contractor_directory", "network_publication_review", "network_bne_publications", "network_bne_drafts", "network_bne_connections", "network_bne_worksite_defaults", "network_candidate_review", "directory_interests", "network_zones", "account_permissions"}
+        assert set(db.scalars(select(SchemaVersion.version))) == {"0.6.0-rc1", "0.7.0", "8.1.0", "13.1.0_documentary_configuration", "16.0.0", "16.0.1_excel_pdf_reviews", "16.6.0_independent_documental", "20.0.0_excel_master_workspace", "20.1.0_network_facebook", "20.2.0_network_facebook_tests", "20.3.0_network_facebook_optin", "20.5.0-ine", "20.7.0_facebook_crm", "20.7.1_galancito_consent", "20.7.4_galancito_followup", "20.7.5_galancito_learning", "20.8.0_ai_control_center", "20.8.1_ai_collaboration", "20.8.7_global_lightning", "20.8.8_galancito_intake", "20.9.0_galancito_links", "20.9.1_galancito_memory", "20.9.4_facebook_contact_sheet", "20.9.7_facebook_publications", "20.9.8_facebook_interactions", "20.9.10_galancito_training", "20.9.9_network_candidates", "20.9.14_galancito_internal_conversation", "20.9.19_ai_quality_review", "20.9.21_real_defect_learning", "20.9.23_max_power_master", "20.9.27_social_posters", "20.9.31_network_quick_copy", "20.9.32_employee_count", "javiera_quality_checks_20261129", "resident_chat_notes", "contractor_directory", "network_publication_review", "network_bne_publications", "network_bne_drafts", "network_bne_connections", "network_bne_worksite_defaults", "network_bne_tracking", "network_bne_sync_state", "network_candidate_review", "directory_interests", "network_zones", "account_permissions"}
     assert inspect(n["engine"]).has_table("network_bne_connections")
     assert inspect(n["engine"]).has_table("network_bne_worksite_defaults")
+    assert inspect(n["engine"]).has_table("network_bne_tracking")
+    assert inspect(n["engine"]).has_table("network_bne_sync_state")
     assert inspect(n["engine"]).has_table("network_bne_publications")
     assert {"draft_data","draft_revision","draft_requirement_version"}.issubset({c["name"] for c in inspect(n["engine"]).get_columns("network_bne_publications")})
     assert inspect(n["engine"]).has_table("network_candidate_followups")
@@ -1313,3 +1315,80 @@ def test_bne_preparation_reuses_public_area_of_worksite(network):
     assert n["a"].get(path).status_code==403
     outsider=n["login"]("outside@network.example.cl")
     assert outsider.get(path).status_code in {403,404}
+
+
+def test_bne_tracking_sync_is_scoped_idempotent_and_offline(network,monkeypatch):
+    from app import network_bne_api as api
+    from app.network_models import NetworkBnePublication, NetworkBneTracking, NetworkRequirement
+    n=network
+    req=requirement(n)
+    rid=req["id"]
+    with n["Session"].begin() as db:
+        row=db.get(NetworkRequirement,rid)
+        db.add(NetworkBnePublication(org_id=row.org_id,requirement_id=rid,offer_id="123",state="pending_validation",
+              actor_id=row.created_by,draft_data={"catalog_environment":"TEST"}))
+    class Client:
+        def call(self,method,path,body=None):
+            assert method=="POST" and path.endswith("/postulantes/busqueda?page=0&size=20")
+            return 200,{"content":[{"persona":{"id":42}},{"persona":{"id":42}}],"last":True},"qa"
+    monkeypatch.setattr(api,"ready",lambda *args:(Client(),1))
+    root=f"/bne/requirements/{rid}"
+    assert n["send"](n["b"],root+"/sync-candidates?page=0",{}).status_code==403
+    first=n["send"](n["admin"],root+"/sync-candidates?page=0",{})
+    assert first.status_code==200,first.text
+    assert first.json()["new"]==1
+    assert n["send"](n["admin"],root+"/sync-candidates?page=0",{}).json()["new"]==0
+    path=root+"/candidates/42/tracking"
+    def unavailable(*args):
+        raise AssertionError("Local history must not call BNE")
+    monkeypatch.setattr(api,"ready",unavailable)
+    assert n["admin"].get(ROOT+path).json()["stage"]=="received"
+    assert n["b"].get(ROOT+path).status_code==403
+    result=n["send"](n["admin"],path,{"revision":1,"stage":"reviewed","note":"CV revisado"},"PUT")
+    assert result.status_code==200,result.text
+    assert result.json()["revision"]==2
+    assert n["send"](n["admin"],path,{"revision":1,"stage":"reviewed","note":"Conflicto"},"PUT").status_code==409
+    assert n["send"](n["admin"],path,{"revision":2,"stage":"entered","note":"Salto"},"PUT").status_code==422
+    summary=n["admin"].get(ROOT+root+"/tracking-summary")
+    assert summary.status_code==200,summary.text
+    assert summary.json()["counts"]["reviewed"]==1
+    assert summary.json()["tracked"]==1
+    with n["Session"]() as db:
+        assert len(list(db.scalars(select(NetworkBneTracking).where(NetworkBneTracking.requirement_id==rid))))==2
+
+
+def test_bne_server_polling_cursor_and_pause(network,monkeypatch):
+    from app import network_bne_sync as sync
+    from app.network_models import NetworkBnePublication, NetworkBneTracking, NetworkBneSyncState, NetworkRequirement
+    from app.models import utcnow
+    from types import SimpleNamespace
+    n=network
+    rid=requirement(n)["id"]
+    now=utcnow()
+    with n["Session"].begin() as db:
+        req=db.get(NetworkRequirement,rid)
+        actor=db.scalar(select(User).where(User.org_id==req.org_id,User.role=="admin"))
+        db.add(NetworkBnePublication(org_id=req.org_id,requirement_id=rid,offer_id="321",state="pending_validation",actor_id=actor.id,draft_data={"catalog_environment":"TEST"}))
+        db.add(NetworkBneSyncState(org_id=req.org_id,requirement_id=rid,environment="TEST",offer_id="321",actor_id=actor.id,enabled=True,due_at=now))
+    calls=[]
+    class Client:
+        def call(self,method,path,body=None,**kwargs):
+            calls.append(path)
+            return 200,{"content":[{"persona":{"id":77}}],"last":len(calls)>1},"qa"
+    monkeypatch.setattr(sync.connections,"find_connection",lambda *a:SimpleNamespace(verified_at=now))
+    monkeypatch.setattr(sync.connections,"stored_client",lambda *a,**kw:Client())
+    assert sync.run_one(n["Session"],now)
+    assert not sync.run_one(n["Session"],now)
+    assert sync.run_one(n["Session"],now+timedelta(minutes=1))
+    with n["Session"]() as db:
+        state=db.scalar(select(NetworkBneSyncState).where(NetworkBneSyncState.requirement_id==rid))
+        assert state.page==0 and state.status=="ok" and state.enabled
+        assert len(list(db.scalars(select(NetworkBneTracking).where(NetworkBneTracking.requirement_id==rid))))==1
+    assert calls[0].endswith("page=0&size=20")
+    assert calls[1].endswith("page=1&size=20")
+    with n["Session"].begin() as db:
+        db.get(NetworkRequirement,rid).state="archived"
+    assert sync.run_one(n["Session"],now+timedelta(minutes=2))
+    assert len(calls)==2
+    with n["Session"]() as db:
+        assert not db.scalar(select(NetworkBneSyncState).where(NetworkBneSyncState.requirement_id==rid)).enabled

@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     javiera_calc_secret: str = ""
     # BNE: piloto TEST aislado, nunca habilitado por defecto.
     bne_enabled: bool = False
+    bne_auto_sync_enabled: bool = False
     bne_org_id: str = ""
     bne_company_id: int = 0
     # Minimum verified 2026-12-09; update and verify before each new legal period.

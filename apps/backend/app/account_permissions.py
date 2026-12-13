@@ -49,6 +49,8 @@ def request_permission(role, path, method):
             return "galancito_access"
         if method in {"GET", "HEAD", "OPTIONS"}:
             return None
+        if resource == "bne" and parts[:1] == ["requirements"] and (parts[-1:] in (["tracking"], ["sync-candidates"])):
+            return "candidates_write"
         if resource == "requirements":
             section = parts[1:2]
             if section == ["candidates"]:

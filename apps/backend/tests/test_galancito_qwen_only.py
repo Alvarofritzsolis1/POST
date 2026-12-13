@@ -865,3 +865,76 @@ def test_exclusive_reexplains_the_previous_exchange_on_informal_followup(monkeyp
     turn = ctx.request_turn(context, (part,), model_led=True, previous_reply="Es un equipo de trabajo.")
     assert not turn.d and turn.q == "none"
     assert ctx.validated_reply(turn, {}, [], context, (part,), model_led=True) == turn.r
+
+
+def test_colloquial_location_burst_uses_focused_declarative_contract(monkeypatch):
+    from app import galancito_contextual as ctx
+    messages = ("ola", "buenas", "maestro", "ya po", "te cuento", "eso si", "travajo en", "Conce")
+    fragments = tuple(ctx.Fragment(str(i), utcnow(), msg) for i, msg in enumerate(messages))
+    choices, groups, _, schema = ctx.repair_wire_contract(fragments, "")
+    assert ctx.repair_focus(fragments, choices) == "colloquial_location"
+    assert list(schema["properties"]) == ["d", "i", "q", "r"]
+    assert schema["properties"]["q"]["enum"] == ["none"]
+    assert schema["properties"]["r"]["maxLength"] == 120
+    assert "pattern" not in schema["properties"]["r"]
+    assert len(groups) == 1
+    key = next(iter(groups))
+    original_reply = "Gracias por contarme dónde trabajas, maestro."
+    def generate(instructions, prompt, *args, **kwargs):
+        assert "No hagas ninguna pregunta" in instructions
+        assert "NO continuar la entrevista" in instructions
+        assert "¿En qué oficio trabajas?" not in prompt
+        assert '"Conce"' in prompt and '"travajo en"' in prompt
+        return json.dumps({"d":[key],"i":"intake","q":"none","r":original_reply})
+    monkeypatch.setattr(ctx, "generate_local_text", generate)
+    for retry in (False, True):
+        turn = ctx.request_turn("GALANT: ¿En qué oficio trabajas?", fragments, model_led=True,
+                                expanded_budget=retry, revision="repair_question" if retry else "")
+        assert turn.r == original_reply and turn.q == "none"
+        supported = ctx.supported_declarations(turn.d, fragments, model_led=True)
+        assert supported == [("area", "Conce", fragments[-1])]
+        assert ctx.find_communes(supported[0][1]) == ["Concepción"]
+    # The validation guard must remain strict. No synthesized or edited model reply.
+    monkeypatch.setattr(ctx, "generate_local_text", lambda *a, **kw:
+        json.dumps({"d":[key],"i":"intake","q":"none","r":"Gracias. ¿Cuál es tu oficio?"}))
+    with pytest.raises(ctx.TurnContractError) as error:
+        ctx.request_turn("", fragments, model_led=True, expanded_budget=True)
+    assert error.value.code == "repair_question"
+
+
+def test_explicit_split_location_cannot_silently_omit_profile(monkeypatch):
+    from app import galancito_contextual as ctx
+    fragments=tuple(ctx.Fragment(str(i),utcnow(),msg) for i,msg in enumerate(
+        ("ola","buenas","maestro","ya po","te cuento","eso si","travajo en","Conce")))
+    choices,_,_,_=ctx.repair_wire_contract(fragments,"")
+    key=ctx.explicit_split_location(fragments,choices)
+    assert key is not None
+    reply="Gracias por contarme dónde trabajas."
+    monkeypatch.setattr(ctx,"generate_local_text",lambda *a,**kw:
+        json.dumps({"d":[],"i":"intake","q":"none","r":reply}))
+    with pytest.raises(ctx.TurnContractError) as exc:
+        ctx.request_turn("",fragments,model_led=True)
+    assert exc.value.code=="repair_missing_location"
+    def selected(instructions,prompt,*args,**kw):
+        assert f'd=["{key}"]' in instructions
+        assert kw["response_format"]["properties"]["d"]["minItems"]==1
+        return json.dumps({"d":[key],"i":"intake","q":"none","r":reply})
+    monkeypatch.setattr(ctx,"generate_local_text",selected)
+    turn=ctx.request_turn("",fragments,model_led=True,expanded_budget=True,revision="repair_missing_location")
+    assert turn.r==reply
+    assert ctx.supported_declarations(turn.d,fragments,model_led=True)==[("area","Conce",fragments[-1])]
+
+
+@pytest.mark.parametrize("messages",[
+    ("travajo en","San Pedro"),
+    ("mi hermano trabaja en","Conce"),
+    ("¿trabajas en","Conce?"),
+    ("no trabajo en","Conce"),
+    ("quizás trabaje en","Conce"),
+    ("hola","Conce"),
+])
+def test_split_location_never_requires_unproven_data(messages):
+    from app import galancito_contextual as ctx
+    fragments=tuple(ctx.Fragment(str(i),utcnow(),msg) for i,msg in enumerate(messages))
+    choices=ctx.repair_evidence_options(fragments)
+    assert ctx.explicit_split_location(fragments,choices) is None

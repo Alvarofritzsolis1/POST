@@ -152,6 +152,40 @@ class NetworkBnePublication(Record, Base):
     draft_requirement_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
+class NetworkBneTracking(Record, Base):
+    """Minimal internal ATS history. No CV or BNE contact information is copied."""
+    __tablename__ = "network_bne_tracking"
+    __table_args__ = (
+        UniqueConstraint("org_id", "requirement_id", "environment", "offer_id", "person_id", "revision", name="uq_bne_tracking_revision"),
+        Index("ix_bne_tracking_scope", "org_id", "requirement_id", "environment", "offer_id", "person_id"),
+    )
+    requirement_id: Mapped[str] = mapped_column(ForeignKey("network_requirements.id"))
+    environment: Mapped[str] = mapped_column(String(16))
+    offer_id: Mapped[str] = mapped_column(String(40))
+    person_id: Mapped[str] = mapped_column(String(40))
+    revision: Mapped[int] = mapped_column(Integer)
+    stage: Mapped[str] = mapped_column(String(24))
+    note: Mapped[str] = mapped_column(String(1000), default="")
+    actor_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+
+
+class NetworkBneSyncState(Record, Base):
+    """Explicit per-offer polling policy and durable cursor, no candidate PII."""
+    __tablename__ = "network_bne_sync_state"
+    __table_args__ = (UniqueConstraint("org_id","requirement_id",name="uq_network_bne_sync_requirement"),)
+    requirement_id: Mapped[str] = mapped_column(ForeignKey("network_requirements.id"),index=True)
+    environment: Mapped[str] = mapped_column(String(16))
+    offer_id: Mapped[str] = mapped_column(String(40))
+    enabled: Mapped[bool] = mapped_column(Boolean,default=False)
+    actor_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    page: Mapped[int] = mapped_column(Integer,default=0)
+    due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),default=utcnow,index=True)
+    last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True),nullable=True)
+    status: Mapped[str] = mapped_column(String(32),default="idle")
+    failures: Mapped[int] = mapped_column(Integer,default=0)
+    lease: Mapped[str | None] = mapped_column(String(36),nullable=True)
+
+
 class NetworkItem(Record, Base):
     __tablename__ = "network_items"
     __table_args__ = (CheckConstraint("quantity > 0", name="ck_network_item_positive"),)
