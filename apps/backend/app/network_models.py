@@ -152,6 +152,23 @@ class NetworkBnePublication(Record, Base):
     draft_requirement_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
+class NetworkBneTracking(Record, Base):
+    """Minimal internal ATS history. No CV or BNE contact information is copied."""
+    __tablename__ = "network_bne_tracking"
+    __table_args__ = (
+        UniqueConstraint("org_id", "requirement_id", "environment", "offer_id", "person_id", "revision", name="uq_bne_tracking_revision"),
+        Index("ix_bne_tracking_scope", "org_id", "requirement_id", "environment", "offer_id", "person_id"),
+    )
+    requirement_id: Mapped[str] = mapped_column(ForeignKey("network_requirements.id"))
+    environment: Mapped[str] = mapped_column(String(16))
+    offer_id: Mapped[str] = mapped_column(String(40))
+    person_id: Mapped[str] = mapped_column(String(40))
+    revision: Mapped[int] = mapped_column(Integer)
+    stage: Mapped[str] = mapped_column(String(24))
+    note: Mapped[str] = mapped_column(String(1000), default="")
+    actor_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+
+
 class NetworkItem(Record, Base):
     __tablename__ = "network_items"
     __table_args__ = (CheckConstraint("quantity > 0", name="ck_network_item_positive"),)

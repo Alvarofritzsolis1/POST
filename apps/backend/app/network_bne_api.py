@@ -10,10 +10,10 @@ from sqlalchemy.orm import Session
 from .config import settings
 from .db import get_db
 from .models import User, utcnow
-from .network_models import NetworkBnePublication, NetworkBneWorksiteDefaults
+from .network_models import NetworkBnePublication, NetworkBneWorksiteDefaults, NetworkBneTracking
 from .ops_models import Worksite
 from .bne_worksite import location_hint
-from .network_service import can_review_network, requirement_for, lock_org, event
+from .network_service import can_review_network, requirement_for, lock_org, event, actor_name
 from .security import authorized_user, administrator
 from . import network_bne as bne
 from . import network_bne_connections as connections
@@ -453,8 +453,115 @@ def candidates(rid: str,response: Response,page: int=Query(0,ge=0,le=10000),
         p=item["persona"]
         people.append({"id":item.get("id"),"person_id":p.get("id"),"name":" ".join(str(p.get(k) or "") for k in ("nombre","primerApellido","segundoApellido")).strip(),
                        "phone":p.get("telefonoNotificaciones") or p.get("telefonoAlternativo"),
-                       "email":p.get("email"),"fit":item.get("ajustePuesto")})
-    return {"rows":people,"last":bool(data.get("last")),"page":page}
+                       "email":p.get("email"),"fit":item.get("ajustePuesto"),
+                       "bne_stage":item.get("etapaPostulacion"),"bne_rating":item.get("puntuacion"),
+                       "bne_saved":item.get("guardado"),"bne_discarded":item.get("tieneDescarte"),
+                       "contract_started":bool(item.get("idContrato")),
+                       "employer_signature":item.get("firmaEmpleador"),
+                       "worker_signature":item.get("firmaTrabajador"),
+                       "contract_step":item.get("pasoContrato"),"contract_state":item.get("estadoRel")})
+    return {"rows":people,"last":bool(data.get("last")),"page":page,"total":data.get("totalElements")}
+
+# Local stages are intentionally independent from BNE's read-only selection status.
+BNE_STAGES = ("received","reviewed","shortlisted","contacted","interviewed","approved","documents","entered","discarded")
+BNE_TRANSITIONS = {
+    "received":{"reviewed","discarded"}, "reviewed":{"shortlisted","discarded"},
+    "shortlisted":{"contacted","discarded"}, "contacted":{"interviewed","discarded"},
+    "interviewed":{"approved","discarded"}, "approved":{"documents","discarded"},
+    "documents":{"entered","discarded"}, "entered":set(), "discarded":{"reviewed"},
+}
+
+def tracking_scope(db,user,rid,person_id,page):
+    scoped(db,user,rid)
+    row=record(db,user,rid)
+    if not row or not row.offer_id or not row.offer_id.isascii() or not row.offer_id.isdecimal() or not 0<person_id<10**20:
+        raise HTTPException(409,"Oferta o postulante no confirmado")
+    env=offer_environment(row)
+    client,_=ready(db,user,env)
+    try:
+        _,data,_=client.call("POST",f"{bne.O}/ofertas/{row.offer_id}/postulantes/busqueda?page={page}&size=20",{})
+    except bne.BneError as exc:
+        raise external_error(exc) from None
+    if not isinstance(data,dict) or not isinstance(data.get("content"),list):
+        raise HTTPException(502,"Respuesta BNE inválida")
+    if not any(isinstance(i,dict) and isinstance(i.get("persona"),dict) and i["persona"].get("id")==person_id for i in data["content"]):
+        raise HTTPException(409,"La página cambió o el postulante no pertenece a esta oferta. Actualiza los candidatos.")
+    return (user.org_id,rid,env,row.offer_id,str(person_id))
+
+def tracking_query(scope):
+    org,rid,env,offer,person=scope
+    return select(NetworkBneTracking).where(
+        NetworkBneTracking.org_id==org,NetworkBneTracking.requirement_id==rid,
+        NetworkBneTracking.environment==env,NetworkBneTracking.offer_id==offer,
+        NetworkBneTracking.person_id==person).order_by(NetworkBneTracking.revision.desc())
+
+def tracking_view(db,scope):
+    rows=list(db.scalars(tracking_query(scope).limit(100)))
+    return {"stage":rows[0].stage if rows else "received","revision":rows[0].revision if rows else 0,
+            "history":[{"revision":r.revision,"stage":r.stage,"note":r.note,
+                        "actor":actor_name(db,r.actor_id),"at":r.created_at} for r in reversed(rows)],
+            "chat_mode":"internal_only"}
+
+class TrackingInput(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    revision: int=Field(ge=0)
+    stage: Literal["received","reviewed","shortlisted","contacted","interviewed","approved","documents","entered","discarded"]
+    note: str=Field(default="",max_length=1000)
+
+@router.get("/requirements/{rid}/candidates/{person_id}/tracking")
+def candidate_tracking(rid: str,person_id: int,response: Response,page: int=Query(0,ge=0,le=10000),
+                       user: User=Depends(authorized_user),db: Session=Depends(get_db)):
+    scope=tracking_scope(db,user,rid,person_id,page)
+    response.headers["Cache-Control"]="no-store, private"
+    return tracking_view(db,scope)
+
+@router.put("/requirements/{rid}/candidates/{person_id}/tracking")
+def update_candidate_tracking(rid: str,person_id: int,body: TrackingInput,response: Response,page: int=Query(0,ge=0,le=10000),
+                              user: User=Depends(authorized_user),db: Session=Depends(get_db)):
+    scope=tracking_scope(db,user,rid,person_id,page)
+    lock_org(db,user)
+    req=scoped(db,user,rid)
+    row=record(db,user,rid)
+    if not row or (offer_environment(row),row.offer_id)!=scope[2:4] or req.state in {"deleted","archived"} or req.search_outcome is not None:
+        raise HTTPException(409,"La oferta cambió o el requerimiento está cerrado")
+    current=db.scalar(tracking_query(scope).limit(1))
+    revision=current.revision if current else 0
+    stage=current.stage if current else "received"
+    if body.revision!=revision:
+        raise HTTPException(409,"El seguimiento cambió. Actualiza antes de guardar.")
+    note=body.note.strip()
+    if body.stage!=stage and body.stage not in BNE_TRANSITIONS[stage]:
+        raise HTTPException(422,"Transición de etapa no permitida")
+    if body.stage==stage and not note:
+        raise HTTPException(422,"Escribe una nota o cambia la etapa")
+    if body.stage in {"approved","entered"} and body.stage!=stage and not note:
+        raise HTTPException(422,"Registra evidencia de aprobación o ingreso")
+    db.add(NetworkBneTracking(org_id=scope[0],requirement_id=rid,environment=scope[2],offer_id=scope[3],
+                             person_id=scope[4],revision=revision+1,stage=body.stage,note=note,actor_id=user.id))
+    db.flush()
+    result=tracking_view(db,scope)
+    db.commit()
+    response.headers["Cache-Control"]="no-store, private"
+    return result
+
+@router.get("/requirements/{rid}/candidates/{person_id}/documents")
+def candidate_documents(rid: str,person_id: int,response: Response,
+                        user: User=Depends(authorized_user),db: Session=Depends(get_db)):
+    scoped(db,user,rid)
+    row=record(db,user,rid)
+    if not row or not row.offer_id or not row.offer_id.isascii() or not row.offer_id.isdecimal() or not 0<person_id<10**20:
+        raise HTTPException(409,"Oferta o postulante no confirmado")
+    client,_=ready(db,user,offer_environment(row))
+    try:
+        _,data,_=client.call("GET",f"{bne.O}/ofertas/{row.offer_id}/postulantes/{person_id}/documentos")
+    except bne.BneError as exc:
+        if exc.status==404: raise HTTPException(404,"No es postulante de esta oferta") from None
+        raise external_error(exc) from None
+    if not isinstance(data,list): raise HTTPException(502,"Respuesta BNE inválida")
+    response.headers["Cache-Control"]="no-store, private"
+    return {"rows":[{"id":d.get("id"),"type":d.get("tipoDocumento"),"name":d.get("nombre")}
+                    for d in data if isinstance(d,dict)]}
+
 
 @router.get("/requirements/{rid}/candidates/{person_id}/cv")
 def cv(rid: str,person_id: int,user: User=Depends(authorized_user),db: Session=Depends(get_db)):

@@ -1,0 +1,9 @@
+# BNE MASTER ATS — candidato funcional inicial
+
+Esta rama no reserva número global ni publica en VPS. Implementa seguimiento interno con etapas, historial, notas de coordinación y consulta de adjuntos; las etapas de BNE y GALANT permanecen separadas. No existe en el manual BNE v1.1 una API pública documentada de chat, de actualización de etapas o firma. WhatsApp/correo existentes son enlaces externos y no acreditan entrega. No se copian automáticamente CV, datos de contacto ni discapacidad.
+
+La consulta de candidatos valida pertenencia a la oferta y ambiente antes de cada operación de seguimiento. Se conservan solo identificadores, etapas, autor, fecha y notas laborales; definir retención y eliminación antes del despliegue real. La aprobación y el ingreso requieren nota, pero NO sustituyen el visto bueno formal de Residente ni la confirmación de asistencia. El acceso conserva la autorización actual del centro BNE. La migración es aditiva.
+
+Vercel permanece en modo diagnóstico protegido, sin datos reales ni credenciales; sirve para probar build y conectividad. Contabo mantiene backend, base y Qwen. No modificar CORS/CSRF, secretos, DNS, producción ni contratar servicios.
+
+Pendiente para versión completa: sincronización periódica con límites y reintentos; paginación y deduplicación multicanal; descarga de adjuntos segura; resumen Qwen bajo demanda; roles específicos Supervisor/Residente y confirmación real de entrada; alertas 24/48h, embudo global, estadísticas, cierre y conciliación; prueba real de API en TEST y producción autorizada; chat bidireccional solo mediante un canal oficialmente autorizado; no presentar notas como chat externo. Probar aislamiento de organizaciones, ambiente, páginas modificadas, permisos revocados, conflictos de revisión y migración. Ejecutar pytest y build de frontend, y verificar preview sin datos reales antes de fusionar.

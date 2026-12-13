@@ -63,7 +63,7 @@ def _request(method, path, body=None, bearer="", timeout=30, binary=False, envir
         lookup = re.fullmatch(r"/empresa-microservice/empresarios/busqueda-rut\?rut=[0-9]{7,8}-[0-9K]", path)
         summary = re.fullmatch(r"/empresa-microservice/empresarios/[0-9]{1,10}/resumen", path)
         catalog_read = path in {value for key,value in CATALOGS.items() if key!="reasons"} or re.fullmatch(r"/localizacion-maestra-microservice/regiones/[0-9]{1,10}/comunas",path)
-        offer_operation = production_operations and ((method=="POST" and (path==O+"/ofertas/v2" or re.fullmatch(re.escape(O)+r"/ofertas/[0-9]{1,20}/postulantes/busqueda\?page=[0-9]{1,5}&size=20",path))) or (method=="GET" and (path==CATALOGS["reasons"] or re.fullmatch(re.escape(O)+r"/ofertas/[0-9]{1,20}/postulantes/[0-9]{1,20}/cv-bne",path))) or (method=="PATCH" and re.fullmatch(re.escape(O)+r"/ofertas/[0-9]{1,20}/activar",path)))
+        offer_operation = production_operations and ((method=="POST" and (path==O+"/ofertas/v2" or re.fullmatch(re.escape(O)+r"/ofertas/[0-9]{1,20}/postulantes/busqueda\?page=[0-9]{1,5}&size=20",path))) or (method=="GET" and (path==CATALOGS["reasons"] or re.fullmatch(re.escape(O)+r"/ofertas/[0-9]{1,20}/postulantes/[0-9]{1,20}/(?:cv-bne|documentos)",path))) or (method=="PATCH" and re.fullmatch(re.escape(O)+r"/ofertas/[0-9]{1,20}/activar",path)))
         if not ((method == "POST" and path == TOKEN) or (method == "GET" and (lookup or summary or catalog_read)) or offer_operation):
             raise BneError(403, correlation)
         conn = HTTPSConnection("api.bne.cl", timeout=timeout, context=_tls)
