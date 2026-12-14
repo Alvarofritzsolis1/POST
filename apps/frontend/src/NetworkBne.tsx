@@ -201,7 +201,14 @@ export default function NetworkBne({requirementId,admin}:{requirementId:string;a
   const payload:Record<string,unknown>={...form,catalog_environment:"PRODUCTION",version:req.version,draft_revision:revision,confirmed:true};
   for(const k of ["idOcupacion","idNivelCargo","experienciaRequerida","idDiasPublicacion","idTipoContrato","idTipoJornada","numeroPuestos","idRegion","idComuna","salary_clp","weekly_hours"])payload[k]=Number(form[k]);
   const result=await change<Row>("/bne/requirements/"+encodeURIComponent(req.id)+"/publish",payload);setNote(labels[result.state]||result.state);setRevision(result.draft_revision||0);setDirty(false);setConfirmed(false);await refresh();window.dispatchEvent(new Event("galant-network-changed"));
- }catch(e){fail(e);}finally{writeLock.current=false;setBusy(false);}}
+ }catch(e){
+  fail(e);
+  // The browser can lose the response after GALANT has durably reserved the send.
+  // Do not leave an apparently confirmed form that can immediately submit again.
+  setConfirmed(false);
+  try{await refresh();setNote("Se actualizó el estado registrado en GALANT. Revisa el resultado antes de enviar otra vez.");}
+  catch{setConnectionStatusError(true);setNote("No se pudo comprobar el estado del envío. Actualiza la conexión antes de continuar.");}
+ }finally{writeLock.current=false;setBusy(false);}}
  async function recoverPublication(){
   if(!admin||!current||current.state!=="uncertain"||busy||writeLock.current||!absenceConfirmed||!/^[A-Za-z0-9][A-Za-z0-9_.:/-]{2,99}$/.test(supportReference.trim()))return;
   const id=current.id;writeLock.current=true;setBusy(true);setError("");
