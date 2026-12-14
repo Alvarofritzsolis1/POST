@@ -289,3 +289,34 @@ def test_rc9_recovery_blocks_confirmed_or_inflight_offer(monkeypatch):
         with pytest.raises(HTTPException) as result:
             api.recover_publication("rid",body,user=object(),db=object())
         assert result.value.status_code==409
+
+
+def test_rc9_confirmed_absence_restores_editable_draft_without_post(monkeypatch):
+    from types import SimpleNamespace
+    from app import network_bne_api as api
+    req=SimpleNamespace(state="published",search_outcome=None)
+    row=SimpleNamespace(state="uncertain",offer_id=None,offer_code=None,
+        draft_data={"catalog_environment":"PRODUCTION","tituloOferta":"Carpintería"},
+        draft_revision=2,draft_requirement_version=1,http_status=500,
+        correlation_id="BNE-500",updated_at=None,actor_id="previous")
+    calls=[]
+    class Client:
+        def call(self,*args,**kwargs): raise AssertionError("Recovery must never send to BNE")
+    client=Client()
+    monkeypatch.setattr(api,"lock_org",lambda *_:None)
+    monkeypatch.setattr(api,"scoped",lambda *_:req)
+    monkeypatch.setattr(api,"record",lambda *_:row)
+    monkeypatch.setattr(api,"ready",lambda *_:(client,123))
+    monkeypatch.setattr(api.connections,"invalidate_catalogs",lambda c:calls.append(("invalidate",c)))
+    monkeypatch.setattr(api,"event",lambda *args:calls.append(("audit",args[-2])))
+    db=SimpleNamespace(commit=lambda:calls.append(("commit",)))
+    user=SimpleNamespace(id="admin")
+    body=api.RecoveryInput(draft_revision=2,confirmation="BNE_CONFIRMED_NOT_CREATED",support_reference="BNE-1234")
+    result=api.recover_publication("rid",body,user=user,db=db)
+    assert result["state"]=="rejected" and result["draft_revision"]==3
+    assert result["correlation_id"]=="BNE-500"
+    assert result["draft_data"]["tituloOferta"]=="Carpintería"
+    assert calls[0]==("invalidate",client)
+    assert calls[1][1]["previous_correlation_id"]=="BNE-500"
+    assert calls[1][1]["support_reference"]=="BNE-1234"
+    assert calls[2]==("commit",)
