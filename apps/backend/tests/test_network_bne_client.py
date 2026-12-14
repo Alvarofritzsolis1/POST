@@ -207,3 +207,85 @@ def test_historical_environment_never_inferred_from_current_connection():
     assert offer_environment(SimpleNamespace(draft_data=None))=="TEST"
     assert offer_environment(SimpleNamespace(draft_data={"catalog_environment":"TEST"}))=="TEST"
     assert offer_environment(SimpleNamespace(draft_data={"catalog_environment":"PRODUCTION"}))=="PRODUCTION"
+
+
+def test_rc9_http_500_preserves_correlation_without_raw_message(monkeypatch):
+    calls=[]
+    class Reply:
+        status=500
+        def getheader(self,key,default=None):
+            return {"Content-Type":"application/json","X-Correlation-Id":"BNE-CASE-123"}.get(key,default)
+        def read(self,size):
+            assert size==16385
+            return b'{"errorCode":"internal.error","message":"private@example.com"}'
+    class Connection:
+        def __init__(self,host,**kwargs):
+            assert host=="api.bne.cl"
+        def request(self,method,path,**kwargs):
+            calls.append((method,path))
+        def getresponse(self): return Reply()
+        def close(self): pass
+    monkeypatch.setattr(bne,"HTTPSConnection",Connection)
+    monkeypatch.setattr(bne.time,"sleep",lambda _:None)
+    with pytest.raises(bne.BneError) as result:
+        bne._request("POST",bne.O+"/ofertas/v2",{},environment="PRODUCTION",production_operations=True)
+    assert result.value.status==500
+    assert result.value.correlation=="BNE-CASE-123"
+    assert result.value.error_code=="internal.error"
+    assert "private@example.com" not in str(result.value)
+    assert calls==[("POST",bne.O+"/ofertas/v2")]
+
+
+def test_rc9_malformed_error_still_preserves_status(monkeypatch):
+    class Reply:
+        status=500
+        def getheader(self,key,default=None):
+            return {"Content-Type":"application/json","X-Correlation-Id":"invalid header!"}.get(key,default)
+        def read(self,size): return b'not json'
+    class Connection:
+        def __init__(self,*args,**kwargs): pass
+        def request(self,*args,**kwargs): pass
+        def getresponse(self): return Reply()
+        def close(self): pass
+    monkeypatch.setattr(bne,"HTTPSConnection",Connection)
+    monkeypatch.setattr(bne.time,"sleep",lambda _:None)
+    with pytest.raises(bne.BneError) as result:
+        bne._request("POST",bne.O+"/ofertas/v2",{},environment="PRODUCTION",production_operations=True)
+    assert result.value.status==500
+    assert result.value.error_code is None
+    assert result.value.correlation!="invalid header!"
+
+
+def test_rc9_invalidate_only_current_connection(monkeypatch):
+    from collections import OrderedDict
+    from types import SimpleNamespace
+    from app import network_bne_connections as connections
+    cache=OrderedDict({("a","catalog1"):(999,[]),("a","catalog2"):(999,[]),("b","catalog1"):(999,[])})
+    monkeypatch.setattr(connections,"_catalogs",cache)
+    connections.invalidate_catalogs(SimpleNamespace(cache_key="a"))
+    assert list(cache)==[("b","catalog1")]
+
+
+def test_rc9_recovery_requires_explicit_external_confirmation():
+    from app.network_bne_api import RecoveryInput
+    valid={"draft_revision":2,"confirmation":"BNE_CONFIRMED_NOT_CREATED","support_reference":"BNE-1234"}
+    assert RecoveryInput.model_validate(valid).draft_revision==2
+    for invalid in ({**valid,"confirmation":"RETRY"},{**valid,"support_reference":""},{**valid,"support_reference":"a b"},{**valid,"draft_revision":-1}):
+        with pytest.raises(ValidationError):
+            RecoveryInput.model_validate(invalid)
+
+
+def test_rc9_recovery_blocks_confirmed_or_inflight_offer(monkeypatch):
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from app import network_bne_api as api
+    req=SimpleNamespace(state="published",search_outcome=None)
+    monkeypatch.setattr(api,"lock_org",lambda *_:None)
+    monkeypatch.setattr(api,"scoped",lambda *_:req)
+    body=api.RecoveryInput(draft_revision=2,confirmation="BNE_CONFIRMED_NOT_CREATED",support_reference="BNE-1234")
+    for state,offer,rev in [("sending",None,2),("uncertain","123",2),("uncertain",None,3)]:
+        row=SimpleNamespace(state=state,offer_id=offer,offer_code=None,draft_data={"catalog_environment":"PRODUCTION"},draft_revision=rev)
+        monkeypatch.setattr(api,"record",lambda *_:row)
+        with pytest.raises(HTTPException) as result:
+            api.recover_publication("rid",body,user=object(),db=object())
+        assert result.value.status_code==409
