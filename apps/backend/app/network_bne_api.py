@@ -52,7 +52,7 @@ def offer_environment(row):
 def view(row):
     return {"state":row.state,"offer_id":row.offer_id,"offer_code":row.offer_code,
             "draft_data":row.draft_data,"draft_revision":row.draft_revision,"draft_requirement_version":row.draft_requirement_version,
-            "http_status":row.http_status,"updated_at":row.updated_at,"environment":offer_environment(row)}
+            "http_status":row.http_status,"correlation_id":row.correlation_id,"updated_at":row.updated_at,"environment":offer_environment(row)}
 
 def external_error(exc):
     # No raw upstream bodies: may contain contact details.
@@ -352,6 +352,8 @@ def save_draft(rid: str, body: DraftInput, user: User = Depends(authorized_user)
 def publish(rid: str, body: Offer, user: User = Depends(authorized_user), db: Session = Depends(get_db)):
     client,company_id=ready(db,user,body.catalog_environment)
     initial_req=scoped(db,user,rid)
+    if len(body.tituloOferta.strip()) < 3 or len(body.descripcionOferta.strip()) < 10:
+        raise HTTPException(422,"Revisa el título y la descripción: no pueden contener solo espacios")
     if has_contact(body.descripcionOferta+" "+body.tituloOferta):
         raise HTTPException(422,"No incluyas datos de contacto ni enlaces en la oferta BNE")
     if body.fechaIncorporacion < body.fechaInicioPublicacion:
@@ -408,6 +410,7 @@ def publish(rid: str, body: Offer, user: User = Depends(authorized_user), db: Se
         row.draft_data["search_kind"]="plant"
     row.draft_requirement_version = req.version
     row.draft_revision += 1
+    row.http_status, row.correlation_id = None, None
     row.state, row.actor_id, row.updated_at = "sending", user.id, utcnow()
     event(db,user,"requirement",rid,None,{"bne_state":"sending"},"Envío BNE PRODUCCIÓN confirmado")
     db.commit() # Durable reservation before the external POST. Never blindly retry.
@@ -420,6 +423,7 @@ def publish(rid: str, body: Offer, user: User = Depends(authorized_user), db: Se
     payload["fechaIncorporacion"]=datetime.combine(body.fechaIncorporacion,time.min,zone).isoformat()
     payload["descripcionOferta"] = body.descripcionOferta.strip() + f"\nJornada ordinaria: {body.weekly_hours} horas semanales. Remuneración bruta mensual: ${body.salary_clp} CLP."
     payload.update(idEmpresario=company_id,practicaProfesional=False,numeroInvitaciones=min(100,body.numeroPuestos*10))
+    diagnostic = {}
     try:
         code,data,corr = client.call("POST",bne.O+"/ofertas/v2",payload,timeout=60)
         row.http_status,row.correlation_id = code,corr
@@ -429,11 +433,46 @@ def publish(rid: str, body: Offer, user: User = Depends(authorized_user), db: Se
         else: row.state = "uncertain"
     except bne.BneError as exc:
         row.http_status,row.correlation_id = exc.status,exc.correlation
-        row.state = "rejected" if exc.status in {400,401,403,422,429} else "uncertain"
+        # Token-stage errors precede the offer POST; a 5xx from the offer remains ambiguous.
+        row.state = "rejected" if exc.stage == "token" or exc.status in {400,401,403,422,429} else "uncertain"
+        diagnostic = {"bne_error_code":exc.error_code,"bne_reason":exc.reason,"bne_stage":exc.stage}
+        if exc.status >= 500:
+            connections.invalidate_catalogs(client)
     row.updated_at = utcnow()
-    event(db,user,"requirement",rid,None,{"bne_state":row.state},"Resultado BNE PRODUCCIÓN")
+    event(db,user,"requirement",rid,None,{"bne_state":row.state,"http_status":row.http_status,
+        "correlation_id":row.correlation_id,"company_id":company_id,**diagnostic},"Resultado BNE PRODUCCIÓN")
     db.commit()
     return view(row)
+
+class RecoveryInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    draft_revision: int = Field(ge=0)
+    confirmation: Literal["BNE_CONFIRMED_NOT_CREATED"]
+    support_reference: str = Field(min_length=3,max_length=100,pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:/-]{2,99}$")
+
+
+@router.post("/requirements/{rid}/recover")
+def recover_publication(rid: str, body: RecoveryInput, user: User = Depends(administrator), db: Session = Depends(get_db)):
+    """An administrator records external BNE confirmation; this endpoint never publishes."""
+    lock_org(db,user)
+    req = scoped(db,user,rid)
+    row = record(db,user,rid)
+    if (not row or row.state != "uncertain" or row.offer_id or row.offer_code
+            or offer_environment(row) != "PRODUCTION" or row.draft_revision != body.draft_revision
+            or req.state != "published" or req.search_outcome):
+        raise HTTPException(409,"El envío cambió o no admite recuperación segura.")
+    client,_ = ready(db,user,"PRODUCTION")
+    connections.invalidate_catalogs(client)
+    event(db,user,"requirement",rid,None,{"bne_state":"rejected","previous_http_status":row.http_status,
+        "previous_correlation_id":row.correlation_id,"support_reference":body.support_reference},
+        "Administrador declara confirmación externa BNE de que la oferta no fue creada")
+    row.state = "rejected"
+    row.draft_revision += 1
+    row.actor_id = user.id
+    row.updated_at = utcnow()
+    db.commit()
+    return view(row)
+
 
 @router.get("/requirements/{rid}/candidates")
 def candidates(rid: str,response: Response,page: int=Query(0,ge=0,le=10000),
