@@ -116,6 +116,17 @@ class Client:
                 bounded_put(_catalogs,key,(time.monotonic()+86400,clean),256)
             return clean
 
+def invalidate_catalogs(client):
+    """Drop only the affected credential/environment cache after an ambiguous 5xx."""
+    cache_key = getattr(client, "cache_key", None)
+    if cache_key is None:
+        return
+    with bne._lock:
+        for key in list(_catalogs):
+            if key[0] == cache_key:
+                _catalogs.pop(key, None)
+
+
 def company_id_value(value):
     # The API may serialize an integer as a decimal string. Reject bool, floats and signs.
     if type(value) is int:
