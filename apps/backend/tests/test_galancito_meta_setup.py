@@ -90,7 +90,7 @@ def test_local_webhook_verification_matches_meta_protocol(monkeypatch):
 
     monkeypatch.setattr(setup.opener, "open", fake_open)
     monkeypatch.setattr(setup.secrets, "token_hex", lambda n: "abcdef1234567890")
-    setup.test_webhook("https://galant.dpdns.org/api/v1/network/facebook/webhook", "private-test-token")
+    setup.test_webhook("https://galant.lat/api/v1/network/facebook/webhook", "private-test-token")
     data = parse_qs(urlparse(captured[0]).query)
     assert data == {"hub.mode": ["subscribe"],
                     "hub.verify_token": ["private-test-token"],
@@ -127,3 +127,7 @@ def test_messenger_setup_keeps_existing_auto_reply_even_for_external_ai():
     assert "FACEBOOK_AI_AUTO_REPLY_ENABLED" not in source
     assert 'old.get("FACEBOOK_AI_ENABLED", "false")' in source
     assert '"FACEBOOK_AI_ENABLED": "true"' in source
+
+
+def test_default_domain_is_galant_lat():
+    assert setup.DEFAULT_DOMAIN == "https://galant.lat"
