@@ -9,7 +9,7 @@ function createHealthHandler(fetcher, timeout, environment) {
       return res.status(405).json({status:"method_not_allowed"});
     }
     try {
-      const upstream = await fetcher("https://galant.dpdns.org/api/v1/health", {
+      const upstream = await fetcher("https://galant.lat/api/v1/health", {
         method:"GET",headers:{"Accept":"application/json"},credentials:"omit",
         cache:"no-store",redirect:"error",signal:timeout(5000)
       });

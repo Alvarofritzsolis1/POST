@@ -17,7 +17,7 @@ for (const [name,env,method,expected,kind] of cases) test(name,async()=>{
   const res={setHeader(k,v){headers[k]=v;},status(code){this.code=code;return this;},json(body){this.body=body;return this;}};
   const handler=createHealthHandler(async(url,opts)=>{
     calls++;
-    assert.equal(url,"https://galant.dpdns.org/api/v1/health");
+    assert.equal(url,"https://galant.lat/api/v1/health");
     assert.equal(opts.method,"GET"); assert.equal(opts.credentials,"omit"); assert.equal(opts.redirect,"error");
     assert.deepEqual(opts.headers,{Accept:"application/json"});
     if(kind==="throw")throw Error("network");
