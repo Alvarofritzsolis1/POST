@@ -320,3 +320,46 @@ def test_rc9_confirmed_absence_restores_editable_draft_without_post(monkeypatch)
     assert calls[1][1]["previous_correlation_id"]=="BNE-500"
     assert calls[1][1]["support_reference"]=="BNE-1234"
     assert calls[2]==("commit",)
+
+
+def test_rc10_diagnostic_checks_exact_submitted_ids_without_post():
+    from app.network_bne_api import submitted_catalog_checks
+    class Client:
+        def catalog(self, key, region):
+            if key == "communes":
+                assert region == 13
+                return [{"id": 13101, "nombre": "Santiago"}]
+            if key == "occupations":
+                return [{"id": 20, "nombre": "Carpintería"}]
+            if key == "salary":
+                return [{"codigo": "S03", "nombre": "Tramo"}]
+            if key == "levels":
+                raise bne.BneError(500)
+            if key == "contracts":
+                return [{"id": 3, "nombre": "A"}, {"id": 3, "nombre": "B"}]
+            return [{"id": 13, "nombre": "Región"}]
+        def call(self, *args, **kwargs):
+            raise AssertionError("Diagnostic must not send a publication")
+    draft = {"idRegion":"13", "idComuna":"13101", "idOcupacion":"99",
+             "idNivelCargo":"1", "codigoRangoSalarial":"S03", "idTipoContrato":"3"}
+    original = dict(draft)
+    checks = {c["field"]:c for c in submitted_catalog_checks(Client(),draft)}
+    assert len(checks) == 8
+    assert checks["idOcupacion"]["status"] == "not_found"
+    assert checks["idOcupacion"]["value"] == "99"
+    assert checks["idNivelCargo"]["status"] == "unverified"
+    assert checks["idTipoContrato"]["status"] == "ambiguous"
+    assert checks["idDiasPublicacion"]["status"] == "missing"
+    assert checks["idComuna"]["status"] == "valid"
+    assert checks["codigoRangoSalarial"]["status"] == "valid"
+    assert draft == original
+
+
+def test_rc10_diagnostic_invalid_region_does_not_query_communes():
+    from app.network_bne_api import submitted_catalog_checks
+    class Client:
+        def catalog(self, key, region):
+            assert key != "communes"
+            return []
+    checks = {c["field"]:c for c in submitted_catalog_checks(Client(),{"idComuna":"1","idRegion":"bad"})}
+    assert checks["idComuna"]["status"] == "unverified"

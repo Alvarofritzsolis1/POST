@@ -11,7 +11,8 @@ type Row={id:string;title:string;specialty:string;state:string;offer_id:string|n
 type Choice={id:number;codigo?:string;nombre:string};
 type Defaults={salary:number;hours:number;today:string;suggested_start:string;salary_current:boolean;salary_verified_until:string};
 type Person={id:number;person_id?:number;name:string;phone:string|null;email:string|null;fit:number|null;bne_stage?:unknown;contract_started?:boolean;employer_signature?:unknown;worker_signature?:unknown;contract_step?:unknown;contract_state?:unknown;local_stage?:string;last_activity_at?:string|null};
-const BNE_MODULE_VERSION="1.0.0-rc.9";
+const BNE_MODULE_VERSION="1.0.0-rc.10";
+type PublicationDiagnostic={http_status:number|null;correlation_id:string|null;audit_found:boolean;error_code:string|null;reason:string|null;stage:string|null;company_matches:boolean|null;catalog_checks:{field:string;value:string|null;status:string;label:string|null}[]};
 const labels:Record<string,string>={draft:"Borrador",sending:"Enviando / revisar si se interrumpe",pending_validation:"Pendiente de validación BNE",review_text:"Revisar texto con incumplimientos",rejected:"Rechazado por API",uncertain:"Verificación pendiente en BNE",closing:"Retiro en curso",close_uncertain:"Retiro incierto · revisar BNE",close_rejected:"Retiro rechazado",deactivated:"Desactivada",cancelled:"Cancelada"};
 function validEmail(email:string){const [local,domain,...rest]=email.split("@");return email.length<=254&&!!local&&!!domain&&rest.length===0&&domain.includes(".")&&Array.from(email).every(c=>!" \t\r\n?&#%".includes(c));}
 const cats=[["occupations","idOcupacion","Ocupación"],["levels","idNivelCargo","Nivel de cargo"],["days","idDiasPublicacion","Vigencia"],["contracts","idTipoContrato","Contrato"],["schedules","idTipoJornada","Jornada"],["salary","codigoRangoSalarial","Rango salarial"],["regions","idRegion","Región"],["communes","idComuna","Comuna"]] as const;
@@ -56,6 +57,10 @@ export default function NetworkBne({requirementId,admin}:{requirementId:string;a
  const [error,setError]=useState(""),[note,setNote]=useState(""),[busy,setBusy]=useState(false);
  const [supportReference,setSupportReference]=useState("");
  const [absenceConfirmed,setAbsenceConfirmed]=useState(false);
+ const [diagnostic,setDiagnostic]=useState<PublicationDiagnostic|null>(null);
+ const [diagnosticError,setDiagnosticError]=useState("");
+ const [diagnosticBusy,setDiagnosticBusy]=useState(false);
+ const diagnosticRun=useRef(0);
  useEffect(()=>{setSupportReference("");setAbsenceConfirmed(false);},[selected]);
  const [people,setPeople]=useState<Person[]>([]),[page,setPage]=useState(0),[last,setLast]=useState(true);
  const [candidateLoaded,setCandidateLoaded]=useState(false);
@@ -68,6 +73,14 @@ export default function NetworkBne({requirementId,admin}:{requirementId:string;a
  const [revision,setRevision]=useState(0);
  const [draftLoaded,setDraftLoaded]=useState(false);
  const current=rows.find(r=>r.id===selected);
+ useEffect(()=>{diagnosticRun.current++;setDiagnostic(null);setDiagnosticError("");setDiagnosticBusy(false);},[selected,current?.correlation_id,current?.state]);
+ async function diagnosePublication(){
+  if(!current||current.state!=="uncertain"||diagnosticBusy)return;
+  const run=++diagnosticRun.current;setDiagnosticBusy(true);setDiagnostic(null);setDiagnosticError("");
+  try{const result=await net<PublicationDiagnostic>("/bne/requirements/"+encodeURIComponent(current.id)+"/publication-diagnostic");if(run===diagnosticRun.current)setDiagnostic(result);}
+  catch(e){if(run===diagnosticRun.current)setDiagnosticError(e instanceof Error?e.message:"Diagnóstico no disponible");}
+  finally{if(run===diagnosticRun.current)setDiagnosticBusy(false);}
+ }
  const candidateScope=selected+":"+current?.environment+":"+current?.offer_id;
  activeCandidateScope.current=candidateScope;
  const normalizeKind=(v:string)=>v==="direct_worksite"?"plant":v;
@@ -245,6 +258,14 @@ export default function NetworkBne({requirementId,admin}:{requirementId:string;a
     <h4>La publicación aún no está confirmada</h4>
     <p>{current.http_status===500?"BNE informó un error interno. También puede deberse a un identificador de catálogo inexistente.":"No se recibió una confirmación válida de creación."} La oferta podría existir. No se enviará otra automáticamente.</p>
     {current.correlation_id&&<p>Referencia técnica BNE: <code>{current.correlation_id}</code></p>}
+    <button type="button" className="nw-btn" disabled={diagnosticBusy} onClick={()=>void diagnosePublication()}>{diagnosticBusy?"Comprobando catálogos…":"Diagnosticar error de publicación"}</button>
+    {diagnosticError&&<p role="alert">{diagnosticError}</p>}
+    {diagnostic&&<div role="status" className="bne-info">
+      <strong>{diagnostic.catalog_checks.some(c=>c.status==="not_found"||c.status==="missing"||c.status==="ambiguous")?"Hay datos del envío que requieren corrección":diagnostic.catalog_checks.every(c=>c.status==="valid")?"Los ocho identificadores existen en los catálogos consultados":"No fue posible comprobar todos los catálogos"}</strong>
+      <p>{diagnostic.audit_found?"Registro del intento encontrado.":"No se encontró el registro técnico de este intento."} {diagnostic.error_code?"Código BNE: "+diagnostic.error_code+". ":""}{diagnostic.reason?"Motivo técnico: "+diagnostic.reason+". ":""}{diagnostic.stage?"Etapa: "+(diagnostic.stage==="offer"?"Creación de oferta":"Autenticación")+". ":""}{diagnostic.company_matches===false?"La empresa actual no coincide con la del intento.":""}</p>
+      {diagnostic.catalog_checks.map(c=><p key={c.field}><strong>{cats.find(([,field])=>field===c.field)?.[2]||c.field}:</strong> {c.value||"Sin valor"} {c.label?" · "+c.label:""} — {({valid:"Válido",missing:"Falta valor",not_found:"No existe",ambiguous:"Ambiguo",unverified:"No comprobado"} as Record<string,string>)[c.status]||c.status}</p>)}
+      <p>Esta comprobación no crea ni modifica ofertas. Si todos los datos son válidos, BNE debe investigar la referencia del error; no confirma que la publicación haya fallado o que no exista.</p>
+    </div>}
     <p>Comprueba la oferta en el portal de empresas BNE o solicita a soporte la confirmación de que no se creó. Si existe, no repitas el envío.</p>
     <button type="button" className="nw-btn" disabled={busy} onClick={()=>void refresh().catch(fail)}>Actualizar estado en GALANT</button>
     {admin&&current.environment==="PRODUCTION"&&<div>

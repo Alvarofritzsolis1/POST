@@ -13,7 +13,7 @@ from .config import settings
 from .db import get_db
 from .models import User, utcnow
 from .network_models import NetworkBnePublication, NetworkBneWorksiteDefaults, NetworkBneTracking, NetworkBneSyncState
-from .ops_models import Worksite
+from .ops_models import Worksite, OpsChange
 from .bne_worksite import location_hint
 from .network_service import can_review_network, requirement_for, lock_org, event, actor_name
 from .security import authorized_user, administrator
@@ -435,7 +435,7 @@ def publish(rid: str, body: Offer, user: User = Depends(authorized_user), db: Se
         row.http_status,row.correlation_id = exc.status,exc.correlation
         # Token-stage errors precede the offer POST; a 5xx from the offer remains ambiguous.
         row.state = "rejected" if exc.stage == "token" or exc.status in {400,401,403,422,429} else "uncertain"
-        diagnostic = {"bne_error_code":exc.error_code,"bne_reason":exc.reason,"bne_stage":exc.stage}
+        diagnostic = {"bne_error_code":exc.error_code,"bne_reason":exc.reason,"bne_stage":exc.stage or "offer"}
         if exc.status >= 500:
             connections.invalidate_catalogs(client)
     row.updated_at = utcnow()
@@ -443,6 +443,77 @@ def publish(rid: str, body: Offer, user: User = Depends(authorized_user), db: Se
         "correlation_id":row.correlation_id,"company_id":company_id,**diagnostic},"Resultado BNE PRODUCCIÓN")
     db.commit()
     return view(row)
+
+# Keep the exact submitted catalog IDs, not the automatically edited frontend form.
+BNE_CODED_FIELDS = (
+    ("occupations", "idOcupacion", "id"), ("levels", "idNivelCargo", "id"),
+    ("days", "idDiasPublicacion", "id"), ("contracts", "idTipoContrato", "id"),
+    ("schedules", "idTipoJornada", "id"), ("salary", "codigoRangoSalarial", "codigo"),
+    ("regions", "idRegion", "id"), ("communes", "idComuna", "id"),
+)
+
+
+def submitted_catalog_checks(client, draft):
+    """Read-only comparison against the production catalog. No POST to offers."""
+    checks = []
+    for key, field, attribute in BNE_CODED_FIELDS:
+        value = draft.get(field)
+        item = {"field": field, "value": str(value) if value is not None else None,
+                "status": "unverified", "label": None}
+        if value is None or str(value).strip() == "":
+            item["status"] = "missing"
+        else:
+            try:
+                region = int(draft.get("idRegion", "")) if key == "communes" else None
+                if key == "communes" and region <= 0:
+                    raise ValueError("invalid region")
+                options = client.catalog(key, region)
+                matches = [option for option in options if str(option.get(attribute)) == str(value)]
+                if len(matches) == 1:
+                    item.update(status="valid", label=matches[0].get("nombre"))
+                else:
+                    item["status"] = "not_found" if not matches else "ambiguous"
+            except (ValueError, TypeError, bne.BneError):
+                # Unavailable catalog is not proof of an invalid identifier.
+                pass
+        checks.append(item)
+    return checks
+
+
+@router.get("/requirements/{rid}/publication-diagnostic")
+def publication_diagnostic(rid: str, response: Response, user: User = Depends(authorized_user),
+                           db: Session = Depends(get_db)):
+    scoped(db, user, rid)
+    row = record(db, user, rid)
+    if not row or row.state != "uncertain" or offer_environment(row) != "PRODUCTION":
+        raise HTTPException(409, "No hay un intento de publicación BNE pendiente de diagnóstico")
+    response.headers["Cache-Control"] = "no-store"
+    # Correlate strictly with the failed attempt, never another offer or organization.
+    audit = None
+    if row.correlation_id:
+        audit = db.scalar(select(OpsChange).where(
+            OpsChange.org_id == user.org_id,
+            OpsChange.entity_type == "network_requirement",
+            OpsChange.entity_id == rid,
+            OpsChange.changes["reason"].as_string() == "Resultado BNE PRODUCCIÓN",
+            OpsChange.changes["to"]["correlation_id"].as_string() == row.correlation_id,
+        ).order_by(OpsChange.created_at.desc()).limit(1))
+    details = (audit.changes.get("to") or {}) if audit else {}
+    # Never return raw upstream response bodies, token or public advert content.
+    import re
+    code = details.get("bne_error_code")
+    if not isinstance(code, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]{0,79}", code):
+        code = None
+    client, company_id = ready(db, user, "PRODUCTION")
+    checks = submitted_catalog_checks(client, row.draft_data or {})
+    return {"http_status": row.http_status, "correlation_id": row.correlation_id,
+            "audit_found": audit is not None, "error_code": code,
+            "reason": details.get("bne_reason") if details.get("bne_reason") in
+                ("response_size", "invalid_json", "tls", "timeout", "transport", "token_shape") else None,
+            "stage": details.get("bne_stage") if details.get("bne_stage") in ("token", "offer") else None,
+            "company_matches": (details.get("company_id") == company_id) if audit else None,
+            "catalog_checks": checks, "publication_confirmed": False}
+
 
 class RecoveryInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
