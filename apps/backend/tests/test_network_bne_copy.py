@@ -62,3 +62,42 @@ def test_initial_offer_uses_exact_public_title_only():
     assert copy.initial_offer("Carpinteria en interiores","Instalación de puertas y marcos","Carpintería") is None
     assert copy.initial_offer("Carpinteria en interiores","Se requiere personal para labores de Carpintería.","Carpintería","Carpinteria en interiores") is None
     assert copy.initial_offer("Carpinteria en interiores y techos","Se requiere personal para labores de Carpintería.","Carpintería") is None
+
+
+@pytest.mark.parametrize("reason,code",[
+    ("Galancito está ocupado","busy"),
+    ("Galancito priorizó una conversación de Messenger","busy"),
+    ("Galancito priorizó la memoria de GALANT","memory"),
+    ("Galancito local devolvió JSON incompleto","invalid_output"),
+    ("Galancito local no disponible","unavailable"),
+])
+def test_offer_retryable_errors_preserve_source(monkeypatch,reason,code):
+    def fail(*a,**k):
+        raise RuntimeError(reason)
+    monkeypatch.setattr(copy,"infer",fail)
+    out=copy.suggest_offer(None,title="Carpintería interior",description="Carpintería en interiores.")
+    assert out["retryable"] is True and out["error_code"]==code
+    assert out["source"]==out["title_source"]=="original"
+    assert out["title"]=="Carpintería interior"
+    assert out["suggestion"]=="Carpintería en interiores."
+
+@pytest.mark.parametrize("raw",["invalid json","[]","{}",'{"title":123,"description":"Carpintería"}'])
+def test_offer_invalid_response_is_retryable(monkeypatch,raw):
+    monkeypatch.setattr(copy,"infer",lambda *a,**k:raw)
+    out=copy.suggest_offer(None,title="Carpintería interior",description="Carpintería en interiores.")
+    assert out["retryable"] is True and out["error_code"]=="invalid_output"
+
+def test_offer_valid_but_unsafe_is_not_retried(monkeypatch):
+    monkeypatch.setattr(copy,"infer",lambda *a,**k:'{"title":"Supervisor","description":"Carpintería con bono."}')
+    out=copy.suggest_offer(None,title="Carpintería interior",description="Carpintería en interiores.")
+    assert not out.get("retryable") and out["source"]==out["title_source"]=="original"
+
+def test_offer_prompt_has_one_structured_output_contract(monkeypatch):
+    def local(instructions,data,**kw):
+        assert "Devuelve solo una oración" not in instructions
+        assert "exclusivamente el objeto JSON" in instructions
+        assert kw["response_format"]==copy.OFFER_SCHEMA
+        return '{"title":"Carpintería interior","description":"Carpintería en interiores."}'
+    monkeypatch.setattr(copy,"infer",lambda db,fn,**kw:fn())
+    monkeypatch.setattr(copy,"generate_local_text",local)
+    assert copy.suggest_offer(None,title="CARPINTERIA INTERIOR",description="CARPINTERIA EN INTERIORES")["source"]=="ia"
