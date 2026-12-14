@@ -30,7 +30,7 @@ html:has(.signature-login) body{background:#081523}
 }
 .signature-login__header{
   width:min(100%,1500px);margin:0 auto;padding:clamp(18px,3.5vh,32px) clamp(24px,5.6vw,90px) 0;
-  flex:none;display:flex;align-items:center;animation:signature-reveal .6s both;
+  flex:none;display:flex;align-items:center;animation:signature-reveal .16s both;
 }
 .signature-login__brand{display:flex;align-items:center;gap:13px}
 .signature-login__brand-mark{
@@ -53,7 +53,7 @@ html:has(.signature-login) body{background:#081523}
 }
 .signature-login__auth{
   width:min(100%,395px);min-width:0;padding:10px 0 14px;
-  animation:signature-reveal .75s .16s both;
+  animation:signature-reveal .16s both;
 }
 .signature-login__eyebrow{
   display:flex;align-items:center;gap:10px;margin:0 0 14px;color:var(--signature-gold);
@@ -126,7 +126,7 @@ html:has(.signature-login) body{background:#081523}
   position:relative;justify-self:center;display:grid;place-items:center;
   width:min(100%,490px);height:min(73vh,480px);min-height:305px;
   pointer-events:none;perspective:1000px;
-  animation:signature-art-reveal 1.05s .22s both;
+  animation:signature-reveal .24s both;
 }
 .signature-login__aura{
   position:absolute;width:94%;aspect-ratio:1;border-radius:50%;
@@ -201,13 +201,7 @@ html:has(.signature-login) body{background:#081523}
 .signature-login__chip--building{top:24%;left:3%}
 .signature-login__chip--documents{top:49%;right:0;animation-delay:-1.8s}
 .signature-login__chip--people{bottom:13%;left:11%;animation-delay:-3.6s}
-@keyframes signature-reveal{
-  from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:translateY(0)}
-}
-@keyframes signature-art-reveal{
-  from{opacity:0;transform:translateY(12px) scale(.94)}
-  to{opacity:1;transform:translateY(0) scale(1)}
-}
+@keyframes signature-reveal{from{opacity:.85}to{opacity:1}}
 @keyframes signature-stroke{to{stroke-dashoffset:0}}
 @keyframes signature-float{
   0%,100%{transform:translate3d(0,5px,0)}50%{transform:translate3d(0,-9px,0)}

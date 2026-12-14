@@ -185,7 +185,7 @@ export default function GalancitoWidget() {
   function askExample(value: string) { setMessage(value); setOpen(true); }
   return <aside className={"galancito" + (expanded ? " is-expanded" : "")} aria-label="Asistente Galancito">
     {!open && <button className="galancito-trigger" type="button" onClick={() => setOpen(true)}
-        title="Abrir Galancito, asistente de GALANT">
+        aria-label="Abrir Galancito" title="Abrir Galancito, asistente de GALANT">
       <Bot size={22} /> <span>Galancito</span>
     </button>}
     {open && <section className="galancito-panel" role="dialog" aria-label="Galancito, asistente virtual" aria-modal="false">
@@ -252,10 +252,10 @@ export default function GalancitoWidget() {
       </div>
       {settingsOpen && <div className="galancito-options" id="galancito-options" aria-label="Opciones de Galancito">
         <div className="galancito-options-head">
-          {status?.general_model_ready
+          {!status ? <Bot size={16} aria-hidden="true"/> : status.general_model_ready
             ? <CheckCircle2 size={16} aria-hidden="true"/>
             : <AlertCircle size={16} aria-hidden="true"/>}
-          <strong>{status?.general_model_ready ? "Qwen 2B detectado" : "Modelo 2B pendiente de verificar"}</strong>
+          <strong>{!status ? "Consultando modelo…" : status.general_model_ready ? "Qwen 2B detectado" : "Modelo 2B pendiente de verificar"}</strong>
         </div>
         {status?.can_teach && <div className="galancito-health" role="group" aria-label="Diagnóstico real de Ollama">
           <span>Estado: {({
@@ -308,7 +308,7 @@ export default function GalancitoWidget() {
           {lastFailed && <button type="button" className="galancito-retry"
             onClick={() => { setMessage(lastFailed); setError(""); }}><RotateCcw size={14}/> Recuperar pregunta</button>}
         </div>}
-        <div className="galancito-safety"><ShieldCheck size={13}/> Solo lectura <span aria-hidden="true">·</span> <span>{status?.general_model_ready ? "Qwen 2B detectado" : "Modelo pendiente de verificar"}</span></div>
+        <div className="galancito-safety"><ShieldCheck size={13}/> Solo lectura <span aria-hidden="true">·</span> <span>{!status ? "Consultando modelo…" : status.general_model_ready ? "Qwen 2B detectado" : "Modelo pendiente de verificar"}</span></div>
       </form>
     </section>}
   </aside>;

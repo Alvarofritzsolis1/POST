@@ -14,9 +14,13 @@ import "./galant-premium-motion.css"
 import "./galant-human-motion.css"
 import "./galant-sidebar-auto.css"
 
-// Inicio siempre en la cabecera: los retrocesos internos restauran el scroll explicitamente.
-window.scrollTo({top:0,left:0,behavior:"instant"})
-
-createRoot(document.getElementById("root")!).render(
-  <React.StrictMode>{import.meta.env.MODE === "vercel-diagnostic" || window.location.hostname.endsWith(".vercel.app") ? <VercelDiagnostic/> : <App/>}</React.StrictMode>
-)
+// Respaldo si el proxy exterior sustituye el Host antes de llegar a Caddy.
+if (window.location.hostname === "www.galant.lat") {
+  const {pathname, search, hash} = window.location
+  window.location.replace("https://galant.lat" + pathname + search + hash)
+} else {
+  window.scrollTo({top:0,left:0,behavior:"instant"})
+  createRoot(document.getElementById("root")!).render(
+    <React.StrictMode>{import.meta.env.MODE === "vercel-diagnostic" || window.location.hostname.endsWith(".vercel.app") ? <VercelDiagnostic/> : <App/>}</React.StrictMode>
+  )
+}

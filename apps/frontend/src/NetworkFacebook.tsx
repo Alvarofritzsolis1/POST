@@ -148,6 +148,7 @@ export default function NetworkFacebook({ catalog }: { catalog: Catalog }) {
   }
   const disabled = !!working;
   const latestVerification = status?.verification;
+  if (!status) return error ? <p role="alert">{error}</p> : <p role="status">Consultando Facebook…</p>;
   return (
     <div className="nwf">
       <div className="nwf-head">

@@ -99,11 +99,11 @@ export default function ContractorDirectory({userId, specialties, initialQuery =
         <div className="nw-smart-chips" aria-label="Oficios">
           {Array.from(new Set(["", ...Object.keys(data?.trade_counts ?? {}), trade])).map(value =>
             <button key={value} type="button" className="nw-btn" aria-pressed={trade === value}
-              onClick={() => {setTrade(value);setPage(0);}}>{value || "Todos"} <small>{data?.trade_counts?.[value] ?? 0}</small></button>)}
+              onClick={() => {setTrade(value);setPage(0);}}>{value || "Todos"} <small>{data ? data.trade_counts?.[value] ?? 0 : "—"}</small></button>)}
         </div>
         <div className="nw-smart-chips">
           <button className="nw-btn" type="button" aria-pressed={interested} disabled={!workId}
-            onClick={() => {setInterested(!interested);setPage(0);}}><Heart size={15}/> Me interesan ({data?.interested_count ?? 0})</button>
+            onClick={() => {setInterested(!interested);setPage(0);}}><Heart size={15}/> Me interesan ({data?.interested_count ?? "—"})</button>
           <button className="nw-btn" type="button" aria-pressed={availability === "available"}
             onClick={() => {setAvailability(availability === "available" ? "all" : "available");setPage(0);}}>Disponibles</button>
           {data?.work_area && <button className="nw-btn" type="button" aria-pressed={commune === data.work_area}
@@ -127,7 +127,7 @@ export default function ContractorDirectory({userId, specialties, initialQuery =
         </div>
       </section>
       <div className="nw-smart-results"><div><strong>{data?.total ?? "—"} contratistas</strong>
-        <small>{data?.available_count ?? 0} con disponibilidad declarada</small></div>
+        <small>{data?.available_count ?? "—"} con disponibilidad declarada</small></div>
         <select aria-label="Ordenar contratistas" value={sort} onChange={event => {setSort(event.target.value);setPage(0);}}>
           <option value="affinity">Mejor afinidad</option><option value="experience">Más experiencia</option>
           <option value="availability">Disponibilidad</option>
@@ -159,13 +159,13 @@ export default function ContractorDirectory({userId, specialties, initialQuery =
       </div>
     </>}
     {error&&<div role="alert" className="nw-error">{error} <button onClick={()=>void load()}>Reintentar</button></div>}
-    {loading&&<p role="status">Actualizando contratistas…</p>}
+    {loading&&<p className="v1501-refresh-status" role="status">Actualizando contratistas…</p>}
     {!loading&&!error&&!data?.rows.length&&<p>No hay fichas con estos filtros.</p>}
     <div className={smart ? "" : "nw-contractor-map-layout"}>
     {!smart && <ContractorCommuneMap communes={data?.communes ?? {}} selected={commune}
       select={value=>{setCommune(value);setPage(0);}} withoutCommune={data?.without_commune ?? 0}/>}
     <div className={smart ? "nw-directory-grid" : "nw-contractor-map-list"} aria-label={smart ? "Fichas inteligentes" : "Resultados del mapa"}>
-      {!smart && <h3>{data?.total ?? 0} fichas</h3>}
+      {!smart && <h3>{data?.total ?? "—"} fichas</h3>}
       {(data?.rows||[]).map(p=>smart ? <article key={p.id} className="nw-smart-card">
         <div className="nw-directory-name"><span className="nw-directory-icon"><BriefcaseBusiness size={19}/></span>
           <div><h3>{p.trades[0] || "Por clasificar"}</h3><small>{p.company || p.name}</small></div></div>

@@ -326,10 +326,10 @@ export default function AIConfiguration({ openTraining, section }: { openTrainin
           <RefreshCw size={16} /> Actualizar
         </button>
       </div>
-      <section className="ai-panel ai-local-engine" aria-label="Motor local de Galancito">
+      {data && <section className="ai-panel ai-local-engine" aria-label="Motor local de Galancito">
         <div className="ai-panel-head">
           <div>
-            <h3>Galancito · Modelo local activo</h3>
+            <h3>Galancito · Modelo local</h3>
             <p><strong>{data?.local_engine.model ?? "Consultando Ollama..."}</strong> · Sin API externa · Modelo real del servidor</p>
           </div>
           <button type="button" className="gc-primary" disabled={Boolean(busy) || !data?.local_engine.enabled || data?.local_engine.status !== "available"}
@@ -345,7 +345,7 @@ export default function AIConfiguration({ openTraining, section }: { openTrainin
           {" · "}Messenger: {data?.local_engine.messenger ? "Local" : "Otra configuración"}
           {" · "}Red de Obras: {data?.local_engine.red_obras ? "Local" : "Otra configuración"}.</p>
         {localTest && <p className="ai-help" role="status">Modelo probado: {localTest.model} · Tiempo total: {(localTest.elapsed_ms / 1000).toFixed(2)} s · Respuesta: {localTest.response}</p>}
-      </section>
+      </section>}
       {data?.messenger_ready.provider === "ollama" && !data.messenger_ready.local_processing_authorized &&
         <p className="ai-help" role="status">El procesamiento local de contactos nuevos requiere autorización documentada del responsable en el servidor. Mientras tanto, se respeta la autorización individual de cada contacto.</p>}
       {data?.messenger_ready.provider === "ollama" && !data.messenger_ready.local_ai_enabled &&

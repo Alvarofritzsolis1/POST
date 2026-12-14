@@ -223,6 +223,8 @@ export default function MaxPowerPanel(){
       <button className="max-power-refresh" type="button" title="Actualizar datos" onClick={()=>void refresh()}><RefreshCw size={17}/></button>
     </header>
     {error && <p className="max-power-error" role="alert">{error}</p>}
+    {!data && !error && <p role="status">Consultando MAX POWER…</p>}
+    {data && <>
     <div className="max-power-hero">
       <div className="max-power-control">
         <button type="button" onClick={()=>void toggle()} disabled={!data||busy}
@@ -419,5 +421,6 @@ export default function MaxPowerPanel(){
       </button>
     </div>
     <p className="max-power-disclaimer">{data?.limitations||"Las calificaciones solo aparecen tras reunir evidencia real suficiente."}</p>
+    </>}
   </section>;
 }
