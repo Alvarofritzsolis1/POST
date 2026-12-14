@@ -7,12 +7,12 @@ import NetworkBneConnection from "./NetworkBneConnection";
 import BneCandidateTracking from "./BneCandidateTracking";
 import BneCandidateSync from "./BneCandidateSync";
 
-type Row={id:string;title:string;specialty:string;state:string;offer_id:string|null;offer_code:string|null;updated_at:string;http_status:number|null;draft_data?:Record<string,string>|null;draft_revision?:number;draft_requirement_version?:number|null;environment?:"TEST"|"PRODUCTION"};
+type Row={id:string;title:string;specialty:string;state:string;offer_id:string|null;offer_code:string|null;updated_at:string;http_status:number|null;correlation_id?:string|null;draft_data?:Record<string,string>|null;draft_revision?:number;draft_requirement_version?:number|null;environment?:"TEST"|"PRODUCTION"};
 type Choice={id:number;codigo?:string;nombre:string};
 type Defaults={salary:number;hours:number;today:string;suggested_start:string;salary_current:boolean;salary_verified_until:string};
 type Person={id:number;person_id?:number;name:string;phone:string|null;email:string|null;fit:number|null;bne_stage?:unknown;contract_started?:boolean;employer_signature?:unknown;worker_signature?:unknown;contract_step?:unknown;contract_state?:unknown;local_stage?:string;last_activity_at?:string|null};
-const BNE_MODULE_VERSION="1.0.0-rc.8";
-const labels:Record<string,string>={draft:"Borrador",sending:"Enviando / revisar si se interrumpe",pending_validation:"Pendiente de validación BNE",review_text:"Revisar texto con incumplimientos",rejected:"Rechazado por API",uncertain:"Resultado incierto · no repetir",closing:"Retiro en curso",close_uncertain:"Retiro incierto · revisar BNE",close_rejected:"Retiro rechazado",deactivated:"Desactivada",cancelled:"Cancelada"};
+const BNE_MODULE_VERSION="1.0.0-rc.9";
+const labels:Record<string,string>={draft:"Borrador",sending:"Enviando / revisar si se interrumpe",pending_validation:"Pendiente de validación BNE",review_text:"Revisar texto con incumplimientos",rejected:"Rechazado por API",uncertain:"Verificación pendiente en BNE",closing:"Retiro en curso",close_uncertain:"Retiro incierto · revisar BNE",close_rejected:"Retiro rechazado",deactivated:"Desactivada",cancelled:"Cancelada"};
 function validEmail(email:string){const [local,domain,...rest]=email.split("@");return email.length<=254&&!!local&&!!domain&&rest.length===0&&domain.includes(".")&&Array.from(email).every(c=>!" \t\r\n?&#%".includes(c));}
 const cats=[["occupations","idOcupacion","Ocupación"],["levels","idNivelCargo","Nivel de cargo"],["days","idDiasPublicacion","Vigencia"],["contracts","idTipoContrato","Contrato"],["schedules","idTipoJornada","Jornada"],["salary","codigoRangoSalarial","Rango salarial"],["regions","idRegion","Región"],["communes","idComuna","Comuna"]] as const;
 export default function NetworkBne({requirementId,admin}:{requirementId:string;admin:boolean}){
@@ -54,6 +54,9 @@ export default function NetworkBne({requirementId,admin}:{requirementId:string;a
  const [defaults,setDefaults]=useState<Defaults|null>(null);
  const [form,setForm]=useState<Record<string,string>>({}),[confirmed,setConfirmed]=useState(false);
  const [error,setError]=useState(""),[note,setNote]=useState(""),[busy,setBusy]=useState(false);
+ const [supportReference,setSupportReference]=useState("");
+ const [absenceConfirmed,setAbsenceConfirmed]=useState(false);
+ useEffect(()=>{setSupportReference("");setAbsenceConfirmed(false);},[selected]);
  const [people,setPeople]=useState<Person[]>([]),[page,setPage]=useState(0),[last,setLast]=useState(true);
  const [candidateLoaded,setCandidateLoaded]=useState(false);
  const candidateRun=useRef(0);
@@ -199,6 +202,16 @@ export default function NetworkBne({requirementId,admin}:{requirementId:string;a
   for(const k of ["idOcupacion","idNivelCargo","experienciaRequerida","idDiasPublicacion","idTipoContrato","idTipoJornada","numeroPuestos","idRegion","idComuna","salary_clp","weekly_hours"])payload[k]=Number(form[k]);
   const result=await change<Row>("/bne/requirements/"+encodeURIComponent(req.id)+"/publish",payload);setNote(labels[result.state]||result.state);setRevision(result.draft_revision||0);setDirty(false);setConfirmed(false);await refresh();window.dispatchEvent(new Event("galant-network-changed"));
  }catch(e){fail(e);}finally{writeLock.current=false;setBusy(false);}}
+ async function recoverPublication(){
+  if(!admin||!current||current.state!=="uncertain"||busy||writeLock.current||!absenceConfirmed||!/^[A-Za-z0-9][A-Za-z0-9_.:/-]{2,99}$/.test(supportReference.trim()))return;
+  const id=current.id;writeLock.current=true;setBusy(true);setError("");
+  try{
+   const result=await change<Row>("/bne/requirements/"+encodeURIComponent(id)+"/recover",{draft_revision:current.draft_revision||0,confirmation:"BNE_CONFIRMED_NOT_CREATED",support_reference:supportReference.trim()});
+   setRevision(result.draft_revision||0);setConfirmed(false);setDraftLoaded(false);setSupportReference("");setAbsenceConfirmed(false);
+   setRows(old=>old.map(row=>row.id===id?{...row,...result}:row));setConnectionEpoch(n=>n+1);
+   setNote("Borrador recuperado. Revisa los catálogos actualizados y confirma un nuevo envío.");await refresh();
+  }catch(e){fail(e);}finally{writeLock.current=false;setBusy(false);}
+ }
  async function loadReasons(){setError("");setBusy(true);try{setReasons(await net<Choice[]>("/bne/catalog/reasons?environment="+(current?.environment||"TEST")));}catch(e){fail(e);}finally{setBusy(false);}}
  async function retire(){if(!current||!reason||busy||!window.confirm("¿Confirmas retirar esta oferta BNE ("+(current.environment==="PRODUCTION"?"real":"histórica TEST")+")?"))return;setBusy(true);setError("");try{const result=await change<Row>("/bne/requirements/"+encodeURIComponent(current.id)+"/deactivate",{reason_id:Number(reason),confirmed:true});setNote(labels[result.state]||result.state);await refresh();window.dispatchEvent(new Event("galant-network-changed"));}catch(e){fail(e);}finally{setBusy(false);}}
  async function loadTrackingSummary(id:string,scope:string){try{const data=await net<NonNullable<typeof trackingSummary>>("/bne/requirements/"+encodeURIComponent(id)+"/tracking-summary");if(activeCandidateScope.current===scope)setTrackingSummary(data);}catch{if(activeCandidateScope.current===scope)setTrackingSummary(null);}}
@@ -221,6 +234,18 @@ export default function NetworkBne({requirementId,admin}:{requirementId:string;a
   {error&&<div role="alert" className="nw-error">{error}</div>}
   <div className="bne-workspace"><aside><div className="bne-list-head"><h3>Requerimientos BNE</h3><button className="nw-btn" aria-label="Actualizar" disabled={busy} onClick={()=>void refresh().catch(fail)}><RefreshCw size={15}/></button></div>{!rows.length&&<p>No hay solicitudes BNE. Selecciona el canal desde Central de publicaciones.</p>}<input className="bne-search" aria-label="Buscar requerimiento" placeholder="Buscar solicitud…" value={query} onChange={e=>setQuery(e.target.value)}/><select className="bne-search bne-kind-filter" aria-label="Filtrar tipo de búsqueda" value={kindFilter} onChange={e=>setKindFilter(e.target.value)}><option value="all">Todos los tipos</option><option value="contractor">Contratistas</option><option value="plant">Trabajadores de planta</option><option value="unclassified">Sin clasificar</option></select>{rows.length>0&&!shownRows.length&&<p>Sin coincidencias.</p>}{shownRows.map(row=><button type="button" disabled={busy} key={row.id} aria-pressed={selected===row.id} className={"bne-list-item "+(selected===row.id?"selected":"")} onClick={()=>choose(row.id)}><strong>{row.title}</strong><small>{row.specialty}</small>{kindLabels[rowKind(row)]&&<small className="bne-kind-tag">{kindLabels[rowKind(row)]}</small>}<span>{labels[row.state]||row.state}</span></button>)}</aside>
   <main>{!current?<div className="bne-info">Selecciona un requerimiento para gestionarlo.</div>:<><div className="bne-detail-heading"><h3>{current.title}</h3><small>{labels[current.state]||current.state}{current.offer_code&&" · Código "+current.offer_code}</small></div>{current.http_status&&<small className="bne-http">Respuesta API: {current.http_status}</small>}
+   {current.state==="uncertain"&&<section className="bne-info" aria-label="Recuperación de publicación BNE">
+    <h4>La publicación aún no está confirmada</h4>
+    <p>{current.http_status===500?"BNE informó un error interno. También puede deberse a un identificador de catálogo inexistente.":"No se recibió una confirmación válida de creación."} La oferta podría existir. No se enviará otra automáticamente.</p>
+    {current.correlation_id&&<p>Referencia técnica BNE: <code>{current.correlation_id}</code></p>}
+    <p>Comprueba la oferta en el portal de empresas BNE o solicita a soporte la confirmación de que no se creó. Si existe, no repitas el envío.</p>
+    <button type="button" className="nw-btn" disabled={busy} onClick={()=>void refresh().catch(fail)}>Actualizar estado en GALANT</button>
+    {admin&&current.environment==="PRODUCTION"&&<div>
+     <label>Referencia de confirmación de soporte BNE <input value={supportReference} maxLength={100} onChange={e=>setSupportReference(e.target.value)} placeholder="N° de caso o referencia"/></label>
+     <label><input type="checkbox" checked={absenceConfirmed} onChange={e=>setAbsenceConfirmed(e.target.checked)}/> BNE confirmó que esta oferta no fue creada.</label>
+     <button type="button" className="nw-btn" disabled={busy||!absenceConfirmed||!productionAllowed||!/^[A-Za-z0-9][A-Za-z0-9_.:/-]{2,99}$/.test(supportReference.trim())} onClick={()=>void recoverPublication()}>Recuperar borrador y revisar datos</button>
+    </div>}
+   </section>}
   {["draft","rejected"].includes(current.state)&&(!req||req.id!==selected||!draftLoaded)&&<div className="bne-loading" role="status"><span className="bne-spinner"/> Preparando solicitud…</div>}
   {["draft","rejected"].includes(current.state)&&req?.id===selected&&draftLoaded&&<form ref={formRef} className="bne-form bne-smart-form" onSubmit={publish}>
     <div className="bne-actionbar bne-inline-actions"><div className="bne-action-copy"><strong>{isContractor?"Búsqueda interna":catalogEnvironment==="PRODUCTION"?"Publicación BNE":"Conexión pendiente"}</strong><span role="status">{busy?"Procesando…":isContractor?"Red de Obras / Facebook":copyBusy?"Preparando redacción…":blockers[0]||(dirty?"Guarda los cambios para continuar.":!confirmed?"Confirma los datos laborales.":"Lista para enviar.")}</span></div><div className="bne-action-buttons"><small role="status" title={note}>{busy?"Procesando…":dirty?(autoSavePaused?"Sin guardar":"Guardando pronto"):(note||"Guardado")}</small>{dirty&&<button type="button" className="nw-btn" disabled={busy} onClick={()=>void saveDraft()}>Guardar</button>}{!isContractor&&<button type="submit" className="nw-btn nw-primary" disabled={!canPublish}>Publicar en BNE</button>}</div></div>
