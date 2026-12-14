@@ -94,14 +94,21 @@ def suggest_offer(db, *, title: str, description: str, site_name: str = "") -> d
         return result
     try:
         raw = infer(db, lambda: generate_local_text(
-            INSTRUCTIONS + "\nDevuelve un objeto JSON con title y description, cada uno fiel a su campo original.",
+            INSTRUCTIONS.replace("Devuelve solo una oración clara, hasta\n220 caracteres.", "La descripción debe ser una oración clara de hasta 220 caracteres.") + "\nDevuelve exclusivamente el objeto JSON con title y description, cada uno fiel a su campo original. No uses Markdown.",
             json.dumps({"title": title, "description": description}, ensure_ascii=False),
             max_chars=550, thinking=False, response_format=OFFER_SCHEMA), yield_to_messenger=True)
         parsed = json.loads(raw)
-    except (RuntimeError, ValueError, TypeError):
-        result["message"] = "IA local ocupada, no disponible o respuesta inválida. Se conserva el original."
+    except RuntimeError as exc:
+        # Stable, non-sensitive diagnostics. Retrying editorial inference is safe;
+        # the BNE publish endpoint must never use these retries.
+        reason = str(exc).casefold()
+        result.update(retryable=True, error_code=("busy" if "ocupado" in reason or "messenger" in reason else "memory" if "memoria" in reason else "invalid_output" if "json" in reason or "contenido" in reason else "unavailable"), message="No se pudo completar la redacción automática. Se conserva el original.")
         return result
-    if not isinstance(parsed, dict):
+    except (ValueError, TypeError):
+        result.update(retryable=True, error_code="invalid_output", message="La IA devolvió una respuesta no válida. Se conserva el original.")
+        return result
+    if not isinstance(parsed, dict) or not all(isinstance(parsed.get(key), str) for key in ("title", "description")):
+        result.update(retryable=True, error_code="invalid_output", message="La IA devolvió una respuesta no válida. Se conserva el original.")
         return result
     proposed_title, proposed_text = parsed.get("title"), parsed.get("description")
     if isinstance(proposed_title, str) and title_safe(proposed_title, title, site_name) and proposed_title != title:
