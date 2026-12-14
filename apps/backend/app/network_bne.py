@@ -23,9 +23,10 @@ CATALOGS = {
     "reasons": "/oferta-maestra-microservice/motivos-desactivacion-oferta",
 }
 class BneError(Exception):
-    def __init__(self, status, correlation=None, waf=False, reason=None, stage=None):
+    def __init__(self, status, correlation=None, waf=False, reason=None, stage=None, error_code=None):
         self.status, self.correlation, self.waf = status, correlation, waf
         self.reason, self.stage = reason, stage
+        self.error_code = error_code
         super().__init__(f"BNE HTTP {status}")
 
 _tls = ssl.create_default_context()
@@ -74,12 +75,30 @@ def _request(method, path, body=None, bearer="", timeout=30, binary=False, envir
     try:
         conn.request(method, path, body=data, headers=headers)
         res = conn.getresponse()
+        # Keep the upstream reference, if valid; otherwise retain our sent UUID.
+        getheader = getattr(res, "getheader", lambda key, default=None: default)
+        response_correlation = getheader("X-Correlation-Id", "")
+        if isinstance(response_correlation, str) and re.fullmatch(r"[A-Za-z0-9-]{1,100}", response_correlation):
+            correlation = response_correlation
         if res.status == 429:
             try: delay=max(1,int(res.getheader("Retry-After","1")))
             except ValueError: delay=60
             _next=max(_next,time.monotonic()+delay)
         if not 200<=res.status<300:
-            raise BneError(res.status, correlation, waf=res.status==403 and "text/html" in res.getheader("Content-Type","").lower())
+            # The manual defines errorCode/message; never persist arbitrary message or raw body.
+            # Preserve HTTP status even if the diagnostic body is malformed or unreadable.
+            error_code = None
+            content_type = getheader("Content-Type", "") or ""
+            if "json" in content_type.lower():
+                try:
+                    error_raw = res.read(16385)
+                    error_data = json.loads(error_raw) if len(error_raw) <= 16384 else None
+                    candidate = error_data.get("errorCode") if isinstance(error_data, dict) else None
+                    if isinstance(candidate, str) and re.fullmatch(r"[a-zA-Z][a-zA-Z_.-]{0,79}", candidate):
+                        error_code = candidate
+                except (ValueError, UnicodeError, OSError, TransportError):
+                    pass
+            raise BneError(res.status, correlation, waf=res.status==403 and "text/html" in content_type.lower(), error_code=error_code)
         raw=res.read(10*1024*1024+1)
         if len(raw)>10*1024*1024:
             raise BneError(502,correlation,reason="response_size")
