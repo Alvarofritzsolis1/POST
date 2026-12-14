@@ -574,23 +574,23 @@ export default function FacebookCenter({ catalog, onReviewPublication, onOpenReq
   const messengerUncertain = center?.messenger_delivery?.state === "uncertain";
   const lastOutbound = detail?.messages.filter(message => message.direction === "outbound").at(-1);
   const lastSendFailed = tab === "inbox" && !!lastOutbound && (lastOutbound.state === "failed" || !!lastOutbound.error);
+  const connectionProblem = messengerBlocked || messengerUncertain || tokenInvalid || lastSendFailed || (!center && !!error);
+  const connected = connectionVerified && center?.messaging_enabled && !checkingConnection;
   return <div className="fbc">
     <header className="fbc-header">
       <div className="fbc-header-title"><h2>Centro de Facebook</h2></div>
       <div className="fbc-status-line">
-      <span className={"fbc-connection-square " + (messengerBlocked || messengerUncertain || tokenInvalid || lastSendFailed ? "problem" :
-        connectionVerified && center?.messaging_enabled ? "good" : "pending")} role="status"
-        title={lastSendFailed ? "El último envío de este chat falló" : connectionVerified ? "Token de página verificado" : "Conexión sin confirmar"}>
-        {messengerBlocked || messengerUncertain || tokenInvalid || lastSendFailed ? <AlertTriangle size={15} /> : <CheckCircle2 size={15} />}
-        {messengerBlocked || messengerUncertain || tokenInvalid || lastSendFailed ? "Revisar" :
-          checkingConnection ? "Comprobando" : connectionVerified && center?.messaging_enabled ? "Conectado" : "Sin verificar"}
+      <span className={"fbc-connection-square " + (connectionProblem ? "problem" : connected ? "good" : "pending")}
+        role="status" title={lastSendFailed ? "El último envío de este chat falló" : connectionVerified ? "Token de página verificado" : "Conexión sin confirmar"}>
+        {connectionProblem ? <AlertTriangle size={15} /> : connected ? <CheckCircle2 size={15} /> : <Clock3 size={15} />}
+        {connectionProblem ? "Revisar" : connected ? "Conectado" : !center || checkingConnection ? "Comprobando" : "Sin verificar"}
       </span>
       <details className="fbc-connection-details">
         <summary>Diagnóstico</summary>
         <div className="fbc-connection-content">
           <p>Facebook: {connectionVerified ? "Token verificado" : connection?.state === "failed" ? "Error de autenticación" : "Pendiente de comprobación"}.</p>
-          <p>Messenger: {center?.messaging_enabled ? "Habilitado" : "Deshabilitado"}.
-            {center?.auto_reply?.configured ? " · Respuestas automáticas configuradas" : " · Respuestas automáticas pendientes"}.</p>
+          {center && <p>Messenger: {center.messaging_enabled ? "Habilitado" : "Deshabilitado"}.
+            {center?.auto_reply?.configured ? " · Respuestas automáticas configuradas" : " · Respuestas automáticas pendientes"}.</p>}
           {!center?.auto_reply?.configured && !!center?.auto_reply?.missing?.length &&
             <div className="fbc-auto-check" role="status">
               <b>Qué falta para que Galancito responda solo</b>
@@ -782,7 +782,7 @@ export default function FacebookCenter({ catalog, onReviewPublication, onOpenReq
         <input className="fbc-search" aria-label="Buscar interesados" value={filter}
           onChange={(e) => setFilter(e.target.value)} placeholder="Buscar persona, empresa u oficio..." />
         <div className="fbc-contacts-list">
-          {!visible.length && <p className="fbc-empty">{inboxFilter === "unread"
+          {center && !visible.length && <p className="fbc-empty">{inboxFilter === "unread"
             ? "No hay conversaciones sin leer con este filtro."
             : filter ? "No encontramos contactos con esa búsqueda." :
             "Aún no hay mensajes sincronizados. Los contactos aparecerán cuando escriban a la página conectada."}</p>}
@@ -840,7 +840,7 @@ export default function FacebookCenter({ catalog, onReviewPublication, onOpenReq
               }}>
               <Users size={15} /> {showProfile ? "Cerrar ficha" : "Ver ficha"}
             </button></div>
-            {!center?.auto_reply_enabled && <div className="fbc-auto-unavailable" role="status">
+            {center && !center.auto_reply_enabled && <div className="fbc-auto-unavailable" role="status">
               Las respuestas automáticas están desactivadas en el servidor. Revísalas en Configuración de Messenger.
             </div>}
             {(lead.ai_paused || lead.needs_support) && <div className="fbc-bot-paused" role="status">
@@ -1232,7 +1232,7 @@ export default function FacebookCenter({ catalog, onReviewPublication, onOpenReq
     {tab === "pending" && <section className="fbc-pending">
       <h3>Publicaciones que necesitan atención</h3>
       <p>Revisa avisos preparados, envíos en cola y resultados que requieren atención.</p>
-      {!center?.pending_ads.length && <p className="fbc-empty">No hay anuncios pendientes ni errores registrados.</p>}
+      {center && !center.pending_ads.length && <p className="fbc-empty">No hay anuncios pendientes ni errores registrados.</p>}
       {center?.pending_ads.map((ad) => <article key={ad.id} className="fbc-ad">
         <div><strong>{ad.title}</strong><small>{ad.specialty} · {ad.state === "review" ? "Por revisar" : statuses[ad.state] || ad.state}</small>
           {ad.error && <p>{ad.error}</p>}</div>
@@ -1264,7 +1264,7 @@ export default function FacebookCenter({ catalog, onReviewPublication, onOpenReq
           adDraft.source === "ai" ? "Borrador de IA" : "Texto del requerimiento"}.
           Revisa los datos antes de publicar; la vista previa no publica nada.</small>
       </div>}
-      {!center?.automatic_enabled && <div className="fbc-alert"><AlertTriangle size={18} /> El VPS tiene desactivado el envío automático. Hay que habilitar el publicador y verificar el token de página.</div>}
+      {center && !center.automatic_enabled && <div className="fbc-alert"><AlertTriangle size={18} /> El VPS tiene desactivado el envío automático. Hay que habilitar el publicador y verificar el token de página.</div>}
     </section>}
     {tab === "guides" && <div className="fbc-guides">
       <section>

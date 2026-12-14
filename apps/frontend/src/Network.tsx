@@ -984,7 +984,7 @@ export default function RedDeObras({ user, onOpenUsers, residentLogout }: { user
         </div>
       )}
       {loading && (
-        <p className="nw-muted" role="status">
+        <p className="v1501-refresh-status" role="status">
           Actualizando información compartida…
         </p>
       )}

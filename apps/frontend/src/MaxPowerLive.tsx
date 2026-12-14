@@ -95,6 +95,7 @@ export default function MaxPowerLive({resources}:{resources?:Record<string,numbe
     void refresh();
     return()=>{mounted=false;controller?.abort();window.clearTimeout(timer);};
   },[]);
+  if (!data) return error ? <p role="alert">{error}</p> : <p role="status">Consultando mediciones…</p>;
   const messenger=data?.messenger??[], general=data?.general??[];
   const lastM=messenger.at(-1),lastG=general.at(-1);
   return <section className="max-power-card mp-live-evidence" aria-label="Evolución de conocimiento medido">

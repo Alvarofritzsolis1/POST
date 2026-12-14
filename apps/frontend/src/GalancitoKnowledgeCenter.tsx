@@ -91,7 +91,8 @@ export default function GalancitoKnowledgeCenter({mode = "knowledge"}: {mode?: "
     </div><button className="nw-btn" type="button" disabled={busy} onClick={() => void act(async () => {}, "Datos actualizados.")}>Actualizar</button></header>
     {error && <p role="alert" className="fbc-error">{error}</p>}
     {notice && <p role="status" className="fbc-notice">{notice}</p>}
-    {mode !== "knowledge" && <>
+    {mode !== "knowledge" && !performance && !error && <p role="status">Consultando rendimiento…</p>}
+    {mode !== "knowledge" && performance && <>
       <div className="gkc-metrics">
         <article><small>Estado de Ollama</small><b>{health?.state === "available" ? "Disponible" : health?.state === "disabled" ? "Desactivado" : "Modelo no disponible"}</b></article>
         <article><small>Consultas medidas</small><b>{performance?.queries ?? 0}</b></article>

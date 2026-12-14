@@ -1,4 +1,4 @@
-import {useCallback,useEffect,useMemo,useState,type FormEvent} from "react"
+import {useCallback,useEffect,useMemo,useRef,useState,type FormEvent} from "react"
 import {Activity,AlertTriangle,BarChart3,CalendarDays,CheckCircle2,ClipboardCheck,
         FileSpreadsheet,FileText,LoaderCircle,RefreshCcw,ShieldCheck,Users} from "lucide-react"
 import {opsApi,type Site,type Worker} from "./opsApi"
@@ -45,8 +45,8 @@ const isIndependent=(c:MatrixCompany)=>c.nature==="independent"
 
 export default function ControlCenter({readOnly,externalSiteId,externalPeriod,initialTab,onContextChange}:{readOnly:boolean;externalSiteId?:string;externalPeriod?:string;initialTab?:Tab;onContextChange?:(site:string,period:string)=>void}){
   const [sites,setSites]=useState<Site[]>([])
-  const [siteId,setSiteId]=useState("")
-  const [period,setPeriod]=useState(periodNow)
+  const [siteId,setSiteId]=useState(externalSiteId ?? "")
+  const [period,setPeriod]=useState(()=>externalPeriod || periodNow())
   const [tab,setTab]=useState<Tab>(initialTab||"overview")
   useEffect(()=>{if(externalSiteId!==undefined)setSiteId(externalSiteId)},[externalSiteId])
   useEffect(()=>{if(externalPeriod)setPeriod(externalPeriod)},[externalPeriod])
@@ -85,7 +85,9 @@ export default function ControlCenter({readOnly,externalSiteId,externalPeriod,in
 
   useEffect(()=>{let active=true;void opsApi.sites().then(res=>{if(active)setSites(res)})
     .catch(e=>{if(active)setError(errText(e))});return()=>{active=false}},[])
+  const generation=useRef(0)
   const reload=useCallback(async()=>{
+    const request=++generation.current
     const [o,m,c,t,contractsRes,cal,act,al,off]=await Promise.all([
       opsControlApi.overview(period,siteId||null),
       siteId?opsControlApi.matrix(siteId,period):Promise.resolve(null),
@@ -97,15 +99,17 @@ export default function ControlCenter({readOnly,externalSiteId,externalPeriod,in
       opsControlApi.alerts(siteId||null),
       opsControlApi.offboarding(siteId||null)
     ])
+    if(request!==generation.current)return
     setOverview(o);setMatrix(m);setContributions(c);setTasks(t)
     setContracts(contractsRes);setCalendar(cal);setActivities(act)
     setAlerts(al.alerts);setOffboarding(off);setError("")
-    if(m&&!selectedAssoc&&m.contractors[0])setSelectedAssoc(m.contractors[0].association_id)
-  },[siteId,period,selectedAssoc])
+    setSelectedAssoc(previous=>m?.contractors.some(row=>row.association_id===previous)
+      ? previous : m?.contractors[0]?.association_id ?? "")
+  },[siteId,period])
   useEffect(()=>{let active=true;setLoading(true);setSelection(new Set())
     void reload().catch(e=>{if(active)setError(errText(e))}).finally(()=>{if(active)setLoading(false)})
-    const id=window.setInterval(()=>{if(active)void reload().catch(()=>{})},60000)
-    return()=>{active=false;window.clearInterval(id)}
+    const id=window.setInterval(()=>{if(active&&!document.hidden)void reload().catch(()=>{})},60000)
+    return()=>{active=false;generation.current++;window.clearInterval(id)}
   },[reload])
   const currentCompany=matrix?.contractors.find(x=>x.association_id===selectedAssoc)||null
   useEffect(()=>{let active=true;setWorkers([]);setSubject("")

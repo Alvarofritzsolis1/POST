@@ -55,11 +55,7 @@ export function NetworkAccountMenu({
     [menu, setMenu] = useState(false),
     [bell, setBell] = useState(false);
   const [panel, setPanel] = useState<"profile" | "users" | "create" | "">("");
-  const [notices, setNotices] = useState<Notices>({
-    rows: [],
-    unread: 0,
-    total: 0,
-  });
+  const [notices, setNotices] = useState<Notices | null>(null);
   const [error, setError] = useState(""), [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -150,7 +146,7 @@ export function NetworkAccountMenu({
       <div className="nw-notification-anchor">
         <button
           className="nw-icon nw-bell"
-          aria-label={"Notificaciones: " + notices.unread + " sin leer"}
+          aria-label={notices ? "Notificaciones: " + notices.unread + " sin leer" : "Notificaciones"}
           aria-expanded={bell}
           onClick={() => {
             setBell(!bell);
@@ -158,7 +154,7 @@ export function NetworkAccountMenu({
           }}
         >
           <Bell size={19} />
-          {notices.unread > 0 && (
+          {notices && notices.unread > 0 && (
             <span>{notices.unread > 99 ? "99+" : notices.unread}</span>
           )}
         </button>
@@ -179,10 +175,11 @@ export function NetworkAccountMenu({
                 <Check size={17} />
               </button>
             </div>
-            {!notices.rows.length && (
+            {!notices && <p role="status">{error || "Consultando notificaciones…"}</p>}
+            {notices && !notices.rows.length && (
               <p className="nw-muted">No hay notificaciones nuevas.</p>
             )}
-            {notices.rows.map((n) => (
+            {notices?.rows.map((n) => (
               <button
                 key={n.id}
                 className={"nw-notice " + (!n.read ? "unread" : "")}
@@ -212,9 +209,9 @@ export function NetworkAccountMenu({
           setBell(false);
         }}
       >
-        <PersonAvatar name={profile?.name || user.email} size="md" className="galant-person-avatar--on-dark" />
+        <PersonAvatar name={user.email} size="md" className="galant-person-avatar--on-dark" />
         <span>
-          <b>{profile?.name || user.email}</b>
+          <b>{profile?.name || (error ? user.email : "\u00a0")}</b>
           <small>{labels[user.role] || user.role}</small>
         </span>
         <ChevronDown size={14} />

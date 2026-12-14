@@ -18,9 +18,10 @@ import {
   PanelLeftOpen,
   PanelLeftClose,
   Bell,
+  CalendarClock,
   Bot,
 } from "lucide-react";
-import { api, hasAccountPermission, type Profile } from "./api";
+import { api, ApiError, hasAccountPermission, type Profile } from "./api";
 import { opsApi, type Site } from "./opsApi";
 import { Login } from "./DocumentAnalysis";
 import DocumentAnalysis from "./DocumentAnalysis";
@@ -141,10 +142,11 @@ function App() {
         month: "2-digit",
       }).format(new Date()),
     ),
+    [startupError, setStartupError] = useState(""),
     [profile, setProfile] = useState<OrgProfile | null>(null),
     [overview, setOverview] = useState<Overview | null>(null),
     [laborAlerts, setLaborAlerts] = useState<LaborAlerts | null>(null),
-    [contractCount, setContractCount] = useState(0),
+    [contractCount, setContractCount] = useState<number | null>(null),
     [targetWorker, setTargetWorker] = useState(""),
     [findingDraft, setFindingDraft] = useState<{control_id:string;state:string;document_id:string;documented_amount:string;expected_amount:string;observation:string}|null>(null),
     [contributions, setContributions] = useState<{
@@ -152,7 +154,7 @@ function App() {
       total: number;
       summary: Summary;
     } | null>(null),
-    [matrix, setMatrix] = useState<MatrixRow[]>([]),
+    [matrix, setMatrix] = useState<MatrixRow[] | null>(null),
     [error, setError] = useState(""),
     [notice, setNotice] = useState(""),
     [hash, setHash] = useState(window.location.hash),
@@ -249,9 +251,12 @@ function App() {
   useEffect(() => {
     const expired = () => {
       setUser(null);
+      setStartupError("");
+      setContractCount(null);
+      setLaborAlerts(null);
       setOverview(null);
       setContributions(null);
-      setMatrix([]);
+      setMatrix(null);
       setProfile(null);
       setSites([]);
       setEditing(null);
@@ -261,7 +266,7 @@ function App() {
     return () => window.removeEventListener("galant-session-ended", expired);
   }, []);
   useEffect(() => {
-    if (!user || user.role !== "admin") return;
+    if (!user || user.role !== "admin" || !profile) return;
     let active = true;
     const update = () => {
       if (document.hidden) return;
@@ -277,7 +282,7 @@ function App() {
     window.addEventListener("galant-changed", update);
     return () => { active = false; window.clearInterval(timer);
       window.removeEventListener("galant-changed", update); };
-  }, [user, site]);
+  }, [user, site, profile]);
   const readonly = false;
   const canEdit = user?.role === "admin";
   const canReview = canEdit;
@@ -289,8 +294,23 @@ function App() {
   // La obra es una selección por pestaña. No se pierde al refrescar o regresar.
   const selectSite = useCallback((next: string) => {
     window.sessionStorage.setItem("galant-active-site", next);
-    setSite(next);
-  }, []);
+    if (next !== site) {
+      setContractCount(null);
+      setOverview(null);
+      setLaborAlerts(null);
+      setContributions(null);
+      setMatrix(null);
+      setSite(next);
+    }
+  }, [site]);
+  const selectPeriod = useCallback((next: string) => {
+    if (next === period) return;
+    setPeriod(next);
+    setOverview(null);
+    setLaborAlerts(null);
+    setContributions(null);
+    setMatrix(null);
+  }, [period]);
   const applyPreferences = useCallback((p: Preferences) => {
     document.documentElement.dataset.theme = p.appearance;
     document.documentElement.dataset.density = p.density;
@@ -300,7 +320,9 @@ function App() {
     void api
       .me()
       .then(setUser)
-      .catch(() => {})
+      .catch((cause) => {
+        if (!(cause instanceof ApiError && cause.status === 401)) setStartupError(errorText(cause));
+      })
       .finally(() => setReady(true));
     void api
       .version()
@@ -309,8 +331,10 @@ function App() {
   }, []);
   useEffect(() => {
     if (!user || user.role !== "admin") return;
+    let active = true;
     void Promise.all([opsApi.sites(), read<OrgProfile>("/admin/profile")])
       .then(([s, p]) => {
+        if (!active) return;
         setSites(s);
         setProfile(p);
         applyPreferences(p.preferences);
@@ -319,12 +343,13 @@ function App() {
           window.sessionStorage.getItem("galant-active-site");
         setSite(requestedSite === "" ? "" :
           requestedSite && s.some((entry) => entry.id === requestedSite)
-            ? requestedSite : p.preferences.default_site || "");
+            ? requestedSite : s.find(entry => entry.id === p.preferences.default_site)?.id || "");
       })
-      .catch((e) => setError(errorText(e)));
+      .catch((e) => { if (active) setStartupError(errorText(e)); });
+    return () => { active = false; };
   }, [user, applyPreferences]);
   const refresh = useCallback(async () => {
-    if (!user || user.role !== "admin" || !platformDataSections.has(section)) return;
+    if (!user || user.role !== "admin" || !profile || !platformDataSections.has(section)) return;
     const generation = ++refreshGeneration.current;
     try {
       const [o, c, m, a] = await Promise.all([
@@ -367,7 +392,7 @@ function App() {
     user,
     params,
     sporadic,
-    profile?.preferences.notifications,
+    profile,
     page,
     debouncedSearch,
     filter,
@@ -375,7 +400,7 @@ function App() {
     section,
   ]);
   useEffect(() => {
-    if (!user || user.role !== "admin" || !platformDataSections.has(section)) {
+    if (!user || user.role !== "admin" || !profile || !platformDataSections.has(section)) {
       setLoading(false);
       return;
     }
@@ -396,7 +421,7 @@ function App() {
       clearInterval(timer);
       window.removeEventListener("galant-changed", update);
     };
-  }, [refresh, section, user]);
+  }, [refresh, section, user, profile]);
   useEffect(() => {
     if (!user || user.role !== "admin") return;
     let active = true;
@@ -419,11 +444,14 @@ function App() {
     try {
       await api.logout();
       setUser(null);
+      setStartupError("");
+      setContractCount(null);
+      setLaborAlerts(null);
       setProfile(null);
       setSites([]);
       setOverview(null);
       setContributions(null);
-      setMatrix([]);
+      setMatrix(null);
       lastActivity.current = null;
     } catch (e) {
       setError(errorText(e));
@@ -446,6 +474,10 @@ function App() {
     setSidebarHovered(false);
     if(s === "settings" && section !== "settings" && section !== "configuration" && section !== "javiera_config") settingsReturnRef.current = section;
     if(s!==section&&!window.dispatchEvent(new Event("galant-before-navigate",{cancelable:true})))return;
+    setMobileOpen(false);
+    if (s !== "workers") setTargetWorker("");
+    setError("");
+    setNotice("");
     if (s !== "network" && isNetworkLink()) {
       const url = new URL(window.location.href);
       url.hash = "";
@@ -475,7 +507,7 @@ function App() {
       setSection("configuration");
       return;
     }
-    if (window.location.pathname.startsWith("/contratistas") || window.location.pathname.startsWith("/admin/configuracion") || window.location.pathname.startsWith("/admin/ia") ||
+    if (window.location.pathname.startsWith("/ine") || window.location.pathname.startsWith("/contratistas") || window.location.pathname.startsWith("/admin/configuracion") || window.location.pathname.startsWith("/admin/ia") ||
         window.location.pathname.startsWith("/proyecto-javiera") || window.location.pathname.startsWith("/configuracion/automatizacion")) {
       const url = new URL(window.location.href);
       url.pathname = s === "contractors" ? "/contratistas" : s === "javiera" ? "/proyecto-javiera" : "/";
@@ -488,10 +520,7 @@ function App() {
     setSection(s);
     setFilter("all");
     setSearch("");
-    setMobileOpen(false);
-    setSidebarHovered(false);
-    setError("");
-    setNotice("");
+    setDebouncedSearch("");
   }
   function drill(s: string, value = "all") {
     go(s);
@@ -506,7 +535,15 @@ function App() {
   };
   if (hash.startsWith("#establecer-clave=") || hash === "#recuperar-clave") return <NetworkPasswordScreen hash={hash} done={() => { window.history.replaceState(null, "", window.location.pathname); setHash(""); setUser(null); }} />;
   if (!ready) return <StartupSplash />;
+  if (startupError) {
+    return <main className="panel">
+      <p role="alert">{user ? "No se pudo cargar el perfil y las obras." : "No se pudo comprobar la sesión."} {startupError}</p>
+      <button type="button" onClick={() => window.location.reload()}>Reintentar</button>
+      {user && <button type="button" onClick={() => void logout()}>Cerrar sesión</button>}
+    </main>;
+  }
   if (!user) return <Login onLogin={setUser} version={version} />;
+  if (user.role === "admin" && !profile) return <StartupSplash />;
   if (user.role === "doc_reviewer") return section === "ine" && hasAccountPermission(user, "ine_read")
     ? <ErrorBoundary name="Histórico INE"><Suspense fallback={<div className="app-loading">Cargando histórico INE…</div>}><Ine user={user} version={version} onBack={() => setSection("home")}/></Suspense></ErrorBoundary>
     : <div>{hasAccountPermission(user, "ine_read") && <button className="ine-reviewer-entry" type="button" onClick={() => setSection("ine")}>Consultar histórico INE · solo lectura</button>}<ErrorBoundary name="Revisión documental JAVIERA"><Suspense fallback={<div className="app-loading">Cargando mesa documental…</div>}><JavieraReviewerV17 canDecide={hasAccountPermission(user, "review_decide")} onLogout={() => void logout()} /></Suspense></ErrorBoundary></div>;
@@ -545,7 +582,7 @@ function App() {
       (classification === "all" || r.classification === classification) &&
       r.contractor.toLowerCase().includes(search.toLowerCase()),
   );
-  const docs = matrix.filter(
+  const docs = (matrix ?? []).filter(
     (r) =>
       (filter === "all" ||
         r.state === filter ||
@@ -617,9 +654,6 @@ function App() {
                 value={site}
                 onChange={(e) => {
                   selectSite(e.target.value);
-                  setOverview(null);
-                  setContributions(null);
-                  setMatrix([]);
                 }}
               >
                 <option value="">Todas las obras</option>
@@ -638,20 +672,17 @@ function App() {
                 value={period}
                 onChange={(e) => {
                   if (e.target.value) {
-                    setPeriod(e.target.value);
-                    setOverview(null);
-                    setContributions(null);
-                    setMatrix([]);
+                    selectPeriod(e.target.value);
                   }
                 }}
               />
             </label>
           </div>}
           <button type="button" className="icon-button" title="Alertas contractuales"
-            aria-label={"Alertas contractuales: " + contractCount + " por vencer o vencidos"}
+            aria-label={contractCount === null ? "Alertas contractuales" : "Alertas contractuales: " + contractCount + " por vencer o vencidos"}
             onClick={() => go("contract_alerts")}>
-            <Bell size={18} aria-hidden="true" />
-            {contractCount > 0 && <span className="ca-counter">{contractCount}</span>}
+            <CalendarClock size={18} aria-hidden="true" />
+            {contractCount !== null && contractCount > 0 && <span className="ca-counter">{contractCount}</span>}
           </button>
           <button
             className="icon-button"
@@ -694,7 +725,10 @@ function App() {
             </div>
           )}
           {loading && section !== "network" && <p className="v1501-refresh-status" role="status">Actualizando datos…</p>}
-          {section === "home" && !overview && !error && <PageSkeleton title="Cargando indicadores de la obra" />}
+          {!error && ((section === "home" && !overview) ||
+            (section === "documents" && !matrix) ||
+            ((section === "contributions" || section === "reports") && !contributions)) &&
+            <PageSkeleton title="Cargando datos del período" />}
           {section === "home" && overview && (
             <>
               <section className="v15-dashboard-hero" aria-label="Indicadores principales del período">
@@ -992,7 +1026,7 @@ function App() {
                 classificationFilter={classification}
                 period={period}
                 onSiteChange={selectSite}
-                onPeriodChange={setPeriod}
+                onPeriodChange={selectPeriod}
                 onAttendance={(associationId,worksiteId,month)=>{
                   window.scrollTo({top:0,left:0,behavior:"instant"})
                   const url=new URL(window.location.href)
@@ -1004,7 +1038,7 @@ function App() {
                   url.searchParams.set("attendance_period",month)
                   window.history.pushState({galantSection:"attendance"},"",url)
                   selectSite(worksiteId)
-                  setPeriod(month)
+                  selectPeriod(month)
                   setSection("attendance")
                 }}
               />
@@ -1016,7 +1050,7 @@ function App() {
               </div>
             ))}
           {section === "contract_alerts" && <ErrorBoundary name="alertas contractuales">
-            <ContractAlerts siteId={site} onOpenWorker={assignment => {
+            <ContractAlerts key={site} siteId={site} onOpenWorker={assignment => {
               setTargetWorker(assignment); go("workers");
             }} />
           </ErrorBoundary>}
@@ -1031,7 +1065,7 @@ function App() {
           {section === "imports" && (
             <ErrorBoundary key={"imports-"+site} name="carga masiva"><BulkImport readOnly={readonly} siteId={site} /></ErrorBoundary>
           )}
-          {(section === "contributions" || section === "reports") && (
+          {contributions && (section === "contributions" || section === "reports") && (
             <section className="panel">
               <div className="toolbar">
                 <input
@@ -1202,7 +1236,7 @@ function App() {
               {evidence && <DocumentAnalysis />}
             </section>
           )}
-          {section === "documents" && (
+          {section === "documents" && matrix && (
             <section className="panel">
               <div className="toolbar">
                 <input
@@ -1316,7 +1350,7 @@ function App() {
               initialTab="contracts"
               onContextChange={(s, p) => {
                 selectSite(s);
-                setPeriod(p);
+                selectPeriod(p);
               }}
             />
           )}
@@ -1547,7 +1581,7 @@ function App() {
           <footer className="footer">
             GALANT POST v{version} · {profile?.organization}
             <span>
-              {section === "network" ? "Información compartida · Red de Obras" : "Datos de la organización · Actualización automática cada 10 segundos"}
+              {section === "network" ? "Información compartida · Red de Obras" : "Datos de la organización · Actualización según el módulo"}
             </span>
           </footer>
         </div>

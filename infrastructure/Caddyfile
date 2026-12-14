@@ -1,5 +1,13 @@
 :80 {
     encode gzip zstd
+    # Las sesiones y el origen autorizado de la API pertenecen a galant.lat.
+    @www {
+        host www.galant.lat
+        method GET HEAD
+        not path /api/*
+    }
+    redir @www https://galant.lat{uri} 308
+
     @backend path /api/*
     handle @backend {
         reverse_proxy api:8000

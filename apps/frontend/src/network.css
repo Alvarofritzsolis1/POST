@@ -1333,7 +1333,7 @@
   display: flex;
   flex-direction: column;
   align-items: start;
-  max-width: 175px;
+  width: clamp(90px, 10vw, 175px);
   overflow: hidden;
 }
 .nw-profile-trigger b {

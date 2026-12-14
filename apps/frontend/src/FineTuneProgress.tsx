@@ -113,6 +113,9 @@ export default function FineTuneProgress(){
     }catch(e){setConnectedMessage(e instanceof Error?e.message:"No se pudo copiar la conexión");}
     finally{setCopyBusy(false);}
   };
+  if (!data) return error
+    ? <div role="alert">{error} <button type="button" onClick={()=>void refresh()}>Reintentar</button></div>
+    : <p role="status">Consultando el historial de entrenamiento…</p>;
   return <section className="ft-panel" aria-label="Entrenamiento neuronal Qwen">
     <div className="ft-heading">
       <div><span className="ft-eyebrow"><BrainCircuit size={15}/> CPU LORA · GPU QLORA</span>

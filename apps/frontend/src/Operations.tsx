@@ -71,7 +71,7 @@ export default function Operations({readOnly,externalSiteId,mode,onImport,onSite
   const [sites,setSites]=useState<Site[]>([])
   const [siteId,setSiteId]=useState(externalSiteId||"")
   useEffect(()=>{if(externalSiteId)setSiteId(externalSiteId)},[externalSiteId])
-  const [contractors,setContractors]=useState<Contractor[]>([])
+  const [contractors,setContractors]=useState<Contractor[]|null>(null)
   const [selectedId,setSelectedId]=useState<string|null>(contractorFromUrl)
   const [docOverview,setDocOverview]=useState<Requirement[]|null>(null)
   const [documentPeriod,setDocumentPeriod]=useState(period)
@@ -84,10 +84,10 @@ export default function Operations({readOnly,externalSiteId,mode,onImport,onSite
   const [listPage,setListPage]=useState(1)
   const listScroll=useRef(0)
   const restoreListScroll=useRef(false)
-  const [workers,setWorkers]=useState<Worker[]>([])
+  const [workers,setWorkers]=useState<Worker[]|null>(null)
   const [laborRows,setLaborRows]=useState<LaborRow[]>([])
   const [laborError,setLaborError]=useState("")
-  const [laborTotal,setLaborTotal]=useState(0)
+  const [laborTotal,setLaborTotal]=useState<number|null>(null)
   const [history,setHistory]=useState<OpsChange[]|null>(null)
   const [historyOpen,setHistoryOpen]=useState(false)
   const [search,setSearch]=useState("")
@@ -108,7 +108,7 @@ export default function Operations({readOnly,externalSiteId,mode,onImport,onSite
   const [columnMap,setColumnMap]=useState<Record<string,string>>({})
   const [importResult,setImportResult]=useState<ImportResult|null>(null)
   const [busy,setBusy]=useState(false)
-  const [loading,setLoading]=useState(false)
+  const [loading,setLoading]=useState(Boolean(externalSiteId))
   const [error,setError]=useState("")
   const [notice,setNotice]=useState("")
   const activeSite=useRef(siteId)
@@ -155,15 +155,15 @@ export default function Operations({readOnly,externalSiteId,mode,onImport,onSite
       url.searchParams.set("obra",siteId)
       window.history.replaceState({},"",url)
     }
-    setSelectedId(routeId && (!routeSite || routeSite===siteId) ? routeId : null);setContractors([]);setWorkers([]);setLoading(false);setHistory(null);setHistoryOpen(false);setContractorForm(null);setWorkerForm(null);setPreview(null);setImportResult(null)
+    setSelectedId(routeId && (!routeSite || routeSite===siteId) ? routeId : null);setContractors(null);setWorkers(null);setLoading(false);setHistory(null);setHistoryOpen(false);setContractorForm(null);setWorkerForm(null);setPreview(null);setImportResult(null)
     if(siteId)void loadContractors(siteId)
   },[siteId,loadContractors])
-  const visibleContractors=contractors.filter(item=>item.site_id===siteId)
+  const visibleContractors=(contractors??[]).filter(item=>item.site_id===siteId)
   const selected=visibleContractors.find(item=>item.id===selectedId)||null
   useEffect(()=>{setHistory(null);setHistoryOpen(false);setDetailTab("documents");setWorkerSearch("")},[selectedId])
   useEffect(()=>{
     let valid=true
-    setLaborRows([]);setLaborError("");setLaborTotal(0)
+    setLaborRows([]);setLaborError("");setLaborTotal(null)
     if(!selected||!siteId)return()=>{valid=false}
     const params=new URLSearchParams({site_id:siteId,contractor_id:selected.contractor_id,page_size:"100"})
     void read<{rows:LaborRow[];summary:Record<string,number>}>("/labor/workers?"+params.toString())
@@ -172,7 +172,7 @@ export default function Operations({readOnly,externalSiteId,mode,onImport,onSite
     return()=>{valid=false}
   },[siteId,selected?.id,selected?.contractor_id])
   useEffect(()=>{
-    ++workerRequest.current;setWorkers([])
+    ++workerRequest.current;setWorkers(null)
     if(siteId&&selected)void loadWorkers(siteId,selected.contractor_id,selected.id)
   },[siteId,selected?.contractor_id,selected?.id,loadWorkers])
   useEffect(()=>{
@@ -392,7 +392,7 @@ export default function Operations({readOnly,externalSiteId,mode,onImport,onSite
       {error&&<div className="alert danger" role="alert">{error}</div>}
       {notice&&<div className="alert success" role="status">{notice}</div>}
       {contractorEditor}
-      {!selected&&<div className="results-card ops-card ops-focus-loading">{loading?"Cargando ficha del contratista…":"Contratista no disponible en esta obra o sin autorización."}</div>}
+      {!selected&&<div className="results-card ops-card ops-focus-loading">{!contractors?(loading?"Cargando ficha del contratista…":"No se pudo cargar la ficha"):"Contratista no disponible en esta obra o sin autorización."}</div>}
       {selected&&<div className="ops-focus-summary ops-v15-summary" aria-label="Resumen documental del contratista">
         <div className="ops-focus-summary-top">
           <div className="ops-v15-identity">
@@ -427,17 +427,17 @@ export default function Operations({readOnly,externalSiteId,mode,onImport,onSite
       <span>Obra seleccionada: <strong>{sites.find(site=>site.id===siteId)?.name || "Obra actual"}</strong></span>
       <button type="button" className="secondary" aria-label="Actualizar lista de contratistas" onClick={()=>siteId&&void loadContractors(siteId)}><RefreshCcw size={15}/> Actualizar</button>
     </div> : <div className="ops-toolbar">
-      <label>Obra<select aria-label="Seleccionar obra de contratistas" value={siteId} onChange={event=>{setPreview(null);setImportResult(null);setContractors([]);setWorkers([]);setSelectedId(null);setSiteId(event.target.value);onSiteChange?.(event.target.value)}}>{sites.map(site=><option key={site.id} value={site.id}>{site.name}</option>)}</select></label>
+      <label>Obra<select aria-label="Seleccionar obra de contratistas" value={siteId} onChange={event=>{setPreview(null);setImportResult(null);setContractors(null);setWorkers(null);setSelectedId(null);setSiteId(event.target.value);onSiteChange?.(event.target.value)}}>{sites.map(site=><option key={site.id} value={site.id}>{site.name}</option>)}</select></label>
       <span className="ops-toolbar-note">Los registros de esta vista pertenecen a la obra seleccionada.</span>
       <button type="button" className="icon-button" aria-label="Actualizar contratistas" title="Actualizar contratistas" onClick={()=>siteId&&void loadContractors(siteId)}><RefreshCcw size={17}/></button>
     </div>}
     {error&&<div role="alert" className="alert danger"><XCircle size={18}/>{error}<button onClick={()=>setError("")}>Cerrar</button></div>}
     {notice&&<div role="status" className="alert success"><CheckCircle2 size={18}/>{notice}<button onClick={()=>setNotice("")}>Cerrar</button></div>}
     <div className="ops-summary" aria-label="Resumen de contratistas y trabajadores">
-      <div><strong>{visibleContractors.filter(c=>c.contract_status==="active").length}</strong><span>Contratistas activos</span></div>
-      <div><strong>{visibleContractors.filter(c=>c.contract_status!=="active").length}</strong><span>Contratistas inactivos</span></div>
-      <div><strong>{visibleContractors.length}</strong><span>Total en la obra</span></div>
-      <div><strong>{visibleContractors.filter(c=>c.contract_status==="active").reduce((sum,c)=>sum+c.worker_count,0)}</strong><span>Asignaciones vigentes (activos)</span></div>
+      <div><strong>{!contractors?"—":visibleContractors.filter(c=>c.contract_status==="active").length}</strong><span>Contratistas activos</span></div>
+      <div><strong>{!contractors?"—":visibleContractors.filter(c=>c.contract_status!=="active").length}</strong><span>Contratistas inactivos</span></div>
+      <div><strong>{!contractors?"—":visibleContractors.length}</strong><span>Total en la obra</span></div>
+      <div><strong>{!contractors?"—":visibleContractors.filter(c=>c.contract_status==="active").reduce((sum,c)=>sum+c.worker_count,0)}</strong><span>Asignaciones vigentes (activos)</span></div>
     </div>
     <section className="results-card ops-card">
       <div className="card-heading ops-card-heading"><div><h2>Contratistas</h2><p>Busca por nombre o RUT y selecciona una empresa para ver sus trabajadores.</p></div><div className="ops-actions">
@@ -477,8 +477,8 @@ export default function Operations({readOnly,externalSiteId,mode,onImport,onSite
         <option value="compliance">Menor cumplimiento primero</option>
         <option value="workers">Mayor dotación primero</option>
       </select>
-      <span aria-live="polite">{filtered.length} de {visibleContractors.length}</span></div>
-      {loading&&visibleContractors.length===0?<div className="ops-empty"><LoaderCircle size={20} className="spin"/> Cargando contratistas…</div>:filtered.length===0?<div className="ops-empty"><Users size={22}/>{visibleContractors.length?"No hay coincidencias":"Aún no hay contratistas en esta obra"}</div>:
+      <span aria-live="polite">{contractors ? filtered.length+" de "+visibleContractors.length : "—"}</span></div>
+      {!contractors&&loading&&visibleContractors.length===0?<div className="ops-empty"><LoaderCircle size={20} className="spin"/> Cargando contratistas…</div>:!contractors?null:filtered.length===0?<div className="ops-empty"><Users size={22}/>{visibleContractors.length?"No hay coincidencias":"Aún no hay contratistas en esta obra"}</div>:
       <><div className="table-wrap ops-desktop-list"><table className="ops-list-table ops-contractor-table"><thead><tr><th>CONTRATISTA</th><th>RUT</th><th>COD</th><th>ESTADO</th><th>CUMPLIMIENTO</th><th>PENDIENTES</th><th>TRABAJADORES</th><th>DETALLE</th></tr></thead><tbody>{currentList.map(item=><tr key={item.id} className={selectedId===item.id?"selected-row":""}>
         <td><strong>{item.name}</strong></td><td>{item.rut||"—"}</td><td>{item.classification==="CT"?"CT · Fijo":item.classification==="CE"?"CE · Esporádico":item.classification==="CI"?"CI · Independiente":"Por regularizar"}</td><td><span className={"ops-lifecycle "+(item.contract_status==="active"?"active":"inactive")}>{item.contract_status==="active"?"Activo":"Inactivo"}</span></td><td><span className="ops-v15-list-compliance">{listCompliance?.[item.id]?.percent==null?"No evaluable":listCompliance[item.id].percent+"%"}</span>{listCompliance?.[item.id]?.percent!=null&&<span className="ops-v15-list-track"><span style={{width:listCompliance[item.id].percent+"%"}} /></span>}</td>
         <td><span className={"ops-v15-count-badge "+(listCompliance?.[item.id]?.urgent.length?"urgent":listCompliance?.[item.id]?.pending.length?"pending":"")}>{listCompliance?.[item.id]?listCompliance[item.id].pending.length:"—"}</span></td>
@@ -526,8 +526,10 @@ export default function Operations({readOnly,externalSiteId,mode,onImport,onSite
       {detailTab==="workers"&&<div className="ops-detail-content">
         <div className="ops-detail-toolbar"><h3>Trabajadores y situación laboral</h3><input aria-label="Buscar trabajador" placeholder="Buscar nombre o RUT" value={workerSearch} onChange={e=>setWorkerSearch(e.target.value)}/><button className="secondary" onClick={()=>onWorkers?.()}>Abrir gestión laboral</button></div>
         {laborError&&<p className="ops-help" role="status">No fue posible cargar el estado laboral: {laborError}. Puedes abrir el módulo Trabajadores.</p>}
-        {laborTotal>laborRows.length&&<p className="ops-help">Se muestran los primeros {laborRows.length} trabajadores. Consulta el módulo Trabajadores para ver el listado completo.</p>}
-        {laborRows.length>0?<div className="table-wrap"><table className="ops-list-table"><thead><tr><th>TRABAJADOR</th><th>RUT</th><th>CONTRATO</th><th>INGRESO</th><th>TÉRMINO</th><th>ESTADO</th><th>FINIQUITO</th><th>FICHA</th></tr></thead><tbody>{laborRows.filter(w=>w.worker_name.toLowerCase().includes(workerSearch.toLowerCase())||(w.worker_rut||"").includes(workerSearch)).map(worker=><tr key={worker.assignment_id}><td><strong>{worker.worker_name}</strong></td><td>{worker.worker_rut}</td><td>{laborTypes[worker.contract_type||""]||"Sin contrato registrado"}</td><td>{laborDate(worker.start_date)}</td><td>{laborDate(worker.end_date)}</td><td>{laborStates[worker.labor_state]||worker.labor_state}</td><td>{laborStates[worker.finiquito_state]||worker.finiquito_state}</td><td><button className="secondary ops-small-button" onClick={()=>onWorkers?.(worker.assignment_id)}>Ver ficha</button></td></tr>)}</tbody></table></div>:
+        {laborTotal!==null&&laborTotal>laborRows.length&&<p className="ops-help">Se muestran los primeros {laborRows.length} trabajadores. Consulta el módulo Trabajadores para ver el listado completo.</p>}
+        {laborTotal===null&&!laborError?<p role="status">Consultando situación laboral…</p>:
+        laborRows.length>0?<div className="table-wrap"><table className="ops-list-table"><thead><tr><th>TRABAJADOR</th><th>RUT</th><th>CONTRATO</th><th>INGRESO</th><th>TÉRMINO</th><th>ESTADO</th><th>FINIQUITO</th><th>FICHA</th></tr></thead><tbody>{laborRows.filter(w=>w.worker_name.toLowerCase().includes(workerSearch.toLowerCase())||(w.worker_rut||"").includes(workerSearch)).map(worker=><tr key={worker.assignment_id}><td><strong>{worker.worker_name}</strong></td><td>{worker.worker_rut}</td><td>{laborTypes[worker.contract_type||""]||"Sin contrato registrado"}</td><td>{laborDate(worker.start_date)}</td><td>{laborDate(worker.end_date)}</td><td>{laborStates[worker.labor_state]||worker.labor_state}</td><td>{laborStates[worker.finiquito_state]||worker.finiquito_state}</td><td><button className="secondary ops-small-button" onClick={()=>onWorkers?.(worker.assignment_id)}>Ver ficha</button></td></tr>)}</tbody></table></div>:
+        !workers?(error?null:<p role="status">Consultando trabajadores…</p>):
         workers.length===0?<div className="ops-empty">No hay trabajadores asociados a esta empresa en la obra.</div>:<div className="table-wrap"><table className="ops-list-table"><thead><tr><th>TRABAJADOR</th><th>RUT</th><th>ASIGNACIÓN</th><th>FICHA</th></tr></thead><tbody>{workers.filter(w=>w.name.toLowerCase().includes(workerSearch.toLowerCase())||(w.rut||"").includes(workerSearch)).map(worker=><tr key={worker.id}><td><strong>{worker.name}</strong></td><td>{worker.rut||"—"}</td><td>{worker.active?"Vigente":"Inactiva"}</td><td><button className="secondary ops-small-button" onClick={()=>onWorkers?.(worker.id)}>Ver ficha</button></td></tr>)}</tbody></table></div>}
       </div>}
       {detailTab==="attendance"&&<section className="ops-detail-content ops-v15-attendance-link" aria-label="Asistencia de este contratista">
@@ -544,7 +546,7 @@ export default function Operations({readOnly,externalSiteId,mode,onImport,onSite
           <button type="button" className="secondary" onClick={()=>onWorkers?.()}>Abrir gestión laboral</button>
         </div>
         {laborError&&<p className="ops-help" role="alert">No fue posible consultar la información laboral: {laborError}</p>}
-        {laborTotal>laborRows.length&&<p className="ops-help">Listado parcial: se muestran {laborRows.length} de {laborTotal} registros. Abre Gestión Laboral para consultar todos.</p>}
+        {laborTotal!==null&&laborTotal>laborRows.length&&<p className="ops-help">Listado parcial: se muestran {laborRows.length} de {laborTotal} registros. Abre Gestión Laboral para consultar todos.</p>}
         <div className="table-wrap"><table className="ops-list-table">
           <thead><tr><th>TRABAJADOR</th><th>RUT</th><th>{detailTab==="contracts"?"TIPO DE CONTRATO":"ESTADO LABORAL"}</th><th>INICIO</th><th>TÉRMINO</th><th>FINIQUITO</th><th>FICHA</th></tr></thead>
           <tbody>{laborRows.filter(row=>detailTab==="contracts"||row.labor_state==="ended"||row.finiquito_state!=="not_applicable").map(row=><tr key={row.assignment_id}>
@@ -555,7 +557,8 @@ export default function Operations({readOnly,externalSiteId,mode,onImport,onSite
             <td><button type="button" className="secondary ops-small-button" onClick={()=>onWorkers?.(row.assignment_id)}>Ver ficha</button></td>
           </tr>)}</tbody>
         </table></div>
-        {!laborRows.length&&<p className="ops-empty">No hay información laboral registrada para este contratista.</p>}
+        {laborTotal===null&&!laborError&&<p role="status">Consultando situación laboral…</p>}
+        {laborTotal===0&&<p className="ops-empty">No hay información laboral registrada para este contratista.</p>}
       </div>}
       {detailTab==="documents"&&<div className="ops-v15-document-layout">
         <div className="ops-v15-document-main"><MonthlyDocuments

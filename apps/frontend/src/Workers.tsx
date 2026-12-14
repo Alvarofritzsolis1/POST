@@ -232,7 +232,7 @@ export default function Workers({ siteId, sites, period, canEdit, canReview, ini
         {([ ["total", "Trabajadores"], ["active", "Vigentes"], ["ending_soon", "Próximos"],
           ["expired", "Vencidos sin regularizar"], ["ended", "Terminados"], ["finiquito_pending", "Finiquitos pendientes"] ] as const).map(([key, label]) =>
           <button key={key} className={"kpi worker-kpi " + ((registry?.summary[key] ?? 0) > 0 && (key === "expired" || key === "finiquito_pending") ? "metric-danger" : (registry?.summary[key] ?? 0) > 0 && key === "ending_soon" ? "metric-warning" : "")} onClick={() => { setLabor(key === "expired" ? "expired_needs_review" : key === "active" || key === "ended" || key === "ending_soon" ? key : ""); setPending(key === "finiquito_pending"); }}>
-            <small>{label}</small><strong>{registry?.summary[key] ?? 0}</strong>
+            <small>{label}</small><strong>{registry?.summary[key] ?? "—"}</strong>
           </button>)}
       </div>
       <div className="workers-filters toolbar">
@@ -251,8 +251,9 @@ export default function Workers({ siteId, sites, period, canEdit, canReview, ini
           <td data-label="Estado laboral"><span className={"worker-signal " + r.severity} title={r.alert}>{stateLabel[r.labor_state] || r.labor_state}</span></td>
           <td data-label="Finiquito">{stateLabel[r.finiquito_state] || r.finiquito_state}</td><td data-label="Acciones"><button onClick={() => { setSelected(r.assignment_id); setTab("summary"); }}>Ver ficha</button></td>
         </tr>)}</tbody></table></div>
-      {!registry?.rows.length && <p className="empty">No hay trabajadores para estos filtros. Selecciona otra obra o crea una persona con su contrato.</p>}
-      <div className="toolbar"><button disabled={page <= 1} onClick={() => setPage(page - 1)}>Anterior</button><span>Página {page} · {registry?.summary.total ?? 0} asignaciones</span><button disabled={page * 50 >= (registry?.summary.total || 0)} onClick={() => setPage(page + 1)}>Siguiente</button></div>
+      {!registry && !error && <p role="status">Consultando trabajadores…</p>}
+      {registry && !registry.rows.length && <p className="empty">No hay trabajadores para estos filtros. Selecciona otra obra o crea una persona con su contrato.</p>}
+      <div className="toolbar"><button disabled={page <= 1} onClick={() => setPage(page - 1)}>Anterior</button><span>Página {page} · {registry?.summary.total ?? "—"} asignaciones</span><button disabled={page * 50 >= (registry?.summary.total || 0)} onClick={() => setPage(page + 1)}>Siguiente</button></div>
     </section>
     {createOpen && canEdit && <section className="panel"><h2>Nuevo trabajador con contrato</h2>
       <form className="worker-form" onSubmit={(e) => { e.preventDefault(); void act(createWorker); }}>

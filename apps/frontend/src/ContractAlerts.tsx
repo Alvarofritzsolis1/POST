@@ -114,9 +114,9 @@ export default function ContractAlerts({siteId = "", onOpenWorker, canEditCode =
     </div>
     <div className="ca-metrics">
       <button type="button" onClick={() => setFilter("pending")}>
-        <span>Urgentes / vencidos</span><strong>{urgent}</strong></button>
+        <span>Urgentes / vencidos</span><strong>{data ? urgent : "—"}</strong></button>
       <button type="button" onClick={() => setFilter("pending")}>
-        <span>Por vencer (hasta {limits.soon} días)</span><strong>{nearing}</strong></button>
+        <span>Por vencer (hasta {limits.soon} días)</span><strong>{data ? nearing : "—"}</strong></button>
       <button type="button" onClick={() => setFilter("indefinite")}>
         <span>Indefinidos</span><strong>{data?.summary.indefinite ?? "—"}</strong></button>
       <button type="button" onClick={() => setFilter("inactive")}>

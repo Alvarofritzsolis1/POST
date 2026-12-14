@@ -52,7 +52,8 @@
 .galancito button:focus-visible, .galancito input:focus-visible { outline:2px solid #10a28e; outline-offset:2px; }
 @media(max-width:550px) { .galancito { right:8px; bottom:8px; }
   .galancito-panel { width:calc(100vw - 16px); height:min(620px,calc(100dvh - 75px)); max-height:calc(100dvh - 75px); }
-  .galancito-trigger { min-height:45px; padding:0 15px; }
+  .galancito-trigger { width:45px; min-height:45px; padding:0; justify-content:center; }
+  .galancito-trigger span { display:none; }
 }
 
 /* Internal assistant: compact default, optional full-screen workstation. */

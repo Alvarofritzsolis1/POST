@@ -119,14 +119,14 @@ export default function AIQualityOverview({
       </div>
     </header>
     {error && <p className="ai-quality-error" role="alert">{error}</p>}
-    {busy && <p className="ai-quality-loading" role="status">Consultando mediciones…</p>}
+    {busy && !overview && <p className="v1501-refresh-status" role="status">Consultando mediciones…</p>}
 
     <div className="ai-quality-health">
       <div className="ai-quality-health-primary">
         <Server size={19} aria-hidden="true" />
-        <div><strong>Modelo principal</strong><span>{engine?.model ?? "Sin verificar"}</span></div>
+        <div><strong>Modelo principal</strong><span>{engine?.model ?? "—"}</span></div>
         <span className={"ai-quality-state" + (healthy ? " is-ready" : "")}>
-          {engine ? (healthy ? "Disponible" : "No disponible") : "Consultando"}
+          {engine ? (healthy ? "Disponible" : "No disponible") : busy ? "Consultando" : "Sin verificar"}
         </span>
       </div>
       <div className="ai-quality-health-minor">
