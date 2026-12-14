@@ -485,7 +485,7 @@ def publication_diagnostic(rid: str, response: Response, user: User = Depends(au
                            db: Session = Depends(get_db)):
     scoped(db, user, rid)
     row = record(db, user, rid)
-    if not row or row.state not in {"uncertain", "rejected"} or offer_environment(row) != "PRODUCTION":
+    if not row or row.state != "uncertain" or offer_environment(row) != "PRODUCTION":
         raise HTTPException(409, "No hay un intento de publicación BNE pendiente de diagnóstico")
     response.headers["Cache-Control"] = "no-store"
     # Correlate strictly with the failed attempt, never another offer or organization.
