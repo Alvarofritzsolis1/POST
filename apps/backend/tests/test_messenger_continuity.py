@@ -22,6 +22,9 @@ from test_network import network
     "¿Aún necesitan contratistas de pintura?",
     "Todavia nesesitan maestros de pintura",
     "Siguen buscando pintores",
+    "hay pega pa pintor",
+    "tenis trabajo de pintura",
+    "tienes pega de pintura",
 ])
 def test_opening_question_preserves_notice_without_inventing_own_trade(message):
     assert asks_about_application(message)

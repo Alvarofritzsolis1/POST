@@ -228,12 +228,16 @@ def asks_how_to_apply(message: str) -> bool:
 
 def asks_about_opening(message: str) -> bool:
     """Recognize a vacancy question even without punctuation or correct spelling."""
+    value = informal_question(message)
+    if (re.search(r"\b(?:hay|habra|tienen|tienes|tenis|quedan?) (?:pega|trabajo|cupos?|vacantes?)\b", value)
+            and any(contains(value, alias) for aliases in TRADES.values() for alias in aliases)):
+        return True
     return bool(re.search(
         r"\b(?:aun |todavia |siguen |estan )?(?:necesitan|nesecitan|nesesitan|"
         r"necesitando|buscan|buscando|requieren)\s+(?:un |una |a |de )?"
         r"(?:contratistas?|subcontratistas?|maestros?|pintores?|gasfiter(?:es|os)?|"
         r"carpinteros?|electricistas?|personal|gente)\b",
-        informal_question(message),
+        value,
     ))
 
 

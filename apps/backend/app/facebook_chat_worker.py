@@ -773,6 +773,7 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
             else:
                 recovery = continuity_reply(focus.body, facts, prior_question) if focus else None
                 if recovery:
+                    trace["model_error"] = bool(failed_ai or trace.get("model_error"))
                     body, source, failed_ai = recovery, "local_recovery", False
                 else:
                     failed_ai = True
