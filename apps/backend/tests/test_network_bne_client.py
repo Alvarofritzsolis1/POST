@@ -363,3 +363,34 @@ def test_rc10_diagnostic_invalid_region_does_not_query_communes():
             return []
     checks = {c["field"]:c for c in submitted_catalog_checks(Client(),{"idComuna":"1","idRegion":"bad"})}
     assert checks["idComuna"]["status"] == "unverified"
+
+
+def test_rc12_payload_same_day_has_future_time_and_matches_incorporation():
+    from datetime import date, datetime
+    from types import SimpleNamespace
+    from app.network_bne_payload import build_offer_payload, payload_metadata, ZONE
+    from app.network_bne_api import Offer
+    body = Offer(version=1,draft_revision=0,catalog_environment="PRODUCTION",search_kind="plant",
+        salary_clp=553553,weekly_hours=42,confirmed=True,tituloOferta=" Carpintero ",
+        descripcionOferta="Carpintería en obra",idOcupacion=8034,idNivelCargo=5,
+        experienciaRequerida=1,fechaInicioPublicacion=date(2026,12,15),idDiasPublicacion=5,
+        idTipoContrato=1,idTipoJornada=9,codigoRangoSalarial="S02",
+        fechaIncorporacion=date(2026,12,15),idRegion=384,idComuna=1326,numeroPuestos=2)
+    now=datetime(2026,12,15,10,30,45,tzinfo=ZONE)
+    payload=build_offer_payload(body,123,now)
+    assert payload["fechaInicioPublicacion"]=="2026-12-15T10:32:00-03:00"
+    assert datetime.fromisoformat(payload["fechaInicioPublicacion"]) > now
+    assert payload["fechaInicioPublicacion"] == payload["fechaIncorporacion"]
+    assert payload["idOcupacion"]==8034 and payload["idComuna"]==1326
+    assert payload["numeroInvitaciones"]==20 and payload["mostrarSalario"] is True
+    assert payload["tituloOferta"]=="Carpintero"
+    assert "salary_clp" not in payload and "confirmed" not in payload
+    assert payload["titulaciones"] == [] and "aceptaDiscapacidad" not in payload
+    assert "descripcionOferta" not in payload_metadata(payload)
+    assert payload_metadata(payload)["schema"]=="v2-rc12"
+    with pytest.raises(ValueError):
+        build_offer_payload(body,123,datetime(2026,12,15,23,59,tzinfo=ZONE))
+    future=body.model_copy(update={"fechaInicioPublicacion":date(2026,12,16),"fechaIncorporacion":date(2026,12,17)})
+    later=build_offer_payload(future,123,now)
+    assert later["fechaInicioPublicacion"]=="2026-12-16T09:00:00-03:00"
+    assert later["fechaIncorporacion"]=="2026-12-17T09:00:00-03:00"

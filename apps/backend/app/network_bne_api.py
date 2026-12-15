@@ -22,6 +22,7 @@ from . import network_bne_connections as connections
 from . import network_bne_sync as intake
 from .ai_gateway import encryption_ready
 from .network_bne_copy import suggest_copy, suggest_offer, initial_offer
+from .network_bne_payload import build_offer_payload, payload_metadata
 
 router = APIRouter(prefix="/api/v1/network/bne", tags=["BNE"])
 
@@ -405,6 +406,11 @@ def publish(rid: str, body: Offer, user: User = Depends(authorized_user), db: Se
     # A commercial classification cannot be bypassed by changing only the publish payload.
     if (row.draft_data or {}).get("search_kind")=="contractor":
         raise HTTPException(409,"Guarda primero la clasificación de trabajador de planta si corresponde a una vacante laboral real")
+    try:
+        payload = build_offer_payload(body, company_id)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    technical = payload_metadata(payload)
     row.draft_data = {k:str(v) for k,v in body.model_dump(mode="json",exclude={"version","confirmed","draft_revision"}).items()}
     if row.draft_data.get("search_kind")=="direct_worksite":
         row.draft_data["search_kind"]="plant"
@@ -412,17 +418,8 @@ def publish(rid: str, body: Offer, user: User = Depends(authorized_user), db: Se
     row.draft_revision += 1
     row.http_status, row.correlation_id = None, None
     row.state, row.actor_id, row.updated_at = "sending", user.id, utcnow()
-    event(db,user,"requirement",rid,None,{"bne_state":"sending"},"Envío BNE PRODUCCIÓN confirmado")
+    event(db,user,"requirement",rid,None,{"bne_state":"sending","payload_metadata":technical},"Envío BNE PRODUCCIÓN confirmado")
     db.commit() # Durable reservation before the external POST. Never blindly retry.
-    payload = body.model_dump(mode="json",exclude={"version","confirmed","salary_clp","weekly_hours","draft_revision","catalog_environment","search_kind"})
-    # BNE documents ISO-8601 timestamps with Chilean local offset for publication.
-    from datetime import datetime, time
-    from zoneinfo import ZoneInfo
-    zone=ZoneInfo("America/Santiago")
-    payload["fechaInicioPublicacion"]=datetime.combine(body.fechaInicioPublicacion,time.min,zone).isoformat()
-    payload["fechaIncorporacion"]=datetime.combine(body.fechaIncorporacion,time.min,zone).isoformat()
-    payload["descripcionOferta"] = body.descripcionOferta.strip() + f"\nJornada ordinaria: {body.weekly_hours} horas semanales. Remuneración bruta mensual: ${body.salary_clp} CLP."
-    payload.update(idEmpresario=company_id,practicaProfesional=False,numeroInvitaciones=min(100,body.numeroPuestos*10))
     diagnostic = {}
     try:
         code,data,corr = client.call("POST",bne.O+"/ofertas/v2",payload,timeout=60)
@@ -440,7 +437,7 @@ def publish(rid: str, body: Offer, user: User = Depends(authorized_user), db: Se
             connections.invalidate_catalogs(client)
     row.updated_at = utcnow()
     event(db,user,"requirement",rid,None,{"bne_state":row.state,"http_status":row.http_status,
-        "correlation_id":row.correlation_id,"company_id":company_id,**diagnostic},"Resultado BNE PRODUCCIÓN")
+        "correlation_id":row.correlation_id,"company_id":company_id,"payload_metadata":technical,**diagnostic},"Resultado BNE PRODUCCIÓN")
     db.commit()
     return view(row)
 
@@ -502,7 +499,7 @@ def publication_diagnostic(rid: str, response: Response, user: User = Depends(au
     # Never return raw upstream response bodies, token or public advert content.
     import re
     code = details.get("bne_error_code")
-    if not isinstance(code, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]{0,79}", code):
+    if not isinstance(code, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}", code):
         code = None
     client, company_id = ready(db, user, "PRODUCTION")
     checks = submitted_catalog_checks(client, row.draft_data or {})
@@ -512,6 +509,7 @@ def publication_diagnostic(rid: str, response: Response, user: User = Depends(au
                 ("response_size", "invalid_json", "tls", "timeout", "transport", "token_shape") else None,
             "stage": details.get("bne_stage") if details.get("bne_stage") in ("token", "offer") else None,
             "company_matches": (details.get("company_id") == company_id) if audit else None,
+            "payload_metadata": details.get("payload_metadata") if isinstance(details.get("payload_metadata"), dict) else None,
             "catalog_checks": checks, "publication_confirmed": False}
 
 
