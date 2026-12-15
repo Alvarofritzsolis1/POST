@@ -4,7 +4,8 @@ import re
 from .galancito_intake import (
     clarification_reply, intake_question_fields, next_intake_reply, pending_professional_questions, small_talk_reply,
 )
-from .galancito_triage import analyze, plain, private_data, worksite_payment_terms_question
+from .galancito_triage import (ASK_UNCONFIRMED_DETAIL, ASK_UNCONFIRMED_PAYMENT, analyze,
+                              plain, private_data, worksite_payment_terms_question)
 
 
 _EXPLAIN = {
@@ -28,7 +29,7 @@ def continuity_reply(message: str, facts: dict, prior: str = "") -> str | None:
         return reply
     value = plain(message)
     if worksite_payment_terms_question(message):
-        return "La forma de pago de esa pega aún no está confirmada. ¿De qué obra o aviso me hablas?"
+        return ASK_UNCONFIRMED_PAYMENT
     if message.strip() in {"👍", "👍🏻", "👍🏼", "👍🏽", "👍🏾", "👍🏿", "👌", "💪"}:
         return "Dale, seguimos por acá."
     pending = pending_professional_questions(facts)
@@ -49,9 +50,9 @@ def continuity_reply(message: str, facts: dict, prior: str = "") -> str | None:
     if re.fullmatch(r"(?:gracias|vale|muchas gracias|gracias compa|vale compa|chao|chau|nos vemos|hasta luego|gracias chao)", value):
         return "De nada, que te vaya bien. Seguimos por acá cuando necesites."
     if "?" in message or re.search(r"\b(?:cuanto|cuando|donde|cual|aonde|kmo|komo|dnd|onde)\b", value):
-        if plain(prior) == plain("Ese dato aún no lo tengo confirmado. ¿De qué obra o aviso me hablas?"):
+        if plain(prior) == plain(ASK_UNCONFIRMED_DETAIL):
             return "Ese dato queda por confirmar con el equipo de la obra. Podemos seguir por acá con tus otras consultas."
-        return "Ese dato aún no lo tengo confirmado. ¿De qué obra o aviso me hablas?"
+        return ASK_UNCONFIRMED_DETAIL
     if facts.get("turn_changed"):
         if reply := next_intake_reply(message, facts, prior):
             return reply

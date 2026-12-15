@@ -111,6 +111,8 @@ _APPLICATION = re.compile(
 # Prompts actuales: lenguaje sencillo, sin exigir enlaces ni conocimientos de Facebook.
 ASK_APPLICATION = "Claro, te ayudo. ¿De qué trabajo era el aviso?"
 ASK_APPLICATION_LINK = "No necesitas mandar ningún enlace. ¿Recuerdas el trabajo o la comuna?"
+ASK_UNCONFIRMED_DETAIL = "Ese dato aún no lo tengo confirmado. ¿De qué obra o aviso me hablas?"
+ASK_UNCONFIRMED_PAYMENT = "La forma de pago de esa pega aún no está confirmada. ¿De qué obra o aviso me hablas?"
 # Reconocer textos enviados en versiones anteriores, sin romper conversaciones.
 _LEGACY_APPLICATION_PROMPTS = {
     "¡Hola! ¿Qué trabajo viste?",
@@ -244,7 +246,8 @@ def asks_about_opening(message: str) -> bool:
 def referring_to_application(prompt: str) -> bool:
     # Los prompts dinámicos también son estado conversacional, no una orden de
     # buscar enlaces. Las respuestas cortas continúan el mismo tema.
-    return (prompt in {ASK_APPLICATION, ASK_APPLICATION_LINK, *_LEGACY_APPLICATION_PROMPTS}
+    return (prompt in {ASK_APPLICATION, ASK_APPLICATION_LINK, ASK_UNCONFIRMED_DETAIL,
+                      ASK_UNCONFIRMED_PAYMENT, *_LEGACY_APPLICATION_PROMPTS}
             or application_role_question(prompt)
             or prompt.startswith(ASK_APPLICATION_OWN)
             or contractor_trade_question(prompt))

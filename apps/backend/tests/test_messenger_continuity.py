@@ -42,7 +42,7 @@ def test_opening_availability_uses_only_a_current_published_notice():
     assert "como contratista?" in reply
     reply = application_reply(None, lead, text, notices=[])
     assert "vigente" not in reply
-    assert "consultar si sigue disponible" in reply
+    assert "cupos" in reply and "confirma" in reply
     lead.specialty, lead.work_communes = "Pintura", ["Concepción"]
     reply = application_reply(None, lead, text, notices=[notice])
     assert "comuna" not in reply and "como contratista?" not in reply

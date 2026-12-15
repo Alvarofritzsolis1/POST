@@ -185,8 +185,10 @@ def application_reply(db: Session, lead, message: str, prior_prompt: str = "", *
             acknowledgement = ("Hay una convocatoria vigente de " + row.title[:95]
                                + " en " + row.site_name[:70] + ".")
         else:
-            acknowledgement = ("Te ayudo a consultar si sigue disponible el trabajo de "
-                               + trade.lower() + ".")
+            acknowledgement = ("Los cupos para trabajos de " + trade.lower()
+                               + " los confirma el equipo de cada obra.")
+        if not re.search(r"\bcontratistas?\b", norm):
+            return acknowledgement
         if plain(getattr(lead, "specialty", "") or "") == plain(trade):
             if getattr(lead, "work_communes", None) or getattr(lead, "work_area", None):
                 return acknowledgement + " ¿Qué necesitas saber de esa convocatoria?"
