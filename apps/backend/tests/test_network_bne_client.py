@@ -365,7 +365,7 @@ def test_rc10_diagnostic_invalid_region_does_not_query_communes():
     assert checks["idComuna"]["status"] == "unverified"
 
 
-def test_rc11_payload_same_day_has_future_time_and_matches_incorporation():
+def test_rc12_payload_same_day_has_future_time_and_matches_incorporation():
     from datetime import date, datetime
     from types import SimpleNamespace
     from app.network_bne_payload import build_offer_payload, payload_metadata, ZONE
@@ -378,6 +378,7 @@ def test_rc11_payload_same_day_has_future_time_and_matches_incorporation():
         fechaIncorporacion=date(2026,12,15),idRegion=384,idComuna=1326,numeroPuestos=2)
     now=datetime(2026,12,15,10,30,45,tzinfo=ZONE)
     payload=build_offer_payload(body,123,now)
+    assert payload["fechaInicioPublicacion"]=="2026-12-15T10:32:00-03:00"
     assert datetime.fromisoformat(payload["fechaInicioPublicacion"]) > now
     assert payload["fechaInicioPublicacion"] == payload["fechaIncorporacion"]
     assert payload["idOcupacion"]==8034 and payload["idComuna"]==1326
@@ -386,7 +387,7 @@ def test_rc11_payload_same_day_has_future_time_and_matches_incorporation():
     assert "salary_clp" not in payload and "confirmed" not in payload
     assert payload["titulaciones"] == [] and "aceptaDiscapacidad" not in payload
     assert "descripcionOferta" not in payload_metadata(payload)
-    assert payload_metadata(payload)["schema"]=="v2-rc11"
+    assert payload_metadata(payload)["schema"]=="v2-rc12"
     with pytest.raises(ValueError):
         build_offer_payload(body,123,datetime(2026,12,15,23,59,tzinfo=ZONE))
     future=body.model_copy(update={"fechaInicioPublicacion":date(2026,12,16),"fechaIncorporacion":date(2026,12,17)})

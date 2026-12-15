@@ -21,6 +21,8 @@ def build_offer_payload(body, company_id, now=None):
     incorporation = (start if incorporation_date == start_date else
                      datetime.combine(incorporation_date, time(9), ZONE))
     payload = body.model_dump(mode="json", exclude=LOCAL_FIELDS)
+    payload["fechaInicioPublicacion"] = start.isoformat()
+    payload["fechaIncorporacion"] = incorporation.isoformat()
     payload["tituloOferta"] = body.tituloOferta.strip()
     payload["descripcionOferta"] = body.descripcionOferta.strip() + (
         f"\nJornada ordinaria: {body.weekly_hours} horas semanales. "
@@ -42,4 +44,4 @@ def payload_metadata(payload):
         "numeroInvitaciones", "practicaProfesional", "mostrarSalario"
     )} | {"titulo_length": len(payload["tituloOferta"]),
           "descripcion_length": len(payload["descripcionOferta"]),
-          "schema": "v2-rc11"}
+          "schema": "v2-rc12"}

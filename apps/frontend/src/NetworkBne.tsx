@@ -11,7 +11,7 @@ type Row={id:string;title:string;specialty:string;state:string;offer_id:string|n
 type Choice={id:number;codigo?:string;nombre:string};
 type Defaults={salary:number;hours:number;today:string;suggested_start:string;salary_current:boolean;salary_verified_until:string};
 type Person={id:number;person_id?:number;name:string;phone:string|null;email:string|null;fit:number|null;bne_stage?:unknown;contract_started?:boolean;employer_signature?:unknown;worker_signature?:unknown;contract_step?:unknown;contract_state?:unknown;local_stage?:string;last_activity_at?:string|null};
-const BNE_MODULE_VERSION="1.0.0-rc.11";
+const BNE_MODULE_VERSION="1.0.0-rc.12";
 type PublicationDiagnostic={http_status:number|null;correlation_id:string|null;audit_found:boolean;error_code:string|null;reason:string|null;stage:string|null;company_matches:boolean|null;payload_metadata?:Record<string,string|number|boolean>|null;catalog_checks:{field:string;value:string|null;status:string;label:string|null}[]};
 const labels:Record<string,string>={draft:"Borrador",sending:"Enviando / revisar si se interrumpe",pending_validation:"Pendiente de validación BNE",review_text:"Revisar texto con incumplimientos",rejected:"Rechazado por API",uncertain:"Verificación pendiente en BNE",closing:"Retiro en curso",close_uncertain:"Retiro incierto · revisar BNE",close_rejected:"Retiro rechazado",deactivated:"Desactivada",cancelled:"Cancelada"};
 function validEmail(email:string){const [local,domain,...rest]=email.split("@");return email.length<=254&&!!local&&!!domain&&rest.length===0&&domain.includes(".")&&Array.from(email).every(c=>!" \t\r\n?&#%".includes(c));}
