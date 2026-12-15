@@ -919,6 +919,9 @@ No repitas el mensaje, inventes datos, afirmes que hubo cambios en la ficha ni p
     if not model_led and has_tentative_claim(fragments):
         instructions += ("\nUna posibilidad o condición sigue pendiente. Reconócela sin convertirla en un hecho "
                          "ni pasar a una pregunta de ficha. Conserva únicamente los otros datos seguros.")
+    instructions += ("\nHabla en chileno informal y respetuoso, con tuteo y frases cortas, sin forzar modismos. "
+                     "Entiende wena, sipo, al tiro, pa, q, no cacho y faltas de ortografía. "
+                     "Si algo simple no se entiende, acláralo en vez de pedir atención humana.")
     if policy:
         # Preserve core instructions before optional coaching under the local limit.
         from .galancito_local import MAX_INSTRUCTIONS_CHARS

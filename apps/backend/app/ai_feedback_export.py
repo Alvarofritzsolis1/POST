@@ -38,7 +38,7 @@ SECRET = re.compile(r"(?i)(?:bearer\s+[\w.-]+|(?:access[_ -]?token|api[_ -]?key|
 # Explicit field allowlists. No credential tables, Meta IDs, private internal
 # chats, attachment paths, operator IDs, or unstructured runtime errors.
 DATASETS = {
-    "leads": (FacebookLead, "updated_at", "id specialty specialty_source workers availability experience status requirement_id ai_paused needs_support entity_type has_employees employee_count interest_type team_available work_area work_communes phone_source phone_opt_out email_source email_opt_out created_at updated_at last_inbound_at"),
+    "leads": (FacebookLead, "updated_at", "id specialty specialty_source workers availability experience status requirement_id ai_paused needs_support ai_consent ai_consent_state ai_consent_provider entity_type has_employees employee_count interest_type team_available work_area work_communes phone_source phone_opt_out email_source email_opt_out created_at updated_at last_inbound_at"),
     "messages": (FacebookChatMessage, "created_at", "id lead_id direction state ai_generated consent_decision body created_at updated_at"),
     "trades": (FacebookLeadTrade, "updated_at", "id lead_id trade source active first_seen_at updated_at"),
     "lead_events": (FacebookLeadTrace, "created_at", "id lead_id requirement_id trade event source created_at"),
@@ -258,7 +258,7 @@ def feedback_export(days: int = Query(default=0, ge=0, le=90),
     result["max_power_state"] = [{key: getattr(state, key) for key in ("enabled", "worker_seen_at", "last_tick_at", "on_seconds", "sessions", "experiments", "examined_cases", "lab_gains", "regressions", "active_round_id", "last_round_id", "last_status", "updated_at")}] if state else []
     policy = db.get(AIOrchestration, user.org_id)
     cfg = settings()
-    runtime = {key: getattr(cfg, key) for key in ("facebook_local_processing_authorized", "facebook_ai_enabled", "facebook_ai_ad_enabled", "facebook_ai_provider", "facebook_ai_model", "galancito_ai_enabled", "galancito_ai_provider", "galancito_ai_model", "galancito_local_ai_enabled", "galancito_local_model", "galancito_contextual_messenger_enabled", "galancito_keep_alive", "galancito_num_predict", "galancito_num_ctx", "galancito_num_thread", "galancito_timeout_seconds", "galancito_memory_reserve_mb")}
+    runtime = {key: getattr(cfg, key) for key in ("facebook_local_processing_authorized", "facebook_qwen_only", "galancito_hyper_power", "facebook_ai_enabled", "facebook_ai_ad_enabled", "facebook_ai_provider", "facebook_ai_model", "galancito_ai_enabled", "galancito_ai_provider", "galancito_ai_model", "galancito_local_ai_enabled", "galancito_local_model", "galancito_contextual_messenger_enabled", "galancito_keep_alive", "galancito_num_predict", "galancito_num_ctx", "galancito_num_thread", "galancito_timeout_seconds", "galancito_memory_reserve_mb")}
     messenger_runs = [row for row in result["runs"] if row["channel"] == "messenger"]
     outbound_ids = {row["id"] for row in result["messages"] if row["direction"] == "outbound"}
     sent_ids = {row["id"] for row in result["messages"] if row["direction"] == "outbound" and row["state"] == "sent"}

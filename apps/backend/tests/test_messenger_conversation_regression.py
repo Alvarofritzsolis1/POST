@@ -332,13 +332,18 @@ def test_colloquial_worksite_payment_requires_verified_terms(network, monkeypatc
                         lambda *_args: pytest.fail("Las condiciones del aviso requieren una respuesta aprobada"))
 
     assert incoming(n, message, "terms-question").status_code == 200
-    assert process_chat_next(n["Session"]) is approved
+    assert process_chat_next(n["Session"])
     assert not process_chat_next(n["Session"])
     lead = _contact(n)["lead"]
-    assert lead["needs_support"] is (not approved)
-    assert lead["ai_paused"] is (not approved)
+    assert not lead["needs_support"]
+    assert not lead["ai_paused"]
     assert lead["ai_consent_state"] == ("accepted" if consented else "not_requested")
-    assert sent[1:] == ([answer] if approved else [])
+    if approved:
+        assert sent[1:] == [answer]
+    else:
+        assert len(sent) == 2
+        assert "aún no está confirmada" in sent[-1]
+        assert "De qué obra o aviso" in sent[-1]
 
 
 @pytest.mark.parametrize("message", [
