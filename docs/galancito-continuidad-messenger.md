@@ -18,6 +18,7 @@ Esto reproduce una causa compatible con el diagnóstico; el archivo original no 
 - Usar el mismo mecanismo en webhook, recuperación de inbox y worker. El modelo recibe además orientación explícita de tuteo chileno informal y respetuoso, sin caricaturizar modismos.
 - Reanudar mediante un endpoint administrativo que recupera declaraciones antiguas respetando campos manuales, limpia ambas banderas y retoma una consulta pendiente una vez. No repite respuestas enviadas, en curso o inciertas; no reabre la ventana de 24 horas ni inventa consentimiento.
 - Mostrar el bloqueo de autorización de Qwen exclusivo y exportar los indicadores de modo y consentimiento que faltaban.
+- En Qwen exclusivo, orientar el reintento hacia una disponibilidad explícita y rechazar respuestas que omitan el retiro explícito de un dato conocido. El modelo sigue seleccionando las citas; se mantienen la evidencia literal, los campos manuales y las verificaciones previas al envío.
 
 ## Casos de regresión
 

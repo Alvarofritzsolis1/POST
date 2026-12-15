@@ -533,6 +533,10 @@ def repair_profile_focus(choices):
             return "trade_change"
     if fields == {"channel"} and len(entries) == 1:
         return "channel"
+    if fields == {"availability"} and len(entries) == 1:
+        return "availability"
+    if fields == {"withdraw"} and entries:
+        return "withdrawal"
     if fields <= {"crew", "team"}:
         crew = [item for item in entries if item.f == "crew"]
         if len(crew) == 1 and EXACT_TOTAL.fullmatch(plain(crew[0].v)):
@@ -565,7 +569,7 @@ def repair_focus(fragments, choices):
 
 _NO_QUESTION_REPAIR = frozenset({
     "information", "trade_change", "channel", "exact_crew", "uncertain",
-    "area_correction", "colloquial_location", "term_explanation", "explain_previous",
+    "area_correction", "colloquial_location", "term_explanation", "explain_previous", "availability", "withdrawal",
 })
 
 
@@ -772,6 +776,18 @@ No repitas el mensaje, inventes datos, afirmes que hubo cambios en la ficha ni p
                                 "explícita, selecciona su ID. Reconoce la preferencia con tus palabras, "
                                 "sin solicitar teléfono o correo, sin prometer contacto externo ni decir que ya "
                                 "se guardó. q=none; r sin interrogación.\n" + instructions)
+            elif goal == "availability":
+                instructions = ("PRIORIDAD: la cita candidata es una fecha de disponibilidad que declaró la persona. "
+                                "Si corresponde a cuándo puede empezar, selecciona su ID en d. "
+                                "No omitas ese dato, no lo conviertas a otra fecha ni te atribuyas su disponibilidad. "
+                                "Reconoce lo que te contó en segunda persona, sin decir que ya se guardó. "
+                                "q=none; r sin interrogación.\n" + instructions)
+            elif goal == "withdrawal":
+                instructions = ("PRIORIDAD: la persona está retirando datos propios anteriores. "
+                                "Selecciona los IDs de las citas que retiran esos datos explícitamente. "
+                                "No ignores el retiro ni vuelvas a afirmar el dato anterior. "
+                                "Reconoce su aviso en segunda persona, sin inventar un reemplazo "
+                                "ni decir que ya se guardó. q=none; r sin interrogación.\n" + instructions)
             elif goal == "information":
                 instructions = ("PRIORIDAD DEL REINTENTO: el último mensaje pregunta por pago o vacantes. "
                                 "Contesta esa consulta en una frase declarativa, con tus propias palabras. "
@@ -1213,6 +1229,12 @@ def validated_reply(decision, facts, declarations, context, fragments, *, prior=
            if field != "crew"},
     }
     known["crew"] |= bool(facts.get("declared_context", {}).get("crew_size"))
+    if model_led:
+        for item in repair_evidence_options(fragments, prior=prior).values():
+            if item.f == "withdraw" and known.get(item.v) and not any(
+                    field == "withdraw" and value == item.v and fragment == fragments[item.message_index]
+                    for field, value, fragment in declarations):
+                return reject("missing_withdrawal")
     reply = decision.r.strip()
     if decision.i == "clarification" and decision.q == "other" and reply.count("?") > 1:
         reply = reply.split("?", 1)[0].strip() + "?"
