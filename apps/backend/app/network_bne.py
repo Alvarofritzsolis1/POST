@@ -94,7 +94,7 @@ def _request(method, path, body=None, bearer="", timeout=30, binary=False, envir
                     error_raw = res.read(16385)
                     error_data = json.loads(error_raw) if len(error_raw) <= 16384 else None
                     candidate = error_data.get("errorCode") if isinstance(error_data, dict) else None
-                    if isinstance(candidate, str) and re.fullmatch(r"[a-zA-Z][a-zA-Z_.-]{0,79}", candidate):
+                    if isinstance(candidate, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}", candidate):
                         error_code = candidate
                 except (ValueError, UnicodeError, OSError, TransportError):
                     pass
