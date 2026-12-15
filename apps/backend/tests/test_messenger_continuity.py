@@ -40,6 +40,10 @@ def test_opening_availability_uses_only_a_current_published_notice():
     reply = application_reply(None, lead, text, notices=[])
     assert "vigente" not in reply
     assert "consultar si sigue disponible" in reply
+    lead.specialty, lead.work_communes = "Pintura", ["Concepción"]
+    reply = application_reply(None, lead, text, notices=[notice])
+    assert "comuna" not in reply and "como contratista?" not in reply
+    assert "convocatoria vigente" in reply
 
 
 @pytest.mark.parametrize("message", ["kmo es la postulacion", "komo se postula", "q tengo que hacer pa postular"])
