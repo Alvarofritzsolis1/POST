@@ -10,7 +10,7 @@ from .galancito_knowledge import exact_answer, retrieve
 from .galancito_triage import (
     ASK_APPLICATION, ASK_APPLICATION_LINK, ASK_APPLICATION_INTEREST, ASK_APPLICATION_OWN,
     ASK_APPLICATION_ROLE_CLARIFY, ambiguous_application_role, application_role, application_role_question,
-    analyze, asks_about_application, asks_about_opening, asks_how_to_apply, informal_question, is_pure_greeting, plain, private_data, referring_to_application,
+    analyze, asks_about_application, asks_about_opening, asks_how_to_apply, declaration_text, informal_question, is_pure_greeting, plain, private_data, referring_to_application,
     worksite_details_question, ASK_CONTRACTOR_TRADE, TRADE_CONFIRMATIONS, contractor_trade_question,
 )
 from .network_models import NetworkFacebookPost, NetworkRequirement
@@ -119,6 +119,9 @@ def application_reply(db: Session, lead, message: str, prior_prompt: str = "", *
     if info.intent in {"human", "restricted"}:
         return None
     if asks_how_to_apply(message):
+        if re.match(r"^(?:(?:hola|ola|wena|buenas) )?(?:yo|soy|hago|tengo|trabajo|somos|llevo|voy|puedo|mi equipo|mi cuadrilla)\b",
+                    plain(declaration_text(message))):
+            return None  # Preserve separate declarations and let the model address the full turn.
         return "Podemos avanzar por acá, sin mandar enlaces. ¿Qué trabajo o aviso te interesa?"
     if follow_up and not asks and "?" in message and not _simple_digital_help(message):
         return None  # The person is asking a new question; let its router answer.
