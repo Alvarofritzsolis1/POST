@@ -1,4 +1,5 @@
 import {useEffect,useRef,useState} from "react";
+import {api} from "./api";
 import {autoBneFields, salaryRange, codedFields, incompatibleLevel, contractChoice, type Preparation} from "./bneDefaults";
 import {BriefcaseBusiness,Clock3,ShieldCheck,Settings2,Users,RefreshCw,Phone,Mail} from "lucide-react";
 import {change,net,type Requirement} from "./networkApi";
@@ -11,12 +12,13 @@ type Row={id:string;title:string;specialty:string;state:string;offer_id:string|n
 type Choice={id:number;codigo?:string;nombre:string};
 type Defaults={salary:number;hours:number;today:string;suggested_start:string;salary_current:boolean;salary_verified_until:string};
 type Person={id:number;person_id?:number;name:string;phone:string|null;email:string|null;fit:number|null;bne_stage?:unknown;contract_started?:boolean;employer_signature?:unknown;worker_signature?:unknown;contract_step?:unknown;contract_state?:unknown;local_stage?:string;last_activity_at?:string|null};
-const BNE_MODULE_VERSION="1.0.0-rc.12";
 type PublicationDiagnostic={http_status:number|null;correlation_id:string|null;audit_found:boolean;error_code:string|null;reason:string|null;stage:string|null;company_matches:boolean|null;payload_metadata?:Record<string,string|number|boolean>|null;catalog_checks:{field:string;value:string|null;status:string;label:string|null}[]};
 const labels:Record<string,string>={draft:"Borrador",sending:"Enviando / revisar si se interrumpe",pending_validation:"Pendiente de validación BNE",review_text:"Revisar texto con incumplimientos",rejected:"Rechazado por API",uncertain:"Verificación pendiente en BNE",closing:"Retiro en curso",close_uncertain:"Retiro incierto · revisar BNE",close_rejected:"Retiro rechazado",deactivated:"Desactivada",cancelled:"Cancelada"};
 function validEmail(email:string){const [local,domain,...rest]=email.split("@");return email.length<=254&&!!local&&!!domain&&rest.length===0&&domain.includes(".")&&Array.from(email).every(c=>!" \t\r\n?&#%".includes(c));}
 const cats=[["occupations","idOcupacion","Ocupación"],["levels","idNivelCargo","Nivel de cargo"],["days","idDiasPublicacion","Vigencia"],["contracts","idTipoContrato","Contrato"],["schedules","idTipoJornada","Jornada"],["salary","codigoRangoSalarial","Rango salarial"],["regions","idRegion","Región"],["communes","idComuna","Comuna"]] as const;
 export default function NetworkBne({requirementId,admin}:{requirementId:string;admin:boolean}){
+ const [releaseVersion,setReleaseVersion]=useState<string|null>(null);
+ useEffect(()=>{let active=true;api.version().then(v=>{if(active)setReleaseVersion(v.version);}).catch(()=>{});return()=>{active=false;};},[]);
  const [showConnection,setShowConnection]=useState(false);
  const [preparation,setPreparation]=useState<Preparation|null>(null);
  const [advanced,setAdvanced]=useState(false);
@@ -245,7 +247,7 @@ export default function NetworkBne({requirementId,admin}:{requirementId:string;a
  const stageLabels:Record<string,string>={received:"Recibido",reviewed:"Evaluado",shortlisted:"Preseleccionado",contacted:"Contactado",interviewed:"Entrevistado",approved:"Aprobado",documents:"Documentación",entered:"Ingreso informado",discarded:"Descartado"};
  const filteredPeople=people.filter(p=>p.name.toLocaleLowerCase("es-CL").includes(candidateQuery.trim().toLocaleLowerCase("es-CL"))&&(candidateStage==="all"||p.local_stage===candidateStage));
  return <section className="bne-center">
-  <header className="bne-hero bne-compact-hero"><div className="bne-heading"><BriefcaseBusiness size={22}/><h2>Centro de empleo BNE</h2><small className="bne-module-version" title="Versión candidata del módulo BNE, independiente de la versión global de GALANT">v{BNE_MODULE_VERSION}</small></div><div className="bne-status">
+  <header className="bne-hero bne-compact-hero"><div className="bne-heading"><BriefcaseBusiness size={22}/><h2>Centro de empleo BNE</h2><small className="bne-module-version" title="Versión del servidor GALANT">{releaseVersion?`v${releaseVersion}`:""}</small></div><div className="bne-status">
   <span role="status" className={"bne-connection-indicator "+(connectionStatusError?"warning":productionVerified?"connected":"neutral")} title={connectionStatusError?"No fue posible consultar el estado":productionVerified?"Última verificación: "+new Date(productionVerified).toLocaleString("es-CL"):status?"Producción configurada; falta verificar":"Conexión pendiente"}>{productionVerified&&!connectionStatusError?<ShieldCheck size={15}/>:<Clock3 size={15}/>}{connectionStatusError?"Revisar conexión":productionVerified?"Conectado":status===null?"Comprobando…":status?"Configurado":"Sin conectar"}</span>
   {admin&&<button type="button" className="nw-btn bne-settings-button" aria-label={showConnection?"Cerrar configuración BNE":"Configurar conexión BNE"} title={showConnection?"Cerrar configuración":"Configuración BNE"} aria-expanded={showConnection} onClick={()=>setShowConnection(v=>!v)}><Settings2 size={18}/>{status!==null&&!productionVerified&&!testVerified&&!showConnection&&"Configurar"}</button>}</div></header>
   {admin&&showConnection&&<NetworkBneConnection onChanged={()=>{void refresh().catch(fail);setOptions({});setConfirmed(false);setConnectionEpoch(v=>v+1);}} onClose={()=>setShowConnection(false)}/>}
