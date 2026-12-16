@@ -82,6 +82,11 @@ class PreviewTest(unittest.TestCase):
         self.assertIn("categoria", result["error"])
         self.assertEqual(page.evaluate("window.submissions"), 0)
 
+    def test_rejects_same_option_label_with_different_values(self):
+        page = self.form(FORM.replace("</select>", '<option value="other">Construcción</option></select>'))
+        self.assertIn("categoria", self.preview(page)["error"])
+        self.assertEqual(page.evaluate("window.submissions"), 0)
+
     def test_rejects_required_field_added_by_portal(self):
         page = self.form(FORM.replace("<button>", '<input name="extra" required><button>'))
         self.assertIn("faltan datos válidos", self.preview(page)["error"])
@@ -110,6 +115,69 @@ class PreviewTest(unittest.TestCase):
         page = self.form(path="/chtlogin")
         self.assertEqual(self.preview(page), {"waiting": True})
         self.assertEqual(page.locator('[name="title"]').input_value(), "")
+
+    def test_preview_random_carpenter_vacancy_using_visible_portal_fields(self):
+        page = self.form("""
+        <form id="detalle_oferta" method="post" action="/empleadores/publicar">
+          <input name="titulo_oferta" placeholder="Titulo de la oferta" required>
+          <input name="publicado_por" placeholder="* Nombre de la empresa que saldrá en la publicación" required>
+          <input name="email_oferta" type="email" placeholder="Email" required>
+          <label>Vacantes<input name="vacantes" type="number" value="1"></label>
+          <label>Ciudad *<select name="ciudades" required><option value="">[Elegir]</option>
+            <option value="city-1">Santiago</option>
+            <option value="city-1">Santiago</option></select></label>
+          <label>Categoría *<select name="categoria_oferta" required><option value="">[Elegir]</option>
+            <option value="category-1">Operarios</option></select></label>
+          <label>Oferta Confidencial *<select name="pueden_comentar"><option>No</option></select></label>
+          <label>Pais *<input name="pais" value="Chile" readonly></label>
+          <span id="job-type">Tipo Trabajo *</span>
+          <select name="tipo_trabajo" aria-labelledby="job-type" required><option value="">[Elegir]</option>
+            <option value="ft">Full-time</option></select>
+          <label>Ocultar Email<select name="ocultar_email"><option>Si</option><option>No</option></select></label>
+          <label>¿Oferta elegible ley inclusión?<select name="inclusion"><option>Si</option><option>No</option></select></label>
+          <label>Descripción Oferta *<textarea name="desc_of" required></textarea></label>
+          <table>
+            <tr><td><input type="radio" name="publicacion" value="paid" checked></td>
+              <td><span>Publicación Oro</span><small>Más visitas</small></td><td>$5990 Pesos</td></tr>
+            <tr><td><label><input type="radio" name="publicacion" value="free">Publicación Gratuita<p>Visibilidad Normal</p></label></td><td>0 Días</td></tr>
+          </table>
+          <div id="total_pago">$0 Pesos</div>
+          <button>Finalizar y Publicar Oferta</button>
+        </form>
+        <script>
+          window.submissions = 0;
+          const form = document.querySelector('form');
+          form.addEventListener('submit', event => {
+            event.preventDefault();
+            window.submissions++;
+          });
+        </script>
+        """)
+        result = self.preview(page, {
+            "titulo": "Carpintero de obra (ensayo local)",
+            "empresa": "Empresa de ensayo",
+            "email": "vacantes@example.invalid",
+            "vacantes": "2",
+            "ubicacion": "Santiago",
+            "categoria": "Operarios",
+            "confidencial": "No",
+            "pais": "Chile",
+            "tipo_trabajo": "Full-time",
+            "descripcion": "Vacante ficticia para verificar el rellenado en un formulario controlado.",
+        })
+        self.assertEqual(result, {"ready": True})
+        self.assertEqual(page.locator('[name="publicado_por"]').input_value(), "Empresa de ensayo")
+        self.assertEqual(page.locator('[name="vacantes"]').input_value(), "2")
+        self.assertEqual(page.locator('[name="tipo_trabajo"]').input_value(), "ft")
+        self.assertEqual(page.locator('[name="pais"]').input_value(), "Chile")
+        self.assertEqual(page.locator('[name="ocultar_email"]').input_value(), "Si")
+        self.assertEqual(page.locator('[name="inclusion"]').input_value(), "Si")
+        self.assertTrue(page.locator('[value="free"]').is_checked())
+        self.assertEqual(page.evaluate("window.submissions"), 0)
+
+        page.locator("#total_pago").evaluate("(total) => total.textContent = '$5990 Pesos'")
+        self.assertIn("total del plan sea $0", self.preview(page, {"titulo": OFFER["titulo"]})["error"])
+        self.assertEqual(page.evaluate("window.submissions"), 0)
 
 
 if __name__ == "__main__":

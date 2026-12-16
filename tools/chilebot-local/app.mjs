@@ -83,10 +83,10 @@ async function evaluate(tab,expression){
  return result.result.value;
 }
 
-const required=['titulo','vacantes','empresa','email','ubicacion','categoria','pais','tipo_trabajo','confidencial','inclusion','descripcion'];
+const required=['titulo','vacantes','empresa','email','ubicacion','categoria','pais','tipo_trabajo','confidencial','descripcion'];
 function validate(data){
  if(!data || typeof data!=='object' || Array.isArray(data))throw Error('Datos inválidos.');
- const allowed=[...required,'telefono','inicio','duracion','salario','curriculums','ocultar_email','pretension','disponibilidad'];
+ const allowed=[...required,'telefono','inicio','duracion','salario','curriculums','ocultar_email','inclusion','pretension','disponibilidad'];
  const offer=Object.fromEntries(allowed.filter(key=>typeof data[key]==='string').map(key=>[key,data[key].trim()]));
  if(required.some(key=>!offer[key]))throw Error('Completa todos los datos obligatorios.');
  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(offer.email)||!/^[1-9]\d{0,3}$/.test(offer.vacantes))throw Error('Revisa el correo y la cantidad de vacantes.');

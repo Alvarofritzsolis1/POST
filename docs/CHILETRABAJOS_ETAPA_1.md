@@ -21,6 +21,12 @@ El original guarda una huella local antes de intentar el clic. El registro carec
 
 La revisión de `tools/chilebot-local/` habilita la vista previa. Revisa que los campos correspondan al mismo formulario, vuelve a leer los valores tras elegir el plan y detecta campos adicionales obligatorios. La vista previa termina con el formulario abierto y el envío pendiente. Las pruebas de Chromium reproducen el rellenado por CDP, las validaciones y la ausencia de envíos en un formulario controlado. Se conserva el arranque Windows. La ejecución en Windows y los selectores del portal autenticado requieren verificación.
 
+## Ensayo con el formulario aportado por el usuario
+
+El PDF impreso muestra el formulario autenticado. El HTML guardado confirma que el formulario `detalle_oferta` publica en `/empleadores/publicar` y que «Finalizar y Publicar Oferta» es un botón gestionado por JavaScript. Se ajustó el rellenado a los nombres reales de los campos, se conservan las preferencias opcionales sin selección y se comprueban la opción gratuita y el total visible de $0. El catálogo recibido repite opciones de ciudad como Santiago con el mismo valor interno. La vista previa acepta esas repeticiones y detiene el rellenado cuando el mismo texto identifica valores distintos.
+
+El usuario indicó que la vacante de carpintero es ficticia y se usa para probar. Se ensayó el rellenado por CDP con el HTML aportado, retirando los scripts, los valores previos del formulario y los recursos externos. Chromium completó el aviso ficticio, seleccionó «Publicación Gratuita» y verificó $0 sin enviar una solicitud al portal. También aprobaron ocho pruebas automatizadas en Chromium. El código de envío del portal, su respuesta y el estado en «Ofertas creadas» quedan pendientes de una prueba con una vacante real.
+
 ## Referencias de GALANT
 
 El diagnóstico se basa en `faf407e` de GALANT POST, que incluye la revisión BNE RC12. Red de Obras ya dispone de solicitudes, borradores de avisos y revisión. BNE aporta un precedente de validación del cuerpo final, registro del intento antes del envío y conciliación de resultados inciertos antes de permitir otra publicación. Los campos, catálogos y estados de Chiletrabajos se definirán con evidencia del proveedor. [Revisión de Red de Obras](https://github.com/Alvarofritzsolis1/POST/commit/9148b69) · [Base de GALANT POST](https://github.com/Alvarofritzsolis1/POST/commit/faf407eeac173b5610bc43a68c2cf4d0a70fa4b0)
@@ -46,10 +52,10 @@ Se propone solicitar experiencia en carpintería de obra y manejo de herramienta
 | Indicador | Resultado |
 | --- | --- |
 | Función de publicación implementada | Vista previa implementada. Envío real pendiente. |
-| Pruebas técnicas | Consultas públicas y prueba controlada del rellenado. Verificación en Windows y en el formulario autenticado pendientes. |
+| Pruebas técnicas | Ocho pruebas en Chromium y un ensayo por CDP con el HTML aportado, procesado sin scripts ni conexiones al portal. Verificación en Windows y en una sesión autenticada activa pendientes. |
 | Prueba real | Pendiente |
 | Errores críticos observados | 0 en las consultas públicas. Rellenado y envío sin evaluar. |
 | Evidencia de la oferta | Pendiente de ID, estado confirmado y URL si está disponible. |
-| Estado de la etapa 1 | Bloqueada por la falta de sesión accesible, vacante real aprobada y autorización del aviso final. |
+| Estado de la etapa 1 | Pendiente de una vacante real autorizada y de una sesión de empleador activa para comprobar el envío. |
 
 Las etapas de recepción de postulantes e integración con GALANT quedan pendientes de la verificación real de la publicación.
