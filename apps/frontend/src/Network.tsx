@@ -963,7 +963,7 @@ export default function RedDeObras({ user, onOpenUsers, residentLogout }: { user
           open={id => void openReq(id, "detail")} review={id => void openReq(id, "publication")} openBne={id => {setBneRequirement(id);go("bne");}} />
       )}
       {tab === "bne" && canReviewPublications && <NetworkBne requirementId={bneRequirement} admin={user.role === "admin"} />}
-      {tab === "chiletrabajos" && canReviewPublications && <NetworkChiletrabajos />}
+      {tab === "chiletrabajos" && canReviewPublications && <NetworkChiletrabajos admin={user.role === "admin"} />}
       {tab === "facebook" && user.role === "admin" && (
         <Suspense fallback={<div className="nw-loading" role="status">Abriendo Facebook…</div>}>
           <FacebookCenter key={tab} initialTab="overview" catalog={catalog} onOpenRequirement={(id) => void openReq(id, "detail")} onReviewPublication={(id) => void openReq(id, "publication")} />

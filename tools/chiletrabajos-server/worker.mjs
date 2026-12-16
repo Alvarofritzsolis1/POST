@@ -1,0 +1,292 @@
+import {createServer} from 'node:http';
+import {spawn} from 'node:child_process';
+import {timingSafeEqual} from 'node:crypto';
+import {mkdir, open, readFile, rename, writeFile} from 'node:fs/promises';
+import {join} from 'node:path';
+import {connect,evaluate} from '../chilebot-local/cdp.mjs';
+
+const site='https://www.chiletrabajos.cl';
+const employer=site+'/empleadores/';
+const hostname=process.env.CHILETRABAJOS_BIND||'127.0.0.1';
+const port=Number(process.env.CHILETRABAJOS_PORT||8767);
+const secret=process.env.CHILETRABAJOS_WORKER_TOKEN||'';
+const dataDir=process.env.CHILETRABAJOS_DATA_DIR;
+const chrome=process.env.CHILETRABAJOS_CHROMIUM||'/usr/bin/chromium';
+if(typeof WebSocket!=='function')throw Error('El worker requiere Node.js 22 o superior.');
+if(secret.length<32||!dataDir||!Number.isInteger(port)||port<1||port>65535){
+ throw Error('Configura el directorio, el puerto y el token privado del worker.');
+}
+const profile=join(dataDir,'profile');
+const records=join(dataDir,'attempts');
+await mkdir(profile,{recursive:true,mode:0o700});
+await mkdir(records,{recursive:true,mode:0o700});
+const script=await readFile(new URL('../chilebot-local/portal.js',import.meta.url),'utf8');
+const sessionScript=await readFile(new URL('../chilebot-local/session.js',import.meta.url),'utf8');
+const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+let browser, mainTarget, occupied=false, loginDeadline=0;
+
+async function browserPort(){
+ try{
+  const [number,path]=(await readFile(join(profile,'DevToolsActivePort'),'utf8')).trim().split(/\r?\n/);
+  if(!/^\d{1,5}$/.test(number)||+number<1||+number>65535||!/^\/devtools\/browser\/[\da-f-]+$/i.test(path))return;
+  const data=await fetch('http://127.0.0.1:'+number+'/json/version',{signal:AbortSignal.timeout(1000)}).then(r=>r.json());
+  if(data.webSocketDebuggerUrl==='ws://127.0.0.1:'+number+path)return +number;
+ }catch{
+  return;
+ }
+}
+
+async function tab(port,id){
+ const pages=await fetch('http://127.0.0.1:'+port+'/json/list',{signal:AbortSignal.timeout(2000)}).then(r=>r.json());
+ const page=id?pages.find(row=>row.id===id&&row.type==='page'):pages.find(row=>row.type==='page');
+ if(!page)throw Error('No se encontró el navegador de empleador.');
+ const base='ws://127.0.0.1:'+port+'/devtools/page/';
+ if(page.webSocketDebuggerUrl!==base+page.id)throw Error('Destino de navegador inesperado.');
+ return {...await connect(page.webSocketDebuggerUrl), id:page.id};
+}
+
+async function openBrowser(){
+ let port=await browserPort();
+ if(!port){
+  if(!browser||browser.exitCode!==null||browser.signalCode!==null){
+   browser=spawn(chrome,['--no-first-run','--remote-debugging-address=127.0.0.1','--remote-debugging-port=0',
+    '--user-data-dir='+profile,'--window-size=1200,900','about:blank'],{stdio:'ignore'});
+   browser.on('error',()=>{browser=null});
+  }
+  for(let i=0;i<40&&!port&&browser;i++){
+   await wait(250);
+   port=await browserPort();
+  }
+ }
+ if(!port)throw Error('El navegador del servidor no está disponible.');
+ const page=mainTarget?await tab(port,mainTarget).catch(()=>tab(port)):await tab(port);
+ mainTarget=page.id;
+ return {...page,port};
+}
+
+const session=page=>evaluate(page,'('+sessionScript+')('+JSON.stringify(site)+')');
+const form=(page,offer,mode)=>evaluate(page,'('+script+')('+JSON.stringify(offer)+','+JSON.stringify(site)+','+JSON.stringify(mode)+')');
+
+async function navigate(page,url){
+ await page.send('Page.navigate',{url});
+ await wait(200);
+ for(let i=0;i<60;i++){
+  const state=await evaluate(page,'[location.href,document.readyState]').catch(()=>null);
+  if(state?.[1]==='complete'&&(state[0]===url||(url.startsWith(employer)&&state[0].startsWith(employer)&&await session(page).catch(()=>null)==='sign-in')))return;
+  await wait(150);
+ }
+}
+
+async function listingLinks(page,title){
+ return evaluate(page,`(() => {
+  if (location.href !== ${JSON.stringify(employer+'ofertas')} || document.readyState !== 'complete') return null;
+  const identify = text => text.normalize('NFC').trim().replace(/\\s+/g,' ').toLowerCase();
+  const title = identify(${JSON.stringify(title)});
+  const found = new Set();
+  for (const anchor of document.querySelectorAll('a[href]')) {
+   const url = new URL(anchor.href);
+   if (url.origin === ${JSON.stringify(site)} && /^\\/trabajo\\/[^/]+-\\d+$/.test(url.pathname)
+       && identify(anchor.textContent) === title) found.add(url.origin + url.pathname);
+  }
+  return [...found];
+ })()`);
+}
+
+function reference(id){
+ if(typeof id!=='string'||!/^[a-z0-9-]{1,100}$/i.test(id))throw Error('Solicitud inválida.');
+ return join(records,id+'.json');
+}
+
+async function record(id){
+ const file=reference(id);
+ try{return JSON.parse(await readFile(file,'utf8'))}
+ catch(error){if(error.code==='ENOENT')return {state:'new'};throw error;}
+}
+
+async function save(id,value){
+ const file=reference(id);
+ const tmp=file+'.tmp';
+ await writeFile(tmp,JSON.stringify(value),{mode:0o600});
+ await rename(tmp,file);
+}
+
+function publicRecord({state,attemptedAt,url,offerId}){
+ return {state,attemptedAt,url,offerId};
+}
+
+async function evidence(list,pending){
+ await navigate(list,employer+'ofertas');
+ if(await session(list)!=='connected')return null;
+ const matches=await listingLinks(list,pending.title);
+ const added=matches?.filter(url=>!pending.baseline.includes(url));
+ if(added?.length!==1)return null;
+ const url=added[0];
+ return {state:'published',attemptedAt:pending.attemptedAt,url,offerId:url.split('-').at(-1)};
+}
+
+async function openListing(page){
+ const {targetId}=await page.send('Target.createTarget',{url:'about:blank'});
+ try{return await tab(page.port,targetId)}
+ catch(error){
+  await page.send('Target.closeTarget',{targetId}).catch(()=>{});
+  throw error;
+ }
+}
+
+async function verify(id){
+ const pending=await record(id);
+ if(pending.state!=='verification_pending'||!pending.baseline||!pending.title)return publicRecord(pending);
+ let page,list;
+ try{
+  page=await openBrowser();
+  list=await openListing(page);
+  const verified=await evidence(list,pending);
+  if(!verified)return publicRecord(pending);
+  await save(id,verified);
+  return verified;
+ }catch{return publicRecord(pending)}
+ finally{
+  if(list){await page?.send('Target.closeTarget',{targetId:list.id}).catch(()=>{});list.close();}
+  page?.close();
+ }
+}
+
+async function publish(body){
+ const {id,offer}=body;
+ const existing=await record(id);
+ if(existing.state!=='new')return publicRecord(existing);
+ let page,list;
+ let reserved=false;
+ try{
+  page=await openBrowser();
+  await navigate(page,employer+'publicar');
+  if(await session(page)!=='connected')return {state:'not_connected'};
+  const prepared=await form(page,offer,'preview');
+  if(!prepared?.ready)return {state:'validation_error',message:prepared?.error||'No se encontró el formulario de Chiletrabajos.'};
+  const checked=await form(page,offer,'check');
+  if(!checked?.ready)return {state:'validation_error',message:checked?.error||'El botón de publicación no está disponible.'};
+
+  let baseline=null;
+  try{
+   list=await openListing(page);
+   await navigate(list,employer+'ofertas');
+   if(await session(list)==='connected')baseline=await listingLinks(list,offer.titulo);
+  }catch{ /* The send can still be tracked as verification pending. */ }
+
+  const attemptedAt=new Date().toISOString();
+  const pending={state:'verification_pending',attemptedAt,title:offer.titulo,baseline};
+  try{
+   await writeFile(reference(id),JSON.stringify(pending),{flag:'wx',mode:0o600,flush:true});
+   const directory=await open(records,'r');
+   try{await directory.sync()}finally{await directory.close()}
+  }catch(error){
+   if(error.code==='EEXIST')return publicRecord(await record(id));
+   throw error;
+  }
+  reserved=true;
+  const result=await form(page,offer,'publish');
+  if(!result?.ready||!baseline||!list)return publicRecord(pending);
+  for(let i=0;i<4;i++){
+   await wait(1300);
+   const verified=await evidence(list,pending);
+   if(verified){
+    await save(id,verified);
+    return verified;
+   }
+  }
+  return publicRecord(pending);
+ }catch{
+  return reserved?publicRecord(await record(id)):{state:'unavailable'};
+ }finally{
+  if(list){await page?.send('Target.closeTarget',{targetId:list.id}).catch(()=>{});list.close();}
+  page?.close();
+ }
+}
+
+const loginURLs=new Set([employer+'welcome',employer+'login']);
+function safeLoginInput(value){
+ if(value?.kind==='click')return Number.isInteger(value.x)&&Number.isInteger(value.y)&&value.x>=0&&value.y>=0&&value.x<1200&&value.y<900;
+ if(value?.kind==='text')return typeof value.text==='string'&&value.text.length>0&&value.text.length<=256;
+ return value?.kind==='key'&&['Tab','Enter','Backspace','Escape'].includes(value.key);
+}
+
+async function login(action,input){
+ const page=await openBrowser();
+ try{
+  if(await session(page)==='connected'){loginDeadline=0;return {state:'connected'};}
+  if(action==='open'){
+   loginDeadline=Date.now()+10*60*1000;
+   await page.send('Emulation.setDeviceMetricsOverride',{width:1200,height:900,deviceScaleFactor:1,mobile:false});
+   await navigate(page,employer+'welcome');
+  }
+  if(Date.now()>loginDeadline||!loginURLs.has(await evaluate(page,'location.origin+location.pathname')))return {state:'not_connected'};
+  if(action==='input'&&safeLoginInput(input)){
+   if(input.kind==='click'){
+    const point={x:input.x,y:input.y,button:'left',clickCount:1};
+    for(const type of ['mousePressed','mouseReleased'])await page.send('Input.dispatchMouseEvent',{...point,type});
+   }else if(input.kind==='text'){
+    await page.send('Input.insertText',{text:input.text});
+   }else{
+    const windowsVirtualKeyCode={Tab:9,Enter:13,Backspace:8,Escape:27}[input.key];
+    for(const type of ['keyDown','keyUp'])await page.send('Input.dispatchKeyEvent',{type,key:input.key,code:input.key,windowsVirtualKeyCode});
+   }
+  }
+  if(await session(page)==='connected'){loginDeadline=0;return {state:'connected'};}
+  if(!loginURLs.has(await evaluate(page,'location.origin+location.pathname')))return {state:'not_connected'};
+  const image=await page.send('Page.captureScreenshot',{format:'jpeg',quality:65});
+  return {state:'login',image:image.data};
+ }finally{page.close()}
+}
+
+function json(response,status,data){
+ response.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});
+ response.end(JSON.stringify(data));
+}
+
+function authorized(request){
+ const given=Buffer.from(request.headers.authorization||'');
+ const expected=Buffer.from('Bearer '+secret);
+ return given.length===expected.length&&timingSafeEqual(given,expected);
+}
+
+async function body(request){
+ let text='';
+ for await(const chunk of request){
+  text+=chunk;
+  if(text.length>20000)throw Error('Solicitud demasiado grande.');
+ }
+ return JSON.parse(text||'{}');
+}
+
+createServer(async(request,response)=>{
+ if(!authorized(request))return json(response,403,{state:'forbidden'});
+ const url=new URL(request.url,'http://localhost');
+ if(request.method==='GET'&&url.pathname==='/record'){
+  try{return json(response,200,publicRecord(await record(url.searchParams.get('id'))));}
+  catch{return json(response,400,{state:'unavailable'});}
+ }
+ if(request.method==='GET'&&url.pathname==='/status'){
+  const port=await browserPort();
+  if(!port)return json(response,200,{state:'not_connected'});
+  let page;
+  try{
+   page=await tab(port,mainTarget);
+   return json(response,200,{state:await session(page)==='connected'?'connected':'not_connected'});
+  }catch{return json(response,200,{state:'not_connected'});}
+  finally{page?.close();}
+ }
+ if(request.method!=='POST'||!['/publish','/verify','/login/open','/login/frame','/login/input'].includes(url.pathname)){
+  return json(response,404,{state:'unavailable'});
+ }
+ if(occupied)return json(response,409,{state:'busy'});
+ occupied=true;
+ try{
+  const input=await body(request);
+  const result=url.pathname==='/publish'?await publish(input)
+   :url.pathname==='/verify'?await verify(input.id)
+    :await login(url.pathname.split('/').at(-1),input);
+  return json(response,200,result);
+ }catch{
+  return json(response,400,{state:'unavailable'});
+ }finally{occupied=false;}
+}).listen(port,hostname);

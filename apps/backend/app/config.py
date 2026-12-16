@@ -29,6 +29,9 @@ class Settings(BaseSettings):
     smtp_from: str = ""
     javiera_calc_url: str = ""
     javiera_calc_secret: str = ""
+    chiletrabajos_worker_url: str = ""
+    chiletrabajos_worker_token: str = Field(default="", repr=False)
+    chiletrabajos_org_id: str = ""
     # BNE: piloto TEST aislado, nunca habilitado por defecto.
     bne_enabled: bool = False
     bne_auto_sync_enabled: bool = False
