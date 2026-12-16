@@ -12,6 +12,20 @@ const token=randomBytes(24).toString('hex');
 const html=readFileSync(new URL('./index.html',import.meta.url),'utf8').replace('__TOKEN__',token);
 const script=readFileSync(new URL('./portal.js',import.meta.url),'utf8');
 const sessionScript=readFileSync(new URL('./session.js',import.meta.url),'utf8');
+const demoHtml=readFileSync(new URL('./demo.html',import.meta.url),'utf8');
+const demoPath='/empleadores/demo';
+const demoOffer={
+ titulo:'Carpintero de obra',
+ empresa:'Empresa de ejemplo',
+ email:'carpintero@example.invalid',
+ vacantes:'1',
+ ubicacion:'Santiago',
+ categoria:'Operarios',
+ pais:'Chile',
+ tipo_trabajo:'Full-time',
+ confidencial:'No',
+ descripcion:'Oferta ficticia para probar el rellenado. Funciones de ejemplo: medir, cortar y montar piezas de madera.',
+};
 const profile=join(process.env.LOCALAPPDATA||homedir(),'ChileBot-CDP');
 const marker=join(profile,'DevToolsActivePort');
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -35,9 +49,14 @@ async function activePort(){
  }
 }
 
-async function getTab(port){
+async function getTab(port,targetId){
  const response=await fetch('http://127.0.0.1:'+port+'/json/list',{signal:AbortSignal.timeout(3500)});
  const pages=(await response.json()).filter(tab=>tab.type==='page');
+ if(targetId){
+  const page=pages.find(tab=>tab.id===targetId);
+  if(!page)throw Error('No se pudo abrir la pestaña de prueba.');
+  return connect(page.webSocketDebuggerUrl);
+ }
  const isPortal=tab=>tab.url.startsWith(portal+'/empleadores/');
  target=pages.find(tab=>tab.id===target?.id && isPortal(tab))||pages.find(isPortal)
   ||pages.find(tab=>tab.id===target?.id)||pages[0];
@@ -45,7 +64,7 @@ async function getTab(port){
  return connect(target.webSocketDebuggerUrl);
 }
 
-async function openTab(){
+async function openBrowser(){
  let browserPort=await activePort();
  if(!browserPort){
   const exe=executable();
@@ -61,7 +80,11 @@ async function openTab(){
   }
   if(!browserPort)throw Error('No se pudo iniciar el navegador de ChileBot. Cierra su ventana y vuelve a intentar.');
  }
- return getTab(browserPort);
+ return browserPort;
+}
+
+async function openTab(){
+ return getTab(await openBrowser());
 }
 
 async function connect(url){
@@ -98,6 +121,38 @@ async function evaluate(tab,expression){
  const result=await tab.send('Runtime.evaluate',{expression,returnByValue:true});
  if(result.exceptionDetails)throw Error('El formulario cambió mientras se revisaba.');
  return result.result.value;
+}
+
+function inspectForm(tab, offer, expectedOrigin){
+ return evaluate(tab,'('+script+')('+JSON.stringify(offer)+','+JSON.stringify(expectedOrigin)+')');
+}
+
+async function runDemo(){
+ let source, demo;
+ try{
+  const port=await openBrowser();
+  source=await getTab(port);
+  const {targetId}=await source.send('Target.createTarget',{url:origin+demoPath});
+  demo=await getTab(port,targetId);
+  await demo.send('Page.bringToFront');
+  for(let attempt=0;attempt<20;attempt++){
+   const probe=await inspectForm(demo,null,origin).catch(()=>null);
+   if(probe?.ready){
+    const result=await inspectForm(demo,demoOffer,origin);
+    if(!result?.ready)return result?.error||'No se completó la prueba local.';
+    await evaluate(demo,"document.querySelector('#demo-status').textContent='Prueba completada · Publicación Gratuita · $0'");
+    return 'Ejemplo completado en una pestaña local. No se envió ninguna oferta.';
+   }
+   if(probe?.error)return probe.error;
+   await sleep(225);
+  }
+  return 'No se abrió el formulario de prueba local.';
+ }catch(error){
+  return error.message;
+ }finally{
+  source?.close();
+  demo?.close();
+ }
 }
 
 const sessionExpression='('+sessionScript+')('+JSON.stringify(portal)+')';
@@ -141,19 +196,19 @@ async function run(offer){
   if(!location?.startsWith(portal+'/empleadores/'))
     await tab.send('Page.navigate',{url:portal+'/empleadores/publicar'});
   else {
-   const onForm=await evaluate(tab,'('+script+')(null,'+JSON.stringify(portal)+')');
+   const onForm=await inspectForm(tab,null,portal);
    if(!onForm?.ready)await tab.send('Page.navigate',{url:portal+'/empleadores/publicar'});
   }
   state.message='Esperando el formulario. Si el portal pide acceso, inicia sesión y abre Publicar Oferta.';
   const deadline=Date.now()+120000;
   while(Date.now()<deadline){
    try{
-    const probe=await evaluate(tab,'('+script+')(null,'+JSON.stringify(portal)+')');
+    const probe=await inspectForm(tab,null,portal);
     if(probe?.ready)break;
    }catch(error){if(!error.message.includes('formulario cambió'))throw error}
    await sleep(750);
   }
-  const result=await evaluate(tab,'('+script+')('+JSON.stringify(offer)+','+JSON.stringify(portal)+')');
+  const result=await inspectForm(tab,offer,portal);
   if(!result?.ready){
    return result?.error || 'El formulario de publicación no estuvo disponible. Revisa la sesión.';
   }
@@ -172,11 +227,19 @@ const server=createServer(async(request,response)=>{
  if(request.method==='GET'&&request.url==='/'){
   response.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'});return response.end(html);
  }
+ if(request.method==='GET'&&request.url===demoPath){
+  response.writeHead(200,{
+   'Content-Type':'text/html; charset=utf-8',
+   'Cache-Control':'no-store',
+   'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; frame-ancestors 'none'",
+  });
+  return response.end(demoHtml);
+ }
  if(request.method==='GET'&&request.url==='/status'){
   const connection=await connectionStatus();
   return json(response,200,{...state,connection});
  }
- if(request.method!=='POST'||!['/open','/preview'].includes(request.url))return json(response,404,{message:'Ruta no disponible.'});
+ if(request.method!=='POST'||!['/open','/preview','/demo'].includes(request.url))return json(response,404,{message:'Ruta no disponible.'});
  if(request.headers.origin!==origin||request.headers['x-chilebot']!==token)return json(response,403,{message:'Solicitud no autorizada.'});
  try{
   let body='';
@@ -185,7 +248,8 @@ const server=createServer(async(request,response)=>{
   if(state.busy)return json(response,409,{message:'Hay una operación en curso.'});
   state={busy:true,message:'Abriendo el navegador…'};
   json(response,202,state);
-  run(offer).then(message=>{state={busy:false,message}});
+  const operation=request.url==='/demo'?runDemo():run(offer);
+  operation.then(message=>{state={busy:false,message}});
  }catch(error){json(response,400,{message:error.message})}
 });
 server.listen(8766,'127.0.0.1',()=>{

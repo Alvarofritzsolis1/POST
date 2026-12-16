@@ -29,6 +29,8 @@ El usuario indicó que la vacante de carpintero es ficticia y se usa para probar
 
 La revisión del panel local muestra arriba el estado de conexión. Lo comprueba en el navegador de ChileBot por el formulario de ingreso o el control «Cerrar Sesión». Chrome o Edge administra el guardado de credenciales en su perfil. Una prueba adicional de integración comprobó los cambios de estado y el reconocimiento de la sesión simulada tras reiniciar el panel local. La autenticación y el guardado de credenciales en un equipo Windows siguen pendientes de prueba real.
 
+El paquete para Windows incorpora «Probar con un ejemplo de carpintero». El botón abre una pestaña local y comprueba el rellenado con el mismo código de Chrome DevTools Protocol usado para la vista previa de Chiletrabajos. La prueba completa en Chromium confirmó que selecciona el plan gratuito, muestra un total de $0 y no genera solicitudes al portal. En total aprobaron diez pruebas locales. El paquete requiere un equipo Windows con Chrome o Edge y Node.js 22 o superior.
+
 ## Referencias de GALANT
 
 El diagnóstico se basa en `faf407e` de GALANT POST, que incluye la revisión BNE RC12. Red de Obras ya dispone de solicitudes, borradores de avisos y revisión. BNE aporta un precedente de validación del cuerpo final, registro del intento antes del envío y conciliación de resultados inciertos antes de permitir otra publicación. Los campos, catálogos y estados de Chiletrabajos se definirán con evidencia del proveedor. [Revisión de Red de Obras](https://github.com/Alvarofritzsolis1/POST/commit/9148b69) · [Base de GALANT POST](https://github.com/Alvarofritzsolis1/POST/commit/faf407eeac173b5610bc43a68c2cf4d0a70fa4b0)

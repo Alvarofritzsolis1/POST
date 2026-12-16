@@ -19,6 +19,7 @@
   <button type="button" id="open">Abrir Chiletrabajos</button>
  </div>
 </section>
+<p><button type="button" class="text-button" id="demo">Probar con un ejemplo de carpintero</button></p>
 <div class="layout"><div>
 
 <section class="card" id="oferta"><div class="card-head"><div><h2>Cuéntanos sobre la oferta</h2><p class="desc">Completa los datos obligatorios marcados en ámbar. El resto es opcional.</p></div></div><form id="job"><div class="grid">
@@ -49,7 +50,8 @@ const names={titulo:'Título',vacantes:'Vacantes',empresa:'Empresa',email:'Corre
 function progress(){const req=[...form.querySelectorAll('[required]')],missing=req.filter(el=>!el.checkValidity());document.querySelector('#count').textContent=(req.length-missing.length)+' de '+req.length+' datos completos';document.querySelector('#bar').style.width=(100*(req.length-missing.length)/req.length)+'%';const p=document.querySelector('#pending');p.textContent=missing.length?'Faltan '+missing.length+' datos: '+missing.map(el=>names[el.name]||el.name).join(' · '):'La información obligatoria está completa.';p.className=missing.length?'pending':'pending complete';req.forEach(el=>el.closest('label')?.classList.toggle('missing',!el.checkValidity()))}
 const openPortal = document.querySelector('#open');
 const connectionBadge = document.querySelector('#connection-status');
-const buttons = [openPortal, document.querySelector('#fill')];
+const demoButton = document.querySelector('#demo');
+const buttons = [openPortal, demoButton, document.querySelector('#fill')];
 const connectionLabels = {
  connected: 'Conectado',
  'sign-in': 'Inicia sesión',
@@ -117,7 +119,8 @@ async function poll() {
  }
 }
 
-document.querySelector('#open').onclick=()=>start('/open',{});
+openPortal.onclick=()=>start('/open',{});
+demoButton.onclick=()=>start('/demo',{});
 form.addEventListener('input',progress);form.addEventListener('change',progress);document.querySelector('#review').onclick=()=>{const first=[...form.querySelectorAll('[required]')].find(el=>!el.checkValidity());if(first){first.focus();first.scrollIntoView({behavior:'smooth',block:'center'})}};
 form.onsubmit=e=>{e.preventDefault();start('/preview',Object.fromEntries(new FormData(form)))};
 poll();

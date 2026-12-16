@@ -93,6 +93,40 @@ class ConnectionTest(unittest.TestCase):
                 self.assertEqual(self.status()["connection"], "sign-in")
             self.assertEqual(self.status()["connection"], "closed")
 
+    def test_demo_button_completes_local_form_without_contacting_portal(self):
+        with TemporaryDirectory(dir=Path.cwd()) as root, sync_playwright() as playwright:
+            self.start_panel(root)
+            chromium = os.environ.get("CHILEBOT_TEST_CHROMIUM") or shutil.which("chromium")
+            with playwright.chromium.launch_persistent_context(
+                Path(root) / "ChileBot-CDP",
+                executable_path=chromium,
+                args=["--remote-debugging-port=0"],
+            ) as browser:
+                external = []
+
+                def local_only(route):
+                    if route.request.url.startswith(PANEL + "/"):
+                        route.continue_()
+                    else:
+                        external.append(route.request.url)
+                        route.abort()
+
+                browser.route("**/*", local_only)
+                panel = browser.pages[0]
+                panel.goto(PANEL)
+                with browser.expect_page() as launched:
+                    panel.get_by_role("button", name="Probar con un ejemplo de carpintero").click()
+
+                demo = launched.value
+                expect(demo).to_have_url(PANEL + "/empleadores/demo")
+                expect(demo.get_by_role("status")).to_have_text("Prueba completada · Publicación Gratuita · $0")
+                expect(demo.get_by_label("Título")).to_have_value("Carpintero de obra")
+                expect(demo.get_by_label("Ciudad")).to_have_value("1022")
+                expect(demo.get_by_role("radio", name="Publicación Gratuita")).to_be_checked()
+                expect(demo.locator("button")).to_have_count(0)
+                expect(panel.locator("#status")).to_contain_text("No se envió ninguna oferta.")
+                self.assertEqual(external, [])
+
 
 if __name__ == "__main__":
     unittest.main()
