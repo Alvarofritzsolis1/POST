@@ -69,3 +69,18 @@ Se propone solicitar experiencia en carpintería de obra y manejo de herramienta
 | Estado de la etapa 1 | Pendiente de una vacante real autorizada y de una sesión de empleador activa para comprobar el envío. |
 
 Las etapas de recepción de postulantes e integración con GALANT quedan pendientes de la verificación real de la publicación.
+
+## Publicación desde el navegador del servidor de GALANT
+
+Esta revisión reemplaza la exportación como flujo de usuario. El administrador abre **Red de Obras → Chiletrabajos → Conectar cuenta**. GALANT muestra la pantalla del navegador de empleador del VPS. La persona titular entra y completa cualquier verificación que solicite el portal. El perfil persistente se guarda en el servidor. GALANT no guarda una copia de la contraseña.
+
+Con la cuenta conectada, un revisor selecciona una solicitud abierta, confirma los datos de una vacante real y pulsa **Publicar en Chiletrabajos**. GALANT valida la versión y el alcance de la solicitud. El worker reutiliza el llenado de ChileBot, valida el costo de $0 y guarda un intento exclusivo por solicitud antes de activar el botón final. El identificador y el enlace se devuelven como publicación confirmada solo cuando la lista autenticada de Ofertas creadas contiene un único enlace nuevo para el mismo título. Si la página cambia, la sesión caduca o la lista no permite identificar el aviso, aparece el estado correspondiente y no se repite un envío incierto.
+
+### Puesta en servicio controlada en el VPS
+
+- Instalar Node.js 22 o superior, Chromium con su sandbox operativo y Xvfb en el VPS. El servicio `tools/chiletrabajos-server/chiletrabajos-worker.service` documenta una instalación bajo `/opt/galant-post` y un usuario técnico exclusivo. Su directorio persistente contiene el perfil y el registro de intentos. Conservarlo en los respaldos privados del VPS.
+- Usar un token aleatorio de al menos 32 caracteres. Configurar `CHILETRABAJOS_WORKER_TOKEN` tanto en el backend como en el servicio privado. Configurar `CHILETRABAJOS_ORG_ID` en el backend con la única organización autorizada y `CHILETRABAJOS_WORKER_URL` con el endpoint interno que alcance el contenedor API.
+- Definir `CHILETRABAJOS_BIND` en la interfaz privada accesible desde la API. Mantener el puerto del worker fuera del proxy público y restringirlo por firewall. Chromium escucha solo en el loopback del host para CDP. El archivo de entorno del servicio debe tener permisos restrictivos.
+- Iniciar el worker, comprobar la conexión en GALANT y probar primero con una vacante real autorizada. Confirmar ID, enlace y estado en Ofertas creadas. Si el resultado queda pendiente, conciliar antes de considerar cualquier nuevo envío. La prueba automatizada usa un portal interceptado y no certifica la sesión ni la publicación real.
+
+Pruebas del worker: `python tools/chiletrabajos-server/test_worker.py -v` con Playwright, Chromium y Node.js 22. Se comprueban la pantalla de conexión, un envío en un portal interceptado, la identificación de una única oferta nueva y el bloqueo de repetición, incluso si el resultado es incierto.
