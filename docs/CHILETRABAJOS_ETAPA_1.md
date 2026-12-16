@@ -29,7 +29,7 @@ El usuario indicó que la vacante de carpintero es ficticia y se usa para probar
 
 La revisión del panel local muestra arriba el estado de conexión. Lo comprueba en el navegador de ChileBot por el formulario de ingreso o el control «Cerrar Sesión». Chrome o Edge administra el guardado de credenciales en su perfil. Una prueba adicional de integración comprobó los cambios de estado y el reconocimiento de la sesión simulada tras reiniciar el panel local. La autenticación y el guardado de credenciales en un equipo Windows siguen pendientes de prueba real.
 
-El paquete para Windows incorpora «Probar con un ejemplo de carpintero». El botón abre una pestaña local y comprueba el rellenado con el mismo código de Chrome DevTools Protocol usado para la vista previa de Chiletrabajos. La prueba completa en Chromium confirmó que selecciona el plan gratuito, muestra un total de $0 y no genera solicitudes al portal. En total aprobaron diez pruebas locales. El paquete requiere un equipo Windows con Chrome o Edge y Node.js 22 o superior.
+El paquete para Windows incorpora «Probar con un ejemplo de carpintero». El botón abre una pestaña local y comprueba el rellenado con el mismo código de Chrome DevTools Protocol usado para la vista previa de Chiletrabajos. La prueba completa en Chromium confirmó que selecciona el plan gratuito, muestra un total de $0 y no genera solicitudes al portal. En total aprobaron diez pruebas locales. El ZIP portátil para Windows x64 incluye el binario oficial de Node.js 22 y su licencia, y funciona con Chrome o Edge. El arranque mediante `INICIAR.bat` en Windows queda pendiente de prueba en el equipo de destino.
 
 ## Referencias de GALANT
 

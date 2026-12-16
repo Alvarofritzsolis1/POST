@@ -1,8 +1,11 @@
 CHILEBOT LOCAL · VISTA PREVIA PARA CHILETRABAJOS
 
-Requisitos: Windows, Edge o Chrome, Node.js 22 o superior.
+Requisitos: Windows y Edge o Chrome. El ZIP portátil para Windows x64
+incluye Node.js y se ejecuta sin instalarlo. Si usas el código fuente
+sin el ZIP portátil, necesitas Node.js 22 o superior.
 
-1. Extrae todos los archivos del ZIP en una misma carpeta. Ejecuta
+1. Extrae todos los archivos del ZIP en una misma carpeta. Si usas el
+   ZIP portátil, conserva la carpeta runtime junto a INICIAR.bat. Ejecuta
    INICIAR.bat y mantén la consola abierta. Si el panel no se abre, visita
    http://127.0.0.1:8766.
 2. Pulsa Probar con un ejemplo de carpintero. La pestaña Prueba local
