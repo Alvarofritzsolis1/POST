@@ -1,0 +1,21 @@
+CHILEBOT LOCAL · VISTA PREVIA PARA CHILETRABAJOS
+
+Requisitos: Windows, Edge o Chrome, Node.js 22 o superior.
+
+1. Ejecuta INICIAR.bat. Si el panel no se abre, visita
+   http://127.0.0.1:8766.
+2. Pulsa Abrir Chiletrabajos e inicia sesión directamente en esa ventana.
+3. Completa los datos de la vacante real y pulsa Preparar vista previa.
+4. En el navegador de ChileBot, revisa los datos y el plan gratuito. Si
+   Chiletrabajos lo requiere, abre Publicar Oferta desde el panel.
+
+Esta revisión local prepara el formulario. El botón final de Chiletrabajos
+queda disponible para revisión humana. El panel local informa si puede
+verificar el rellenado, pero no acredita una publicación real.
+
+El navegador usa un perfil local separado. La contraseña se introduce en
+Chiletrabajos.
+
+Pruebas de desarrollo: ejecuta python tools/chilebot-local/test_preview.py
+con Playwright para Python y Chromium disponibles. Las pruebas interceptan
+el sitio con un formulario controlado.
