@@ -98,20 +98,35 @@ async function connect(url){
  let next=0;
  const pending=new Map();
  ws.onmessage=event=>{
-  const message=JSON.parse(event.data);
-  pending.get(message.id)?.(message);
+  if(typeof event.data!=='string')return;
+  let message;
+  try{
+   message=JSON.parse(event.data);
+  }catch{
+   return;
+  }
+  const id=message?.id;
+  if(!Number.isSafeInteger(id))return;
+  const request=pending.get(id);
+  if(!request)return;
+  pending.delete(id);
+  clearTimeout(request.timer);
+  if(message.error)request.reject(Error('El navegador rechazó la operación.'));
+  else request.resolve(message.result);
+ };
+ ws.onclose=()=>{
+  for(const request of pending.values()){
+   clearTimeout(request.timer);
+   request.reject(Error('El navegador se desconectó.'));
+  }
+  pending.clear();
  };
  function send(method,params={}){
   return new Promise((resolve,reject)=>{
    if(ws.readyState!==WebSocket.OPEN){reject(Error('El navegador se desconectó.'));return}
    const id=++next;
    const timer=setTimeout(()=>{pending.delete(id);reject(Error('El navegador dejó de responder.'))},8000);
-   pending.set(id,message=>{
-    clearTimeout(timer);
-    pending.delete(id);
-    if(message.error)reject(Error('El navegador rechazó la operación.'));
-    else resolve(message.result);
-   });
+   pending.set(id,{timer,resolve,reject});
    ws.send(JSON.stringify({id,method,params}));
   });
  }
