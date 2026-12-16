@@ -22,7 +22,9 @@
 <p><button type="button" class="text-button" id="demo">Probar con un ejemplo de carpintero</button></p>
 <div class="layout"><div>
 
-<section class="card" id="oferta"><div class="card-head"><div><h2>Cuéntanos sobre la oferta</h2><p class="desc">Completa los datos obligatorios marcados en ámbar. El resto es opcional.</p></div></div><form id="job"><div class="grid">
+<section class="card" id="oferta"><div class="card-head"><div><h2>Cuéntanos sobre la oferta</h2><p class="desc">Completa los datos obligatorios marcados en ámbar. El resto es opcional.</p></div></div><div class="actions">
+<label class="text-button">Importar aviso de GALANT <input id="galant-offer" type="file" accept=".json,application/json"></label>
+</div><form id="job"><div class="grid">
 <label>Título *<input name="titulo" required placeholder="Ej. Carpinteros de obra"></label>
 <label>Vacantes *<input name="vacantes" type="number" value="1" min="1" max="9999" required></label>
 <label>Empresa que verán los postulantes *<input name="empresa" required placeholder="Nombre de la empresa"></label>
@@ -42,7 +44,7 @@
 <label>Solicitar pretensión de renta<select name="pretension"><option value="">Conservar valor del portal</option><option>Si</option><option>No</option></select></label>
 <label>Solicitar disponibilidad<select name="disponibilidad"><option value="">Conservar valor del portal</option><option>Si</option><option>No</option></select></label>
 <label>Publicación<select name="publicacion"><option>Publicación Gratuita</option></select></label>
-<label class="wide">Descripción de la oferta *<textarea name="descripcion" required placeholder="Funciones, requisitos y condiciones reales del trabajo."></textarea></label></div><div class="divider"></div><div class="actions"><button id="fill" type="submit">Preparar vista previa</button></div><p class="support" style="margin-top:12px">ChileBot completará los campos y dejará el formulario abierto para tu revisión.</p></form></section>
+<label class="wide">Descripción de la oferta *<textarea name="descripcion" required placeholder="Funciones, requisitos y condiciones reales del trabajo."></textarea></label></div><div class="divider"></div><div class="actions"><button id="fill" type="submit">Preparar vista previa</button> <button id="publish" type="button" hidden disabled>Confirmar publicación en Chiletrabajos</button></div><p class="support" style="margin-top:12px">ChileBot completará los campos y dejará el formulario abierto para tu revisión.</p></form></section>
 <section class="card" id="resultado"><h2>Estado</h2><div id="status" class="status" role="status" aria-live="polite">Listo para abrir Chiletrabajos.</div></section></div>
 <aside class="aside"><section class="card"><div class="eyebrow">Tu avance</div><h2>Prepara tu publicación</h2><p class="desc" id="count"></p><div class="progress-line"><div id="bar"></div></div><div id="pending" class="pending" aria-live="polite"></div><button id="review" type="button" class="text-button">Revisar datos pendientes →</button><div class="divider"></div><p class="support"><strong>Antes de publicar</strong><br>Verifica los datos en el portal y comprueba el resultado en Ofertas creadas antes de repetir un envío.</p></section><p class="support">Los campos y opciones pueden cambiar en Chiletrabajos. Revisa cualquier dato que el bot no pueda identificar.</p></aside></div></div></main></div><script>
 const form=document.querySelector('#job'),status=document.querySelector('#status');
@@ -51,7 +53,56 @@ function progress(){const req=[...form.querySelectorAll('[required]')],missing=r
 const openPortal = document.querySelector('#open');
 const connectionBadge = document.querySelector('#connection-status');
 const demoButton = document.querySelector('#demo');
-const buttons = [openPortal, demoButton, document.querySelector('#fill')];
+const publishButton = document.querySelector('#publish');
+const importOffer = document.querySelector('#galant-offer');
+const buttons = [openPortal, demoButton, document.querySelector('#fill'), importOffer];
+let requirementId = null;
+let previewToken = null;
+let rejectedToken = null;
+let waitingForPreview = false;
+let draftChanged = false;
+
+function showPublish(token, busy) {
+ previewToken = !draftChanged && token && token !== rejectedToken ? token : null;
+ publishButton.hidden = !previewToken;
+ publishButton.disabled = !previewToken || busy || starting;
+}
+
+importOffer.addEventListener('change', async () => {
+ const file = importOffer.files[0];
+ if (!file) return;
+ try {
+  if (file.size > 30000) throw Error('El archivo del aviso supera el tamaño permitido.');
+  const data = JSON.parse(await file.text());
+  if (data.schema !== 'galant.chiletrabajos.offer.v1'
+      || typeof data.requirementId !== 'string' || !/^[a-z0-9-]{1,100}$/i.test(data.requirementId)
+      || !data.offer || typeof data.offer !== 'object' || Array.isArray(data.offer)) {
+   throw Error('Selecciona un archivo de aviso descargado desde GALANT.');
+  }
+  form.reset();
+  for (const field of form.elements) {
+   if (!field.name || field.name === 'publicacion') continue;
+   const value = data.offer[field.name];
+   if (typeof value !== 'string') continue;
+   if (field.tagName === 'SELECT' && ![...field.options].some(option => option.value === value)) {
+    field.add(new Option(value, value));
+   }
+   field.value = value;
+  }
+  requirementId = data.requirementId;
+  draftChanged = true;
+  rejectedToken = previewToken;
+  showPublish(null, true);
+  progress();
+  status.textContent = 'Aviso importado de GALANT. Revisa los datos y prepara la vista previa.';
+  keepMessage = true;
+ } catch (error) {
+  status.textContent = error.message || 'No se pudo leer el aviso de GALANT.';
+  keepMessage = true;
+ } finally {
+  importOffer.value = '';
+ }
+});
 const connectionLabels = {
  connected: 'Conectado',
  'sign-in': 'Inicia sesión',
@@ -102,6 +153,8 @@ async function poll() {
   if (!response.ok) throw Error('Estado no disponible');
   const data = await response.json();
   showConnection(data.connection);
+  if (waitingForPreview && !data.busy && !starting) waitingForPreview = false;
+  if (!waitingForPreview) showPublish(data.preparedToken, data.busy);
   if (!starting) {
    if (!keepMessage) status.textContent = data.message;
    buttons.forEach(button => button.disabled = data.busy);
@@ -121,8 +174,28 @@ async function poll() {
 
 openPortal.onclick=()=>start('/open',{});
 demoButton.onclick=()=>start('/demo',{});
-form.addEventListener('input',progress);form.addEventListener('change',progress);document.querySelector('#review').onclick=()=>{const first=[...form.querySelectorAll('[required]')].find(el=>!el.checkValidity());if(first){first.focus();first.scrollIntoView({behavior:'smooth',block:'center'})}};
-form.onsubmit=e=>{e.preventDefault();start('/preview',Object.fromEntries(new FormData(form)))};
+form.addEventListener('input',()=>{
+ progress();
+ draftChanged = true;
+ if (previewToken) rejectedToken = previewToken;
+ showPublish(null, true);
+});form.addEventListener('change',progress);document.querySelector('#review').onclick=()=>{const first=[...form.querySelectorAll('[required]')].find(el=>!el.checkValidity());if(first){first.focus();first.scrollIntoView({behavior:'smooth',block:'center'})}};
+form.onsubmit=event=>{
+ event.preventDefault();
+ rejectedToken = previewToken;
+ waitingForPreview = true;
+ draftChanged = false;
+ showPublish(null, true);
+ start('/preview',{...Object.fromEntries(new FormData(form)),requirementId});
+};
+publishButton.onclick=()=>{
+ if (previewToken && window.confirm('¿Confirmas el envío real de este aviso con Publicación Gratuita en Chiletrabajos?')) {
+  const token = previewToken;
+  rejectedToken = token;
+  showPublish(null, true);
+  start('/publish',{token,confirmed:true});
+ }
+};
 poll();
 progress();
 </script></body></html>

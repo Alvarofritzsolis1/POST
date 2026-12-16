@@ -1,4 +1,4 @@
-(offer, expectedOrigin) => {
+(offer, expectedOrigin, mode='preview') => {
  if(location.origin!==expectedOrigin || !location.pathname.startsWith('/empleadores/')) return {waiting:true};
 const names={titulo:['Título','Titulo','Título de la oferta'],vacantes:['Vacantes','Número de vacantes','Cantidad de vacantes'],empresa:['Nombre empresa que verán los postulantes','Nombre de la empresa que saldrá en la publicación','Nombre empresa','Nombre de la empresa'],telefono:['Teléfono','Teléfono de contacto','si desea que lo contacten directamente'],email:['Email','Correo electrónico','Correo'],inicio:['Inicio de contratación','Inmediato, Una semana, Un mes'],duracion:['Duración trabajo','Duración del trabajo','Plazo fijo, Indefinido, Por Proyecto'],salario:['Salario $','Salario','Sueldo'],ubicacion:['Ciudad','Comuna','Lugar de trabajo'],categoria:['Categoría','Área'],pais:['País','Pais'],tipo_trabajo:['Tipo Trabajo','Tipo de trabajo'],confidencial:['Oferta Confidencial'],descripcion:['Descripción','Descripción de la oferta','Descripción Oferta']};
 const qs={curriculums:['¿Quieres Recibir los Curriculums en tu correo?','¿Recibir currículums en el correo?'],ocultar_email:['Ocultar Email'],inclusion:['¿Oferta elegible ley inclusión?'],pretension:['Solicitar pretensión de renta'],disponibilidad:['Solicitar disponibilidad']};
@@ -94,7 +94,7 @@ function findRadio(question, value) {
  return found.size === 1 ? [...found][0] : null;
 }
 
-function freePlan(form) {
+function freePlan(form, choose) {
  const radios = [...form.elements].filter(field => field.type === 'radio' && !field.disabled &&
   (form.id !== 'detalle_oferta' || field.name === 'publicacion'));
  const free = radios.filter(radio => {
@@ -110,7 +110,7 @@ function freePlan(form) {
  });
  if (free.length !== 1) return null;
  const radio = free[0];
- if (!radio.checked) radio.click();
+ if (choose && !radio.checked) radio.click();
  return radio;
 }
  const knownForm = document.getElementById('detalle_oferta');
@@ -121,6 +121,7 @@ function freePlan(form) {
   return {error: 'Cambió el formulario de publicación de Chiletrabajos.'};
  }
  if (!offer) return {ready: true};
+ const preparing = mode === 'preview';
 
  function findField(key, value) {
   const named = [...form.elements].filter(field => field.name === portalFields[key] && field.matches(control));
@@ -136,7 +137,7 @@ function freePlan(form) {
 
  const entries = Object.entries(offer).filter(([key, value]) => value && (names[key] || qs[key]));
  const failed = [];
- for (const [key, value] of entries) {
+ for (const [key, value] of preparing ? entries : []) {
   const field = findField(key, value);
   if (!field) {
    failed.push(key);
@@ -147,7 +148,7 @@ function freePlan(form) {
   }
  }
  if (failed.length) return {error: 'Campos sin verificar: ' + failed.join(', ')};
- const plan = freePlan(form);
+ const plan = freePlan(form, preparing);
  if (!plan?.checked) return {error: 'No se pudo verificar el plan gratuito.'};
 
  // Later selections can replace controls or overwrite values filled earlier.
@@ -162,5 +163,15 @@ function freePlan(form) {
   return {error: 'No se pudo verificar que el total del plan sea $0.'};
  }
  if (!form.checkValidity()) return {error: 'El portal indica que faltan datos válidos.'};
+ if (!preparing) {
+  const buttons = form.querySelectorAll('button#botonguardar');
+  const button = buttons[0];
+  if (location.origin !== 'https://www.chiletrabajos.cl' || location.pathname !== '/empleadores/publicar'
+    || !knownForm || buttons.length !== 1 || !visible(button)
+    || norm(button.textContent) !== 'finalizar y publicar oferta') {
+   return {error: 'El botón final de Chiletrabajos no está disponible.'};
+  }
+  if (mode === 'publish') button.click();
+ }
  return {ready: true};
 }

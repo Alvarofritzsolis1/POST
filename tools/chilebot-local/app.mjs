@@ -1,8 +1,8 @@
 import {spawn} from 'node:child_process';
-import {randomBytes} from 'node:crypto';
+import {createHash,randomBytes} from 'node:crypto';
 import {createServer} from 'node:http';
 import {existsSync,readFileSync,mkdirSync} from 'node:fs';
-import {readFile} from 'node:fs/promises';
+import {readFile,mkdir,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {homedir} from 'node:os';
 
@@ -29,7 +29,8 @@ const demoOffer={
 const profile=join(process.env.LOCALAPPDATA||homedir(),'ChileBot-CDP');
 const marker=join(profile,'DevToolsActivePort');
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-let target, state={busy:false,message:'Listo para preparar un aviso.'};
+let target, prepared, state={busy:false,message:'Listo para preparar un aviso.'};
+const previewLifetime=10*60*1000;
 
 function executable(){
  const roots=[process.env['ProgramFiles(x86)'],process.env.ProgramFiles,process.env.LOCALAPPDATA].filter(Boolean);
@@ -55,13 +56,13 @@ async function getTab(port,targetId){
  if(targetId){
   const page=pages.find(tab=>tab.id===targetId);
   if(!page)throw Error('No se pudo abrir la pestaña de prueba.');
-  return connect(page.webSocketDebuggerUrl);
+  return {...await connect(page.webSocketDebuggerUrl), id:page.id, port};
  }
  const isPortal=tab=>tab.url.startsWith(portal+'/empleadores/');
  target=pages.find(tab=>tab.id===target?.id && isPortal(tab))||pages.find(isPortal)
   ||pages.find(tab=>tab.id===target?.id)||pages[0];
  if(!target)throw Error('Abre una pestaña en el navegador de ChileBot.');
- return connect(target.webSocketDebuggerUrl);
+ return {...await connect(target.webSocketDebuggerUrl), id:target.id, port};
 }
 
 async function openBrowser(){
@@ -123,8 +124,49 @@ async function evaluate(tab,expression){
  return result.result.value;
 }
 
-function inspectForm(tab, offer, expectedOrigin){
- return evaluate(tab,'('+script+')('+JSON.stringify(offer)+','+JSON.stringify(expectedOrigin)+')');
+function inspectForm(tab, offer, expectedOrigin, mode='preview'){
+ return evaluate(tab,'('+script+')('+JSON.stringify(offer)+','+JSON.stringify(expectedOrigin)+','+JSON.stringify(mode)+')');
+}
+
+function preparedToken(){
+ return prepared && Date.now()<prepared.expires ? prepared.token : null;
+}
+
+async function publishPrepared(){
+ const draft=prepared;
+ prepared=null;
+ let tab;
+ let reserved=false;
+ try{
+  const port=await activePort();
+  if(port!==draft.port)return 'Se cerró el navegador de ChileBot. Prepara una nueva vista previa.';
+  tab=await getTab(port,draft.tabId);
+  if(await evaluate(tab,sessionExpression)!=='connected')return 'Inicia sesión y prepara una nueva vista previa.';
+  const check=await inspectForm(tab,draft.offer,portal,'check');
+  if(!check?.ready)return check?.error||'El formulario cambió. Prepara una nueva vista previa.';
+
+  const attempts=join(profile,'chiletrabajos-attempts');
+  await mkdir(attempts,{recursive:true});
+  const key=createHash('sha256').update(draft.requirementId
+   ? 'galant:'+draft.requirementId
+   : JSON.stringify(draft.offer)).digest('hex');
+  try{
+   await writeFile(join(attempts,key),new Date().toISOString(),{flag:'wx'});
+   reserved=true;
+  }catch(error){
+   if(error.code==='EEXIST')return 'Ya se registró un intento para este aviso. Revisa Ofertas creadas antes de volver a enviarlo.';
+   throw error;
+  }
+
+  await tab.send('Page.bringToFront');
+  const result=await inspectForm(tab,draft.offer,portal,'publish');
+  if(!result?.ready)return (result?.error||'El formulario cambió.')+' Revisa Ofertas creadas antes de reintentar.';
+  return 'Se activó Finalizar y Publicar Oferta. Confirma el resultado y el ID o enlace en Ofertas creadas.';
+ }catch(error){
+  return reserved?'Resultado del envío pendiente. Revisa Ofertas creadas antes de reintentar.':error.message;
+ }finally{
+  tab?.close();
+ }
 }
 
 async function runDemo(){
@@ -181,7 +223,7 @@ function validate(data){
  return offer;
 }
 
-async function run(offer){
+async function run(offer,requirementId){
  let tab;
  try{
   tab=await openTab();
@@ -212,7 +254,11 @@ async function run(offer){
   if(!result?.ready){
    return result?.error || 'El formulario de publicación no estuvo disponible. Revisa la sesión.';
   }
-  return 'Vista previa preparada en Chiletrabajos. Revisa allí los datos y el plan gratuito. La oferta todavía no se ha enviado.';
+  const available=await inspectForm(tab,offer,portal,'check');
+  if(available?.ready&&await evaluate(tab,sessionExpression)==='connected'){
+   prepared={token:randomBytes(24).toString('hex'), offer, requirementId, tabId:tab.id, port:tab.port, expires:Date.now()+previewLifetime};
+  }
+  return 'Vista previa preparada en Chiletrabajos. Revisa los datos y el plan gratuito antes de confirmar.';
  }catch(error){
   return error.message;
  }finally{tab?.close()}
@@ -237,18 +283,31 @@ const server=createServer(async(request,response)=>{
  }
  if(request.method==='GET'&&request.url==='/status'){
   const connection=await connectionStatus();
-  return json(response,200,{...state,connection});
+  return json(response,200,{...state,connection,preparedToken:preparedToken()});
  }
- if(request.method!=='POST'||!['/open','/preview','/demo'].includes(request.url))return json(response,404,{message:'Ruta no disponible.'});
+ if(request.method!=='POST'||!['/open','/preview','/demo','/publish'].includes(request.url))return json(response,404,{message:'Ruta no disponible.'});
  if(request.headers.origin!==origin||request.headers['x-chilebot']!==token)return json(response,403,{message:'Solicitud no autorizada.'});
  try{
   let body='';
   for await(const chunk of request){body+=chunk;if(body.length>30000)throw Error('Los datos superan el tamaño permitido.')}
-  const offer=request.url==='/preview'?validate(JSON.parse(body)):null;
   if(state.busy)return json(response,409,{message:'Hay una operación en curso.'});
+  const input=request.url==='/preview'?JSON.parse(body):null;
+  const offer=input?validate(input):null;
+  if(request.url==='/preview'&&!offer)throw Error('Datos inválidos.');
+  const requirementId=typeof input?.requirementId==='string'&&/^[a-z0-9-]{1,100}$/i.test(input.requirementId)
+   ? input.requirementId
+   : null;
+  if(request.url==='/publish'){
+   const confirmation=JSON.parse(body);
+   const ready=preparedToken();
+   if(!ready||confirmation?.token!==ready||confirmation?.confirmed!==true){
+    return json(response,409,{message:'Revisa una vista previa vigente y vuelve a confirmar el envío.'});
+   }
+  }
+  if(request.url==='/preview')prepared=null;
   state={busy:true,message:'Abriendo el navegador…'};
   json(response,202,state);
-  const operation=request.url==='/demo'?runDemo():run(offer);
+  const operation=request.url==='/publish'?publishPrepared():request.url==='/demo'?runDemo():run(offer,requirementId);
   operation.then(message=>{state={busy:false,message}});
  }catch(error){json(response,400,{message:error.message})}
 });

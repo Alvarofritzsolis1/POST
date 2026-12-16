@@ -43,6 +43,12 @@ El diagnóstico se basa en `faf407e` de GALANT POST, que incluye la revisión BN
 4. Enviar una vez y comprobar el aviso mediante una consulta oficial o en el panel. Contrastar el ID, el título, la empresa y el estado. Si está en moderación, conservar el estado pendiente y volver a consultar.
 5. Registrar fecha y hora con zona horaria, estado, ID, URL si existe y referencia a la evidencia. Si el envío devuelve un error ambiguo o se pierde la conexión, consultar el estado en el proveedor antes de cualquier reintento.
 
+## Demostración desde GALANT
+
+El flujo está disponible en la rama funcional, en **Red de Obras → Chiletrabajos**, para cuentas con acceso a la revisión de publicaciones. Carga solicitudes abiertas mediante el alcance de acceso existente y descarga un aviso con los datos públicos revisados. ChileBot lo importa sin credenciales y prepara la vista previa en el navegador de empleador. Para activar el botón final, el operador tiene que confirmar el envío de la vacante real. El bot comprueba otra vez la pestaña, la sesión, el formulario, los valores y el plan gratuito con total de $0. El registro local por solicitud impide que el mismo perfil envíe el aviso otra vez.
+
+La prueba automatizada comprueba por CDP que importar y preparar el aviso deja el envío en cero, que la confirmación activa el botón final una vez y que el registro local bloquea un intento posterior de la misma solicitud. Aprobaron la compilación de GALANT y una prueba de navegador que verificó la descarga del aviso sin exportar el detalle interno de la solicitud. La operación contra el portal real sigue pendiente de una vacante real y de confirmar el resultado en **Ofertas creadas**. El flujo se preparó en la rama funcional y requiere un despliegue autorizado para aparecer en el GALANT en uso.
+
 ## Borrador de aviso
 
 **Carpintero/a de obra**
@@ -55,8 +61,8 @@ Se propone solicitar experiencia en carpintería de obra y manejo de herramienta
 
 | Indicador | Resultado |
 | --- | --- |
-| Función de publicación implementada | Vista previa implementada. Envío real pendiente. |
-| Pruebas técnicas | Ocho pruebas en Chromium y un ensayo por CDP con el HTML aportado, procesado sin scripts ni conexiones al portal. Verificación en Windows y en una sesión autenticada activa pendientes. |
+| Función de publicación implementada | Preparación del aviso en GALANT, importación en ChileBot y activación del botón final tras la confirmación del operador. |
+| Pruebas técnicas | Once pruebas locales y compilación de GALANT aprobadas. El envío probado usa una página interceptada. |
 | Prueba real | Pendiente |
 | Errores críticos observados | 0 en las consultas públicas. Rellenado y envío sin evaluar. |
 | Evidencia de la oferta | Pendiente de ID, estado confirmado y URL si está disponible. |
