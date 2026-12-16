@@ -2,6 +2,7 @@ import {spawn} from 'node:child_process';
 import {randomBytes} from 'node:crypto';
 import {createServer} from 'node:http';
 import {existsSync,readFileSync,mkdirSync} from 'node:fs';
+import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {homedir} from 'node:os';
 
@@ -10,10 +11,11 @@ const origin='http://127.0.0.1:8766';
 const token=randomBytes(24).toString('hex');
 const html=readFileSync(new URL('./index.html',import.meta.url),'utf8').replace('__TOKEN__',token);
 const script=readFileSync(new URL('./portal.js',import.meta.url),'utf8');
+const sessionScript=readFileSync(new URL('./session.js',import.meta.url),'utf8');
 const profile=join(process.env.LOCALAPPDATA||homedir(),'ChileBot-CDP');
 const marker=join(profile,'DevToolsActivePort');
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-let browser, browserPort, target, state={busy:false,message:'Listo. Abre Chiletrabajos e inicia sesión.'};
+let target, state={busy:false,message:'Listo para preparar un aviso.'};
 
 function executable(){
  const roots=[process.env['ProgramFiles(x86)'],process.env.ProgramFiles,process.env.LOCALAPPDATA].filter(Boolean);
@@ -21,30 +23,45 @@ function executable(){
    || (process.platform==='win32'?null:'/usr/bin/chromium');
 }
 
+async function activePort(){
+ try{
+  const [port, endpoint]=(await readFile(marker,'utf8')).trim().split(/\r?\n/);
+  if(!/^\d{1,5}$/.test(port) || +port<1 || +port>65535 || !/^\/devtools\/browser\/[\da-f-]+$/i.test(endpoint))return null;
+  const response=await fetch('http://127.0.0.1:'+port+'/json/version',{signal:AbortSignal.timeout(1000)});
+  const {webSocketDebuggerUrl}=await response.json();
+  return webSocketDebuggerUrl==='ws://127.0.0.1:'+port+endpoint ? Number(port) : null;
+ }catch{
+  return null;
+ }
+}
+
+async function getTab(port){
+ const response=await fetch('http://127.0.0.1:'+port+'/json/list',{signal:AbortSignal.timeout(3500)});
+ const pages=(await response.json()).filter(tab=>tab.type==='page');
+ const isPortal=tab=>tab.url.startsWith(portal+'/empleadores/');
+ target=pages.find(tab=>tab.id===target?.id && isPortal(tab))||pages.find(isPortal)
+  ||pages.find(tab=>tab.id===target?.id)||pages[0];
+ if(!target)throw Error('Abre una pestaña en el navegador de ChileBot.');
+ return connect(target.webSocketDebuggerUrl);
+}
+
 async function openTab(){
- if(browser?.exitCode!==null || !browserPort){
+ let browserPort=await activePort();
+ if(!browserPort){
   const exe=executable();
   if(!exe)throw Error('Instala Microsoft Edge o Google Chrome.');
   mkdirSync(profile,{recursive:true});
-  const previous=existsSync(marker)?readFileSync(marker,'utf8'):'';
-  browser=spawn(exe,['--no-first-run','--remote-debugging-port=0','--user-data-dir='+profile,'about:blank'],{stdio:'ignore'});
-  browser.on('error',()=>{browserPort=null});
-  browserPort=null;
-  for(let i=0;i<50;i++){
-   const current=existsSync(marker)?readFileSync(marker,'utf8'):'';
-   if(current && current!==previous){
-    browserPort=Number(current.split('\n')[0]);
-    break;
-   }
+  const browser=spawn(exe,['--no-first-run','--remote-debugging-port=0','--user-data-dir='+profile,'about:blank'],{stdio:'ignore'});
+  let failed=false;
+  browser.on('error',()=>{failed=true});
+  for(let i=0;i<50&&!failed;i++){
+   browserPort=await activePort();
+   if(browserPort)break;
    await sleep(200);
   }
   if(!browserPort)throw Error('No se pudo iniciar el navegador de ChileBot. Cierra su ventana y vuelve a intentar.');
  }
- const response=await fetch('http://127.0.0.1:'+browserPort+'/json/list',{signal:AbortSignal.timeout(3500)});
- const pages=(await response.json()).filter(tab=>tab.type==='page');
- target=pages.find(tab=>tab.id===target?.id)||pages.find(tab=>tab.url.startsWith(portal+'/empleadores/'))||pages[0];
- if(!target)throw Error('Abre una pestaña en el navegador de ChileBot.');
- return connect(target.webSocketDebuggerUrl);
+ return getTab(browserPort);
 }
 
 async function connect(url){
@@ -83,6 +100,21 @@ async function evaluate(tab,expression){
  return result.result.value;
 }
 
+const sessionExpression='('+sessionScript+')('+JSON.stringify(portal)+')';
+async function connectionStatus(){
+ const port=await activePort();
+ if(!port)return 'closed';
+ let tab;
+ try{
+  tab=await getTab(port);
+  return await evaluate(tab,sessionExpression);
+ }catch{
+  return 'unknown';
+ }finally{
+  tab?.close();
+ }
+}
+
 const required=['titulo','vacantes','empresa','email','ubicacion','categoria','pais','tipo_trabajo','confidencial','descripcion'];
 function validate(data){
  if(!data || typeof data!=='object' || Array.isArray(data))throw Error('Datos inválidos.');
@@ -100,8 +132,10 @@ async function run(offer){
   tab=await openTab();
   await tab.send('Page.bringToFront');
   if(!offer){
-   await tab.send('Page.navigate',{url:portal+'/empleadores/index'});
-   return 'Portal abierto. Inicia sesión en el navegador de ChileBot.';
+   if(await evaluate(tab,sessionExpression)==='unknown'){
+    await tab.send('Page.navigate',{url:portal+'/empleadores/bienvenido'});
+   }
+   return 'Chiletrabajos abierto en el navegador de ChileBot.';
   }
   const location=await evaluate(tab,'location.href');
   if(!location?.startsWith(portal+'/empleadores/'))
@@ -138,7 +172,10 @@ const server=createServer(async(request,response)=>{
  if(request.method==='GET'&&request.url==='/'){
   response.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'});return response.end(html);
  }
- if(request.method==='GET'&&request.url==='/status')return json(response,200,state);
+ if(request.method==='GET'&&request.url==='/status'){
+  const connection=await connectionStatus();
+  return json(response,200,{...state,connection});
+ }
  if(request.method!=='POST'||!['/open','/preview'].includes(request.url))return json(response,404,{message:'Ruta no disponible.'});
  if(request.headers.origin!==origin||request.headers['x-chilebot']!==token)return json(response,403,{message:'Solicitud no autorizada.'});
  try{
