@@ -1,3 +1,4 @@
+import base64
 import json
 import os
 import shutil
@@ -14,7 +15,8 @@ from urllib.request import Request, urlopen
 from playwright.sync_api import sync_playwright
 
 WORKER = Path(__file__).with_name("worker.mjs")
-PORTAL = "https://www.chiletrabajos.cl"
+PORTAL = "https://chiletrabajos.cl"
+PUBLIC_PORTAL = "https://www.chiletrabajos.cl"
 EMPLOYER = PORTAL + "/empleadores/"
 TOKEN = "test-token-for-a-local-fixture-only"
 TITLE = "Carpintero de obra"
@@ -58,11 +60,22 @@ class WorkerTest(unittest.TestCase):
                         args=["--remote-debugging-port=0"]) as browser:
                     saved = []
                     delayed = False
+                    listing_available = True
                     screenshot = '<form action="/empleadores/login"><input type="password"></form>'
-                    form = FORM.replace("</form>",
+                    form = FORM.replace('action="/empleadores/publicar"', f'action="{PUBLIC_PORTAL}/empleadores/publicar"').replace("</form>",
                         '<button id="botonguardar" type="button">Finalizar y Publicar Oferta</button></form>'
                         '<a href="/empleadores/salir">Cerrar sesión</a>'
-                        '<script>document.querySelector("#botonguardar").onclick=()=>fetch("/empleadores/fixture-submit",{method:"POST"});</script>')
+                        '<script>document.querySelector("#botonguardar").onclick=async()=>{'
+                        'const receipt=await fetch("/empleadores/fixture-submit",{method:"POST"});'
+                        'location.href=await receipt.text();};</script>')
+
+                    def detail(id):
+                        return "/empleadores/detalle/" + base64.b64encode(str(id).encode()).decode()
+
+                    def listing_row(id):
+                        return (f'<tr><td><input type="checkbox"></td><td>Activa</td>'
+                                f'<td><div>{TITLE}</div><div>2026-12-16 / Concepción</div></td>'
+                                f'<td><a href="{detail(id)}">Ver Detalle</a></td></tr>')
 
                     def intercept(route):
                         url = route.request.url
@@ -71,13 +84,18 @@ class WorkerTest(unittest.TestCase):
                         elif url == EMPLOYER + "publicar":
                             route.fulfill(body=form, content_type="text/html; charset=utf-8")
                         elif url == EMPLOYER + "ofertas":
-                            row = f'<a href="/trabajo/carpintero-de-obra-765">{TITLE}</a>' if saved else ""
+                            row = listing_row(765) if saved else ""
                             if delayed:
-                                row += f'<a href="/trabajo/carpintero-de-obra-766">{TITLE}</a>'
-                            route.fulfill(body='<a href="/empleadores/salir">Cerrar sesión</a>' + row, content_type="text/html; charset=utf-8")
+                                row += listing_row(766) + listing_row(767)
+                            table = ('<table><tr><th></th><th>Estado</th><th>Título</th><th>Acciones</th></tr>'
+                                     + row + '</table>') if listing_available else ''
+                            route.fulfill(body='<a href="/empleadores/salir">Cerrar sesión</a>' + table,
+                                          content_type="text/html; charset=utf-8")
                         elif url == EMPLOYER + "fixture-submit":
                             saved.append(url)
-                            route.fulfill(body="accepted")
+                            route.fulfill(body=detail(764 + len(saved)))
+                        elif url.startswith(EMPLOYER + "detalle/"):
+                            route.fulfill(body='<h1>Tu oferta fue publicada correctamente</h1>', content_type="text/html")
                         else:
                             route.abort()
 
@@ -95,10 +113,16 @@ class WorkerTest(unittest.TestCase):
                     self.assertEqual(result["state"], "login")
                     self.assertGreater(len(result["image"]), 100)
                     page.goto(EMPLOYER + "publicar")
+                    listing_available = False
+                    self.assertEqual(call("/publish", {"id": "qa-1", "offer": OFFER})["state"], "validation_error")
+                    self.assertEqual(saved, [])
+                    self.assertEqual(call("/record?id=qa-1"), {"state": "new"})
+                    listing_available = True
                     result = call("/publish", {"id": "qa-1", "offer": OFFER})
                     self.assertEqual(result["state"], "published", result)
                     self.assertEqual(result["offerId"], "765")
-                    self.assertEqual(result["url"], PORTAL + "/trabajo/carpintero-de-obra-765")
+                    self.assertEqual(result["url"], PUBLIC_PORTAL + "/trabajo/765")
+                    self.assertEqual(result["portalStatus"], "Activa")
                     self.assertEqual(call("/publish", {"id": "qa-1", "offer": OFFER}), result)
                     self.assertEqual(call("/record?id=qa-1"), result)
                     self.assertEqual(len(saved), 1)
@@ -111,6 +135,7 @@ class WorkerTest(unittest.TestCase):
                     verified = call("/verify", {"id": "qa-2"})
                     self.assertEqual(verified["state"], "published")
                     self.assertEqual(verified["offerId"], "766")
+                    self.assertEqual(verified["portalStatus"], "Activa")
                     self.assertEqual(len(saved), 2)
             finally:
                 process.terminate()
