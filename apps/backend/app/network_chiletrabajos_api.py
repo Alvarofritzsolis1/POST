@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import json
 import re
+import socket
+from http.client import HTTPConnection, HTTPException as HTTPClientError
 from typing import Literal
-from urllib.error import HTTPError, URLError
+from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request as WorkerRequest, build_opener
 
@@ -22,6 +24,17 @@ from .security import administrator, authorized_user
 router = APIRouter(prefix="/api/v1/network/chiletrabajos", tags=["Chiletrabajos"])
 
 
+SOCKET_PATH = "/run/chiletrabajos/worker.sock"
+SOCKET_URL = "unix://" + SOCKET_PATH
+
+
+class LocalConnection(HTTPConnection):
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(self.timeout)
+        self.sock.connect(SOCKET_PATH)
+
+
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
@@ -34,6 +47,8 @@ def configuration(user):
     config = settings()
     if not config.chiletrabajos_org_id or user.org_id != config.chiletrabajos_org_id:
         return None
+    if config.chiletrabajos_worker_url == SOCKET_URL:
+        return config if len(config.chiletrabajos_worker_token) >= 32 else None
     address = urlsplit(config.chiletrabajos_worker_url)
     if (address.scheme not in {"http", "https"} or not address.hostname or address.username
             or address.password or address.path not in {"", "/"} or address.query or address.fragment
@@ -46,15 +61,24 @@ def worker(user, path, data=None, timeout=8):
     config = configuration(user)
     if not config:
         raise HTTPException(409, "Chiletrabajos no está conectado al servidor de esta organización.")
-    req = WorkerRequest(
-        config.chiletrabajos_worker_url.rstrip("/") + path,
-        data=json.dumps(data).encode() if data is not None else None,
-        headers={"Authorization": "Bearer " + config.chiletrabajos_worker_token,
-                 "Content-Type": "application/json"},
-    )
+    payload = json.dumps(data).encode() if data is not None else None
+    headers = {"Authorization": "Bearer " + config.chiletrabajos_worker_token,
+               "Content-Type": "application/json"}
     try:
-        with opener.open(req, timeout=timeout) as response:
-            result = json.loads(response.read(2_500_000))
+        if config.chiletrabajos_worker_url == SOCKET_URL:
+            connection = LocalConnection("localhost", timeout=timeout)
+            try:
+                connection.request("GET" if payload is None else "POST", path, body=payload, headers=headers)
+                with connection.getresponse() as response:
+                    if response.status != 200:
+                        raise HTTPError(path, response.status, "Worker error", response.headers, None)
+                    result = json.loads(response.read(2_500_000))
+            finally:
+                connection.close()
+        else:
+            req = WorkerRequest(config.chiletrabajos_worker_url.rstrip("/") + path, data=payload, headers=headers)
+            with opener.open(req, timeout=timeout) as response:
+                result = json.loads(response.read(2_500_000))
         if not isinstance(result, dict):
             raise ValueError("Invalid response")
         return result
@@ -62,7 +86,7 @@ def worker(user, path, data=None, timeout=8):
         if error.code == 409:
             raise HTTPException(409, "El navegador de Chiletrabajos está ocupado.") from None
         raise HTTPException(502, "El navegador de Chiletrabajos no pudo completar la operación.") from None
-    except (TimeoutError, URLError, ValueError):
+    except (OSError, HTTPClientError, ValueError):
         raise HTTPException(502, "Sin respuesta del navegador de Chiletrabajos. Consulta el estado antes de repetir.") from None
 
 

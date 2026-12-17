@@ -45,3 +45,52 @@ def test_publication_forwards_only_validated_offer_and_rejects_stale_request(mon
     assert calls[0][1]["id"] == "solicitud-1"
     assert calls[0][1]["offer"]["ocultar_email"] == "Si"
     assert "version" not in calls[0][1]["offer"]
+
+
+def test_local_channel_scope_auth_and_busy(tmp_path, monkeypatch):
+    import json
+    import socketserver
+    from http.server import BaseHTTPRequestHandler
+    from threading import Thread
+
+    path = str(tmp_path / "worker.sock")
+    monkeypatch.setattr(api, "SOCKET_PATH", path)
+    owner = SimpleNamespace(org_id="owner")
+    config = SimpleNamespace(chiletrabajos_org_id="owner", chiletrabajos_worker_url=api.SOCKET_URL,
+                             chiletrabajos_worker_token="local-test-token" * 3)
+    monkeypatch.setattr(api, "settings", lambda: config)
+    assert api.configuration(SimpleNamespace(org_id="outside")) is None
+    requests = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            requests.append((self.path, self.headers["Authorization"]))
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"state":"not_connected"}')
+
+        def do_POST(self):
+            requests.append((self.path, json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+            self.send_response(409)
+            self.end_headers()
+
+    with socketserver.UnixStreamServer(path, Handler) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            assert api.worker(owner, "/status") == {"state": "not_connected"}
+            with pytest.raises(HTTPException) as busy:
+                api.worker(owner, "/login/open", {})
+            assert busy.value.status_code == 409
+            assert requests == [("/status", "Bearer " + config.chiletrabajos_worker_token), ("/login/open", {})]
+        finally:
+            server.shutdown()
+            thread.join()
+    with pytest.raises(HTTPException) as unavailable:
+        api.worker(owner, "/status")
+    assert unavailable.value.status_code == 502
+    config.chiletrabajos_worker_url = "unix:///another/socket"
+    assert api.configuration(owner) is None

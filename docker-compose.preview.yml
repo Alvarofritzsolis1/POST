@@ -86,7 +86,9 @@ services:
       GALANCITO_MEMORY_RESERVE_MB: ${GALANCITO_MEMORY_RESERVE_MB:-1536}
       GALANT_FINETUNE_METRICS_SECRET: ${GALANT_FINETUNE_METRICS_SECRET:-}
 
-    volumes: ["./preview-storage:/data/private"]
+    volumes:
+      - ./preview-storage:/data/private
+      - /opt/galant-chiletrabajos/ipc:/run/chiletrabajos:ro
     depends_on: {db: {condition: service_healthy}}
     networks: [internal, galancito-egress, cpu-lora-egress]
     healthcheck:

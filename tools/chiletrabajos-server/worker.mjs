@@ -1,7 +1,7 @@
 import {createServer} from 'node:http';
 import {spawn} from 'node:child_process';
 import {timingSafeEqual} from 'node:crypto';
-import {mkdir, open, readFile, rename, writeFile} from 'node:fs/promises';
+import {chmod, lstat, mkdir, open, readFile, rename, unlink, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {connect,evaluate} from '../chilebot-local/cdp.mjs';
 import {readPublication} from './listing.mjs';
@@ -257,7 +257,7 @@ async function body(request){
  return JSON.parse(text||'{}');
 }
 
-createServer(async(request,response)=>{
+const server=createServer(async(request,response)=>{
  if(!authorized(request))return json(response,403,{state:'forbidden'});
  const url=new URL(request.url,'http://localhost');
  if(request.method==='GET'&&url.pathname==='/record'){
@@ -288,4 +288,16 @@ createServer(async(request,response)=>{
  }catch{
   return json(response,400,{state:'unavailable'});
  }finally{occupied=false;}
-}).listen(port,hostname);
+});
+
+// The VPS runs one systemd unit. Remove only a stale socket after a restart.
+const socketPath=process.env.CHILETRABAJOS_SOCKET;
+if(socketPath){
+ try{
+  if(!(await lstat(socketPath)).isSocket())throw Error('Ruta de socket ocupada.');
+  await unlink(socketPath);
+ }catch(error){if(error.code!=='ENOENT')throw error;}
+ server.listen(socketPath,async()=>{await chmod(socketPath,0o660);});
+}else{
+ server.listen(port,hostname);
+}

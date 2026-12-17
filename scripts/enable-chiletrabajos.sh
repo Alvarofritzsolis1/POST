@@ -24,16 +24,8 @@ h=json.load(sys.stdin)
 sys.exit(0 if h.get("status")=="ok" and h.get("commit")==os.environ["SOURCE_COMMIT"] else 1)'
 }
 health
-# Only accept a private IPv4 gateway of a bridge attached to the running API.
-gateway=$(docker inspect "$api_id" --format '{{json .NetworkSettings.Networks}}' |
-    python3 -c 'import ipaddress,json,sys
-for net in json.load(sys.stdin).values():
-    if not net.get("Gateway"): continue
-    ip=ipaddress.ip_address(net["Gateway"])
-    if any(ip in ipaddress.ip_network(c) for c in ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16")):
-        print(ip)
-        break
-else: sys.exit("No se encontró una puerta de enlace privada para la API")')
+api_gid=$("${dc[@]}" exec -T api id -g)
+[[ "$api_gid" =~ ^[1-9][0-9]*$ ]]
 config=/etc/galant/chiletrabajos-worker.env
 selected=${2:-}
 if [[ -f "$config" ]]; then
@@ -109,6 +101,10 @@ if (( ${#packages[@]} )); then
 fi
 "$chrome" --version
 getent passwd galant-chiletrabajos >/dev/null || useradd --system --user-group --create-home --shell /usr/sbin/nologin galant-chiletrabajos
+# The setgid directory gives each new socket the API group, even after reboot.
+# Only the worker can create files. The API mounts this one directory read-only.
+install -d -o galant-chiletrabajos -g "$api_gid" -m 2710 "$root/ipc"
+chmod 2710 "$root/ipc"
 install -d -m 0700 /etc/galant
 service=galant-chiletrabajos.service
 unit=/etc/systemd/system/$service
@@ -150,42 +146,55 @@ install -m 0644 tools/chiletrabajos-server/{worker,listing}.mjs "$release/tools/
 install -m 0644 tools/chilebot-local/{cdp.mjs,portal.js,session.js} "$release/tools/chilebot-local/"
 chmod 0755 "$release" "$release/tools"
 trap rollback EXIT
-printf 'CHILETRABAJOS_WORKER_TOKEN=%s\nCHILETRABAJOS_ORG_ID=%s\nCHILETRABAJOS_BIND=%s\nCHILETRABAJOS_CHROMIUM=%s\n' \
-    "$token" "$org" "$gateway" "$chrome" > "$config"
+printf 'CHILETRABAJOS_WORKER_TOKEN=%s\nCHILETRABAJOS_ORG_ID=%s\nCHILETRABAJOS_SOCKET=%s\nCHILETRABAJOS_CHROMIUM=%s\n' \
+    "$token" "$org" "$root/ipc/worker.sock" "$chrome" > "$config"
 chmod 600 "$config"
 sed "s|/opt/galant-post|$release|g;s|/usr/bin/node|$node|;s/^After=network-online.target$/After=network-online.target docker.service/" \
     tools/chiletrabajos-server/chiletrabajos-worker.service > "$unit"
 chmod 644 "$unit"
 systemctl daemon-reload
 systemctl restart "$service"
-# Test the browser before touching the API. Never log login images or tokens.
-python3 - "$config" "$gateway" <<'PY'
-import json, sys, time
-from pathlib import Path
-from urllib.request import build_opener, ProxyHandler, Request
-token = dict(line.split("=", 1) for line in Path(sys.argv[1]).read_text().splitlines())["CHILETRABAJOS_WORKER_TOKEN"]
-req = Request("http://" + sys.argv[2] + ":8767/login/open", data=b"{}", headers={"Authorization": "Bearer " + token})
-for attempt in range(3):
-    time.sleep(2)
-    try:
-        with build_opener(ProxyHandler({})).open(req, timeout=30) as response:
-            result = json.load(response)
-        if result["state"] == "connected" or (result["state"] == "login" and result.get("image")):
-            break
-    except OSError:
-        pass
-else:
-    sys.exit("El navegador no abrió Chiletrabajos. La configuración de la API sigue intacta.")
-PY
+# Use the actual API container and UID before changing the live environment.
+# Only this probe process gets the candidate configuration via stdin.
+probe='
+import sys
+from app.config import settings
+from app.network_chiletrabajos_api import worker, SOCKET_URL
+from types import SimpleNamespace
+c=settings()
+if sys.argv[1]=="preflight":
+    c.chiletrabajos_org_id=sys.stdin.readline().strip()
+    c.chiletrabajos_worker_token=sys.stdin.readline().strip()
+    c.chiletrabajos_worker_url=SOCKET_URL
+if not (c.javiera_calc_secret and c.javiera_calc_url):
+    raise SystemExit("Falta la configuración de Javiera")
+if c.chiletrabajos_worker_url!=SOCKET_URL:
+    raise SystemExit("Falta el canal local de Chiletrabajos")
+u=SimpleNamespace(org_id=c.chiletrabajos_org_id)
+status=worker(u,"/status")
+if status.get("state") not in ("connected","not_connected"):
+    raise SystemExit("Estado de conexión desconocido")
+r=worker(u,"/login/open",{},timeout=24)
+if r.get("state")!="connected" and not (r.get("state")=="login" and r.get("image")):
+    raise SystemExit("No se verificó la pantalla de empleador")
+print("CHILETRABAJOS_"+sys.argv[1].upper()+"="+r["state"])
+'
+for attempt in {1..3}; do
+    sleep 2
+    if printf '%s\n' "$org" "$token" | "${dc[@]}" exec -T api python -c "$probe" preflight; then
+        break
+    fi
+    if (( attempt == 3 )); then echo "No se cambió la API" >&2; exit 1; fi
+done
 install -m 0600 .env.preview "$backup"
 api_changed=1
-python3 - "$config" "$gateway" <<'PY'
+python3 - "$config" <<'PY'
 import os, sys, tempfile
 from pathlib import Path
 path = Path(".env.preview")
 config = dict(line.split("=", 1) for line in Path(sys.argv[1]).read_text().splitlines())
 values = {key: config[key] for key in ("CHILETRABAJOS_WORKER_TOKEN", "CHILETRABAJOS_ORG_ID")}
-values["CHILETRABAJOS_WORKER_URL"] = "http://" + sys.argv[2] + ":8767"
+values["CHILETRABAJOS_WORKER_URL"] = "unix:///run/chiletrabajos/worker.sock"
 lines = [line for line in path.read_text().splitlines() if line.partition("=")[0].strip() not in values]
 with tempfile.NamedTemporaryFile(mode="w", dir=".", prefix=".env.preview.", delete=False) as tmp:
     tmp.write("\n".join(lines + [k + "=" + v for k, v in values.items()]) + "\n")
@@ -193,17 +202,6 @@ os.replace(tmp.name, path)
 PY
 "${dc[@]}" up -d --no-deps --no-build --wait --wait-timeout 120 api
 health
-"${dc[@]}" exec -T api python -c '
-from app.config import settings
-from app.network_chiletrabajos_api import worker
-from types import SimpleNamespace
-c=settings()
-if not (c.javiera_calc_secret and c.javiera_calc_url):
-    raise SystemExit("Falta la configuración de Javiera")
-r=worker(SimpleNamespace(org_id=c.chiletrabajos_org_id),"/login/open",{},timeout=24)
-if r.get("state")!="connected" and not (r.get("state")=="login" and r.get("image")):
-    raise SystemExit("No se verificó la pantalla de empleador")
-print("CHILETRABAJOS_CONNECTION="+r["state"])
-'
+"${dc[@]}" exec -T api python -c "$probe" connection
 systemctl enable "$service"
 echo "GALANT_HEALTH=ok COMMIT=$SOURCE_COMMIT"
