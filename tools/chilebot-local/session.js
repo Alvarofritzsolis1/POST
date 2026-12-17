@@ -2,8 +2,10 @@
  const origins = [portal].flat();
  if (!origins.includes(location.origin) || !location.pathname.startsWith('/empleadores/')) return 'unknown';
  const pathIs = (href, path) => {
-  const url = new URL(href);
-  return origins.includes(url.origin) && url.pathname === path;
+  try {
+   const url = new URL(href);
+   return origins.includes(url.origin) && url.pathname.replace(/\/$/, '') === path;
+  } catch { return false; }
  };
  const login = [...document.forms].some(form =>
   pathIs(form.action, '/empleadores/login') && form.querySelector('input[type="password"]'));

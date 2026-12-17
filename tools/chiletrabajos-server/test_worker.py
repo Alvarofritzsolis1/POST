@@ -61,6 +61,9 @@ class WorkerTest(unittest.TestCase):
                     saved = []
                     delayed = False
                     listing_available = True
+                    fail_form = False
+                    fail_list = False
+                    resources = []
                     screenshot = '<form action="/empleadores/login"><input type="password"></form>'
                     form = FORM.replace('action="/empleadores/publicar"', f'action="{PUBLIC_PORTAL}/empleadores/publicar"').replace("</form>",
                         '<button id="botonguardar" type="button">Finalizar y Publicar Oferta</button></form>'
@@ -68,6 +71,13 @@ class WorkerTest(unittest.TestCase):
                         '<script>document.querySelector("#botonguardar").onclick=async()=>{'
                         'const receipt=await fetch("/empleadores/fixture-submit",{method:"POST"});'
                         'location.href=await receipt.text();};</script>')
+
+                    # A slow image keeps readyState interactive. The real form is usable.
+                    form += '<img src="/delayed-image"><a href="http://[">bad link</a>'
+                    form = form.replace(
+                        '<label>Título', '<input type="hidden" name="method" value="unused"><label>Título')
+                    form = form.replace('<option>Full-time</option>', '<option>Full-time</option><option>Part-time &amp; Full-time</option>')
+                    form = form.replace('</form>', '<select name="ocultar_email"><option>Si</option></select></form>')
 
                     def detail(id):
                         return "/empleadores/detalle/" + base64.b64encode(str(id).encode()).decode()
@@ -82,8 +92,18 @@ class WorkerTest(unittest.TestCase):
                         if url == EMPLOYER + "welcome":
                             route.fulfill(body=screenshot, content_type="text/html")
                         elif url == EMPLOYER + "publicar":
+                            if fail_form:
+                                route.abort()
+                            else:
+                                route.fulfill(body='<script>location.replace("/empleadores/publicar/")</script>', content_type="text/html")
+                        elif url == EMPLOYER + "publicar/":
                             route.fulfill(body=form, content_type="text/html; charset=utf-8")
+                        elif url == PORTAL + "/delayed-image":
+                            resources.append(route)
                         elif url == EMPLOYER + "ofertas":
+                            if fail_list:
+                                route.abort()
+                                return
                             row = listing_row(765) if saved else ""
                             if delayed:
                                 row += listing_row(766) + listing_row(767)
@@ -112,13 +132,41 @@ class WorkerTest(unittest.TestCase):
                     result = call("/login/open", {})
                     self.assertEqual(result["state"], "login")
                     self.assertGreater(len(result["image"]), 100)
-                    page.goto(EMPLOYER + "publicar")
+                    page.goto(EMPLOYER + "publicar", wait_until="domcontentloaded")
+                    page.wait_for_url(EMPLOYER + "publicar/", wait_until="domcontentloaded")
+                    check = subprocess.Popen(["node", str(WORKER), "--check-portal"],
+                                             env={**os.environ, "CHILETRABAJOS_DATA_DIR": root},
+                                             stdout=subprocess.PIPE, text=True)
+                    deadline = time.monotonic() + 25
+                    while check.poll() is None and time.monotonic() < deadline:
+                        page.wait_for_timeout(70)
+                    output = check.communicate(timeout=2)[0]
+                    self.assertEqual(check.returncode, 0, output)
+                    self.assertIn("EMPLOYER_FORM=ready", output)
+                    self.assertIn("EMPLOYER_LISTING=ready", output)
+                    self.assertEqual(saved, [])
+                    self.assertEqual(page.locator('[name="titulo_oferta"]').input_value(), "")
+                    fail_form = True
+                    failed = call("/publish", {"id": "qa-1", "offer": OFFER})
+                    self.assertEqual(failed["stage"], "form")
+                    self.assertIn("No se envió", failed["message"])
+                    fail_form = False
+                    fail_list = True
+                    failed = call("/publish", {"id": "qa-1", "offer": OFFER})
+                    self.assertEqual(failed["stage"], "listing")
+                    self.assertIn("No se envió", failed["message"])
+                    fail_list = False
+                    self.assertEqual(saved, [])
+                    self.assertEqual(call("/record?id=qa-1"), {"state": "new"})
                     listing_available = False
                     self.assertEqual(call("/publish", {"id": "qa-1", "offer": OFFER})["state"], "validation_error")
                     self.assertEqual(saved, [])
                     self.assertEqual(call("/record?id=qa-1"), {"state": "new"})
                     listing_available = True
-                    result = call("/publish", {"id": "qa-1", "offer": OFFER})
+                    result = call("/publish", {"id": "qa-1", "offer": {
+                        **OFFER, "tipo_trabajo": "Part-time & Full-time", "ocultar_email": "Si",
+                        "descripcion": "Se busca equipo con experiencia en pintura de casas.\nDisponibilidad inmediata.",
+                    }})
                     self.assertEqual(result["state"], "published", result)
                     self.assertEqual(result["offerId"], "765")
                     self.assertEqual(result["url"], PUBLIC_PORTAL + "/trabajo/765")
@@ -137,6 +185,9 @@ class WorkerTest(unittest.TestCase):
                     self.assertEqual(verified["offerId"], "766")
                     self.assertEqual(verified["portalStatus"], "Activa")
                     self.assertEqual(len(saved), 2)
+                    for resource in resources:
+                        resource.abort()
+                    page.wait_for_timeout(100)
             finally:
                 process.terminate()
                 process.wait(timeout=5)

@@ -2,7 +2,7 @@
 // listing and receipt so unrelated links cannot confirm a publication.
 export function readPublication(origins, title, mode) {
  const current = new URL(location.href);
- if (!origins.includes(current.origin) || document.readyState !== 'complete') return null;
+ if (!origins.includes(current.origin) || document.readyState === 'loading') return null;
  const clean = value => value.normalize('NFC').replace(/\s+/g, ' ').trim();
  const normalize = value => clean(value).toLowerCase();
 
@@ -41,7 +41,7 @@ export function readPublication(origins, title, mode) {
     .map(node => node.innerText)];
    if (!labels.some(label => label && normalize(label) === wanted)) continue;
    const ids = new Set([...(row.cells[actionsIndex]?.querySelectorAll('a[href]') ?? [])]
-    .map(link => offerId(new URL(link.href))).filter(Boolean));
+    .map(link => { try { return offerId(new URL(link.href)); } catch { return null; } }).filter(Boolean));
    for (const id of ids) {
     const previous = matches.get(id);
     matches.set(id, ids.size > 1 || (previous !== undefined && previous !== status) ? '' : status);
