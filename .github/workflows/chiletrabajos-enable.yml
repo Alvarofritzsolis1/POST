@@ -1,6 +1,14 @@
 name: GALANT - Habilitar Chiletrabajos
 on:
   workflow_dispatch:
+    inputs:
+      organization_id:
+        description: ID de organización (opcional si solo existe una o ya está configurada)
+        required: false
+        type: string
+concurrency:
+  group: galant-post-vps-preview
+  cancel-in-progress: false
 permissions:
   contents: read
 jobs:
@@ -30,17 +38,20 @@ jobs:
           ssh-keygen -y -f "$RUNNER_TEMP/galant_readonly_key" >/dev/null
       - name: Habilitar y comprobar Chiletrabajos sin publicar ofertas
         shell: bash
+        env:
+          ORG_ID: ${{ inputs.organization_id }}
         run: |
           set -Eeuo pipefail
+          [[ "$ORG_ID" =~ ^[a-zA-Z0-9-]{0,100}$ ]]
           ssh -i "$RUNNER_TEMP/galant_readonly_key" \
             -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$RUNNER_TEMP/galant_readonly_hosts" \
             -o ConnectTimeout=15 -p "$VPS_PORT" \
-            "$VPS_USER@$VPS_HOST" "bash -s -- '$GITHUB_SHA'" <<'REMOTE'
+            "$VPS_USER@$VPS_HOST" "bash -s -- '$GITHUB_SHA' '$ORG_ID'" <<'REMOTE'
           set -Eeuo pipefail
           cd /opt/galant-post
           test "$(git rev-parse HEAD)" = "$1"
-          bash scripts/enable-chiletrabajos.sh
+          bash scripts/enable-chiletrabajos.sh "$1" "$2" </dev/null
           REMOTE
       - name: Destruir archivos temporales de SSH
         if: always()
