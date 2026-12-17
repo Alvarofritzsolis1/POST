@@ -43,10 +43,19 @@ assert re.fullmatch(r"[0-9a-f]{64}",values["CHILETRABAJOS_WORKER_TOKEN"])
 assert re.fullmatch(r"[A-Za-z0-9-]{1,100}",values["CHILETRABAJOS_ORG_ID"])
 PY
 # Use the host sandbox, since default Docker isolation blocks Chromium namespaces.
-command -v node >/dev/null
-node -e 'if(Number(process.versions.node.split(".")[0])<22)process.exit(1)'
-command -v chromium >/dev/null
-command -v xvfb-run >/dev/null
+if ! command -v node >/dev/null || ! node -e 'if(Number(process.versions.node.split(".")[0])<22)process.exit(1)'; then
+    echo "Se requiere Node.js 22 o superior en el VPS" >&2
+    exit 1
+fi
+if ! command -v chromium >/dev/null || ! command -v xvfb-run >/dev/null; then
+    . /etc/os-release
+    if [[ "$ID" != debian ]]; then
+        echo "Instala Chromium con sandbox y Xvfb para esta distribución antes de continuar" >&2
+        exit 1
+    fi
+    apt-get update
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-remove chromium chromium-sandbox xvfb xauth
+fi
 gateway=$(docker network inspect "$network" --format '{{(index .IPAM.Config 0).Gateway}}')
 test -n "$gateway"
 getent passwd galant-chiletrabajos >/dev/null || useradd --system --create-home galant-chiletrabajos
