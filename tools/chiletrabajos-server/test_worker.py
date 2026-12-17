@@ -15,8 +15,7 @@ from urllib.request import Request, urlopen
 from playwright.sync_api import sync_playwright
 
 WORKER = Path(__file__).with_name("worker.mjs")
-PORTAL = "https://chiletrabajos.cl"
-PUBLIC_PORTAL = "https://www.chiletrabajos.cl"
+PORTAL = "https://www.chiletrabajos.cl"
 EMPLOYER = PORTAL + "/empleadores/"
 TOKEN = "test-token-for-a-local-fixture-only"
 TITLE = "Carpintero de obra"
@@ -62,10 +61,13 @@ class WorkerTest(unittest.TestCase):
                     delayed = False
                     listing_available = True
                     fail_form = False
+                    redirect_to_plan = False
+                    bare_requests = []
                     fail_list = False
                     resources = []
+                    hold_image = False
                     screenshot = '<form action="/empleadores/login"><input type="password"></form>'
-                    form = FORM.replace('action="/empleadores/publicar"', f'action="{PUBLIC_PORTAL}/empleadores/publicar"').replace("</form>",
+                    form = FORM.replace('action="/empleadores/publicar"', f'action="{PORTAL}/empleadores/publicar"').replace("</form>",
                         '<button id="botonguardar" type="button">Finalizar y Publicar Oferta</button></form>'
                         '<a href="/empleadores/salir">Cerrar sesión</a>'
                         '<script>document.querySelector("#botonguardar").onclick=async()=>{'
@@ -89,17 +91,32 @@ class WorkerTest(unittest.TestCase):
 
                     def intercept(route):
                         url = route.request.url
-                        if url == EMPLOYER + "welcome":
+                        if url == "https://chiletrabajos.cl/empleadores/welcome":
+                            bare_requests.append(url)
+                            route.fulfill(body=screenshot, content_type="text/html")
+                        elif url.startswith("https://chiletrabajos.cl/"):
+                            bare_requests.append(url)
+                            route.fulfill(body=f'<script>location.replace("{EMPLOYER}bienvenido")</script>', content_type="text/html")
+                        elif url == EMPLOYER + "bienvenido":
+                            route.fulfill(body='<a href="/empleadores/salir">Cerrar sesión</a>', content_type="text/html")
+                        elif url == EMPLOYER + "welcome":
                             route.fulfill(body=screenshot, content_type="text/html")
                         elif url == EMPLOYER + "publicar":
-                            if fail_form:
+                            if redirect_to_plan:
+                                route.fulfill(body='<script>location.replace("/empleadores/planes/landing")</script>', content_type="text/html")
+                            elif fail_form:
                                 route.abort()
                             else:
                                 route.fulfill(body='<script>location.replace("/empleadores/publicar/")</script>', content_type="text/html")
+                        elif url == EMPLOYER + "planes/landing":
+                            route.fulfill(body='<a href="/empleadores/salir">Cerrar sesión</a>', content_type="text/html")
                         elif url == EMPLOYER + "publicar/":
                             route.fulfill(body=form, content_type="text/html; charset=utf-8")
                         elif url == PORTAL + "/delayed-image":
-                            resources.append(route)
+                            if hold_image:
+                                resources.append(route)
+                            else:
+                                route.abort()
                         elif url == EMPLOYER + "ofertas":
                             if fail_list:
                                 route.abort()
@@ -146,16 +163,29 @@ class WorkerTest(unittest.TestCase):
                     self.assertIn("EMPLOYER_LISTING=ready", output)
                     self.assertEqual(saved, [])
                     self.assertEqual(page.locator('[name="titulo_oferta"]').input_value(), "")
+                    self.assertEqual(bare_requests, [])
+                    self.assertIn("EMPLOYER_ROUTE=expected HOST=www", output)
+                    redirect_to_plan = True
+                    plan = call("/publish", {"id": "qa-1", "offer": OFFER})
+                    self.assertIn("pantalla de planes", plan["message"])
+                    self.assertEqual(call("/record?id=qa-1"), {"state": "new"})
+                    self.assertEqual(saved, [])
+                    redirect_to_plan = False
                     fail_form = True
                     failed = call("/publish", {"id": "qa-1", "offer": OFFER})
                     self.assertEqual(failed["stage"], "form")
                     self.assertIn("No se envió", failed["message"])
                     fail_form = False
+                    hold_image = True
                     fail_list = True
                     failed = call("/publish", {"id": "qa-1", "offer": OFFER})
                     self.assertEqual(failed["stage"], "listing")
                     self.assertIn("No se envió", failed["message"])
                     fail_list = False
+                    hold_image = False
+                    self.assertTrue(resources)
+                    for resource in resources:
+                        resource.abort()
                     self.assertEqual(saved, [])
                     self.assertEqual(call("/record?id=qa-1"), {"state": "new"})
                     listing_available = False
@@ -169,7 +199,7 @@ class WorkerTest(unittest.TestCase):
                     }})
                     self.assertEqual(result["state"], "published", result)
                     self.assertEqual(result["offerId"], "765")
-                    self.assertEqual(result["url"], PUBLIC_PORTAL + "/trabajo/765")
+                    self.assertEqual(result["url"], PORTAL + "/trabajo/765")
                     self.assertEqual(result["portalStatus"], "Activa")
                     self.assertEqual(call("/publish", {"id": "qa-1", "offer": OFFER}), result)
                     self.assertEqual(call("/record?id=qa-1"), result)
@@ -185,8 +215,7 @@ class WorkerTest(unittest.TestCase):
                     self.assertEqual(verified["offerId"], "766")
                     self.assertEqual(verified["portalStatus"], "Activa")
                     self.assertEqual(len(saved), 2)
-                    for resource in resources:
-                        resource.abort()
+                    self.assertEqual(bare_requests, [])
                     page.wait_for_timeout(100)
             finally:
                 process.terminate()

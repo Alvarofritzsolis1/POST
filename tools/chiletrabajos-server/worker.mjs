@@ -9,7 +9,8 @@ import {readPublication} from './listing.mjs';
 const checking=process.argv[2]==='--check-portal';
 const site='https://www.chiletrabajos.cl';
 const origins=[site,'https://chiletrabajos.cl'];
-const employer='https://chiletrabajos.cl/empleadores/';
+// Match the host of the employer login form even when its session is host-only.
+const employer=site+'/empleadores/';
 const hostname=process.env.CHILETRABAJOS_BIND||'127.0.0.1';
 const port=Number(process.env.CHILETRABAJOS_PORT||8767);
 const secret=process.env.CHILETRABAJOS_WORKER_TOKEN||'';
@@ -72,6 +73,32 @@ const form=(page,offer,mode)=>evaluate(page,'('+script+')('+JSON.stringify(offer
 const publicationPage=(page,title,mode)=>evaluate(page,
  '('+readPublication.toString()+')('+JSON.stringify(origins)+','+JSON.stringify(title)+','+JSON.stringify(mode)+')');
 
+// Never log the actual destination, query string or page contents.
+function destination(current){
+ if(!origins.includes(current.origin))return 'external';
+ const path=current.pathname.replace(/\/$/,'');
+ if(/^\/empleadores\/(welcome|login)$/.test(path))return 'login';
+ if(/^\/empleadores\/(bienvenido|inicio|dashboard)$/.test(path))return 'dashboard';
+ if(/^\/empleadores\/(planes|plan|comprar|pago)(\/|$)/.test(path))return 'plans';
+ if(/^\/empleadores\/(validar|verificar|validacion|verificacion|activar|confirmar)/.test(path))return 'verification';
+ if(/^\/empleadores\/(perfil|empresa|datos|configuracion)/.test(path))return 'profile';
+ if(/^\/empleadores\/publicar$/.test(path))return 'publish';
+ if(/^\/empleadores\/ofertas$/.test(path))return 'offers';
+ return 'other';
+}
+const redirects={
+ login:'Chiletrabajos pidió iniciar sesión de nuevo.',
+ dashboard:'Chiletrabajos volvió al panel del empleador. Revisa los avisos de la cuenta en el portal.',
+ plans:'Chiletrabajos abrió la pantalla de planes. Revisa la disponibilidad de publicaciones gratuitas.',
+ verification:'Chiletrabajos pidió verificar la cuenta de empleador. Completa la verificación en el portal.',
+ profile:'Chiletrabajos abrió el perfil de empresa. Revisa los datos pendientes en el portal.',
+ external:'Chiletrabajos salió del portal de empleadores.',
+ other:'Chiletrabajos abrió otra pantalla. Revisa el panel del empleador.',
+};
+class RedirectError extends Error {
+ constructor(reason){super(redirects[reason]||redirects.other);}
+}
+
 // Wait for the requested employer screen, not for every external image or ad.
 // A different origin or a redirect to a different action never authorizes a click.
 async function navigate(page,url){
@@ -81,27 +108,28 @@ async function navigate(page,url){
  if(navigation.errorText)throw Error('navigation');
  const started=Date.now();
  const deadline=started+(login?9500:15000);
- let reported=false;
+ let lastRoute;
  while(Date.now()<deadline){
   await wait(200);
   const state=await evaluate(page,'[location.href,document.readyState]').catch(()=>null);
   if(!state || state[1]==='loading')continue;
   const current=new URL(state[0]);
-  if(!origins.includes(current.origin)||!current.pathname.startsWith('/empleadores/'))continue;
-  if(checking && reported===false){
-   reported=true;
-   const matching=current.pathname.replace(/\/$/,'')===expected.pathname;
-   console.log('EMPLOYER_ROUTE='+(matching?(current.pathname===expected.pathname?'exact':'slash'):'redirect'));
+  const matched=origins.includes(current.origin)&&current.pathname.replace(/\/$/,'')===expected.pathname;
+  const route=matched?'expected':destination(current);
+  if(checking&&lastRoute!==route){
+   const host=current.origin===site?'www':current.origin===origins[1]?'bare':'other';
+   console.log('EMPLOYER_ROUTE='+route+' HOST='+host);
   }
+  lastRoute=route;
+  if(!origins.includes(current.origin)||!current.pathname.startsWith('/empleadores/'))continue;
   const auth=await session(page).catch(()=>null);
   if(auth==='sign-in'||(login&&auth==='connected'))return auth;
-  if(current.pathname.replace(/\/$/,'')!==expected.pathname)continue;
+  if(!matched){
+   if(state[1]==='complete'&&['plans','verification','profile'].includes(route))throw new RedirectError(route);
+   continue;
+  }
   if(login&&state[1]==='complete')return auth;
   if(auth!=='connected')continue;
-  if(checking && state[1]==='interactive' && reported){
-   console.log('EMPLOYER_PAGE=interactive');
-   reported=null;
-  }
   if(expected.pathname==='/empleadores/publicar'){
    if(await evaluate(page,"!!document.querySelector('form#detalle_oferta button#botonguardar')"))return auth;
   }else if(expected.pathname==='/empleadores/ofertas'){
@@ -110,6 +138,7 @@ async function navigate(page,url){
    if(state[1]==='complete' && Date.now()-started>2500)return auth;
   }
  }
+ if(lastRoute&&lastRoute!=='expected')throw new RedirectError(lastRoute);
  throw Error('screen');
 }
 
@@ -243,9 +272,10 @@ async function publish(body){
    }
   }
   return publicRecord(pending);
- }catch{
+ }catch(error){
   if(reserved)return publicRecord(await record(id));
-  return {state:'validation_error',stage,message:failures[stage]+' No se envió el aviso.'};
+  const reason=error instanceof RedirectError?error.message:failures[stage];
+  return {state:'validation_error',stage,message:reason+' No se envió el aviso.'};
  }finally{
   if(list){await page?.send('Target.closeTarget',{targetId:list.id}).catch(()=>{});list.close();}
   page?.close();
