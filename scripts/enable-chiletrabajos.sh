@@ -103,8 +103,8 @@ from app.config import settings
 from app.network_chiletrabajos_api import worker
 from types import SimpleNamespace
 c=settings()
-r=worker(SimpleNamespace(org_id=c.chiletrabajos_org_id),"/status")
-assert r["state"] in ("connected","not_connected")
+r=worker(SimpleNamespace(org_id=c.chiletrabajos_org_id),"/login/open",{},timeout=24)
+assert r["state"] in ("connected","login")
 print("CHILETRABAJOS_CONNECTION="+r["state"])
 '; then exit 0; fi
     sleep 2
