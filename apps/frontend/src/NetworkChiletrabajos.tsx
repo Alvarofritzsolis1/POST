@@ -11,7 +11,7 @@ const fields = [
 ] as const;
 
 const endpoint = "/chiletrabajos";
-type Publication = { state: string; url?: string; offerId?: string; message?: string };
+type Publication = { state: string; url?: string; offerId?: string; portalStatus?: string; message?: string };
 type Connection = { state: string; image?: string };
 const publicationLabels: Record<string, string> = {
   published: "Chiletrabajos confirmó la publicación.",
@@ -182,7 +182,10 @@ function OfferDraft({ requirement, connection }: { requirement: Requirement; con
       </div>
       {error && <p role="alert" className="nw-error">{error}</p>}
       {result && result.state !== "new" && <p role="status">{publicationLabels[result.state] ?? result.message ?? "Consulta la conexión de empleador."}</p>}
-      {result?.state === "published" && result.url && <a href={result.url} target="_blank" rel="noreferrer">Ver aviso {result.offerId}</a>}
+      {result?.state === "published" && result.url && <div className="nw-row">
+        <a href={result.url} target="_blank" rel="noreferrer">Ver aviso {result.offerId}</a>
+        {result.portalStatus && <span>Estado en Ofertas creadas: {result.portalStatus}</span>}
+      </div>}
     </form>
   );
 }

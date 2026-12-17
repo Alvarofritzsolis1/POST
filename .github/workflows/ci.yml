@@ -19,6 +19,11 @@ concurrency:
 
 permissions:
   contents: read
+
+env:
+  CI_POSTGRES_IMAGE: mirror.gcr.io/library/postgres:16-alpine@sha256:32d89e53fae4fdd5b1dfc4d5b3bab30ddc63bc11828467ac89f80e4fcb9ae585
+  CI_CADDY_IMAGE: mirror.gcr.io/library/caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+
 jobs:
   cyber_shield_history:
     name: Cyber Shield — escaneo de secretos
@@ -68,7 +73,8 @@ jobs:
     timeout-minutes: 40
     services:
       postgres:
-        image: postgres:16-alpine
+        # GitHub starts service containers before the job's shell steps.
+        image: mirror.gcr.io/library/postgres:16-alpine@sha256:32d89e53fae4fdd5b1dfc4d5b3bab30ddc63bc11828467ac89f80e4fcb9ae585
         env:
           POSTGRES_DB: galant_test
           POSTGRES_USER: galant
@@ -357,6 +363,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Load the official PostgreSQL image from the CI mirror
+        run: |
+          docker pull "$CI_POSTGRES_IMAGE"
+          docker image tag "$CI_POSTGRES_IMAGE" postgres:16-alpine
       - name: Create a temporary private PDF and minimal relational schema
         shell: bash
         run: |
@@ -404,6 +414,12 @@ jobs:
       QA_SMOKE_PASSWORD: "qa-synthetic-only-2026-unique-no-real-users"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Load the official PostgreSQL and Caddy images from the CI mirror
+        run: |
+          docker pull "$CI_POSTGRES_IMAGE"
+          docker image tag "$CI_POSTGRES_IMAGE" postgres:16-alpine
+          docker pull "$CI_CADDY_IMAGE"
+          docker image tag "$CI_CADDY_IMAGE" caddy:2-alpine
       - name: Configure isolated QA
         run: |
           set -Eeuo pipefail

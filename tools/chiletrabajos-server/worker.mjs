@@ -4,9 +4,11 @@ import {timingSafeEqual} from 'node:crypto';
 import {mkdir, open, readFile, rename, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {connect,evaluate} from '../chilebot-local/cdp.mjs';
+import {readPublication} from './listing.mjs';
 
 const site='https://www.chiletrabajos.cl';
-const employer=site+'/empleadores/';
+const origins=[site,'https://chiletrabajos.cl'];
+const employer='https://chiletrabajos.cl/empleadores/';
 const hostname=process.env.CHILETRABAJOS_BIND||'127.0.0.1';
 const port=Number(process.env.CHILETRABAJOS_PORT||8767);
 const secret=process.env.CHILETRABAJOS_WORKER_TOKEN||'';
@@ -64,32 +66,25 @@ async function openBrowser(){
  return {...page,port};
 }
 
-const session=page=>evaluate(page,'('+sessionScript+')('+JSON.stringify(site)+')');
-const form=(page,offer,mode)=>evaluate(page,'('+script+')('+JSON.stringify(offer)+','+JSON.stringify(site)+','+JSON.stringify(mode)+')');
+const session=page=>evaluate(page,'('+sessionScript+')('+JSON.stringify(origins)+')');
+const form=(page,offer,mode)=>evaluate(page,'('+script+')('+JSON.stringify(offer)+','+JSON.stringify(origins)+','+JSON.stringify(mode)+')');
+const publicationPage=(page,title,mode)=>evaluate(page,
+ '('+readPublication.toString()+')('+JSON.stringify(origins)+','+JSON.stringify(title)+','+JSON.stringify(mode)+')');
 
 async function navigate(page,url){
+ const expected=new URL(url);
  await page.send('Page.navigate',{url});
  await wait(200);
  for(let i=0;i<60;i++){
   const state=await evaluate(page,'[location.href,document.readyState]').catch(()=>null);
-  if(state?.[1]==='complete'&&(state[0]===url||(url.startsWith(employer)&&state[0].startsWith(employer)&&await session(page).catch(()=>null)==='sign-in')))return;
+  if(state?.[1]==='complete'){
+   const current=new URL(state[0]);
+   if(origins.includes(current.origin)&&(current.pathname===expected.pathname
+     || (current.pathname.startsWith('/empleadores/')&&await session(page).catch(()=>null)==='sign-in')))return;
+  }
   await wait(150);
  }
-}
-
-async function listingLinks(page,title){
- return evaluate(page,`(() => {
-  if (location.href !== ${JSON.stringify(employer+'ofertas')} || document.readyState !== 'complete') return null;
-  const identify = text => text.normalize('NFC').trim().replace(/\\s+/g,' ').toLowerCase();
-  const title = identify(${JSON.stringify(title)});
-  const found = new Set();
-  for (const anchor of document.querySelectorAll('a[href]')) {
-   const url = new URL(anchor.href);
-   if (url.origin === ${JSON.stringify(site)} && /^\\/trabajo\\/[^/]+-\\d+$/.test(url.pathname)
-       && identify(anchor.textContent) === title) found.add(url.origin + url.pathname);
-  }
-  return [...found];
- })()`);
+ throw Error('El portal de Chiletrabajos no cargó la pantalla solicitada.');
 }
 
 function reference(id){
@@ -110,18 +105,20 @@ async function save(id,value){
  await rename(tmp,file);
 }
 
-function publicRecord({state,attemptedAt,url,offerId}){
- return {state,attemptedAt,url,offerId};
+function publicRecord({state,attemptedAt,url,offerId,portalStatus}){
+ return {state,attemptedAt,url,offerId,portalStatus};
 }
 
 async function evidence(list,pending){
  await navigate(list,employer+'ofertas');
  if(await session(list)!=='connected')return null;
- const matches=await listingLinks(list,pending.title);
- const added=matches?.filter(url=>!pending.baseline.includes(url));
- if(added?.length!==1)return null;
- const url=added[0];
- return {state:'published',attemptedAt:pending.attemptedAt,url,offerId:url.split('-').at(-1)};
+ const matches=await publicationPage(list,pending.title,'listing');
+ // Older pending records stored public URLs instead of IDs.
+ const baseline=new Set(pending.baseline.map(value=>String(value).match(/\d+$/)?.[0]));
+ const added=matches?.filter(({offerId})=>!baseline.has(offerId)&&(!pending.receiptId||offerId===pending.receiptId));
+ if(added?.length!==1||!added[0].portalStatus)return null;
+ const {offerId,portalStatus}=added[0];
+ return {state:'published',attemptedAt:pending.attemptedAt,url:site+'/trabajo/'+offerId,offerId,portalStatus};
 }
 
 async function openListing(page){
@@ -166,15 +163,13 @@ async function publish(body){
   const checked=await form(page,offer,'check');
   if(!checked?.ready)return {state:'validation_error',message:checked?.error||'El botón de publicación no está disponible.'};
 
-  let baseline=null;
-  try{
-   list=await openListing(page);
-   await navigate(list,employer+'ofertas');
-   if(await session(list)==='connected')baseline=await listingLinks(list,offer.titulo);
-  }catch{ /* The send can still be tracked as verification pending. */ }
+  list=await openListing(page);
+  await navigate(list,employer+'ofertas');
+  const before=await session(list)==='connected'?await publicationPage(list,offer.titulo,'listing'):null;
+  if(!before)return {state:'validation_error',message:'No se pudo leer Ofertas creadas antes de publicar.'};
 
   const attemptedAt=new Date().toISOString();
-  const pending={state:'verification_pending',attemptedAt,title:offer.titulo,baseline};
+  const pending={state:'verification_pending',attemptedAt,title:offer.titulo,baseline:before.map(row=>row.offerId)};
   try{
    await writeFile(reference(id),JSON.stringify(pending),{flag:'wx',mode:0o600,flush:true});
    const directory=await open(records,'r');
@@ -185,9 +180,13 @@ async function publish(body){
   }
   reserved=true;
   const result=await form(page,offer,'publish');
-  if(!result?.ready||!baseline||!list)return publicRecord(pending);
+  if(!result?.ready)return publicRecord(pending);
   for(let i=0;i<4;i++){
    await wait(1300);
+   if(!pending.receiptId){
+    const receiptId=await publicationPage(page,offer.titulo,'receipt').catch(()=>null);
+    if(receiptId){pending.receiptId=receiptId;await save(id,pending);}
+   }
    const verified=await evidence(list,pending);
    if(verified){
     await save(id,verified);
@@ -203,7 +202,7 @@ async function publish(body){
  }
 }
 
-const loginURLs=new Set([employer+'welcome',employer+'login']);
+const loginURLs=new Set(origins.flatMap(origin=>['/empleadores/welcome','/empleadores/login'].map(path=>origin+path)));
 function safeLoginInput(value){
  if(value?.kind==='click')return Number.isInteger(value.x)&&Number.isInteger(value.y)&&value.x>=0&&value.y>=0&&value.x<1200&&value.y<900;
  if(value?.kind==='text')return typeof value.text==='string'&&value.text.length>0&&value.text.length<=256;
