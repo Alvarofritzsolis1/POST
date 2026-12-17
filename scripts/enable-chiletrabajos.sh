@@ -53,6 +53,28 @@ with SessionLocal() as db:
 [[ "$org" =~ ^[A-Za-z0-9-]{1,100}$ ]]
 
 root=/opt/galant-chiletrabajos
+install_tools() {
+    local release=$1
+    install -d -m 0755 "$release/tools/"{chiletrabajos-server,chilebot-local}
+    install -m 0644 tools/chiletrabajos-server/{worker,listing}.mjs "$release/tools/chiletrabajos-server/"
+    install -m 0644 tools/chilebot-local/{cdp.mjs,portal.js,session.js} "$release/tools/chilebot-local/"
+    chmod 0755 "$release" "$release/tools"
+}
+if [[ "${3:-false}" == true ]]; then
+    # Read the two employer pages in temporary tabs of the existing browser.
+    # No secrets, HTML, screenshots or account values go to the runner.
+    test -f "$config"
+    systemctl is-active --quiet galant-chiletrabajos.service
+    node=/usr/bin/node
+    if [[ -x "$root/node-v22.24.0" ]]; then node="$root/node-v22.24.0"; fi
+    check_dir=$(mktemp -d "$root/check.XXXXXXXX")
+    trap 'rm -rf -- "$check_dir"' EXIT
+    install_tools "$check_dir"
+    cd "$check_dir"
+    runuser -u galant-chiletrabajos -- env CHILETRABAJOS_DATA_DIR=/var/lib/galant-chiletrabajos \
+        "$node" tools/chiletrabajos-server/worker.mjs --check-portal
+    exit 0
+fi
 install -d -m 0755 "$root"
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
@@ -141,10 +163,7 @@ rollback() {
 }
 # A new unit points to a complete revision. Never replace the persistent profile.
 release="$root/$SOURCE_COMMIT"
-install -d -m 0755 "$release/tools/"{chiletrabajos-server,chilebot-local}
-install -m 0644 tools/chiletrabajos-server/{worker,listing}.mjs "$release/tools/chiletrabajos-server/"
-install -m 0644 tools/chilebot-local/{cdp.mjs,portal.js,session.js} "$release/tools/chilebot-local/"
-chmod 0755 "$release" "$release/tools"
+install_tools "$release"
 trap rollback EXIT
 printf 'CHILETRABAJOS_WORKER_TOKEN=%s\nCHILETRABAJOS_ORG_ID=%s\nCHILETRABAJOS_SOCKET=%s\nCHILETRABAJOS_CHROMIUM=%s\n' \
     "$token" "$org" "$root/ipc/worker.sock" "$chrome" > "$config"

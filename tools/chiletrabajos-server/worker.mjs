@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {connect,evaluate} from '../chilebot-local/cdp.mjs';
 import {readPublication} from './listing.mjs';
 
+const checking=process.argv[2]==='--check-portal';
 const site='https://www.chiletrabajos.cl';
 const origins=[site,'https://chiletrabajos.cl'];
 const employer='https://chiletrabajos.cl/empleadores/';
@@ -15,7 +16,7 @@ const secret=process.env.CHILETRABAJOS_WORKER_TOKEN||'';
 const dataDir=process.env.CHILETRABAJOS_DATA_DIR;
 const chrome=process.env.CHILETRABAJOS_CHROMIUM||'/usr/bin/chromium';
 if(typeof WebSocket!=='function')throw Error('El worker requiere Node.js 22 o superior.');
-if(secret.length<32||!dataDir||!Number.isInteger(port)||port<1||port>65535){
+if((!checking&&secret.length<32)||!dataDir||!Number.isInteger(port)||port<1||port>65535){
  throw Error('Configura el directorio, el puerto y el token privado del worker.');
 }
 const profile=join(dataDir,'profile');
@@ -71,20 +72,45 @@ const form=(page,offer,mode)=>evaluate(page,'('+script+')('+JSON.stringify(offer
 const publicationPage=(page,title,mode)=>evaluate(page,
  '('+readPublication.toString()+')('+JSON.stringify(origins)+','+JSON.stringify(title)+','+JSON.stringify(mode)+')');
 
+// Wait for the requested employer screen, not for every external image or ad.
+// A different origin or a redirect to a different action never authorizes a click.
 async function navigate(page,url){
  const expected=new URL(url);
- await page.send('Page.navigate',{url});
- await wait(200);
- for(let i=0;i<60;i++){
+ const login=expected.pathname==='/empleadores/welcome';
+ const navigation=await page.send('Page.navigate',{url});
+ if(navigation.errorText)throw Error('navigation');
+ const started=Date.now();
+ const deadline=started+(login?9500:15000);
+ let reported=false;
+ while(Date.now()<deadline){
+  await wait(200);
   const state=await evaluate(page,'[location.href,document.readyState]').catch(()=>null);
-  if(state?.[1]==='complete'){
-   const current=new URL(state[0]);
-   if(origins.includes(current.origin)&&(current.pathname===expected.pathname
-     || (current.pathname.startsWith('/empleadores/')&&await session(page).catch(()=>null)==='sign-in')))return;
+  if(!state || state[1]==='loading')continue;
+  const current=new URL(state[0]);
+  if(!origins.includes(current.origin)||!current.pathname.startsWith('/empleadores/'))continue;
+  if(checking && reported===false){
+   reported=true;
+   const matching=current.pathname.replace(/\/$/,'')===expected.pathname;
+   console.log('EMPLOYER_ROUTE='+(matching?(current.pathname===expected.pathname?'exact':'slash'):'redirect'));
   }
-  await wait(150);
+  const auth=await session(page).catch(()=>null);
+  if(auth==='sign-in'||(login&&auth==='connected'))return auth;
+  if(current.pathname.replace(/\/$/,'')!==expected.pathname)continue;
+  if(login&&state[1]==='complete')return auth;
+  if(auth!=='connected')continue;
+  if(checking && state[1]==='interactive' && reported){
+   console.log('EMPLOYER_PAGE=interactive');
+   reported=null;
+  }
+  if(expected.pathname==='/empleadores/publicar'){
+   if(await evaluate(page,"!!document.querySelector('form#detalle_oferta button#botonguardar')"))return auth;
+  }else if(expected.pathname==='/empleadores/ofertas'){
+   const listing=await publicationPage(page,'','listing');
+   if(listing)return auth;
+   if(state[1]==='complete' && Date.now()-started>2500)return auth;
+  }
  }
- throw Error('El portal de Chiletrabajos no cargó la pantalla solicitada.');
+ throw Error('screen');
 }
 
 function reference(id){
@@ -122,8 +148,16 @@ async function evidence(list,pending){
 }
 
 async function openListing(page){
- const {targetId}=await page.send('Target.createTarget',{url:'about:blank'});
- try{return await tab(page.port,targetId)}
+ const {targetId}=await page.send('Target.createTarget',{url:'about:blank',background:true});
+ // Chrome can acknowledge a target before it appears in /json/list.
+ try{
+  for(let attempt=0;attempt<10;attempt++){
+   const target=await tab(page.port,targetId).catch(()=>null);
+   if(target)return target;
+   await wait(120);
+  }
+  throw Error('target');
+ }
  catch(error){
   await page.send('Target.closeTarget',{targetId}).catch(()=>{});
   throw error;
@@ -148,26 +182,41 @@ async function verify(id){
  }
 }
 
+const failures={
+ browser:'No se pudo abrir el navegador del servidor.',
+ form:'No se pudo cargar el formulario de publicación de Chiletrabajos.',
+ preview:'No se pudo completar el formulario de Chiletrabajos.',
+ check:'No se pudo validar el formulario y el plan gratuito.',
+ tab:'No se pudo abrir una segunda pestaña para revisar Ofertas creadas.',
+ listing:'No se pudo cargar Ofertas creadas para comprobar duplicados.',
+ record:'No se pudo guardar el registro de envío en el servidor.',
+};
+
 async function publish(body){
  const {id,offer}=body;
  const existing=await record(id);
  if(existing.state!=='new')return publicRecord(existing);
  let page,list;
- let reserved=false;
+ let reserved=false, stage='browser';
  try{
   page=await openBrowser();
-  await navigate(page,employer+'publicar');
-  if(await session(page)!=='connected')return {state:'not_connected'};
+  stage='form';
+  if(await navigate(page,employer+'publicar')!=='connected')return {state:'not_connected'};
+  stage='preview';
   const prepared=await form(page,offer,'preview');
   if(!prepared?.ready)return {state:'validation_error',message:prepared?.error||'No se encontró el formulario de Chiletrabajos.'};
+  stage='check';
   const checked=await form(page,offer,'check');
   if(!checked?.ready)return {state:'validation_error',message:checked?.error||'El botón de publicación no está disponible.'};
 
+  stage='tab';
   list=await openListing(page);
-  await navigate(list,employer+'ofertas');
-  const before=await session(list)==='connected'?await publicationPage(list,offer.titulo,'listing'):null;
+  stage='listing';
+  if(await navigate(list,employer+'ofertas')!=='connected')return {state:'not_connected'};
+  const before=await publicationPage(list,offer.titulo,'listing');
   if(!before)return {state:'validation_error',message:'No se pudo leer Ofertas creadas antes de publicar.'};
 
+  stage='record';
   const attemptedAt=new Date().toISOString();
   const pending={state:'verification_pending',attemptedAt,title:offer.titulo,baseline:before.map(row=>row.offerId)};
   try{
@@ -195,7 +244,8 @@ async function publish(body){
   }
   return publicRecord(pending);
  }catch{
-  return reserved?publicRecord(await record(id)):{state:'unavailable'};
+  if(reserved)return publicRecord(await record(id));
+  return {state:'validation_error',stage,message:failures[stage]+' No se envió el aviso.'};
  }finally{
   if(list){await page?.send('Target.closeTarget',{targetId:list.id}).catch(()=>{});list.close();}
   page?.close();
@@ -218,6 +268,7 @@ async function login(action,input){
    await page.send('Emulation.setDeviceMetricsOverride',{width:1200,height:900,deviceScaleFactor:1,mobile:false});
    await navigate(page,employer+'welcome');
   }
+  if(action==='open'&&await session(page)==='connected'){loginDeadline=0;return {state:'connected'};}
   if(Date.now()>loginDeadline||!loginURLs.has(await evaluate(page,'location.origin+location.pathname')))return {state:'not_connected'};
   if(action==='input'&&safeLoginInput(input)){
    if(input.kind==='click'){
@@ -255,6 +306,45 @@ async function body(request){
   if(text.length>20000)throw Error('Solicitud demasiado grande.');
  }
  return JSON.parse(text||'{}');
+}
+
+// Private operator check. Never fill a field, click a button or disclose page data.
+async function checkPortal(){
+ let main, editor, list, stage='browser';
+ try{
+  const port=await browserPort();
+  if(!port)throw Error();
+  main={...await tab(port),port};
+  const current=await session(main);
+  console.log('EMPLOYER_SESSION='+(current==='connected'?'connected':current==='sign-in'?'login':'unknown'));
+  stage='tab';
+  editor=await openListing(main);
+  stage='form';
+  if(await navigate(editor,employer+'publicar')!=='connected')throw Error();
+  if(!(await form(editor,null,'preview'))?.ready)throw Error();
+  console.log('EMPLOYER_FORM=ready');
+  stage='tab';
+  list=await openListing(main);
+  stage='listing';
+  if(await navigate(list,employer+'ofertas')!=='connected')throw Error();
+  if(!await publicationPage(list,'','listing'))throw Error();
+  console.log('EMPLOYER_LISTING=ready');
+ }catch{
+  console.error('EMPLOYER_CHECK_FAILED='+stage);
+  process.exitCode=1;
+ }finally{
+  for(const target of [editor,list]){
+   if(!target)continue;
+   await main.send('Target.closeTarget',{targetId:target.id}).catch(()=>{});
+   target.close();
+  }
+  main?.close();
+ }
+}
+
+if(checking){
+ await checkPortal();
+ process.exit(process.exitCode||0);
 }
 
 const server=createServer(async(request,response)=>{

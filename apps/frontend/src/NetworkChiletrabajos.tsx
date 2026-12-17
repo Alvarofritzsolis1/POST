@@ -17,7 +17,7 @@ const publicationLabels: Record<string, string> = {
   published: "Chiletrabajos confirmó la publicación.",
   verification_pending: "Resultado sin confirmar. Revisa Ofertas creadas antes de repetirlo.",
   not_connected: "Conecta la cuenta de empleador para publicar.",
-  unavailable: "El navegador de Chiletrabajos no está disponible.",
+  unavailable: "No se pudo preparar el envío. Consulta el estado antes de volver a intentarlo.",
   unconfigured: "Chiletrabajos aún no está habilitado para esta organización.",
 };
 
@@ -102,6 +102,7 @@ function OfferDraft({ requirement, connection }: { requirement: Requirement; con
   }, [canQuery, path]);
 
   async function refresh(verify = false) {
+    setError("");
     try {
       setResult(verify && result?.state === "verification_pending"
         ? await change<Publication>(path + "/verify", {}) : await net<Publication>(path));
@@ -122,8 +123,8 @@ function OfferDraft({ requirement, connection }: { requirement: Requirement; con
         ...fields, vacantes: Number(fields.vacantes), version: requirement.version, confirmed: true,
       }));
     } catch (err) {
-      setError(errorText(err));
       await refresh();
+      setError(errorText(err));
     } finally {
       setBusy(false);
     }
@@ -181,7 +182,7 @@ function OfferDraft({ requirement, connection }: { requirement: Requirement; con
         {canQuery && <button className="nw-btn" type="button" disabled={busy} onClick={() => void refresh(connected)}>Consultar estado</button>}
       </div>
       {error && <p role="alert" className="nw-error">{error}</p>}
-      {result && result.state !== "new" && <p role="status">{publicationLabels[result.state] ?? result.message ?? "Consulta la conexión de empleador."}</p>}
+      {result && result.state !== "new" && <p role="status" className={result.state === "validation_error" ? "nw-error" : undefined}>{publicationLabels[result.state] ?? result.message ?? "Consulta la conexión de empleador."}</p>}
       {result?.state === "published" && result.url && <div className="nw-row">
         <a href={result.url} target="_blank" rel="noreferrer">Ver aviso {result.offerId}</a>
         {result.portalStatus && <span>Estado en Ofertas creadas: {result.portalStatus}</span>}

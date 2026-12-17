@@ -39,7 +39,7 @@ function matches(labels) {
   if (!visible(field)) return false;
   const labelIds = (field.getAttribute('aria-labelledby') || '').split(/\s+/);
   const linkedLabels = labelIds.map(id => document.getElementById(id)).filter(Boolean);
-  const hints = [field.placeholder, field.getAttribute('aria-label'), ...[...field.labels, ...linkedLabels].map(labelText)];
+  const hints = [field.placeholder, field.getAttribute('aria-label'), ...[...(field.labels || []), ...linkedLabels].map(labelText)];
   return hints.some(hint => expected.includes(norm(hint)));
  });
 }
@@ -115,11 +115,13 @@ function freePlan(form, choose) {
  return radio;
 }
  const knownForm = document.getElementById('detalle_oferta');
- const title = matches(names.titulo);
+ const title = knownForm ? [] : matches(names.titulo);
  const form = knownForm instanceof HTMLFormElement ? knownForm : title.length === 1 ? title[0].form : null;
  if (!form) return {waiting: true};
- const allowedAction = origins.some(origin => form.action === origin + '/empleadores/publicar');
- if (knownForm && (form.method.toLowerCase() !== 'post' || !allowedAction)) {
+ const action = new URL(form.getAttribute('action') || location.href, document.baseURI);
+ const allowedAction = origins.includes(action.origin) && !action.username && !action.password &&
+  !action.search && !action.hash && /^\/empleadores\/publicar\/?$/.test(action.pathname);
+ if (knownForm && ((form.getAttribute('method') || '').toLowerCase() !== 'post' || !allowedAction)) {
   return {error: 'Cambió el formulario de publicación de Chiletrabajos.'};
  }
  if (!offer) return {ready: true};
@@ -169,7 +171,7 @@ function freePlan(form, choose) {
   const buttons = form.querySelectorAll('button#botonguardar');
   const button = buttons[0];
   if (!['https://www.chiletrabajos.cl', 'https://chiletrabajos.cl'].includes(location.origin)
-    || location.pathname !== '/empleadores/publicar'
+    || !/^\/empleadores\/publicar\/?$/.test(location.pathname)
     || !knownForm || buttons.length !== 1 || !visible(button)
     || norm(button.textContent) !== 'finalizar y publicar oferta') {
    return {error: 'El botón final de Chiletrabajos no está disponible.'};
