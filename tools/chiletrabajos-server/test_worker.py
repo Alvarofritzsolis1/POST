@@ -74,7 +74,7 @@ class WorkerTest(unittest.TestCase):
                         '<button id="botonguardar" type="button">Finalizar y Publicar Oferta</button></form>'
                         '<a href="/empleadores/salir">Cerrar sesión</a>'
                         '<script>document.querySelector("#botonguardar").onclick=async()=>{'
-                        'const receipt=await fetch("/empleadores/fixture-submit",{method:"POST"});'
+                        'const receipt=await fetch("/empleadores/publicar",{method:"POST",body:new FormData(document.forms[0])});'
                         'location.href=await receipt.text();};</script>')
 
                     # A slow image keeps readyState interactive. The real form is usable.
@@ -107,7 +107,7 @@ class WorkerTest(unittest.TestCase):
                             route.fulfill(body='<a href="/empleadores/salir">Cerrar sesión</a>', content_type="text/html")
                         elif url == EMPLOYER + "welcome":
                             route.fulfill(body=screenshot, content_type="text/html")
-                        elif url == EMPLOYER + "publicar":
+                        elif url == EMPLOYER + "publicar" and route.request.method == "GET":
                             if redirect_to_plan:
                                 route.fulfill(body='<script>location.replace("/empleadores/planes/landing")</script>', content_type="text/html")
                             elif fail_form:
@@ -139,7 +139,7 @@ class WorkerTest(unittest.TestCase):
                                      + row + '</table>') if listing_available else ''
                             route.fulfill(body='<a href="/empleadores/salir">Cerrar sesión</a>' + table,
                                           content_type="text/html; charset=utf-8")
-                        elif url == EMPLOYER + "fixture-submit":
+                        elif url == EMPLOYER + "publicar" and route.request.method == "POST":
                             saved.append(url)
                             route.fulfill(body=detail(764 + len(saved)))
                         elif url.startswith(EMPLOYER + "detalle/"):
@@ -229,6 +229,7 @@ class WorkerTest(unittest.TestCase):
                     self.assertEqual(uncertain["reason"], "receipt_pending")
                     self.assertNotIn(TITLE, json.dumps(uncertain))
                     self.assertEqual(call("/publish", {"id": "qa-2", "offer": OFFER}), uncertain)
+                    self.assertEqual(uncertain["httpStatus"], 200)
                     page.goto(EMPLOYER + "bienvenido")
                     self.assertEqual(call("/status")["state"], "connected")
                     expire_session = True
@@ -245,7 +246,7 @@ class WorkerTest(unittest.TestCase):
                     delayed = True
                     title_link = True
                     verified = call("/verify", {"id": "qa-2"})
-                    self.assertEqual(verified["state"], "published")
+                    self.assertEqual(verified["state"], "under_review")
                     self.assertEqual(verified["offerId"], "766")
                     self.assertEqual(verified["portalStatus"], "En revisión")
                     # Old attempts have no receipt. Never guess between two matching offers.

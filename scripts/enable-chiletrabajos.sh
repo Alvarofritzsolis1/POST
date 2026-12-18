@@ -3,7 +3,13 @@
 set -Eeuo pipefail
 umask 077
 cd /opt/galant-post
-exec 9>/run/lock/galant-post-deploy.lock
+# During an update the parent already owns this same open file description.
+mode=${3:-false}
+if [[ "$mode" == sync ]]; then
+    [[ /proc/$$/fd/9 -ef /run/lock/galant-post-deploy.lock ]]
+else
+    exec 9>/run/lock/galant-post-deploy.lock
+fi
 flock -n 9 || { echo "Hay un despliegue en curso" >&2; exit 75; }
 SOURCE_COMMIT=$(git rev-parse HEAD)
 export SOURCE_COMMIT
@@ -56,11 +62,11 @@ root=/opt/galant-chiletrabajos
 install_tools() {
     local release=$1
     install -d -m 0755 "$release/tools/"{chiletrabajos-server,chilebot-local}
-    install -m 0644 tools/chiletrabajos-server/{worker,listing}.mjs "$release/tools/chiletrabajos-server/"
+    install -m 0644 tools/chiletrabajos-server/{worker,listing,submission}.mjs "$release/tools/chiletrabajos-server/"
     install -m 0644 tools/chilebot-local/{cdp.mjs,portal.js,session.js} "$release/tools/chilebot-local/"
     chmod 0755 "$release" "$release/tools"
 }
-if [[ "${3:-false}" == true ]]; then
+if [[ "$mode" == true ]]; then
     # Read the two employer pages in temporary tabs of the existing browser.
     # No secrets, HTML, screenshots or account values go to the runner.
     test -f "$config"
@@ -78,6 +84,29 @@ fi
 install -d -m 0755 "$root"
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
+if [[ "$mode" == sync ]]; then
+    # Never install packages, select a new organization, start a disabled
+    # service or rewrite API settings as part of a normal GALANT update.
+    test -f "$config"
+    systemctl is-active --quiet galant-chiletrabajos.service
+    node=/usr/bin/node
+    if [[ -x "$root/node-v22.24.0" ]]; then node="$root/node-v22.24.0"; fi
+    chrome=$(awk -F= '$1=="CHILETRABAJOS_CHROMIUM"{print $2}' "$config")
+    [[ "$chrome" == /usr/bin/google-chrome-stable || "$chrome" == /usr/bin/chromium ]]
+    test -x "$chrome"
+    "$node" --check tools/chiletrabajos-server/worker.mjs
+    "$node" --check tools/chiletrabajos-server/submission.mjs
+    "${dc[@]}" exec -T api python - "$org" <<'PYTHON'
+import sys
+from types import SimpleNamespace
+from app.network_chiletrabajos_api import settings, worker, SOCKET_URL
+cfg = settings()
+if cfg.chiletrabajos_worker_url != SOCKET_URL or cfg.chiletrabajos_org_id != sys.argv[1]:
+    raise SystemExit("El canal o la organización de Chiletrabajos no coinciden")
+if worker(SimpleNamespace(org_id=sys.argv[1]), "/revision").get("occupied"):
+    raise SystemExit("Chiletrabajos está ocupado. Se conserva el servicio anterior.")
+PYTHON
+else
 # Ubuntu 24.04 ships Node 18 and a Chromium snap. Keep Node private and
 # use a sandboxed native browser. Verify upstream archives before installing.
 . /etc/os-release
@@ -128,6 +157,7 @@ getent passwd galant-chiletrabajos >/dev/null || useradd --system --user-group -
 install -d -o galant-chiletrabajos -g "$api_gid" -m 2710 "$root/ipc"
 chmod 2710 "$root/ipc"
 install -d -m 0700 /etc/galant
+fi
 service=galant-chiletrabajos.service
 unit=/etc/systemd/system/$service
 backup=/etc/galant/chiletrabajos-before.env
@@ -164,10 +194,20 @@ rollback() {
 # A new unit points to a complete revision. Never replace the persistent profile.
 release="$root/$SOURCE_COMMIT"
 install_tools "$release"
+# Preserve the duplicate protection independently of the browser profile.
+attempts=/var/lib/galant-chiletrabajos/attempts
+if [[ -d "$attempts" ]]; then
+    install -d -m 0700 "$root/backups"
+    backup_attempts=$(mktemp "$root/backups/attempts.XXXXXXXX.tar.gz")
+    tar -czf "$backup_attempts" -C "$attempts" .
+    tar -tzf "$backup_attempts" >/dev/null
+fi
 trap rollback EXIT
-printf 'CHILETRABAJOS_WORKER_TOKEN=%s\nCHILETRABAJOS_ORG_ID=%s\nCHILETRABAJOS_SOCKET=%s\nCHILETRABAJOS_CHROMIUM=%s\n' \
-    "$token" "$org" "$root/ipc/worker.sock" "$chrome" > "$config"
-chmod 600 "$config"
+if [[ "$mode" != sync ]]; then
+    printf 'CHILETRABAJOS_WORKER_TOKEN=%s\nCHILETRABAJOS_ORG_ID=%s\nCHILETRABAJOS_SOCKET=%s\nCHILETRABAJOS_CHROMIUM=%s\n' \
+        "$token" "$org" "$root/ipc/worker.sock" "$chrome" > "$config"
+    chmod 600 "$config"
+fi
 sed "s|/opt/galant-post|$release|g;s|/usr/bin/node|$node|;s/^After=network-online.target$/After=network-online.target docker.service/" \
     tools/chiletrabajos-server/chiletrabajos-worker.service > "$unit"
 chmod 644 "$unit"
@@ -179,6 +219,7 @@ probe='
 import sys
 from app.config import settings
 from app.network_chiletrabajos_api import worker, SOCKET_URL
+from app.version import SOURCE_COMMIT
 from types import SimpleNamespace
 c=settings()
 if sys.argv[1]=="preflight":
@@ -190,6 +231,10 @@ if not (c.javiera_calc_secret and c.javiera_calc_url):
 if c.chiletrabajos_worker_url!=SOCKET_URL:
     raise SystemExit("Falta el canal local de Chiletrabajos")
 u=SimpleNamespace(org_id=c.chiletrabajos_org_id)
+live=worker(u,"/revision")
+if live.get("build")!=SOURCE_COMMIT or SOURCE_COMMIT=="unbuilt":
+    raise SystemExit("El proceso activo de Chiletrabajos no corresponde a la API")
+print("CHILETRABAJOS_WORKER_COMMIT="+SOURCE_COMMIT)
 status=worker(u,"/status")
 if status.get("state") not in ("connected","not_connected"):
     raise SystemExit("Estado de conexión desconocido")
@@ -205,6 +250,12 @@ for attempt in {1..3}; do
     fi
     if (( attempt == 3 )); then echo "No se cambió la API" >&2; exit 1; fi
 done
+if [[ "$mode" == sync ]]; then
+    health
+    "${dc[@]}" exec -T api python -c "$probe" connection
+    echo "CHILETRABAJOS_SYNC=ok COMMIT=$SOURCE_COMMIT"
+    exit 0
+fi
 install -m 0600 .env.preview "$backup"
 api_changed=1
 python3 - "$config" <<'PY'
