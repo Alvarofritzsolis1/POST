@@ -28,6 +28,8 @@ const script=await readFile(new URL('../chilebot-local/portal.js',import.meta.ur
 const sessionScript=await readFile(new URL('../chilebot-local/session.js',import.meta.url),'utf8');
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 let browser, mainTarget, occupied=false, loginDeadline=0;
+// A fresh listing can request login while an old tab still shows a logout link.
+let loginRequired=false;
 
 async function browserPort(){
  try{
@@ -123,7 +125,9 @@ async function navigate(page,url){
   lastRoute=route;
   if(!origins.includes(current.origin)||!current.pathname.startsWith('/empleadores/'))continue;
   const auth=await session(page).catch(()=>null);
-  if(auth==='sign-in'||(login&&auth==='connected'))return auth;
+  if(auth==='sign-in'){loginRequired=true;return auth;}
+  if(auth==='connected')loginRequired=false;
+  if(login&&auth==='connected')return auth;
   if(!matched){
    if(state[1]==='complete'&&['plans','verification','profile'].includes(route))throw new RedirectError(route);
    continue;
@@ -160,20 +164,34 @@ async function save(id,value){
  await rename(tmp,file);
 }
 
-function publicRecord({state,attemptedAt,url,offerId,portalStatus}){
- return {state,attemptedAt,url,offerId,portalStatus};
+function publicRecord({state,attemptedAt,url,offerId,portalStatus,reason}){
+ return {state,attemptedAt,url,offerId,portalStatus,reason};
 }
 
+// Only a unique new row with a status can replace a pending attempt.
 async function evidence(list,pending){
- await navigate(list,employer+'ofertas');
- if(await session(list)!=='connected')return null;
- const matches=await publicationPage(list,pending.title,'listing');
- // Older pending records stored public URLs instead of IDs.
- const baseline=new Set(pending.baseline.map(value=>String(value).match(/\d+$/)?.[0]));
- const added=matches?.filter(({offerId})=>!baseline.has(offerId)&&(!pending.receiptId||offerId===pending.receiptId));
- if(added?.length!==1||!added[0].portalStatus)return null;
- const {offerId,portalStatus}=added[0];
- return {state:'published',attemptedAt:pending.attemptedAt,url:site+'/trabajo/'+offerId,offerId,portalStatus};
+ try{
+  if(await navigate(list,employer+'ofertas')!=='connected')return {reason:'login'};
+  const matches=await publicationPage(list,pending.title,'listing');
+  if(!matches)return {reason:'listing_unreadable'};
+  // Older pending records stored public URLs instead of IDs.
+  const baseline=new Set(pending.baseline.map(value=>String(value).match(/(\d+)\/?$/)?.[1]));
+  if(baseline.has(undefined))return {reason:'missing_baseline'};
+  const added=matches.filter(({offerId})=>!baseline.has(offerId)&&(!pending.receiptId||offerId===pending.receiptId));
+  if(!added.length)return {reason:pending.receiptId?'receipt_pending':'no_match'};
+  if(added.length!==1)return {reason:'ambiguous'};
+  const {offerId,portalStatus}=added[0];
+  if(!portalStatus)return {reason:'incomplete'};
+  return {state:'published',attemptedAt:pending.attemptedAt,url:site+'/trabajo/'+offerId,offerId,portalStatus};
+ }catch{
+  return {reason:'listing_unavailable'};
+ }
+}
+
+async function saveResult(id,pending,result){
+ const next=result.state==='published'?result:{...pending,reason:result.reason};
+ await save(id,next);
+ return publicRecord(next);
 }
 
 async function openListing(page){
@@ -195,16 +213,14 @@ async function openListing(page){
 
 async function verify(id){
  const pending=await record(id);
- if(pending.state!=='verification_pending'||!pending.baseline||!pending.title)return publicRecord(pending);
+ if(pending.state!=='verification_pending')return publicRecord(pending);
+ if(!Array.isArray(pending.baseline)||!pending.title)return publicRecord({...pending,reason:'missing_baseline'});
  let page,list;
  try{
   page=await openBrowser();
   list=await openListing(page);
-  const verified=await evidence(list,pending);
-  if(!verified)return publicRecord(pending);
-  await save(id,verified);
-  return verified;
- }catch{return publicRecord(pending)}
+  return await saveResult(id,pending,await evidence(list,pending));
+ }catch{return publicRecord({...pending,reason:'verification_unavailable'})}
  finally{
   if(list){await page?.send('Target.closeTarget',{targetId:list.id}).catch(()=>{});list.close();}
   page?.close();
@@ -257,21 +273,25 @@ async function publish(body){
    throw error;
   }
   reserved=true;
-  const result=await form(page,offer,'publish');
-  if(!result?.ready)return publicRecord(pending);
+  // portal.js only returns error/waiting BEFORE button.click(). An exception
+  // or lost reply could follow a click and must never release the reservation.
+  const result=await form(page,offer,'publish').catch(()=>null);
+  if(result?.error||result?.waiting){
+   await unlink(reference(id));
+   return {state:'validation_error',message:(result.error||'Cambió el formulario de Chiletrabajos.')+' No se envió el aviso.'};
+  }
+  let outcome;
+  const retryUntil=Date.now()+15000;
   for(let i=0;i<4;i++){
    await wait(1300);
    if(!pending.receiptId){
     const receiptId=await publicationPage(page,offer.titulo,'receipt').catch(()=>null);
     if(receiptId){pending.receiptId=receiptId;await save(id,pending);}
    }
-   const verified=await evidence(list,pending);
-   if(verified){
-    await save(id,verified);
-    return verified;
-   }
+   outcome=await evidence(list,pending);
+   if(outcome.state==='published'||outcome.reason==='login'||Date.now()>=retryUntil)break;
   }
-  return publicRecord(pending);
+  return await saveResult(id,pending,outcome);
  }catch(error){
   if(reserved)return publicRecord(await record(id));
   const reason=error instanceof RedirectError?error.message:failures[stage];
@@ -292,13 +312,13 @@ function safeLoginInput(value){
 async function login(action,input){
  const page=await openBrowser();
  try{
-  if(await session(page)==='connected'){loginDeadline=0;return {state:'connected'};}
+  if(!loginRequired&&await session(page)==='connected'){loginDeadline=0;return {state:'connected'};}
   if(action==='open'){
    loginDeadline=Date.now()+10*60*1000;
    await page.send('Emulation.setDeviceMetricsOverride',{width:1200,height:900,deviceScaleFactor:1,mobile:false});
    await navigate(page,employer+'welcome');
   }
-  if(action==='open'&&await session(page)==='connected'){loginDeadline=0;return {state:'connected'};}
+  if(await session(page)==='connected'){loginRequired=false;loginDeadline=0;return {state:'connected'};}
   if(Date.now()>loginDeadline||!loginURLs.has(await evaluate(page,'location.origin+location.pathname')))return {state:'not_connected'};
   if(action==='input'&&safeLoginInput(input)){
    if(input.kind==='click'){
@@ -311,7 +331,7 @@ async function login(action,input){
     for(const type of ['keyDown','keyUp'])await page.send('Input.dispatchKeyEvent',{type,key:input.key,code:input.key,windowsVirtualKeyCode});
    }
   }
-  if(await session(page)==='connected'){loginDeadline=0;return {state:'connected'};}
+  if(await session(page)==='connected'){loginRequired=false;loginDeadline=0;return {state:'connected'};}
   if(!loginURLs.has(await evaluate(page,'location.origin+location.pathname')))return {state:'not_connected'};
   const image=await page.send('Page.captureScreenshot',{format:'jpeg',quality:65});
   return {state:'login',image:image.data};
@@ -386,7 +406,7 @@ const server=createServer(async(request,response)=>{
  }
  if(request.method==='GET'&&url.pathname==='/status'){
   const port=await browserPort();
-  if(!port)return json(response,200,{state:'not_connected'});
+  if(!port||loginRequired)return json(response,200,{state:'not_connected'});
   let page;
   try{
    page=await tab(port,mainTarget);
