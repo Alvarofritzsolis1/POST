@@ -249,6 +249,13 @@ class WorkerTest(unittest.TestCase):
                     self.assertEqual(verified["state"], "under_review")
                     self.assertEqual(verified["offerId"], "766")
                     self.assertEqual(verified["portalStatus"], "En revisión")
+                    # Repeated status reads open fresh background targets. A target
+                    # listed before its document can run must not stall or resubmit.
+                    for _ in range(12):
+                        result = call("/verify", {"id": "qa-2"})
+                        self.assertEqual(result["state"], "under_review", result)
+                        self.assertEqual(result["offerId"], "766")
+                        self.assertEqual(len(saved), 2)
                     # Old attempts have no receipt. Never guess between two matching offers.
                     legacy = Path(root) / "attempts" / "qa-legacy.json"
                     legacy.write_text(json.dumps({"state": "verification_pending", "title": TITLE,

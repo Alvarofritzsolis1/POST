@@ -240,7 +240,18 @@ async function openListing(page){
  try{
   for(let attempt=0;attempt<10;attempt++){
    const target=await tab(page.port,targetId).catch(()=>null);
-   if(target)return target;
+   if(target){
+    // A target may already be listed while its first document is still paused.
+    // Require a turn of the blank tab's event loop before replacing that document.
+    try{
+     const ready=await target.send('Runtime.evaluate',{
+      expression:"new Promise(resolve=>setTimeout(()=>resolve(location.href==='about:blank'),0))",
+      awaitPromise:true,returnByValue:true,
+     });
+     if(ready.result?.value!==true)throw Error('target');
+     return target;
+    }catch(error){target.close();throw error;}
+   }
    await wait(120);
   }
   throw Error('target');
