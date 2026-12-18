@@ -95,50 +95,151 @@ function findRadio(question, value) {
  return found.size === 1 ? [...found][0] : null;
 }
 
+function displayed(element) {
+ return !element.closest('[hidden],[aria-hidden="true"],[inert]') &&
+  element.checkVisibility({opacityProperty:true, visibilityProperty:true}) &&
+  [...element.getClientRects()].some(rect => rect.width > 0 && rect.height > 0);
+}
+
+// Keep punctuation meaningful on controls that can authorize an action.
+const actionText = text => text.normalize('NFD').replace(/[\u0300-\u036f]/g,'')
+ .toLowerCase().replace(/\s+/g,' ').trim();
+
 function freePlan(form, choose) {
- const radios = [...form.elements].filter(field => field.type === 'radio' && !field.disabled &&
-  (form.id !== 'detalle_oferta' || field.name === 'publicacion'));
- const free = radios.filter(radio => {
+ const fields = [...form.elements];
+ const free = fields.filter(radio => {
+  if (radio.type !== 'radio' || radio.form !== form || !form.contains(radio) ||
+      !radio.name || !radio.getAttribute('value')?.trim() ||
+      (form.id === 'detalle_oferta' && radio.name !== 'publicacion') ||
+      radio.matches(':disabled') || radio.closest('datalist,[inert],[hidden],[aria-disabled="true"]')) return false;
+  // A custom radio can be styled via its label. Require a rendered title,
+  // never an aria-label or text from a hidden descendant alone.
+  const labels = [...radio.labels].filter(label => form.contains(label) && label.control === radio);
   const row = radio.closest('tr');
-  const labelParts = [...radio.labels].flatMap(label => [label, ...label.querySelectorAll('*')]);
-  if (row && row.querySelectorAll('input[type=radio]').length === 1) {
-   labelParts.push(...row.querySelectorAll('td, th, label, span, div, strong, p'));
+  if (!labels.some(label => label.textContent.trim()) && displayed(radio) && row &&
+      row.querySelectorAll('input[type=radio]').length === 1) {
+   labels.push(...row.cells);
   }
-  const inlineLabelText = [...radio.labels].map(label =>
-   [...label.childNodes].filter(node => node.nodeType === Node.TEXT_NODE).map(node => node.textContent).join(' '));
-  return [radio.getAttribute('aria-label'), ...inlineLabelText, ...labelParts.map(labelText)]
-   .some(text => norm(text) === 'publicacion gratuita');
+  return labels.some(label => [label, ...label.querySelectorAll('span,div,strong,p,b')].some(part => {
+   if (!displayed(part) || part.closest('[aria-disabled="true"]')) return false;
+   const title = [...part.childNodes].filter(node => node.nodeType === Node.TEXT_NODE)
+    .map(node => node.textContent).join(' ');
+   return actionText(title) === 'publicacion gratuita' ||
+    (actionText(part.innerText) === 'publicacion gratuita' &&
+     [...part.querySelectorAll('*')].every(child => !child.textContent.trim() || displayed(child)));
+  }));
  });
  if (free.length !== 1) return null;
  const radio = free[0];
- if (choose && !radio.checked) radio.click();
+ // Reading form controls directly avoids firing the portal's formdata handlers.
+ // Other choices in this group must not submit a second value for the plan.
+ if (fields.some(field => field !== radio && !field.matches(':disabled') &&
+     (field.name === radio.name || field.name?.startsWith(radio.name + '[')) &&
+     !(field.type === 'radio' && field.name === radio.name && field.value !== radio.value &&
+       (!radio.checked || !field.checked)))) return null;
+ if (choose && !radio.checked) {
+  radio.click();
+  if (freePlan(form, false) !== radio) return null;
+ }
  return radio;
 }
 
-// Read only the final total owned by this form. A price in the plan table,
-// a zero substring, or an amount hidden behind a spinner cannot authorize a click.
-function paymentStatus(form) {
- const totals = document.querySelectorAll('#total_pago');
- if (!totals.length) return 'missing';
- if (totals.length !== 1) return 'multiple';
- const total = totals[0];
- if (total.closest('form') !== form) return 'outside';
- if (total.closest('[aria-busy="true"]')) return 'loading';
- if (!total.getClientRects().length || !total.checkVisibility({opacityProperty:true,visibilityProperty:true})
-     || total.closest('[hidden],[aria-hidden="true"]')) return 'hidden';
- const clean = text => text.replace(/\s+/g, ' ').trim().toLowerCase();
- const text = clean(total.innerText);
- if (!text || /^(?:calculando|cargando|actualizando)(?:\.{1,3}|…)?$/.test(text)) return 'loading';
- if (total.isContentEditable || total.querySelector('input,select,textarea') ||
-     clean(total.textContent).replace(/ /g,'') !== text.replace(/ /g,'')) return 'unknown';
- const amount = text.replace(/^total(?: a pagar)?\s*:\s*/, '');
+// Only an explicit, fully matched amount in the final payment control
+// authorizes a click. Never infer a price from the plan name, id or a blank.
+const clean = text => (text || '').replace(/\s+/g, ' ').trim().toLowerCase();
+function amountState(raw) {
+ const amount = clean(raw).replace(/^total(?: a pagar)?\s*:\s*/, '');
+ if (!amount) return 'empty';
+ if (/^(?:calculando|cargando|actualizando)(?:\.{1,3}|…)?$/.test(amount)) return 'loading';
  if (/^(?:(?:clp\s*)?\$\s*0(?:,00)?(?:\.-| *(?:pesos|clp))?|(?:clp +0|0 +(?:pesos|clp)))$/.test(amount)) return 'zero';
  if (/^(?:(?:clp *)?\$ *[\d.]+(?:,\d+)?(?:\.-| *(?:pesos|clp))?|[\d.]+ +(?:pesos|clp))$/.test(amount)
      && /[1-9]/.test(amount)) return 'nonzero';
  return 'unknown';
 }
 
+function hasGeneratedAmount(total) {
+ return ['::before','::after'].some(part =>
+  !['none','normal','""',"''"].includes(getComputedStyle(total,part).content));
+}
+
+function paymentStatus(form) {
+ const totals = document.querySelectorAll('#total_pago');
+ if (!totals.length) return 'missing';
+ if (totals.length !== 1) return 'multiple';
+ const total = totals[0];
+ if (total.closest('form') !== form) return 'outside';
+ if (total.closest('[aria-busy="true"]')) return 'busy';
+ if (!total.getClientRects().length || !total.checkVisibility({opacityProperty:true,visibilityProperty:true})
+     || total.closest('[hidden],[aria-hidden="true"]')) return 'hidden';
+ if (total.isContentEditable || total.querySelector('select,textarea') || hasGeneratedAmount(total)) return 'unknown';
+ const text = clean(total.innerText);
+ const inputs = total.matches('input') ? [total] : [...total.querySelectorAll('input')];
+ if (inputs.length) {
+  if (inputs.length !== 1 || text || clean(total.textContent)) return 'unknown';
+  const field = inputs[0];
+  if (field.type !== 'text' || !field.readOnly || field.form !== form || !displayed(field)) return 'unknown';
+  return amountState(field.value);
+ }
+ if (clean(total.textContent).replace(/ /g,'') !== text.replace(/ /g,'')) return 'unknown';
+ // Some widgets keep the original span empty and render the amount
+ // next to it. Only an entire labelled final-total line can stand in.
+ if (!text && !total.children.length) {
+  const parent = total.parentElement;
+  const line = clean(parent.innerText);
+  if (parent !== form && displayed(parent) && !parent.isContentEditable && !hasGeneratedAmount(parent)
+      && !parent.querySelector('input,textarea,select,button,a,[hidden],[aria-hidden=true]')
+      && clean(parent.textContent).replace(/ /g,'') === line.replace(/ /g,'')
+      && /^total(?: a pagar)?\s*:?\s+\$/.test(line)) {
+   return amountState(line.replace(/^total(?: a pagar)?\s*:?\s+/, ''));
+  }
+ }
+ return amountState(text);
+}
+
+// Only closed categories leave the page, including when a previous attempt
+// is still in the employer tab. Do not return text, form values or markup.
+function planReport(form, plan) {
+ const el = form.querySelector('#total_pago');
+ const kind = el?.localName;
+ const nearby = el?.parentElement;
+ const row = plan?.closest('tr') || plan?.labels?.[0];
+ const prices = node => {
+  const text = clean(node?.innerText);
+  if (/\$\s*[\d.]*[1-9]/.test(text)) return 'priced';
+  if (/\$\s*0\b|\b0\s*(?:pesos|clp)\b/.test(text)) return 'zero';
+  return 'none';
+ };
+ const generated = el && hasGeneratedAmount(el);
+ const buttons = form.querySelectorAll('button#botonguardar');
+ const notices = [...form.querySelectorAll('.alert,[role=alert],.invalid-feedback')].filter(displayed);
+ const words = norm(notices.map(node=>node.innerText).join(' '));
+ const freeChoices = [...form.elements].filter(e=>e.name==='publicacion' && e.type==='radio');
+ return {
+  ready:true, freePlan:!plan?'unavailable':plan.checked?'selected':'available',
+  totalStatus:paymentStatus(form),
+  node:!el?'missing':['input','span','div','td','strong','b','p','label','output'].includes(kind)?kind:'other',
+  source:!el?'missing':el.matches('input')?'value':el.querySelector('input')?'nested_input':
+   generated?'css':clean(el.innerText)?'text':el.children.length?'children':'blank',
+  row:prices(row), adjacent:prices(nearby), raw:amountState(el?.textContent),
+  extra:[...form.elements].some(e=>e.type==='checkbox'&&e.checked&&!e.disabled),
+  button:buttons.length===1 && buttons[0].matches(':enabled') && displayed(buttons[0]),
+  checked:freeChoices.some(field=>field.checked),
+  limit:/sin cupos|limite de (avisos|ofertas)|agotad|no (tienes|quedan) publicaciones/.test(words),
+  alerts:notices.length>0,
+  // Price metadata is diagnostic only. Never use it to authorize publication.
+  meta:!!plan && [...plan.attributes].some(a => /^data-(precio|valor|costo|price|monto)$/.test(a.name)
+    && /^(?:0|0[.,]00)$/.test(a.value.trim())),
+  emptyText:!!el && !clean(el.innerText),
+  rowFree:/gratis|gratuita|sin costo/.test(norm(row?.innerText)),
+  primary:!!el && el.childElementCount===0,
+  pay:!!form.querySelector('input[type="radio"]:checked[name*="pago" i]'),
+  busy:!!el?.closest('[aria-busy="true"]'),
+ };
+}
+
 const paymentErrors = {
+ empty: 'Chiletrabajos dejó vacío el total después de seleccionar la opción gratuita. No se pudo confirmar $0.',
+ busy: 'Chiletrabajos sigue actualizando el precio. No se pudo confirmar $0.',
  missing: 'Chiletrabajos no muestra el total del plan.',
  multiple: 'Chiletrabajos muestra varios totales. Revisa el plan en el portal.',
  outside: 'El total no pertenece al formulario de la oferta.',
@@ -157,11 +258,28 @@ const paymentErrors = {
  if (knownForm && ((form.getAttribute('method') || '').toLowerCase() !== 'post' || !allowedAction)) {
   return {error: 'Cambió el formulario de publicación de Chiletrabajos.'};
  }
- if (mode === 'audit') {
-  if (!knownForm) return {waiting:true};
-  const plan = freePlan(form, false);
-  return {ready:true, freePlan:!plan ? 'unavailable' : plan.checked ? 'selected' : 'available',
-   totalStatus:paymentStatus(form)};
+ if (mode === 'audit' || mode === 'probe-plan') {
+  if (!knownForm || !/^\/empleadores\/publicar\/?$/.test(location.pathname)) return {waiting:true};
+  if (mode === 'probe-plan') {
+   // Called only on a new, network-isolated page. Never fill an offer.
+   const radio = freePlan(form, false);
+   if (!radio || offer || form.querySelector('[name="titulo_oferta"]')?.value) return {error:'probe'};
+   window.addEventListener('submit', event => {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    form.dataset.galantBlocked = 'true';
+   }, true);
+   window.addEventListener('click', event => {
+    if (event.target !== radio) {
+     event.preventDefault();
+     event.stopImmediatePropagation();
+    }
+   }, true);
+   if (!radio.checked) radio.click();
+  }
+  const result = planReport(form, freePlan(form, false));
+  result.blocked = form.dataset.galantBlocked === 'true';
+  return result;
  }
  if (!offer) return {ready: true};
  const preparing = mode === 'preview';
@@ -207,12 +325,17 @@ const paymentErrors = {
  }
  if (!form.checkValidity()) return {error: 'El portal indica que faltan datos válidos.'};
  if (!preparing) {
-  const buttons = form.querySelectorAll('button#botonguardar');
+  const buttons = document.querySelectorAll('#botonguardar');
   const button = buttons[0];
+  const target = form.getAttribute('target') || document.querySelector('base[target]')?.getAttribute('target');
   if (!['https://www.chiletrabajos.cl', 'https://chiletrabajos.cl'].includes(location.origin)
     || !/^\/empleadores\/publicar\/?$/.test(location.pathname)
-    || !knownForm || buttons.length !== 1 || !visible(button)
-    || norm(button.textContent) !== 'finalizar y publicar oferta') {
+    || !knownForm || buttons.length !== 1 || !(button instanceof HTMLButtonElement)
+    || !form.contains(button) || button.form !== form || !displayed(button)
+    || !['button','submit'].includes(button.type)
+    || button.matches(':disabled,[formaction],[formmethod],[formtarget],[formenctype],[formnovalidate]')
+    || button.closest('[aria-disabled="true"]') || (target && target.toLowerCase() !== '_self')
+    || actionText(button.innerText) !== 'finalizar y publicar oferta') {
    return {error: 'El botón final de Chiletrabajos no está disponible.'};
   }
   if (mode === 'publish') button.click();

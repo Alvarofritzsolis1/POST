@@ -11,7 +11,8 @@ import {readPublication} from './listing.mjs';
 const revision=basename(new URL('../../',import.meta.url).pathname);
 const build=/^[0-9a-f]{40}$/.test(revision)?revision:'unbuilt';
 let lastSubmission;
-const checking=process.argv[2]==='--check-portal';
+const probing=process.argv[2]==='--check-selected-plan';
+const checking=probing||process.argv[2]==='--check-portal';
 const site='https://www.chiletrabajos.cl';
 const origins=[site,'https://chiletrabajos.cl'];
 // Match the host of the employer login form even when its session is host-only.
@@ -211,7 +212,10 @@ async function evidence(list,pending){
    }
    return {reason:diagnostic(pending)};
   }
-  if(transport && (transport!=='responded'||!(httpStatus>=200&&httpStatus<400))){
+  // A receipt alone cannot prove an older attempt had a successful response.
+  if(!transport)return {reason:'legacy_unverified'};
+  if(transport==='responded'&&!Number.isInteger(httpStatus))return {reason:'response_missing'};
+  if(transport!=='responded'||!(httpStatus>=200&&httpStatus<400)){
    return {reason:diagnostic(pending)};
   }
   if(baseline.has(receiptId))return {reason:'existing_id'};
@@ -296,7 +300,7 @@ const failures={
 
 // Re-read without rewriting fields, changing plans or clicking. The portal
 // may replace its initial $0 while the duplicate check is running.
-const calculating = result => ['loading','missing','hidden'].includes(result?.totalStatus);
+const calculating = result => ['loading','missing','hidden','busy','empty'].includes(result?.totalStatus);
 async function settledForm(page,offer){
  const deadline=Date.now()+3500;
  let since, last;
@@ -511,8 +515,76 @@ async function checkPortal(){
  }
 }
 
+// Gate a change of the price reader on the real, authenticated portal.
+// Never navigate or edit the original tab. Only select a plan in the
+// disposable tab after disabling its network and blocking form submissions.
+function logPlan(label,report){
+ if(!report?.ready){console.log(label+'=unavailable');return;}
+ const fields=['freePlan','totalStatus','node','source','row','adjacent','raw'];
+ if(!fields.every(k=>typeof report[k]==='string'&&/^[a-z_]{1,18}$/.test(report[k])))throw Error();
+ console.log(label+'='+report.freePlan+' TOTAL='+report.totalStatus+
+  ' NODE='+report.node+' SOURCE='+report.source+' ROW='+report.row+' ADJACENT='+report.adjacent+
+  ' RAW='+report.raw+' EXTRA='+!!report.extra+' BUTTON='+!!report.button+' PAYMENT='+!!report.pay+' BUSY='+!!report.busy+
+  ' CHOICE='+!!report.checked+' LIMIT='+!!report.limit+' ALERT='+!!report.alerts+' ZERO_META='+!!report.meta+
+  ' BLANK='+!!report.emptyText+' ROW_FREE='+!!report.rowFree+' LEAF='+!!report.primary);
+}
+async function checkSelectedPlan(){
+ let main,editor,stage='browser',wrote=false;
+ try{
+  const port=await browserPort();
+  if(!port)throw Error();
+  main={...await tab(port),port};
+  const existing=await form(main,null,'audit').catch(()=>null);
+  logPlan('PLAN_EXISTING',existing);
+  stage='editor';
+  editor=await openListing(main);
+  if(await navigate(editor,employer+'publicar')!=='connected')throw Error();
+  await wait(800);
+  const before=await form(editor,null,'audit');
+  logPlan('PLAN_DEFAULT',before);
+  if(!before?.ready||before.freePlan==='unavailable')throw Error();
+  stage='isolate';
+  await editor.send('Network.enable',{maxPostDataSize:0});
+  await editor.send('Network.setBypassServiceWorker',{bypass:true});
+  await editor.send('Network.setBlockedURLs',{urls:['*']});
+  editor.subscribe((method,params)=>{
+   if(method==='Network.requestWillBeSent'&&!['GET','HEAD','OPTIONS'].includes(params.request?.method))wrote=true;
+  });
+  stage='selection';
+  let report=await form(editor,null,'probe-plan');
+  logPlan('PLAN_IMMEDIATE',report);
+  let since;
+  const deadline=Date.now()+5500;
+  do{
+   if(!report?.ready||report.freePlan!=='selected'||wrote||report.blocked)break;
+   if(report.totalStatus==='zero'){
+    since??=Date.now();
+    if(Date.now()-since>=1500)break;
+   }else{
+    if(!calculating(report))break;
+    since=undefined;
+   }
+   await wait(200);
+   report=await form(editor,null,'audit');
+  }while(Date.now()<deadline);
+  logPlan('PLAN_PROBE',report);
+  if(wrote||report?.blocked){stage='blocked_write';throw Error();}
+  stage='price';
+  if(report?.freePlan!=='selected'||report.totalStatus!=='zero'||!since||Date.now()-since<1500)throw Error();
+  if(existing?.freePlan==='selected'&&existing.totalStatus!=='zero'){stage='existing_total';throw Error();}
+  console.log('PLAN_SELECTED_CHECK=verified_zero');
+ }catch{
+  console.error('PLAN_SELECTED_CHECK=failed STAGE='+stage);
+  process.exitCode=1;
+ }finally{
+  if(editor){await main.send('Target.closeTarget',{targetId:editor.id}).catch(()=>{});editor.close();}
+  main?.close();
+ }
+}
+
 if(checking){
- await checkPortal();
+ if(probing)await checkSelectedPlan();
+ else await checkPortal();
  process.exit(process.exitCode||0);
 }
 
