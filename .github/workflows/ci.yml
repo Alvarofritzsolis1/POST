@@ -270,6 +270,7 @@ jobs:
           bash -n scripts/enable-chiletrabajos.sh
           bash -n scripts/update-preview.sh
           node --test tools/chiletrabajos-server/submission.test.mjs
+          python tools/chilebot-local/test_preview.py -v
           python tools/chiletrabajos-server/test_worker.py -v
           python tools/chiletrabajos-server/qa_submission.py
           python scripts/qa_chiletrabajos_ui.py

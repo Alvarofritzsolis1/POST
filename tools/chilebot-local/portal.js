@@ -114,6 +114,39 @@ function freePlan(form, choose) {
  if (choose && !radio.checked) radio.click();
  return radio;
 }
+
+// Read only the final total owned by this form. A price in the plan table,
+// a zero substring, or an amount hidden behind a spinner cannot authorize a click.
+function paymentStatus(form) {
+ const totals = document.querySelectorAll('#total_pago');
+ if (!totals.length) return 'missing';
+ if (totals.length !== 1) return 'multiple';
+ const total = totals[0];
+ if (total.closest('form') !== form) return 'outside';
+ if (total.closest('[aria-busy="true"]')) return 'loading';
+ if (!total.getClientRects().length || !total.checkVisibility({opacityProperty:true,visibilityProperty:true})
+     || total.closest('[hidden],[aria-hidden="true"]')) return 'hidden';
+ const clean = text => text.replace(/\s+/g, ' ').trim().toLowerCase();
+ const text = clean(total.innerText);
+ if (!text || /^(?:calculando|cargando|actualizando)(?:\.{1,3}|…)?$/.test(text)) return 'loading';
+ if (total.isContentEditable || total.querySelector('input,select,textarea') ||
+     clean(total.textContent).replace(/ /g,'') !== text.replace(/ /g,'')) return 'unknown';
+ const amount = text.replace(/^total(?: a pagar)?\s*:\s*/, '');
+ if (/^(?:(?:clp\s*)?\$\s*0(?:,00)?(?:\.-| *(?:pesos|clp))?|(?:clp +0|0 +(?:pesos|clp)))$/.test(amount)) return 'zero';
+ if (/^(?:(?:clp *)?\$ *[\d.]+(?:,\d+)?(?:\.-| *(?:pesos|clp))?|[\d.]+ +(?:pesos|clp))$/.test(amount)
+     && /[1-9]/.test(amount)) return 'nonzero';
+ return 'unknown';
+}
+
+const paymentErrors = {
+ missing: 'Chiletrabajos no muestra el total del plan.',
+ multiple: 'Chiletrabajos muestra varios totales. Revisa el plan en el portal.',
+ outside: 'El total no pertenece al formulario de la oferta.',
+ hidden: 'El total del plan no está visible.',
+ loading: 'Chiletrabajos no terminó de calcular el total del plan.',
+ nonzero: 'Chiletrabajos muestra un total distinto de $0. Revisa los cupos gratuitos y los servicios adicionales.',
+ unknown: 'El formato del total no permite confirmar un costo de $0.',
+};
  const knownForm = document.getElementById('detalle_oferta');
  const title = knownForm ? [] : matches(names.titulo);
  const form = knownForm instanceof HTMLFormElement ? knownForm : title.length === 1 ? title[0].form : null;
@@ -123,6 +156,12 @@ function freePlan(form, choose) {
   !action.search && !action.hash && /^\/empleadores\/publicar\/?$/.test(action.pathname);
  if (knownForm && ((form.getAttribute('method') || '').toLowerCase() !== 'post' || !allowedAction)) {
   return {error: 'Cambió el formulario de publicación de Chiletrabajos.'};
+ }
+ if (mode === 'audit') {
+  if (!knownForm) return {waiting:true};
+  const plan = freePlan(form, false);
+  return {ready:true, freePlan:!plan ? 'unavailable' : plan.checked ? 'selected' : 'available',
+   totalStatus:paymentStatus(form)};
  }
  if (!offer) return {ready: true};
  const preparing = mode === 'preview';
@@ -162,9 +201,9 @@ function freePlan(form, choose) {
  });
  if (changed.length) return {error: 'Campos modificados por el portal: ' + changed.map(([key]) => key).join(', ')};
  if (plan.form !== form || !plan.checked) return {error: 'El portal cambió el plan seleccionado.'};
- const total = form.querySelector('#total_pago');
- if (knownForm && (!total || !/^\$\s*0\s*pesos$/i.test(total.textContent.trim()))) {
-  return {error: 'No se pudo verificar que el total del plan sea $0.'};
+ if (knownForm) {
+  const totalStatus = paymentStatus(form);
+  if (totalStatus !== 'zero') return {error:paymentErrors[totalStatus], totalStatus};
  }
  if (!form.checkValidity()) return {error: 'El portal indica que faltan datos válidos.'};
  if (!preparing) {

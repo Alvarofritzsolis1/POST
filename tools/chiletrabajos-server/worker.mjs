@@ -294,6 +294,26 @@ const failures={
  record:'No se pudo guardar el registro de envío en el servidor.',
 };
 
+// Re-read without rewriting fields, changing plans or clicking. The portal
+// may replace its initial $0 while the duplicate check is running.
+const calculating = result => ['loading','missing','hidden'].includes(result?.totalStatus);
+async function settledForm(page,offer){
+ const deadline=Date.now()+3500;
+ let since, last;
+ do{
+  last=await form(page,offer,'check');
+  if(last?.ready){
+   since??=Date.now();
+   if(Date.now()-since>=600)return last;
+  }else{
+   if(!calculating(last))return last;
+   since=undefined;
+  }
+  await wait(200);
+ }while(Date.now()<deadline);
+ return {error:last?.error||'El total del plan no se mantuvo en $0.'};
+}
+
 async function publish(body){
  const {id,offer}=body;
  const existing=await record(id);
@@ -309,10 +329,10 @@ async function publish(body){
   if(await navigate(page,employer+'publicar')!=='connected')return {state:'not_connected'};
   stage='preview';
   const prepared=await form(page,offer,'preview');
-  if(!prepared?.ready)return {state:'validation_error',message:prepared?.error||'No se encontró el formulario de Chiletrabajos.'};
+  if(!prepared?.ready&&!calculating(prepared))return {state:'validation_error',message:(prepared?.error||'No se encontró el formulario de Chiletrabajos.')+' No se envió el aviso.'};
   stage='check';
   const checked=await form(page,offer,'check');
-  if(!checked?.ready)return {state:'validation_error',message:checked?.error||'El botón de publicación no está disponible.'};
+  if(!checked?.ready&&!calculating(checked))return {state:'validation_error',message:(checked?.error||'El botón de publicación no está disponible.')+' No se envió el aviso.'};
 
   stage='tab';
   list=await openListing(page);
@@ -328,6 +348,9 @@ async function publish(body){
     return await saveResult(id,existing,{reason:'unlinked_match'});
    }
   }
+  stage='check';
+  const finalCheck=await settledForm(page,offer);
+  if(!finalCheck?.ready)return {state:'validation_error',message:(finalCheck?.error||failures.check)+' No se envió el aviso.'};
   stage='record';
   const attemptedAt=new Date().toISOString();
   const pending={state:'verification_pending',attemptedAt,title:offer.titulo,baseline:before.map(row=>row.offerId)};
@@ -458,7 +481,9 @@ async function checkPortal(){
   editor=await openListing(main);
   stage='form';
   if(await navigate(editor,employer+'publicar')!=='connected')throw Error();
-  if(!(await form(editor,null,'preview'))?.ready)throw Error();
+  const audit=await form(editor,null,'audit');
+  if(!audit?.ready)throw Error();
+  console.log('EMPLOYER_FREE_PLAN='+audit.freePlan+' INITIAL_TOTAL='+audit.totalStatus);
   console.log('EMPLOYER_FORM=ready');
   stage='tab';
   list=await openListing(main);
@@ -466,6 +491,13 @@ async function checkPortal(){
   if(await navigate(list,employer+'ofertas')!=='connected')throw Error();
   if(!await publicationPage(list,'','listing'))throw Error();
   console.log('EMPLOYER_LISTING=ready');
+  // The default price can change while the second tab loads. This probe
+  // deliberately leaves the default selection and every field untouched.
+  stage='plan';
+  await wait(750);
+  const after=await form(editor,null,'audit');
+  if(!after?.ready)throw Error();
+  console.log('EMPLOYER_FREE_PLAN='+after.freePlan+' AFTER_LISTING_TOTAL='+after.totalStatus);
  }catch{
   console.error('EMPLOYER_CHECK_FAILED='+stage);
   process.exitCode=1;

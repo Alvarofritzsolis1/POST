@@ -61,6 +61,7 @@ class WorkerTest(unittest.TestCase):
                     delayed = False
                     expire_session = False
                     change_before_click = False
+                    price_change = None
                     title_link = False
                     listing_available = True
                     fail_form = False
@@ -129,6 +130,8 @@ class WorkerTest(unittest.TestCase):
                                 return
                             if change_before_click:
                                 page.locator("#botonguardar").evaluate("(button) => button.disabled = true")
+                            if price_change and not saved:
+                                page.locator("#total_pago").evaluate(price_change)
                             if fail_list:
                                 route.abort()
                                 return
@@ -171,7 +174,9 @@ class WorkerTest(unittest.TestCase):
                     output = check.communicate(timeout=2)[0]
                     self.assertEqual(check.returncode, 0, output)
                     self.assertIn("EMPLOYER_FORM=ready", output)
+                    self.assertIn("EMPLOYER_FREE_PLAN=available INITIAL_TOTAL=zero", output)
                     self.assertIn("EMPLOYER_LISTING=ready", output)
+                    self.assertIn("EMPLOYER_FREE_PLAN=available AFTER_LISTING_TOTAL=zero", output)
                     self.assertEqual(saved, [])
                     self.assertEqual(page.locator('[name="titulo_oferta"]').input_value(), "")
                     self.assertEqual(bare_requests, [])
@@ -212,6 +217,27 @@ class WorkerTest(unittest.TestCase):
                     self.assertEqual(call("/record?id=qa-1"), {"state": "new"})
                     self.assertEqual(saved, [])
                     change_before_click = False
+                    # The listing opens between the initial free-plan check and the click.
+                    for price_change, expected in [
+                        ("t => t.textContent = '$5.990 Pesos'", "distinto de $0"),
+                        ("t => t.textContent = '$0 + IVA'", "formato"),
+                        ("t => t.textContent = 'Calculando…'", "calcular"),
+                        ("t => t.remove()", "no muestra"),
+                        ("t => t.after(t.cloneNode(true))", "varios"),
+                        ("t => t.hidden = true", "visible"),
+                        ("t => setTimeout(() => t.textContent = '$999', 410)", "distinto de $0"),
+                    ]:
+                        with self.subTest(expected=expected):
+                            blocked = call("/publish", {"id": "qa-1", "offer": OFFER})
+                            self.assertEqual(blocked["state"], "validation_error", blocked)
+                            self.assertIn(expected, blocked["message"])
+                            self.assertIn("No se envió", blocked["message"])
+                            self.assertEqual(call("/record?id=qa-1"), {"state": "new"})
+                            self.assertEqual(saved, [])
+                    price_change = """t => {
+                        t.textContent = 'Calculando…';
+                        setTimeout(() => t.textContent = '$ 0 CLP', 820);
+                    }"""
                     result = call("/publish", {"id": "qa-1", "offer": {
                         **OFFER, "tipo_trabajo": "Part-time & Full-time", "ocultar_email": "Si",
                         "descripcion": "Se busca equipo con experiencia en pintura de casas.\nDisponibilidad inmediata.",
@@ -224,6 +250,7 @@ class WorkerTest(unittest.TestCase):
                     self.assertEqual(call("/record?id=qa-1"), result)
                     self.assertEqual(len(saved), 1)
 
+                    price_change = None
                     uncertain = call("/publish", {"id": "qa-2", "offer": OFFER})
                     self.assertEqual(uncertain["state"], "verification_pending")
                     self.assertEqual(uncertain["reason"], "receipt_pending")

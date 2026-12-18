@@ -116,6 +116,48 @@ class PreviewTest(unittest.TestCase):
         self.assertEqual(self.preview(page), {"waiting": True})
         self.assertEqual(page.locator('[name="title"]').input_value(), "")
 
+    def test_only_explicit_visible_zero_allows_final_click(self):
+        page = self.form("""
+        <form id="detalle_oferta" method="post" action="/empleadores/publicar">
+          <input name="titulo_oferta" value="Carpintero de obra">
+          <label><input type="radio" name="publicacion" value="free" checked>Publicación gratuita</label>
+          <label><input type="radio" name="publicacion" value="paid">Plan pagado</label>
+          <strong id="total_pago">$0 Pesos</strong>
+          <button type="button" id="botonguardar" onclick="window.clicks++">Finalizar y Publicar Oferta</button>
+        </form>
+        <script>window.clicks=0</script>
+        """)
+        total = page.locator("#total_pago")
+
+        def check(mode):
+            return page.evaluate(f"mode => ({self.script})("
+                                 f"{{titulo:'Carpintero de obra'}}, {json.dumps(PORTAL)}, mode)", mode)
+
+        for amount in ("$0 Pesos", "$0", "$ 0 CLP", "CLP $0", "0 pesos", "Total a pagar: $0.-", "$0,00"):
+            with self.subTest(amount=amount):
+                total.evaluate("(el, text) => el.textContent=text", amount)
+                self.assertEqual(check("check"), {"ready": True})
+        for amount in ("$1.000", "$0,01", "$0 + IVA", "$0 / $990", "USD $0", "0", "", "Gratis", "$0.500"):
+            with self.subTest(amount=amount):
+                total.evaluate("(el, text) => el.textContent=text", amount)
+                self.assertIn("error", check("publish"))
+        total.evaluate("t => t.innerHTML = '$0<span hidden>9000</span>'")
+        self.assertIn("error", check("publish"))
+        total.evaluate("t => t.textContent='$0'")
+        page.locator('[value="paid"]').check()
+        audit = check("audit")
+        self.assertEqual(audit["totalStatus"], "zero")
+        self.assertEqual(audit["freePlan"], "available")
+        self.assertTrue(page.locator('[value="paid"]').is_checked())
+        self.assertIn("error", check("publish"))
+        page.locator('[value="free"]').check()
+        self.assertEqual(check("check"), {"ready": True})
+        total.evaluate("t => t.textContent='$9900'")
+        self.assertEqual(check("publish")["totalStatus"], "nonzero")
+        total.evaluate("t => {t.textContent='$0'; document.body.append(t)}")
+        self.assertEqual(check("publish")["totalStatus"], "outside")
+        self.assertEqual(page.evaluate("window.clicks"), 0)
+
     def test_preview_random_carpenter_vacancy_using_visible_portal_fields(self):
         page = self.form("""
         <form id="detalle_oferta" method="post" action="/empleadores/publicar">
@@ -176,7 +218,7 @@ class PreviewTest(unittest.TestCase):
         self.assertEqual(page.evaluate("window.submissions"), 0)
 
         page.locator("#total_pago").evaluate("(total) => total.textContent = '$5990 Pesos'")
-        self.assertIn("total del plan sea $0", self.preview(page, {"titulo": OFFER["titulo"]})["error"])
+        self.assertIn("distinto de $0", self.preview(page, {"titulo": OFFER["titulo"]})["error"])
         self.assertEqual(page.evaluate("window.submissions"), 0)
 
 
