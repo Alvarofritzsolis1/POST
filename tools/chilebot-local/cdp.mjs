@@ -7,12 +7,17 @@ export async function connect(url){
  });
  let next=0;
  const pending=new Map();
+ const listeners=new Set();
  ws.onmessage=event=>{
   if(typeof event.data!=='string')return;
   let message;
   try{
    message=JSON.parse(event.data);
   }catch{
+   return;
+  }
+  if(message?.method){
+   for(const listener of listeners)listener(message.method,message.params);
    return;
   }
   const id=message?.id;
@@ -40,7 +45,7 @@ export async function connect(url){
    ws.send(JSON.stringify({id,method,params}));
   });
  }
- return {send,close:()=>ws.close()};
+ return {send,subscribe(listener){listeners.add(listener);return ()=>listeners.delete(listener)},close:()=>ws.close()};
 }
 
 export async function evaluate(tab,expression){

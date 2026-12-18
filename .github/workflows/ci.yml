@@ -261,6 +261,18 @@ jobs:
             sleep 1
           done
           python ../../scripts/qa_javiera_pdf_viewer.py --url http://127.0.0.1:18712 --output "$RUNNER_TEMP/javiera-pdf-viewer"
+      - name: Chiletrabajos · envío, comprobante y bloqueo de duplicados en Chromium aislado
+        working-directory: .
+        run: |
+          set -Eeuo pipefail
+          export CHILEBOT_TEST_CHROMIUM="$(python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')"
+          test -x "$CHILEBOT_TEST_CHROMIUM"
+          bash -n scripts/enable-chiletrabajos.sh
+          bash -n scripts/update-preview.sh
+          node --test tools/chiletrabajos-server/submission.test.mjs
+          python tools/chiletrabajos-server/test_worker.py -v
+          python tools/chiletrabajos-server/qa_submission.py
+          python scripts/qa_chiletrabajos_ui.py
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

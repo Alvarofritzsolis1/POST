@@ -2,10 +2,15 @@ import {createServer} from 'node:http';
 import {spawn} from 'node:child_process';
 import {timingSafeEqual} from 'node:crypto';
 import {chmod, lstat, mkdir, open, readFile, rename, unlink, writeFile} from 'node:fs/promises';
-import {join} from 'node:path';
+import {basename,join} from 'node:path';
+import {observeSubmission,readFeedback,portalState,diagnostic} from './submission.mjs';
 import {connect,evaluate} from '../chilebot-local/cdp.mjs';
 import {readPublication} from './listing.mjs';
 
+// Installed releases live under /opt/galant-chiletrabajos/<commit>/tools/.
+const revision=basename(new URL('../../',import.meta.url).pathname);
+const build=/^[0-9a-f]{40}$/.test(revision)?revision:'unbuilt';
+let lastSubmission;
 const checking=process.argv[2]==='--check-portal';
 const site='https://www.chiletrabajos.cl';
 const origins=[site,'https://chiletrabajos.cl'];
@@ -153,43 +158,78 @@ function reference(id){
 
 async function record(id){
  const file=reference(id);
- try{return JSON.parse(await readFile(file,'utf8'))}
+ try{
+  const entry=JSON.parse(await readFile(file,'utf8'));
+  // Old positive results could come from a title alone. Never trust those
+  // as active or release their duplicate lock during an upgrade.
+  if(entry.state==='published'&&!entry.receiptId){
+   return {state:'verification_pending',attemptedAt:entry.attemptedAt,reason:'legacy_unverified'};
+  }
+  return entry;
+ }
  catch(error){if(error.code==='ENOENT')return {state:'new'};throw error;}
 }
 
 async function save(id,value){
  const file=reference(id);
  const tmp=file+'.tmp';
- await writeFile(tmp,JSON.stringify(value),{mode:0o600});
+ await writeFile(tmp,JSON.stringify(value),{mode:0o600,flush:true});
  await rename(tmp,file);
+ const directory=await open(records,'r');
+ try{await directory.sync()}finally{await directory.close()}
 }
 
-function publicRecord({state,attemptedAt,url,offerId,portalStatus,reason}){
- return {state,attemptedAt,url,offerId,portalStatus,reason};
+function publicRecord({state,attemptedAt,url,offerId,portalStatus,reason,checkedAt,transport,httpStatus}){
+ return {state,attemptedAt,url,offerId,portalStatus,reason,checkedAt,transport,httpStatus};
 }
 
-// Only a unique new row with a status can replace a pending attempt.
+async function inspectFeedback(page){
+ const current=new URL(await evaluate(page,'location.href'));
+ const route=destination(current);
+ if(['plans','login','profile','verification'].includes(route))return route==='verification'?'challenge':route;
+ return evaluate(page,'('+readFeedback.toString()+')('+JSON.stringify(origins)+')');
+}
+
+// A title only narrows the listing. Bind to the detail receipt and never
+// promote another employer's or an earlier row just because the title matches.
 async function evidence(list,pending){
  try{
   if(await navigate(list,employer+'ofertas')!=='connected')return {reason:'login'};
   const matches=await publicationPage(list,pending.title,'listing');
   if(!matches)return {reason:'listing_unreadable'};
-  // Older pending records stored public URLs instead of IDs.
   const baseline=new Set(pending.baseline.map(value=>String(value).match(/(\d+)\/?$/)?.[1]));
   if(baseline.has(undefined))return {reason:'missing_baseline'};
-  const added=matches.filter(({offerId})=>!baseline.has(offerId)&&(!pending.receiptId||offerId===pending.receiptId));
-  if(!added.length)return {reason:pending.receiptId?'receipt_pending':'no_match'};
-  if(added.length!==1)return {reason:'ambiguous'};
-  const {offerId,portalStatus}=added[0];
-  if(!portalStatus)return {reason:'incomplete'};
-  return {state:'published',attemptedAt:pending.attemptedAt,url:site+'/trabajo/'+offerId,offerId,portalStatus};
+  const added=matches.filter(({offerId})=>!baseline.has(offerId));
+  const {receiptId,transport,httpStatus}=pending;
+  if(!receiptId){
+   if(added.length>1)return {reason:'ambiguous'};
+   if(added.length)return {reason:'unlinked_match'};
+   // A linked 422 and visible field rejection with no new row can be
+   // corrected, but never retry on a timeout, a missing event or a 5xx.
+   if(transport==='responded'&&httpStatus===422&&pending.feedback==='portal_validation'){
+    return {state:'correction_required',reason:'invalid_response'};
+   }
+   return {reason:diagnostic(pending)};
+  }
+  if(transport && (transport!=='responded'||!(httpStatus>=200&&httpStatus<400))){
+   return {reason:diagnostic(pending)};
+  }
+  if(baseline.has(receiptId))return {reason:'existing_id'};
+  const row=added.find(item=>item.offerId===receiptId);
+  if(!row)return {reason:'receipt_pending'};
+  if(!row.portalStatus)return {reason:'incomplete'};
+  const {offerId,portalStatus}=row;
+  const state=portalState(portalStatus);
+  return {state,offerId,portalStatus,url:state==='published'?site+'/trabajo/'+offerId:undefined};
  }catch{
   return {reason:'listing_unavailable'};
  }
 }
 
 async function saveResult(id,pending,result){
- const next=result.state==='published'?result:{...pending,reason:result.reason};
+ const next={...pending,state:'verification_pending',url:undefined,portalStatus:undefined,
+  reason:undefined,checkedAt:new Date().toISOString(),...result};
+ if(next.reason==='login')loginRequired=true;
  await save(id,next);
  return publicRecord(next);
 }
@@ -213,14 +253,20 @@ async function openListing(page){
 
 async function verify(id){
  const pending=await record(id);
- if(pending.state!=='verification_pending')return publicRecord(pending);
- if(!Array.isArray(pending.baseline)||!pending.title)return publicRecord({...pending,reason:'missing_baseline'});
+ if(pending.state==='new'||pending.state==='correction_required'||pending.reason==='legacy_unverified')return publicRecord(pending);
+ if(!Array.isArray(pending.baseline)||!pending.title)return publicRecord({...pending,state:'verification_pending',reason:'missing_baseline'});
  let page,list;
  try{
   page=await openBrowser();
+  // A delayed receipt belongs only to the original tab, before any reuse.
+  if(!pending.receiptId&&lastSubmission?.id===id&&lastSubmission.target===page.id&&
+     lastSubmission.attemptedAt===pending.attemptedAt&&pending.transport==='responded'){
+   const receipt=await publicationPage(page,pending.title,'receipt').catch(()=>null);
+   if(receipt){pending.receiptId=receipt;await save(id,pending);}
+  }
   list=await openListing(page);
   return await saveResult(id,pending,await evidence(list,pending));
- }catch{return publicRecord({...pending,reason:'verification_unavailable'})}
+ }catch{return publicRecord({...pending,state:'verification_pending',url:undefined,portalStatus:undefined,reason:'verification_unavailable'})}
  finally{
   if(list){await page?.send('Target.closeTarget',{targetId:list.id}).catch(()=>{});list.close();}
   page?.close();
@@ -240,7 +286,10 @@ const failures={
 async function publish(body){
  const {id,offer}=body;
  const existing=await record(id);
- if(existing.state!=='new')return publicRecord(existing);
+ const correcting=existing.state==='correction_required'&&existing.attemptedAt&&body.retryOf===existing.attemptedAt;
+ if(!correcting&&existing.state!=='new')return publicRecord(existing);
+ if(existing.state==='new'&&body.retryOf)return {state:'validation_error',message:'Recarga el estado de la solicitud.'};
+ lastSubmission=undefined;
  let page,list;
  let reserved=false, stage='browser';
  try{
@@ -261,10 +310,20 @@ async function publish(body){
   const before=await publicationPage(list,offer.titulo,'listing');
   if(!before)return {state:'validation_error',message:'No se pudo leer Ofertas creadas antes de publicar.'};
 
+  if(correcting){
+   const prior=new Set(existing.baseline);
+   const rows=await publicationPage(list,existing.title,'listing');
+   if(!rows||rows.some(row=>!prior.has(row.offerId))){
+    return await saveResult(id,existing,{reason:'unlinked_match'});
+   }
+  }
   stage='record';
   const attemptedAt=new Date().toISOString();
   const pending={state:'verification_pending',attemptedAt,title:offer.titulo,baseline:before.map(row=>row.offerId)};
-  try{
+  const watch=await observeSubmission(page,origins);
+  if(correcting){
+   await save(id,pending);
+  }else try{
    await writeFile(reference(id),JSON.stringify(pending),{flag:'wx',mode:0o600,flush:true});
    const directory=await open(records,'r');
    try{await directory.sync()}finally{await directory.close()}
@@ -276,24 +335,38 @@ async function publish(body){
   // portal.js only returns error/waiting BEFORE button.click(). An exception
   // or lost reply could follow a click and must never release the reservation.
   const result=await form(page,offer,'publish').catch(()=>null);
-  if(result?.error||result?.waiting){
-   await unlink(reference(id));
+  if((result?.error||result?.waiting)&&watch.snapshot().transport==='unobserved'){
+   watch.stop();
+   if(correcting)await save(id,existing);
+   else await unlink(reference(id));
    return {state:'validation_error',message:(result.error||'Cambió el formulario de Chiletrabajos.')+' No se envió el aviso.'};
   }
-  let outcome;
-  const retryUntil=Date.now()+15000;
-  for(let i=0;i<4;i++){
-   await wait(1300);
-   if(!pending.receiptId){
-    const receiptId=await publicationPage(page,offer.titulo,'receipt').catch(()=>null);
-    if(receiptId){pending.receiptId=receiptId;await save(id,pending);}
-   }
+  lastSubmission={id,target:page.id,attemptedAt};
+  const deadline=Date.now()+12000;
+  // Observe the tab, not a new copy of the form. Do not repeat the click.
+  let lastSnapshot='';
+  do{
+   await wait(350);
+   const snapshot=watch.snapshot();
+   const receipt=await publicationPage(page,offer.titulo,'receipt').catch(()=>null);
+   if(receipt)pending.receiptId=receipt;
+   const feedback=await inspectFeedback(page).catch(()=>undefined);
+   if(feedback)pending.feedback=feedback;
+   Object.assign(pending,snapshot);
+   const key=JSON.stringify([snapshot,pending.receiptId,pending.feedback]);
+   if(lastSnapshot!==key){await save(id,pending);lastSnapshot=key;}
+   if(pending.receiptId&&pending.transport==='responded')break;
+   if(pending.httpStatus>=400&&pending.feedback)break;
+  }while(Date.now()<deadline);
+  watch.stop();
+  let outcome=await evidence(list,pending);
+  if(outcome.reason==='receipt_pending'&&Date.now()<deadline){
+   await wait(1200);
    outcome=await evidence(list,pending);
-   if(outcome.state==='published'||outcome.reason==='login'||Date.now()>=retryUntil)break;
   }
   return await saveResult(id,pending,outcome);
  }catch(error){
-  if(reserved)return publicRecord(await record(id));
+  if(reserved)return publicRecord({...await record(id),reason:'verification_unavailable'});
   const reason=error instanceof RedirectError?error.message:failures[stage];
   return {state:'validation_error',stage,message:reason+' No se envió el aviso.'};
  }finally{
@@ -310,6 +383,7 @@ function safeLoginInput(value){
 }
 
 async function login(action,input){
+ lastSubmission=undefined;
  const page=await openBrowser();
  try{
   if(!loginRequired&&await session(page)==='connected'){loginDeadline=0;return {state:'connected'};}
@@ -350,12 +424,14 @@ function authorized(request){
 }
 
 async function body(request){
- let text='';
+ let size=0;
+ const chunks=[];
  for await(const chunk of request){
-  text+=chunk;
-  if(text.length>20000)throw Error('Solicitud demasiado grande.');
+  size+=chunk.length;
+  if(size>100000)throw Error('Solicitud demasiado grande.');
+  chunks.push(chunk);
  }
- return JSON.parse(text||'{}');
+ return JSON.parse(Buffer.concat(chunks).toString('utf8')||'{}');
 }
 
 // Private operator check. Never fill a field, click a button or disclose page data.
@@ -400,6 +476,7 @@ if(checking){
 const server=createServer(async(request,response)=>{
  if(!authorized(request))return json(response,403,{state:'forbidden'});
  const url=new URL(request.url,'http://localhost');
+ if(request.method==='GET'&&url.pathname==='/revision')return json(response,200,{build,occupied});
  if(request.method==='GET'&&url.pathname==='/record'){
   try{return json(response,200,publicRecord(await record(url.searchParams.get('id'))));}
   catch{return json(response,400,{state:'unavailable'});}
@@ -421,6 +498,9 @@ const server=createServer(async(request,response)=>{
  occupied=true;
  try{
   const input=await body(request);
+  if(['/publish','/verify'].includes(url.pathname)&&build!=='unbuilt'&&input.build!==build){
+   return json(response,200,{state:'outdated'});
+  }
   const result=url.pathname==='/publish'?await publish(input)
    :url.pathname==='/verify'?await verify(input.id)
     :await login(url.pathname.split('/').at(-1),input);

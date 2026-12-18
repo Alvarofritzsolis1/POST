@@ -320,6 +320,13 @@ for asset in assets:
             raise SystemExit("Un recurso del frontend no está disponible")
 print(json.dumps({"proxy": "ok", "frontend_assets": len(assets), **health}))
 PY
+# Last transactional step. The private browser has a separate systemd unit.
+# Only refresh a deployment that was already enabled by its administrator.
+if [[ -f /etc/galant/chiletrabajos-worker.env ]] && systemctl is-active --quiet galant-chiletrabajos.service; then
+    bash scripts/enable-chiletrabajos.sh "$target_ref" "" sync
+else
+    echo "CHILETRABAJOS_SYNC=not_active"
+fi
 switched=0
 trap - EXIT
 echo "GALANT actualizado a ${target_ref}."

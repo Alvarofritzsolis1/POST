@@ -18,6 +18,7 @@ from starlette.concurrency import run_in_threadpool
 from .config import settings
 from .db import get_db
 from .models import User
+from .version import SOURCE_COMMIT
 from .network_service import can_review_network, requirement_for
 from .security import administrator, authorized_user
 
@@ -58,6 +59,18 @@ def configuration(user):
 
 
 def worker(user, path, data=None, timeout=8):
+    # Legacy workers ignore unknown payload fields. Check the running process
+    # first, then bind the command itself to the same build across restarts.
+    if SOURCE_COMMIT != "unbuilt" and path != "/revision":
+        revision = _exchange(user, "/revision")
+        if revision.get("build") != SOURCE_COMMIT:
+            return {"state": "outdated"}
+        if path in {"/publish", "/verify"}:
+            data = {**data, "build": SOURCE_COMMIT}
+    return _exchange(user, path, data, timeout)
+
+
+def _exchange(user, path, data=None, timeout=8):
     config = configuration(user)
     if not config:
         raise HTTPException(409, "Chiletrabajos no está conectado al servidor de esta organización.")
@@ -83,6 +96,8 @@ def worker(user, path, data=None, timeout=8):
             raise ValueError("Invalid response")
         return result
     except HTTPError as error:
+        if error.code == 404 and path == "/revision":
+            return {"state": "outdated"}
         if error.code == 409:
             raise HTTPException(409, "El navegador de Chiletrabajos está ocupado.") from None
         raise HTTPException(502, "El navegador de Chiletrabajos no pudo completar la operación.") from None
@@ -145,6 +160,7 @@ class Offer(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     version: int = Field(ge=0)
     confirmed: Literal[True]
+    retryOf: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$")
     titulo: str = Field(min_length=3, max_length=160)
     empresa: str = Field(min_length=2, max_length=160)
     email: str = Field(min_length=5, max_length=254, pattern=r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
@@ -173,12 +189,15 @@ def publish(rid: str, body: Offer, user: User = Depends(authorized_user), db: Se
         r"\b(prueba|fictici[ao]s?)\b", " ".join((body.titulo, body.empresa, body.descripcion)), re.I
     ) or body.email.lower().endswith((".invalid", ".test")):
         raise HTTPException(422, "Ingresa una vacante real con una descripción de sus funciones.")
-    payload = body.model_dump(exclude={"version", "confirmed"})
+    payload = body.model_dump(exclude={"version", "confirmed", "retryOf"})
     payload.update(pais="Chile", vacantes=str(body.vacantes), ocultar_email="Si")
-    return worker(user, "/publish", {"id": rid, "offer": payload}, timeout=85)
+    command = {"id": rid, "offer": payload}
+    if body.retryOf:
+        command["retryOf"] = body.retryOf
+    return worker(user, "/publish", command, timeout=100)
 
 
 @router.post("/requirements/{rid}/verify")
 def verify_publication(rid: str, user: User = Depends(authorized_user), db: Session = Depends(get_db)):
     scoped(db, user, rid)
-    return worker(user, "/verify", {"id": rid}, timeout=24)
+    return worker(user, "/verify", {"id": rid}, timeout=45)

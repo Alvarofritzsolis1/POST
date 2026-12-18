@@ -84,3 +84,36 @@ Con la cuenta conectada, un revisor selecciona una solicitud abierta, confirma l
 4. En **Red de Obras → Chiletrabajos**, conectar la cuenta de empleador y usar una solicitud real autorizada. Si queda un intento pendiente, consultar su estado antes de considerar otro envío.
 
 Pruebas del worker: `python tools/chiletrabajos-server/test_worker.py -v` con Playwright, Chromium y Node.js 22. Se comprueban la pantalla de conexión, un envío en un portal interceptado, la identificación de una única oferta nueva y el bloqueo de repetición, incluso si el resultado es incierto.
+
+## Comprobación de publicación en el servidor
+
+Esta sección describe el flujo que sustituye la confirmación por título. La API compara su revisión con la del proceso que atiende el socket. Ante una discrepancia, bloquea el envío y la verificación hasta que el servicio esté sincronizado.
+
+El navegador observa el POST del formulario de empleadores durante un único intento confirmado. Guarda el resultado de transporte, el código HTTP cuando existe, el diagnóstico, el identificador del comprobante y la hora de consulta junto al título y a los identificadores previos. No guarda el cuerpo HTTP, cookies, cabeceras ni texto libre de los errores. El título permanece en el directorio privado de intentos.
+
+| Situación | Acción |
+| --- | --- |
+| El formulario se detuvo antes del clic | Corregir los datos y volver a confirmar. |
+| HTTP 422 con validación visible, sin comprobante ni fila nueva | Corregir y confirmar explícitamente. El servicio vuelve a comprobar la lista y exige la referencia del intento rechazado. |
+| Se perdió la respuesta, falta el comprobante o solo coincide el título | Mantener el bloqueo. Consultar el estado y contrastar con Ofertas creadas. |
+| Hay comprobante y coincide el ID nuevo con el título y estado del listado | Mostrar el estado del portal. Solo un estado activo reconocido habilita el enlace público. |
+| Aviso en revisión, rechazado, inactivo o de estado desconocido | Consultar de nuevo por el ID registrado. No se envía otra oferta. |
+| Registro histórico confirmado solo por título | Mantener la reserva y pedir comprobación manual. No reutilizar un enlace sin verificar. |
+
+La comprobación de un recibo tardío requiere que siga abierta la pestaña original del intento y que el servicio no se haya reiniciado. Las consultas de ofertas con comprobante guardado sobreviven al reinicio. Si el portal cambia su ruta de envío, usa una pantalla de verificación o devuelve un estado desconocido, conservar el registro y revisar la cuenta de empleador. No eliminar los intentos para forzar un envío.
+
+### Despliegue y evidencias
+
+El despliegue de GALANT actualiza al final el servicio privado ya configurado y activo, bajo el mismo bloqueo del VPS. Conserva el perfil y la organización. Antes del cambio archiva los intentos en el directorio privado de respaldos de Chiletrabajos. Ante un fallo, el instalador restaura la unidad anterior y la actualización de GALANT aplica su procedimiento de reversión.
+
+Comprobar que el registro del despliegue contiene `CHILETRABAJOS_WORKER_COMMIT`, `CHILETRABAJOS_SYNC=ok COMMIT` y la salud de GALANT con el mismo SHA. `CHILETRABAJOS_SYNC=not_active` indica que se omitió la sincronización. La activación inicial conserva el procedimiento manual. Una comprobación de solo lectura del portal verifica pantallas y sesión, sin demostrar que se haya creado una oferta.
+
+Las pruebas de CI usan Chromium y respuestas interceptadas. Ejecutar desde la raíz con Node 22, Playwright, Chromium y las dependencias del frontend instaladas.
+
+```sh
+node --test tools/chiletrabajos-server/submission.test.mjs
+python tools/chiletrabajos-server/test_worker.py -v
+python tools/chiletrabajos-server/qa_submission.py
+python scripts/qa_chiletrabajos_ui.py
+(cd apps/backend && python -m pytest -q tests/test_network_chiletrabajos.py)
+```
