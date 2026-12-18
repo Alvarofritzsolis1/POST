@@ -116,6 +116,111 @@ class PreviewTest(unittest.TestCase):
         self.assertEqual(self.preview(page), {"waiting": True})
         self.assertEqual(page.locator('[name="title"]').input_value(), "")
 
+    def test_plan_and_button_must_belong_to_one_visible_unambiguous_offer(self):
+        page = self.form("""
+        <form id="detalle_oferta" method="post" action="/empleadores/publicar">
+          <fieldset><label><input type="radio" name="publicacion" value="free" checked>
+            <span>Publicación gratuita</span></label></fieldset>
+          <label><input type="radio" name="publicacion" value="paid">Plan pagado</label>
+          <strong id="total_pago">$0 Pesos</strong>
+          <button type="button" id="botonguardar" onclick="window.clicks++">Finalizar y Publicar Oferta</button>
+        </form>
+        <form id="otro"></form>
+        <script>
+          window.clicks = window.serializations = 0;
+          document.addEventListener("formdata", () => window.serializations++);
+          window.fixture = document.body.innerHTML;
+        </script>
+        """)
+
+        def run(mode):
+            return page.evaluate(f"mode => ({self.script})({{}}, {json.dumps(PORTAL)}, mode)", mode)
+
+        self.assertEqual(run("check"), {"ready": True})
+        page.locator("span").evaluate("el => el.innerHTML='Publicación <b>gratuita</b>'")
+        self.assertEqual(run("check"), {"ready": True})
+        for mutation in (
+            "radio.closest('fieldset').disabled=true",
+            "radio.setAttribute('aria-disabled','true')",
+            "radio.setAttribute('form','otro')",
+            "radio.value=''",
+            "radio.setAttribute('aria-label','Publicación gratuita'); title.hidden=true",
+            "title.style.opacity='0'",
+            "title.style.visibility='hidden'",
+            "title.textContent='¿Publicación gratuita?'",
+            "title.innerHTML='Publicación <b style=opacity:0>gratuita</b>'",
+            "form.insertAdjacentHTML('beforeend','<input type=hidden name=publicacion value=paid>')",
+            "document.body.insertAdjacentHTML('beforeend','<input name=publicacion value=paid form=detalle_oferta>')",
+            "document.querySelector('[value=paid]').value='free'",
+            "button.setAttribute('form','otro')",
+            "button.setAttribute('formaction','/empleadores/planes')",
+            "button.setAttribute('formmethod','get')",
+            "button.setAttribute('formenctype','text/plain')",
+            "button.setAttribute('formtarget','_blank')",
+            "button.setAttribute('formnovalidate','')",
+            "form.target='_blank'",
+            "button.type='reset'",
+            "button.textContent='¿Finalizar y Publicar Oferta?'",
+            "button.style.opacity='0'",
+            "button.setAttribute('aria-disabled','true')",
+            "document.body.append(button.cloneNode(true))",
+        ):
+            with self.subTest(mutation=mutation):
+                page.evaluate("""() => {
+                    document.body.innerHTML=window.fixture;
+                    const form=document.querySelector('#detalle_oferta');
+                    const radio=form.querySelector('input'), title=form.querySelector('span');
+                    const button=form.querySelector('button');
+                """ + mutation + "}")
+                self.assertIn("error", run("publish"))
+        self.assertEqual(page.evaluate("[window.clicks, window.serializations]"), [0, 0])
+
+    def test_rechecks_plan_after_selecting_it_without_formdata_events(self):
+        page = self.form(FORM + """
+        <script>
+          window.serializations = 0;
+          form.addEventListener('formdata', () => window.serializations++);
+          form.querySelector('[value=free]').onchange = () => {
+            form.insertAdjacentHTML('beforeend', '<input type="hidden" name="plan" value="paid">');
+          };
+        </script>
+        """)
+        self.assertIn("verificar el plan gratuito", self.preview(page)["error"])
+        self.assertEqual(page.evaluate("[window.submissions, window.serializations]"), [0, 0])
+
+    def test_dynamic_price_sources_and_conflicts(self):
+        page = self.form("""
+        <form id="detalle_oferta" method="post" action="/empleadores/publicar">
+          <label><input type="radio" name="publicacion" checked value="free">Publicación gratuita</label>
+          <div id="summary"></div>
+          <button type="button" id="botonguardar" onclick="window.clicks++">Finalizar y Publicar Oferta</button>
+        </form>
+        <script>window.clicks=0</script>
+        """)
+        for fragment, expected in [
+            ('<input id="total_pago" readonly value="$0">', "zero"),
+            ('<span id="total_pago"><input readonly value="$0"></span>', "zero"),
+            ('<input id="total_pago" value="$0">', "unknown"),
+            ('<input id="total_pago" readonly value="$990">', "nonzero"),
+            ('<span id="total_pago">$0 <input readonly value="$990"></span>', "unknown"),
+            ('<span id="total_pago" aria-busy="true">$0</span>', "busy"),
+            ('<span id="total_pago"></span>', "empty"),
+            ('<span id="total_pago"></span>Publicación gratuita', "empty"),
+            ('Total a pagar: <span id="total_pago"></span><strong>$0</strong>', "zero"),
+            ('Total: <span id="total_pago"></span>$500', "nonzero"),
+            ('Total: <span id="total_pago"></span>$0 + IVA', "unknown"),
+            ('Total: <span id="total_pago"></span>$0<span hidden>$500</span>', "empty"),
+            ('<style>#total_pago::after{content:"500"}</style><span id="total_pago">$0</span>', "unknown"),
+        ]:
+            with self.subTest(fragment=fragment):
+                page.locator("#summary").evaluate("(e, html) => e.innerHTML=html", fragment)
+                result = page.evaluate(f"() => ({self.script})({{}}, {json.dumps(PORTAL)}, 'check')")
+                if expected == "zero":
+                    self.assertEqual(result, {"ready": True})
+                else:
+                    self.assertEqual(result.get("totalStatus"), expected, result)
+        self.assertEqual(page.evaluate("window.clicks"), 0)
+
     def test_only_explicit_visible_zero_allows_final_click(self):
         page = self.form("""
         <form id="detalle_oferta" method="post" action="/empleadores/publicar">

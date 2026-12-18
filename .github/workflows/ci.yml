@@ -272,6 +272,7 @@ jobs:
           node --test tools/chiletrabajos-server/submission.test.mjs
           python tools/chilebot-local/test_preview.py -v
           python tools/chiletrabajos-server/test_worker.py -v
+          python tools/chiletrabajos-server/qa_plan.py -v
           python tools/chiletrabajos-server/qa_submission.py
           python scripts/qa_chiletrabajos_ui.py
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

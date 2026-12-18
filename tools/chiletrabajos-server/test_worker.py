@@ -56,8 +56,11 @@ class WorkerTest(unittest.TestCase):
                     self.fail("El worker no se inició.")
                 with pw.chromium.launch_persistent_context(Path(root) / "profile",
                         executable_path=os.environ.get("CHILEBOT_TEST_CHROMIUM") or shutil.which("chromium"),
-                        args=["--remote-debugging-port=0"]) as browser:
+                        service_workers="block",
+                        args=["--remote-debugging-port=0",
+                              "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"]) as browser:
                     saved = []
+                    auxiliary = []
                     delayed = False
                     expire_session = False
                     change_before_click = False
@@ -76,6 +79,7 @@ class WorkerTest(unittest.TestCase):
                         '<a href="/empleadores/salir">Cerrar sesión</a>'
                         '<script>document.querySelector("#botonguardar").onclick=async()=>{'
                         'const receipt=await fetch("/empleadores/publicar",{method:"POST",body:new FormData(document.forms[0])});'
+                        'await fetch("/evento",{method:"POST"});'
                         'location.href=await receipt.text();};</script>')
 
                     # A slow image keeps readyState interactive. The real form is usable.
@@ -145,6 +149,9 @@ class WorkerTest(unittest.TestCase):
                         elif url == EMPLOYER + "publicar" and route.request.method == "POST":
                             saved.append(url)
                             route.fulfill(body=detail(764 + len(saved)))
+                        elif url == PORTAL + "/evento" and route.request.method == "POST":
+                            auxiliary.append(url)
+                            route.fulfill(status=204)
                         elif url.startswith(EMPLOYER + "detalle/"):
                             route.fulfill(body='<h1>Tu oferta fue publicada correctamente</h1>', content_type="text/html")
                         else:
@@ -249,6 +256,26 @@ class WorkerTest(unittest.TestCase):
                     self.assertEqual(call("/publish", {"id": "qa-1", "offer": OFFER}), result)
                     self.assertEqual(call("/record?id=qa-1"), result)
                     self.assertEqual(len(saved), 1)
+                    self.assertEqual(len(auxiliary), 1)
+                    self.assertEqual(result["httpStatus"], 200)
+
+                    # A real row and receipt still cannot prove a successful
+                    # transport if the historical record lacks that evidence.
+                    for key, metadata, reason in [
+                        ("legacy", {}, "legacy_unverified"),
+                        ("partial", {"transport": "responded"}, "response_missing"),
+                    ]:
+                        rid = "qa-receipt-" + key
+                        record = Path(root) / "attempts" / (rid + ".json")
+                        record.write_text(json.dumps({"state": "verification_pending", "title": TITLE,
+                                                     "baseline": [], "receiptId": "765", **metadata}))
+                        blocked = call("/verify", {"id": rid})
+                        self.assertEqual(blocked["state"], "verification_pending", blocked)
+                        self.assertEqual(blocked["reason"], reason)
+                        self.assertNotIn("url", blocked)
+                        self.assertEqual(call("/publish", {"id": rid, "offer": OFFER}), blocked)
+                        self.assertEqual(len(saved), 1)
+                        self.assertEqual(len(auxiliary), 1)
 
                     price_change = None
                     uncertain = call("/publish", {"id": "qa-2", "offer": OFFER})

@@ -155,6 +155,39 @@ trap rollback EXIT
 
 git fetch --no-tags --depth=1 origin "$target_ref"
 git cat-file -e "${target_ref}^{commit}"
+# Validate a changed Chiletrabajos price reader with the current employer
+# browser before checkout or any service restart. Run only on already enabled
+# installations. Read the reviewed candidate directly from its commit.
+check_chiletrabajos_price() (
+    set -Eeuo pipefail
+    local root=/opt/galant-chiletrabajos node=/usr/bin/node probe source
+    if [[ -x "$root/node-v22.24.0" ]]; then node="$root/node-v22.24.0"; fi
+    "${compose[@]}" exec -T api python - <<'PY'
+from app.config import settings
+from app.network_chiletrabajos_api import worker
+from types import SimpleNamespace
+org = settings().chiletrabajos_org_id
+if not org or worker(SimpleNamespace(org_id=org), "/revision").get("occupied") is not False:
+    raise SystemExit("Chiletrabajos no está disponible para validar el plan.")
+PY
+    probe=$(mktemp -d "$root/price.XXXXXXXX")
+    trap 'rm -rf -- "$probe"' EXIT
+    install -d -m 0755 "$probe/tools/"{chiletrabajos-server,chilebot-local}
+    for source in tools/chiletrabajos-server/{worker,listing,submission}.mjs tools/chilebot-local/{portal.js,session.js,cdp.mjs}; do
+        git show "$target_ref:$source" > "$probe/$source"
+        chmod 0644 "$probe/$source"
+    done
+    chmod 0755 "$probe" "$probe/tools"
+    cd "$probe"
+    echo "CHILETRABAJOS_PRICE_CHECK=$target_ref"
+    timeout 55s runuser -u galant-chiletrabajos -- env -i PATH=/usr/bin:/bin \
+        CHILETRABAJOS_DATA_DIR=/var/lib/galant-chiletrabajos \
+        "$node" tools/chiletrabajos-server/worker.mjs --check-selected-plan
+)
+if [[ -f /etc/galant/chiletrabajos-worker.env ]] && systemctl is-active --quiet galant-chiletrabajos.service \
+   && ! git diff --quiet "$previous_ref" "$target_ref" -- tools/chilebot-local/portal.js; then
+    check_chiletrabajos_price
+fi
 git checkout --detach "$target_ref"
 switched=1
 # The secret is generated once on the VPS, before recreating the API container.

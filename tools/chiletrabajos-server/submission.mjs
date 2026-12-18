@@ -6,6 +6,7 @@ export async function observeSubmission(page, origins) {
  await page.send('Network.enable', {maxPostDataSize: 0});
  const posts = new Map();
  let otherPost = false;
+ let ambiguous = false;
  const stop = page.subscribe((method, event) => {
   if (!method.startsWith('Network.') || !event?.requestId) return;
   const id = event.requestId;
@@ -14,11 +15,18 @@ export async function observeSubmission(page, origins) {
    // Chrome reuses the request ID for redirects. Keep the original POST status.
    if (post && event.redirectResponse && !post.status) post.status = event.redirectResponse.status;
    if (event.frameId !== frameId || event.request?.method !== 'POST') return;
+   // A 307/308 can repeat a POST with the same requestId.
+   if (post) { ambiguous = true; return; }
    let url;
    try { url = new URL(event.request.url); } catch { return; }
    if (!origins.includes(url.origin)) return;
-   if (!/^\/empleadores\/publicar\/?$/.test(url.pathname) || post) {
+   if (!/^\/empleadores\/publicar\/?$/.test(url.pathname)) {
     otherPost = true;
+    return;
+   }
+   // A POST redirected from another endpoint is not proof of a direct form submission.
+   if (event.redirectResponse || url.search || url.hash || url.username || url.password) {
+    ambiguous = true;
     return;
    }
    posts.set(id, {});
@@ -31,10 +39,13 @@ export async function observeSubmission(page, origins) {
  return {
   stop,
   snapshot() {
-   if (posts.size > 1 || otherPost) return {transport: 'uncertain'};
+   if (posts.size > 1 || ambiguous) return {transport: 'uncertain'};
    const [post] = posts.values();
-   if (!post) return {transport: 'unobserved'};
+   if (!post) return {transport: otherPost ? 'uncertain' : 'unobserved'};
    const httpStatus = post.status;
+   // Auxiliary requests cannot supply a response or authorize a retry. A
+   // successful canonical POST still needs its receipt and a new listing row.
+   if (otherPost && (post.failed || !(httpStatus >= 200 && httpStatus < 400))) return {transport: 'uncertain'};
    if (post.failed || !httpStatus) return {transport: 'incomplete', httpStatus};
    return {transport: 'responded', httpStatus};
   }
