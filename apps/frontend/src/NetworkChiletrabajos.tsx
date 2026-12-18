@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { change, net, type Page, type Requirement } from "./networkApi";
-import { errorText } from "./NetworkUI";
+import { dateTime, errorText } from "./NetworkUI";
 import { categories, cities } from "./chiletrabajosCatalog";
 
 const fields = [
@@ -11,14 +11,25 @@ const fields = [
 ] as const;
 
 const endpoint = "/chiletrabajos";
-type Publication = { state: string; url?: string; offerId?: string; portalStatus?: string; message?: string };
+type Publication = { state: string; reason?: string; attemptedAt?: string; url?: string; offerId?: string; portalStatus?: string; message?: string };
 type Connection = { state: string; image?: string };
 const publicationLabels: Record<string, string> = {
-  published: "Chiletrabajos confirmó la publicación.",
-  verification_pending: "Resultado sin confirmar. Revisa Ofertas creadas antes de repetirlo.",
+  published: "Aviso registrado en Chiletrabajos.",
   not_connected: "Conecta la cuenta de empleador para publicar.",
   unavailable: "No se pudo preparar el envío. Consulta el estado antes de volver a intentarlo.",
   unconfigured: "Chiletrabajos aún no está habilitado para esta organización.",
+};
+
+const pendingLabels: Record<string, string> = {
+  login: "Chiletrabajos pidió iniciar sesión. Vuelve a conectar la cuenta de empleador y consulta el estado.",
+  listing_unavailable: "No se pudo abrir el listado de la cuenta de empleador. Vuelve a consultar el estado.",
+  listing_unreadable: "GALANT no pudo identificar los avisos del listado. Revisa la oferta en Chiletrabajos.",
+  verification_unavailable: "El servidor no pudo completar la consulta. Vuelve a consultar el estado.",
+  receipt_pending: "Chiletrabajos devolvió un identificador que aún no pudimos confirmar en el listado.",
+  no_match: "No encontramos una oferta nueva con el mismo título. Puede tardar en aparecer.",
+  incomplete: "Hay una coincidencia, pero no se pudo verificar su estado en Chiletrabajos.",
+  ambiguous: "Hay varias ofertas nuevas con el mismo título. Revisa cuál corresponde a esta solicitud.",
+  missing_baseline: "Falta el listado previo al intento. Revisa la oferta en Chiletrabajos.",
 };
 
 function EmployerConnection({ admin, connection, refresh }: { admin: boolean; connection: string; refresh: () => Promise<void> }) {
@@ -82,46 +93,61 @@ function EmployerConnection({ admin, connection, refresh }: { admin: boolean; co
   </section>;
 }
 
-function OfferDraft({ requirement, connection }: { requirement: Requirement; connection: string }) {
+function OfferDraft({ requirement, connection, onDisconnect }: {
+  requirement: Requirement; connection: string; onDisconnect: () => void;
+}) {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<Publication | null>(null);
   const [error, setError] = useState("");
   const path = endpoint + "/requirements/" + encodeURIComponent(requirement.id);
-  const locked = result?.state === "published" || result?.state === "verification_pending";
+  const [checking, setChecking] = useState(false);
+  const pending = result?.state === "verification_pending";
+  const locked = result?.state === "published" || pending;
   const connected = connection === "connected";
   const canQuery = connection !== "unconfigured" && connection !== "loading";
 
   useEffect(() => {
     let active = true;
-    if (canQuery) net<Publication>(path).then(value => {
+    if (!canQuery) return;
+    setChecking(true);
+    net<Publication>(path).then(value => {
       if (active) setResult(value);
     }).catch(err => {
       if (active) setError(errorText(err));
+    }).finally(() => {
+      if (active) setChecking(false);
     });
     return () => { active = false; };
   }, [canQuery, path]);
 
-  async function refresh(verify = false) {
+  async function refresh() {
+    setChecking(true);
     setError("");
     try {
-      setResult(verify && result?.state === "verification_pending"
-        ? await change<Publication>(path + "/verify", {}) : await net<Publication>(path));
+      // The receipt tab can lack the navigation links used to detect a session.
+      // Always check the employer listing for a pending attempt.
+      const next = pending ? await change<Publication>(path + "/verify", {}) : await net<Publication>(path);
+      setResult(next);
+      if (pending && next.reason === "login") onDisconnect();
     }
     catch (err) { setError(errorText(err)); }
+    finally { setChecking(false); }
   }
 
   async function publish(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!connected || busy || locked) return;
+    if (!connected || busy || checking || !result || locked) return;
     const data = new FormData(event.currentTarget);
     const fields = Object.fromEntries([...data].map(([name, value]) => [name, String(value).trim()]));
     if (!window.confirm("¿Confirmas publicar esta vacante real en Chiletrabajos con el plan gratuito?")) return;
     setBusy(true);
     setError("");
     try {
-      setResult(await change<Publication>(path + "/publish", {
+      const next = await change<Publication>(path + "/publish", {
         ...fields, vacantes: Number(fields.vacantes), version: requirement.version, confirmed: true,
-      }));
+      });
+      setResult(next);
+      if (next.state === "not_connected" || next.reason === "login") onDisconnect();
     } catch (err) {
       await refresh();
       setError(errorText(err));
@@ -176,13 +202,21 @@ function OfferDraft({ requirement, connection }: { requirement: Requirement; con
       <div className="nw-row"><input id="chiletrabajos-reviewed" type="checkbox" required /><label htmlFor="chiletrabajos-reviewed">Revisé los datos de esta vacante real.</label></div>
       </fieldset>
       <div className="nw-row">
-        {!locked && <button className="nw-btn primary" type="submit" disabled={!connected || busy}>
+        {!locked && <button className="nw-btn primary" type="submit" disabled={!connected || busy || checking || !result}>
           {busy ? "Publicando…" : "Publicar en Chiletrabajos"}
         </button>}
-        {canQuery && <button className="nw-btn" type="button" disabled={busy} onClick={() => void refresh(connected)}>Consultar estado</button>}
+        {canQuery && <button className="nw-btn" type="button" disabled={busy || checking} onClick={() => void refresh()}>
+          {checking ? "Consultando…" : "Consultar estado"}
+        </button>}
       </div>
       {error && <p role="alert" className="nw-error">{error}</p>}
-      {result && result.state !== "new" && <p role="status" className={result.state === "validation_error" ? "nw-error" : undefined}>{publicationLabels[result.state] ?? result.message ?? "Consulta la conexión de empleador."}</p>}
+      {pending && <div role="status">
+        <p>Publicación sin confirmar{result.attemptedAt ? " · " + dateTime(result.attemptedAt) : ""}</p>
+        <p>{pendingLabels[result.reason ?? ""] ?? "Consulta el estado para comprobar si Chiletrabajos registró el aviso."}</p>
+        <p>Consultar el estado no vuelve a enviar el aviso. Evita publicarlo de nuevo.</p>
+        <a href="https://www.chiletrabajos.cl/empleadores/ofertas" target="_blank" rel="noreferrer">Revisar Ofertas creadas en Chiletrabajos</a>
+      </div>}
+      {result && !pending && result.state !== "new" && <p role="status" className={result.state === "validation_error" ? "nw-error" : undefined}>{publicationLabels[result.state] ?? result.message ?? "Consulta la conexión de empleador."}</p>}
       {result?.state === "published" && result.url && <div className="nw-row">
         <a href={result.url} target="_blank" rel="noreferrer">Ver aviso {result.offerId}</a>
         {result.portalStatus && <span>Estado en Ofertas creadas: {result.portalStatus}</span>}
@@ -247,7 +281,7 @@ export default function NetworkChiletrabajos({ admin }: { admin: boolean }) {
           {rows.map(row => <option key={row.id} value={row.id}>{row.title} · {row.site}</option>)}
         </select>
       </div>}
-      {requirement && <OfferDraft key={requirement.id} requirement={requirement} connection={connection} />}
+      {requirement && <OfferDraft key={requirement.id} requirement={requirement} connection={connection} onDisconnect={() => setConnection("not_connected")} />}
     </section>
   );
 }

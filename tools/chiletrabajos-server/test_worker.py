@@ -59,6 +59,9 @@ class WorkerTest(unittest.TestCase):
                         args=["--remote-debugging-port=0"]) as browser:
                     saved = []
                     delayed = False
+                    expire_session = False
+                    change_before_click = False
+                    title_link = False
                     listing_available = True
                     fail_form = False
                     redirect_to_plan = False
@@ -85,6 +88,9 @@ class WorkerTest(unittest.TestCase):
                         return "/empleadores/detalle/" + base64.b64encode(str(id).encode()).decode()
 
                     def listing_row(id):
+                        if title_link:
+                            return (f'<tr><td></td><td>En revisión</td><td><a href="{detail(id)}">{TITLE}</a></td>'
+                                    '<td><button>Acciones</button></td></tr>')
                         return (f'<tr><td><input type="checkbox"></td><td>Activa</td>'
                                 f'<td><div>{TITLE}</div><div>2026-12-16 / Concepción</div></td>'
                                 f'<td><a href="{detail(id)}">Ver Detalle</a></td></tr>')
@@ -118,6 +124,11 @@ class WorkerTest(unittest.TestCase):
                             else:
                                 route.abort()
                         elif url == EMPLOYER + "ofertas":
+                            if expire_session:
+                                route.fulfill(body=screenshot, content_type="text/html")
+                                return
+                            if change_before_click:
+                                page.locator("#botonguardar").evaluate("(button) => button.disabled = true")
                             if fail_list:
                                 route.abort()
                                 return
@@ -193,6 +204,14 @@ class WorkerTest(unittest.TestCase):
                     self.assertEqual(saved, [])
                     self.assertEqual(call("/record?id=qa-1"), {"state": "new"})
                     listing_available = True
+                    # The portal can still change while the worker reads the baseline.
+                    change_before_click = True
+                    blocked = call("/publish", {"id": "qa-1", "offer": OFFER})
+                    self.assertEqual(blocked["state"], "validation_error", blocked)
+                    self.assertIn("No se envió", blocked["message"])
+                    self.assertEqual(call("/record?id=qa-1"), {"state": "new"})
+                    self.assertEqual(saved, [])
+                    change_before_click = False
                     result = call("/publish", {"id": "qa-1", "offer": {
                         **OFFER, "tipo_trabajo": "Part-time & Full-time", "ocultar_email": "Si",
                         "descripcion": "Se busca equipo con experiencia en pintura de casas.\nDisponibilidad inmediata.",
@@ -207,13 +226,35 @@ class WorkerTest(unittest.TestCase):
 
                     uncertain = call("/publish", {"id": "qa-2", "offer": OFFER})
                     self.assertEqual(uncertain["state"], "verification_pending")
+                    self.assertEqual(uncertain["reason"], "receipt_pending")
+                    self.assertNotIn(TITLE, json.dumps(uncertain))
                     self.assertEqual(call("/publish", {"id": "qa-2", "offer": OFFER}), uncertain)
+                    page.goto(EMPLOYER + "bienvenido")
+                    self.assertEqual(call("/status")["state"], "connected")
+                    expire_session = True
+                    disconnected = call("/verify", {"id": "qa-2"})
+                    self.assertEqual(disconnected["state"], "verification_pending")
+                    self.assertEqual(disconnected["reason"], "login")
+                    self.assertEqual(call("/status")["state"], "not_connected")
+                    self.assertEqual(call("/login/open", {})["state"], "login")
+                    expire_session = False
+                    fail_list = True
+                    self.assertEqual(call("/verify", {"id": "qa-2"})["reason"], "listing_unavailable")
+                    fail_list = False
                     self.assertEqual(len(saved), 2)
                     delayed = True
+                    title_link = True
                     verified = call("/verify", {"id": "qa-2"})
                     self.assertEqual(verified["state"], "published")
                     self.assertEqual(verified["offerId"], "766")
-                    self.assertEqual(verified["portalStatus"], "Activa")
+                    self.assertEqual(verified["portalStatus"], "En revisión")
+                    # Old attempts have no receipt. Never guess between two matching offers.
+                    legacy = Path(root) / "attempts" / "qa-legacy.json"
+                    legacy.write_text(json.dumps({"state": "verification_pending", "title": TITLE,
+                                                  "baseline": [PORTAL + "/trabajo/765/"]}))
+                    ambiguous = call("/verify", {"id": "qa-legacy"})
+                    self.assertEqual(ambiguous["reason"], "ambiguous")
+                    self.assertEqual(call("/publish", {"id": "qa-legacy", "offer": OFFER}), ambiguous)
                     self.assertEqual(len(saved), 2)
                     self.assertEqual(bare_requests, [])
                     page.wait_for_timeout(100)

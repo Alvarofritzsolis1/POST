@@ -40,8 +40,11 @@ export function readPublication(origins, title, mode) {
    const labels = [name?.innerText.split('\n')[0], ...[...(name?.querySelectorAll('a,div,span,b,strong,h1,h2,h3,h4,h5,h6') ?? [])]
     .map(node => node.innerText)];
    if (!labels.some(label => label && normalize(label) === wanted)) continue;
-   const ids = new Set([...(row.cells[actionsIndex]?.querySelectorAll('a[href]') ?? [])]
-    .map(link => { try { return offerId(new URL(link.href)); } catch { return null; } }).filter(Boolean));
+   // Some layouts put the detail link on the title instead of the actions menu.
+   const links = [name, row.cells[actionsIndex]].flatMap(cell => [...(cell?.querySelectorAll('a[href]') ?? [])]);
+   const ids = new Set(links.map(link => {
+    try { return offerId(new URL(link.href)); } catch { return null; }
+   }).filter(Boolean));
    for (const id of ids) {
     const previous = matches.get(id);
     matches.set(id, ids.size > 1 || (previous !== undefined && previous !== status) ? '' : status);
