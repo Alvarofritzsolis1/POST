@@ -10,7 +10,7 @@ from .galancito_knowledge import exact_answer, retrieve
 from .galancito_triage import (
     ASK_APPLICATION, ASK_APPLICATION_LINK, ASK_APPLICATION_INTEREST, ASK_APPLICATION_OWN,
     ASK_APPLICATION_ROLE_CLARIFY, ambiguous_application_role, application_role, application_role_question,
-    analyze, asks_about_application, is_pure_greeting, plain, private_data, referring_to_application,
+    analyze, asks_about_application, asks_about_opening, asks_how_to_apply, declaration_text, informal_question, is_pure_greeting, plain, private_data, referring_to_application,
     worksite_details_question, ASK_CONTRACTOR_TRADE, TRADE_CONFIRMATIONS, contractor_trade_question,
 )
 from .network_models import NetworkFacebookPost, NetworkRequirement
@@ -44,7 +44,7 @@ _POST_LINK = re.compile(
 
 
 def is_worksite_location(message: str) -> bool:
-    value = plain(message)
+    value = informal_question(message)
     return bool(_BARE.fullmatch(value) or (
         _TOPIC.search(value) and (_LOCATION.search(value) or re.match(r"^(?:la )?(?:direccion|ubicacion) ", value))
     ))
@@ -118,6 +118,11 @@ def application_reply(db: Session, lead, message: str, prior_prompt: str = "", *
     info = analyze(message)
     if info.intent in {"human", "restricted"}:
         return None
+    if asks_how_to_apply(message):
+        if re.match(r"^(?:(?:hola|ola|wena|buenas) )?(?:yo|soy|hago|tengo|trabajo|somos|llevo|voy|puedo|mi equipo|mi cuadrilla)\b",
+                    plain(declaration_text(message))):
+            return None  # Preserve separate declarations and let the model address the full turn.
+        return "Podemos avanzar por acá, sin mandar enlaces. ¿Qué trabajo o aviso te interesa?"
     if follow_up and not asks and "?" in message and not _simple_digital_help(message):
         return None  # The person is asking a new question; let its router answer.
     contractor_trade = contractor_trade_question(prior_prompt)
@@ -173,6 +178,22 @@ def application_reply(db: Session, lead, message: str, prior_prompt: str = "", *
         return "Está bien, podemos seguir igual. " + ASK_APPLICATION_INTEREST
     notices = published_notices(db, lead.org_id, lead.page_id) if notices is None else notices
     matches = _matches_public_notice(message, notices)
+    if asks_about_opening(message) and (trade := advertised_trade(message)):
+        openings = [row for row in notices if trade in trade_terms(row.title)]
+        if len(openings) == 1:
+            row = openings[0]
+            acknowledgement = ("Hay una convocatoria vigente de " + row.title[:95]
+                               + " en " + row.site_name[:70] + ".")
+        else:
+            acknowledgement = ("Los cupos para trabajos de " + trade.lower()
+                               + " los confirma el equipo de cada obra.")
+        if not re.search(r"\bcontratistas?\b", norm):
+            return acknowledgement
+        if plain(getattr(lead, "specialty", "") or "") == plain(trade):
+            if getattr(lead, "work_communes", None) or getattr(lead, "work_area", None):
+                return acknowledgement + " ¿Qué necesitas saber de esa convocatoria?"
+            return acknowledgement + " ¿En qué comuna puedes trabajar?"
+        return acknowledgement + " " + ASK_CONTRACTOR_TRADE + trade.lower() + " como contratista?"
     if len(matches) == 1:
         notice = matches[0]
         # A verified match is useful; do not force a link or a confirmation loop.

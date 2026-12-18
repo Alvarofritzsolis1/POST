@@ -75,7 +75,8 @@ def test_simulator_local_mode_uses_operator_choice_without_asking_in_chat(ai_env
 
 
 @pytest.mark.parametrize("mode", ["rules", "local"])
-def test_simulator_answers_project_and_leaves_unknown_for_human(ai_env, monkeypatch, mode):
+@pytest.mark.parametrize("question", ["¿Aceptan que uno emita factura en otra moneda?", "Y el trabajo es a trato"])
+def test_simulator_answers_project_and_clarifies_unknown_without_silence(ai_env, monkeypatch, mode, question):
     client = ai_env["client"]
     admin = signin(client)
     monkeypatch.setenv("GALANCITO_LOCAL_AI_ENABLED", "true")
@@ -91,11 +92,20 @@ def test_simulator_answers_project_and_leaves_unknown_for_human(ai_env, monkeypa
     assert first.json()["reply"] == "Claro. ¿Recuerdas el nombre de la obra, el trabajo o la comuna del aviso?"
     assert not first.json()["review_required"]
     second = client.post(BASE + "/turn", headers=admin, json={
-        "mode": mode, "state": first.json()["state"], "message": "¿Aceptan que uno emita factura en otra moneda?",
+        "mode": mode, "state": first.json()["state"], "message": question,
     })
     assert second.status_code == 200, second.text
-    assert second.json()["reply"] is None
-    assert second.json()["review_required"]
+    assert ("no lo tengo confirmado" in second.json()["reply"]
+            or "no está confirmada" in second.json()["reply"])
+    assert "obra o aviso" in second.json()["reply"]
+    assert "aceptamos" not in second.json()["reply"].lower()
+    assert not second.json()["review_required"]
+    third = client.post(BASE + "/turn", headers=admin, json={
+        "mode": mode, "state": second.json()["state"], "message": "De pintura",
+    })
+    assert third.status_code == 200, third.text
+    assert third.json()["reply"]
+    assert not third.json()["profile"]["specialty"]
 
 
 def test_simulator_short_application_answers_do_not_loop_or_invent_trade(ai_env, monkeypatch):

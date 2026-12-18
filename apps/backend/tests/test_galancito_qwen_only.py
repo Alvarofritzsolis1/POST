@@ -617,6 +617,31 @@ def test_repair_profile_focus_keeps_explicit_data_and_avoids_repetition(message,
     assert schema["properties"]["q"]["enum"] == ["none"]
 
 
+def test_strict_reply_cannot_silently_discard_withdrawal_of_a_known_date():
+    from app import galancito_contextual as ctx
+    text = "Ya no estoy disponible."
+    fragment = ctx.Fragment("withdraw-date", utcnow(), text)
+    decision = ctx.Turn(d=[], i="other", q="none", r="Gracias por avisar, maestro.")
+    reasons = []
+    assert ctx.validated_reply(decision, {"availability": "lunes"}, [], text,
+                               (fragment,), model_led=True, rejections=reasons) is None
+    assert "missing_withdrawal" in reasons
+    declarations = [("withdraw", "availability", fragment)]
+    assert ctx.validated_reply(decision, {"availability": "lunes"}, declarations, text,
+                               (fragment,), model_led=True) == decision.r
+
+
+@pytest.mark.parametrize("text", ["Mi hermano ya no está disponible.", "Quizás ya no estoy disponible."])
+def test_withdrawal_guard_never_requires_clearing_a_third_party_or_tentative_date(text):
+    from app import galancito_contextual as ctx
+    fragment = ctx.Fragment("not-own-withdrawal", utcnow(), text)
+    decision = ctx.Turn(d=[], i="other", q="none", r="Gracias por contarme, maestro.")
+    reasons = []
+    ctx.validated_reply(decision, {"availability": "lunes"}, [], text,
+                        (fragment,), model_led=True, rejections=reasons)
+    assert "missing_withdrawal" not in reasons
+
+
 def test_repair_trade_change_does_not_choose_ids_for_the_model(monkeypatch):
     from app import galancito_contextual as ctx
     fragments = (ctx.Fragment("m", utcnow(), "Maestro ya no hago pintura ahora me dedico a carpinteria"),)

@@ -12,7 +12,7 @@ from functools import lru_cache
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .galancito_triage import TRADES, asks_about_application, declaration_text, plain, private_data
+from .galancito_triage import TRADES, asks_about_application, asks_about_opening, declaration_text, plain, private_data
 from .models import utcnow
 from .network_service import today
 from .facebook_crm_models import FacebookLeadTrade, FacebookNeedAssociation, FacebookLeadTrace
@@ -57,7 +57,12 @@ _PERSONAL_TRADE = re.compile(r"\b(?:yo|soy|soi|hago|ofrezco|trabajo en)\b", re.I
 
 def advertised_trade(message: str) -> str | None:
     """Read a named trade from an advert reference without attributing it to the sender."""
-    if not asks_about_application(message) or private_data(message) or not (notice := _NOTICE_TRADE.search(message)):
+    if not asks_about_application(message) or private_data(message):
+        return None
+    if asks_about_opening(message):
+        trades = trade_terms(message)
+        return trades[0] if len(trades) == 1 else None
+    if not (notice := _NOTICE_TRADE.search(message)):
         return None
     trades = trade_terms(_PERSONAL_TRADE.split(notice[1], maxsplit=1)[0])
     return trades[0] if len(trades) == 1 else None

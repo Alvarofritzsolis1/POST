@@ -1354,5 +1354,10 @@ def test_feedback_export_admin_tenant_and_text_opt_in(ai_env):
     assert all(item["path"].endswith(".py") for item in code.json()["source_inventory"])
     assert "coverage" in response.json()
     assert response.json()["runtime_configuration"]["galancito_local_model"]
+    assert "facebook_qwen_only" in response.json()["runtime_configuration"]
+    assert "galancito_hyper_power" in response.json()["runtime_configuration"]
+    exported_lead = response.json()["datasets"]["leads"][0]
+    assert exported_lead["ai_consent_state"] == "not_requested"
+    assert exported_lead["ai_consent"] is False
     assert "api_key" not in str(response.json()["runtime_configuration"])
     assert client.get(endpoint + "?days=8").status_code == 422

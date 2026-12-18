@@ -21,6 +21,14 @@ def plain(text: str) -> str:
     return " ".join(re.sub(r"[^a-z0-9]+", " ", value).split())
 
 
+def informal_question(text: str) -> str:
+    """Routing aliases only: never normalize consent, evidence or saved declarations."""
+    aliases = {"q": "que", "ke": "que", "k": "que", "kmo": "como", "komo": "como",
+               "dnd": "donde", "dnde": "donde", "aonde": "donde", "onde": "donde",
+               "ta": "esta", "pa": "para", "xfa": "porfa", "porfis": "porfa"}
+    return " ".join(aliases.get(word, word) for word in plain(text).split())
+
+
 TRADES = {
     "Gasfitería": ("gasfite", "gasfiter", "gasfiteria", "gasfitero", "gasfitero", "gafiter", "gasfítera", "gasfíteres", "maestro sanitario"),
     "Carpintería": ("carpintero", "carpintera", "carpinteros", "carpinteria", "carpinter", "carpintreo", "carpinterio", "mueblista", "mueblero"),
@@ -55,9 +63,9 @@ def is_pure_greeting(message: str) -> bool:
     """Accept natural Chilean greetings without swallowing a real question."""
     value = plain(message)
     return bool(re.fullmatch(
-        r"(?:hola+|ola+|buenas|buen dia|buenos dias|muy buenos dias|buenas tardes|muy buenas tardes|"
+        r"(?:hola+|ola+|wena+s?|weno|buenas|buen dia|buenos dias|muy buenos dias|buenas tardes|muy buenas tardes|"
         r"buenas noches|buenas trades|que tal|como estas|como estai|como estan|todo bien)"
-        r"(?: (?:galancito|buenos dias|buen dia|muy buenos dias|"
+        r"(?: (?:compa|cumpa|cabros|jefe|amigo|amiga|estimado|estimada|maestro|maestra|galancito|buenos dias|buen dia|muy buenos dias|"
         r"buenas tardes|muy buenas tardes|buenas trades|buenas noches|buenas|"
         r"que tal|como estas|como estai|como estan|todo bien))*",
         value,
@@ -103,6 +111,8 @@ _APPLICATION = re.compile(
 # Prompts actuales: lenguaje sencillo, sin exigir enlaces ni conocimientos de Facebook.
 ASK_APPLICATION = "Claro, te ayudo. ¿De qué trabajo era el aviso?"
 ASK_APPLICATION_LINK = "No necesitas mandar ningún enlace. ¿Recuerdas el trabajo o la comuna?"
+ASK_UNCONFIRMED_DETAIL = "Ese dato aún no lo tengo confirmado. ¿De qué obra o aviso me hablas?"
+ASK_UNCONFIRMED_PAYMENT = "La forma de pago de esa pega aún no está confirmada. ¿De qué obra o aviso me hablas?"
 # Reconocer textos enviados en versiones anteriores, sin romper conversaciones.
 _LEGACY_APPLICATION_PROMPTS = {
     "¡Hola! ¿Qué trabajo viste?",
@@ -209,13 +219,35 @@ def application_ai_candidate(message: str, prior: str) -> bool:
 
 
 def asks_about_application(message: str) -> bool:
-    return bool(_APPLICATION.search(plain(message)))
+    return bool(_APPLICATION.search(informal_question(message)) or asks_about_opening(message)
+                or asks_how_to_apply(message))
+
+
+def asks_how_to_apply(message: str) -> bool:
+    return bool(re.search(r"\b(?:como (?:es|funciona) (?:la )?postulacion|como (?:se )?postula|"
+                          r"que (?:hay que|debo|tengo que) hacer para postular)\b", informal_question(message)))
+
+
+def asks_about_opening(message: str) -> bool:
+    """Recognize a vacancy question even without punctuation or correct spelling."""
+    value = informal_question(message)
+    if (re.search(r"\b(?:hay|habra|tienen|tienes|tenis|quedan?) (?:pega|trabajo|cupos?|vacantes?)\b", value)
+            and any(contains(value, alias) for aliases in TRADES.values() for alias in aliases)):
+        return True
+    return bool(re.search(
+        r"\b(?:aun |todavia |siguen |estan )?(?:necesitan|nesecitan|nesesitan|"
+        r"necesitando|buscan|buscando|requieren)\s+(?:un |una |a |de )?"
+        r"(?:contratistas?|subcontratistas?|maestros?|pintores?|gasfiter(?:es|os)?|"
+        r"carpinteros?|electricistas?|personal|gente)\b",
+        value,
+    ))
 
 
 def referring_to_application(prompt: str) -> bool:
     # Los prompts dinámicos también son estado conversacional, no una orden de
     # buscar enlaces. Las respuestas cortas continúan el mismo tema.
-    return (prompt in {ASK_APPLICATION, ASK_APPLICATION_LINK, *_LEGACY_APPLICATION_PROMPTS}
+    return (prompt in {ASK_APPLICATION, ASK_APPLICATION_LINK, ASK_UNCONFIRMED_DETAIL,
+                      ASK_UNCONFIRMED_PAYMENT, *_LEGACY_APPLICATION_PROMPTS}
             or application_role_question(prompt)
             or prompt.startswith(ASK_APPLICATION_OWN)
             or contractor_trade_question(prompt))
@@ -343,7 +375,7 @@ def everyday_question_reply(message: str) -> str | None:
     """
     if private_data(message):
         return None
-    value = plain(message)
+    value = informal_question(message)
     if value in {"cuanto pagan", "cuanto se paga", "hay pega",
                  "tienen pega", "tienen cupos", "hay cupos", "hay obras"}:
         return quick_reply(message)
@@ -352,6 +384,11 @@ def everyday_question_reply(message: str) -> str | None:
     if value in {"necesito ayuda", "me ayudas", "quiero informacion",
                  "tengo una consulta"}:
         return "Claro, cuéntame qué trabajo o publicación quieres consultar."
+    if re.fullmatch(r"(?:hola |wena |buenas )?(?:hay|habra|tienen|queda|quedan) "
+                    r"(?:pega|trabajo|cupos?|vacantes?)(?: (?:para|de) .+)?(?: porfa)?", value):
+        return "Los cupos los confirma el equipo de cada obra. ¿Qué trabajo o aviso te interesa?"
+    if re.fullmatch(r"(?:info|informacion|me ayudas|ayuda)(?: porfa)?", value):
+        return "Dale, te ayudo. ¿Qué necesitas saber del trabajo?"
     return None
 
 
