@@ -20,3 +20,6 @@
   .js-studio :is(input,textarea,select){font-size:16px}
   .js-studio .js-side-list{max-height:28vh}
 }
+.js-studio .js-original{display:flex;gap:8px;flex-wrap:wrap;align-items:center;background:#f1f6fa;padding:12px;margin:12px 0;border-radius:10px}
+.js-studio .js-original small,.js-studio .js-original [role=alert]{flex:1 0 100%;min-width:0;line-height:1.5}
+.js-studio .js-original button{max-width:100%}

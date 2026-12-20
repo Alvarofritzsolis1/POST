@@ -19,7 +19,7 @@ from .javiera_studio_models import JavieraStudioDraft, JavieraStudioFormatRevisi
 from .javiera_studio_sources import workbook_matrices
 from .javiera_v166_models import (JavieraLocalCompany, JavieraLocalDossier, JavieraLocalPerson,
                                   JavieraLocalIssue, JavieraLocalBatch, JavieraQualityCheck)
-from .javiera_workbook_api import active_workbook, raw_for
+from .javiera_workbook_api import active_workbook, head_for, raw_for
 from .javiera_workbook_models import JavieraWorkbook, JavieraWorkbookValidation
 from .models import AuditEvent, User
 from .security import administrator
@@ -37,7 +37,10 @@ def _sources(db, org, role, warnings):
     records = [dict(r, origin="Referencia sin aprobar", sha256=source["source_sha256"])
                for r in source["matrices"]]
     books = {}
+    head = head_for(db, org)
     for code in (None, "irl", "pts"):
+        if code and not (head and (head.publications or {}).get(code)):
+            continue
         book = active_workbook(db, org, published=bool(code), code=code)
         if book and book.org_id == org:
             books.setdefault(book.id, (book, []))[1].append("Publicado " + code.upper() if code else "Actual")

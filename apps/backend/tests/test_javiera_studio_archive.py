@@ -25,6 +25,7 @@ class ArchiveTests(unittest.TestCase):
             entry = json.loads(z.read("ejemplos/001_CARPINTERO/irl.json"))[0]
             point = entry["puntos"][0]
             self.assertEqual(point["fila"], 40)
+            self.assertEqual(entry["filas_con_faltantes"][0]["faltantes"], ["Riesgo", "Medida preventiva"])
             self.assertEqual([v["pendiente"] for v in point["campos"]], [False, False, True, True])
 
     def test_neither_mode_includes_nested_credentials_or_paths(self):

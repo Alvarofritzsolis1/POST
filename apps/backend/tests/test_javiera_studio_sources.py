@@ -32,3 +32,16 @@ class StudioSources(unittest.TestCase):
         self.source["matrices"].append(dict(kind="PTS", cargo="GASFITERIA", sections=["Otro control"]))
         self.assertEqual(len(import_reference("pts", "Gasfíter", self.source)), 18)
         self.assertTrue(reference_warnings("pts", "Gasfíter", self.source))
+
+    def test_summary_alias_is_limited_to_workplace_data(self):
+        from app.javiera_studio_sources import link_summaries
+        records = [{"cargo": "ALUMINERO", "kind": "IRL"},
+                   {"cargo": "ALUMINIOS", "kind": "PUESTOS"},
+                   {"cargo": "ALUMINIOS", "kind": "SUSTANCIAS"},
+                   {"cargo": "MEMBRANA ASFALTICA", "kind": "PUESTOS"},
+                   {"cargo": "IMPERMEABILIZADOR", "kind": "IRL"}]
+        result = link_summaries(records)
+        self.assertEqual(result[1]["source_role"], "ALUMINIOS")
+        self.assertEqual(result[1]["cargo"], "ALUMINERO")
+        self.assertEqual(result[2]["cargo"], "ALUMINIOS")
+        self.assertEqual(result[3]["cargo"], "MEMBRANA ASFALTICA")

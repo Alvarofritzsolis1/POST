@@ -68,6 +68,7 @@ from .max_power_api import router as max_power_router
 from .max_power_finetune_api import router as max_power_finetune_router
 from .javiera_api import router as javiera_router
 from .javiera_studio_api import router as javiera_studio_router
+from .javiera_studio_original import router as javiera_studio_original_router
 from .javiera_studio_export import router as javiera_studio_export_router
 from .javiera_v166_api import router as javiera_v166_router
 from .javiera_v17_api import router as javiera_v17_router
@@ -92,6 +93,7 @@ app.include_router(max_power_finetune_router)
 app.include_router(javiera_router)
 app.include_router(javiera_studio_router)
 app.include_router(javiera_studio_export_router)
+app.include_router(javiera_studio_original_router)
 app.include_router(javiera_v166_router)
 app.include_router(javiera_v17_router)
 app.include_router(javiera_v18_router)

@@ -5,7 +5,7 @@ from xml.etree.ElementTree import ParseError
 from zipfile import ZipFile, BadZipFile
 
 from .javiera_excel import sheet_files, shared_strings, LayoutError
-from .javiera_workbook import MATRIX_SHEETS, _matrix_rows, resolve_sheet
+from .javiera_workbook import MATRIX_SHEETS, _matrix_rows, resolve_sheet, _IRL_SUMMARY_ALIASES, _irl_role_key
 
 COLUMNS = {"IRL": "CDEF", "PTS": "DEFGHIJKLMNOPQRST", "PERFILES": "C",
            "PUESTOS": "BCDE", "SUSTANCIAS": "BCDEFGHIJKLM"}
@@ -28,6 +28,22 @@ class _MatrixReader:
         return self.compact
 
 
+def link_summaries(records):
+    """Resolve only documented workstation aliases. Never reassign hazards or chemicals."""
+    roles = {_irl_role_key(r["cargo"]) for r in records if r["kind"] == "IRL"}
+    exact = {_irl_role_key(r["cargo"]) for r in records if r["kind"] == "PUESTOS"}
+    aliases = {alias: role for role, alias in _IRL_SUMMARY_ALIASES.items()
+               if role in roles and role not in exact and alias not in roles}
+    for record in records:
+        if record["kind"] != "PUESTOS":
+            continue
+        key = _irl_role_key(record["cargo"])
+        if key in aliases:
+            record["source_role"] = record["cargo"]
+            record["cargo"] = aliases[key]
+    return records
+
+
 def workbook_matrices(raw: bytes) -> list[dict]:
     records = []
     try:
@@ -47,7 +63,7 @@ def workbook_matrices(raw: bytes) -> list[dict]:
                                             sections=sections))
     except (BadZipFile, ParseError, KeyError, IndexError, LayoutError) as exc:
         raise ValueError("No se pudieron leer las matrices del libro privado.") from exc
-    return records
+    return link_summaries(records)
 
 
 def reference_source(db, org_id, code, fallback):

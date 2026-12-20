@@ -96,3 +96,13 @@ con datos sintéticos idénticos y dos carpetas de PDF obtenidos de forma indepe
 Comparar por separado identidad visual y tamaño de página. El piloto no sustituye al
 generador vigente mientras falten pares o existan diferencias. No subir libros privados
 ni exportaciones a GitHub.
+
+## Comparar un borrador guardado con su plantilla
+
+- **PDF del editor** muestra los bloques editables del piloto en A4. En inducción se mantiene la protección.
+- **PDF con formato del libro** aplica los datos vinculados de la revisión guardada al libro publicado de esa organización. Requiere que el documento esté seleccionado y el expediente habilitado. Si la fuente cambió o falta, muestra un aviso. No aplica el diseño libre, las tablas añadidas ni los campos sin correspondencia en el libro. La vista conserva el aviso de borrador.
+- **Ver PDF del expediente** consulta los datos originales sin incorporar la edición local.
+
+El ZIP detalla los campos faltantes por fila en cada ejemplo. Las equivalencias de
+la hoja de puestos conservan la denominación original y no se trasladan a riesgos
+ni sustancias. Comprobar por separado los nombres de productos y las HDS.

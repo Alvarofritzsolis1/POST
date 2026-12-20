@@ -35,6 +35,7 @@ def example(role, code, records, columns):
     selected = [r for r in records if r["kind"] in kinds]
     alerts = ["Sin fuente para " + kind for kind in kinds if not any(r["kind"] == kind for r in selected)]
     points = []
+    pending = []
     for r in selected:
         labels = _LABELS if r["kind"] == "IRL" else columns.get(r["kind"], [])
         if not r.get("structured", True):
@@ -46,10 +47,15 @@ def example(role, code, records, columns):
             text = values[index] if index < len(values) else None
             fields.append({"numero": index + 1, "etiqueta": label, "contenido": text,
                            "pendiente": text is None or not str(text).strip()})
-        points.append({"tipo": r["kind"], "origen": r["origin"], "hoja": r.get("sheet", r.get("source_sheet")),
-                       "fila": r.get("row", r.get("source_row")), "campos": fields})
+        source = {"tipo": r["kind"], "origen": r["origin"], "hoja": r.get("sheet", r.get("source_sheet")),
+                  "fila": r.get("row", r.get("source_row")), "revision": r.get("revision"),
+                  "cargo_original": r.get("source_role", r.get("cargo", role))}
+        points.append({**source, "campos": fields})
+        missing = [f["etiqueta"] for f in fields if f["pendiente"]]
+        if missing:
+            pending.append({**source, "faltantes": missing})
     return {"cargo": role, "documento": code, "estado": "Ejemplo para revisión, sin aprobación",
-            "avisos": alerts, "puntos": points}
+            "avisos": alerts, "filas_con_faltantes": pending, "puntos": points}
 
 
 def write_archive(target, full, role, tables, examples, warnings):

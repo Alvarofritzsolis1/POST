@@ -24,6 +24,9 @@ createRoot(document.getElementById('root')).render(<Studio onBack={()=>{}}/>);""
     def api(route):
         req = route.request
         calls.append(req.url)
+        if req.url.endswith("/drafts/Izaje/original-pdf"):
+            assert req.method == "POST" and req.post_data_json == {"expected_revision": 1}
+            return route.fulfill(status=409, json={"detail": "Libro de prueba sin publicar"})
         if "/export?" in req.url:
             return route.fulfill(content_type="application/zip", body=archive.getvalue())
         if req.url.endswith("/catalog"):
@@ -83,6 +86,9 @@ createRoot(document.getElementById('root')).render(<Studio onBack={()=>{}}/>);""
         button("Preparar seleccionados").click()
         expect(page.locator(".js-side-list")).to_contain_text("PTS Izaje")
         expect(page.locator(".js-count")).to_have_class("js-count red")
+        expect(button("PDF con formato del libro")).to_be_enabled()
+        button("PDF con formato del libro").click()
+        expect(page.locator(".js-original [role=alert]")).to_have_text("Libro de prueba sin publicar")
         for width in (1366, 390):
             page.set_viewport_size({"width":width,"height":844})
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
