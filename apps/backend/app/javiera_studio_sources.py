@@ -1,0 +1,63 @@
+"""Read-only projection of the organization's matrix sheets into studio references."""
+from io import BytesIO
+import re
+from xml.etree.ElementTree import ParseError
+from zipfile import ZipFile, BadZipFile
+
+from .javiera_excel import sheet_files, shared_strings, LayoutError
+from .javiera_workbook import MATRIX_SHEETS, _matrix_rows, resolve_sheet
+
+COLUMNS = {"IRL": "CDEF", "PTS": "DEFGHIJKLMNOPQRST", "PERFILES": "C",
+           "PUESTOS": "BCDE", "SUSTANCIAS": "BCDEFGHIJKLM"}
+
+
+class _MatrixReader:
+    """Ignore style-only rows in memory. The original has a million empty G cells."""
+    def __init__(self, archive, risk_sheet):
+        self.archive = archive
+        self.risk_sheet = risk_sheet
+        self.compact = None
+
+    def read(self, name):
+        if name != self.risk_sheet:
+            return self.archive.read(name)
+        if self.compact is None:
+            xml = self.archive.read(name)
+            # Only self-closing cells without children. Never trim a row with data.
+            self.compact = re.sub(rb'<row [^<>]*><c r="G[0-9]+" s="[0-9]+"/></row>', b'', xml)
+        return self.compact
+
+
+def workbook_matrices(raw: bytes) -> list[dict]:
+    records = []
+    try:
+        with ZipFile(BytesIO(raw)) as z:
+            sheets, strings = sheet_files(z), shared_strings(z)
+            reader = _MatrixReader(z, sheets[resolve_sheet(sheets, "MATRIZ IRL")])
+            for kind, (name, role_col) in MATRIX_SHEETS.items():
+                try:
+                    sheet = resolve_sheet(sheets, name)
+                except (LayoutError, KeyError):
+                    continue
+                for row, cells in _matrix_rows(reader, sheets, strings, sheet):
+                    role = cells.get(role_col, "").strip()
+                    sections = [cells.get(col, "") for col in COLUMNS[kind]]
+                    if role or any(sections):
+                        records.append(dict(kind=kind, cargo=role, sheet=sheet, row=row,
+                                            sections=sections))
+    except (BadZipFile, ParseError, KeyError, IndexError, LayoutError) as exc:
+        raise ValueError("No se pudieron leer las matrices del libro privado.") from exc
+    return records
+
+
+def reference_source(db, org_id, code, fallback):
+    from .javiera_workbook_api import active_workbook, raw_for
+    obj = active_workbook(db, org_id, published=True, code=code)
+    if obj is None:
+        obj = active_workbook(db, org_id)
+    if obj is None:
+        return fallback
+    if obj.org_id != org_id:
+        raise ValueError("Fuente documental no disponible.")
+    return {"source_sha256": obj.sha256, "revision": obj.revision,
+            "matrices": workbook_matrices(raw_for(obj)), "columns": fallback["columns"]}

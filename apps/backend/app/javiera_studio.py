@@ -5,9 +5,13 @@ a complete form does not establish a legal obligation, approval, delivery or sig
 """
 from __future__ import annotations
 
+from collections import Counter
 from datetime import date
-from html import escape
+from html import escape, unescape
 import re
+from itertools import zip_longest
+from textwrap import wrap
+from unicodedata import normalize
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Literal
@@ -61,6 +65,8 @@ MAX_CONTENT = 350_000
 
 class Block(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    # Seeded identifier survives reordering or changing the visible heading.
+    section: str = Field(default="", max_length=220)
     kind: Literal["text", "table"] = "text"
     title: str = Field(default="", max_length=220)
     text: str = Field(default="", max_length=45_000)
@@ -109,10 +115,15 @@ def required_fields(code: str) -> list[str]:
     return list(dict.fromkeys([*DOCUMENT_BY_CODE[code][4], *LAYOUT_REQUIRED.get(code, []), *EXTRA.get(code, [])]))
 
 
+def _date_field(key: str) -> bool:
+    return key.endswith((".date", "_date", ".start", ".end", ".new_end", "_birthdate"))
+
+
 def catalog() -> list[dict]:
     return [{"code": code, "area": area, "title": title,
+             "required_sections": SECTIONS.get(code, []) if code != "induction" else [],
              "fields": [{"key": key, "label": LABELS.get(key, key),
-                         "type": "date" if key.endswith((".date", "_date", ".start", ".end", ".new_end", "_birthdate"))
+                         "type": "date" if _date_field(key)
                          else "month" if key == "extra.declaration_period"
                          else "textarea" if key in {"event.epp_items", "event.induction_topics"}
                          else "select" if key == "employment_type" else "text"}
@@ -128,7 +139,7 @@ def seed_content(code: str, data: dict, source_text: str = "", *, activity: str 
         values[key] = str(value) if isinstance(value, (str, int, float)) else ""
     if code == "pts":
         values["extra.activity"] = activity.strip()
-    blocks = [Block(title=name) for name in SECTIONS.get(code, ["Contenido del documento"])]
+    blocks = [Block(title=name, section=name) for name in SECTIONS.get(code, ["Contenido del documento"])]
     if source_text:
         # Preserve exact source as text. Native editor does not execute stored markup.
         for start in range(0, len(source_text), 40_000):
@@ -136,20 +147,84 @@ def seed_content(code: str, data: dict, source_text: str = "", *, activity: str 
     return Content(title=DOCUMENT_BY_CODE[code][2], values=values, blocks=blocks)
 
 
+def studio_role(role: str | None) -> str:
+    key = normalize_cargo(role)
+    return {"ELETRICO": "ELECTRICO", "PAISAJISMO (REVISAR HDS)": "PAISAJISTA",
+            "PAISAJISMO": "PAISAJISTA", "HOJALATERIA (ALIAS)": "HOJALATERO",
+            "HOJALATERIA": "HOJALATERO"}.get(key, key)
+
+
+def _references(code, role, source):
+    kinds = {"pts": ("PTS",), "irl": ("PERFILES", "PUESTOS", "IRL", "SUSTANCIAS")}.get(code, ())
+    key = studio_role(role)
+    records, warnings = [], []
+    if not key or not kinds:
+        return records, []
+    for kind in kinds:
+        unique = {}
+        for row in source.get("matrices", []):
+            if row["kind"] != kind or studio_role(row["cargo"]) != key:
+                continue
+            # Keep every risk row and its original number, even when text repeats.
+            signature = (tuple(row["sections"]), row.get("row") if kind == "IRL" else None)
+            unique.setdefault(signature, row)
+        if not unique:
+            name = {"IRL": "riesgos y medidas", "PTS": "procedimientos", "PERFILES": "perfil",
+                    "PUESTOS": "condiciones de trabajo", "SUSTANCIAS": "sustancias y HDS"}[kind]
+            warnings.append(f"No hay referencia de {name} para el cargo. Revisa la matriz de origen.")
+            continue
+        if len(unique) > 1 and kind != "IRL":
+            warnings.append(f"{kind} tiene varias referencias distintas. Verifica cuál corresponde.")
+        for row in unique.values():
+            if any(not str(s or "").strip() for s in row["sections"]):
+                warnings.append(f"{kind} tiene datos pendientes en la fila {row.get('row', 'de referencia')}.")
+            if "REVISAR HDS" in row["cargo"].upper():
+                warnings.append("Paisajista requiere comprobar la ficha de datos de seguridad (HDS).")
+            records.append(row)
+    return records, list(dict.fromkeys(warnings))
+
+
+def reference_warnings(code: str, role: str, source: dict) -> list[str]:
+    return _references(code, role, source)[1]
+
+
 def import_reference(code: str, role: str, source: dict) -> list[Block]:
-    """Turn the checked-in reference data into editable sections, never approved controls."""
-    kinds = {"pts": {"PTS"}, "irl": {"PERFILES", "PUESTOS", "SUSTANCIAS"}}.get(code, set())
-    normalized = normalize_cargo(role)
-    if not normalized:
-        return []
-    rows = [r for r in source.get("matrices", []) if r["kind"] in kinds and normalize_cargo(r["cargo"]) == normalized]
-    result = []
-    for record in rows:
+    """Keep private controls distinct from baseline references and preserve provenance."""
+    records, _ = _references(code, role, source)
+    result, risks = [], []
+    for record in records:
+        if record["kind"] == "IRL":
+            task, hazard, risk, control = record["sections"]
+            risks.append([f"Fila {record.get('row', '')} · {task}", hazard, risk, control])
+            continue
         for index, value in enumerate(record["sections"]):
             columns = source.get("columns", {}).get(record["kind"], [])
             label = columns[index].strip() if index < len(columns) else f"Sección {index+1}"
             result.append(Block(title=f"{record['kind']} · {label}"[:220], text=str(value)))
+    for start in range(0, len(risks), 199):
+        headers = ["Actividad o tarea", "Peligro", "Riesgo", "Medida preventiva"]
+        result.append(Block(kind="table", title="Matriz IRL · riesgos y medidas",
+                            rows=[headers, *risks[start:start+199]]))
     return result
+
+
+def _date_errors(code: str, content: Content) -> list[str]:
+    errors = []
+    formats = {k: "date" for k in required_fields(code) if _date_field(k)}
+    if "extra.declaration_period" in required_fields(code):
+        formats["extra.declaration_period"] = "month"
+    formats.update((f.key, f.type) for f in content.extra_fields if f.type in {"date", "month"})
+    for key, kind in formats.items():
+        value = content.values.get(key, "").strip()
+        if not value:
+            continue
+        try:
+            parsed = date.fromisoformat(value + ("-01" if kind == "month" else ""))
+            if parsed.isoformat()[:7 if kind == "month" else 10] != value:
+                raise ValueError
+        except ValueError:
+            errors.append(key + (": fecha inválida" if kind == "date" else ": mes inválido"))
+    return errors
 
 
 def status(code: str, content: Content) -> dict:
@@ -165,24 +240,24 @@ def status(code: str, content: Content) -> dict:
             data[key] = value
     missing, errors = validate_requirements(data, required)
     missing.extend(f.key for f in content.extra_fields if f.required and not values.get(f.key, "").strip())
-    for custom in content.extra_fields:
-        value = values.get(custom.key, "").strip()
-        if not value:
-            continue
-        if custom.type == "date":
-            try:
-                if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
-                    raise ValueError
-                date.fromisoformat(value)
-            except ValueError:
-                errors.append(custom.key + ": fecha inválida")
-        elif custom.type == "month" and not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", value):
-            errors.append(custom.key + ": mes inválido")
+    for error in _date_errors(code, content):
+        if not any(e.startswith(error.partition(":")[0] + ":") for e in errors):
+            errors.append(error)
     if code == "labor_contract" and data.get("employment_type") not in {"dependiente", ""}:
         errors.append("employment_type: confirmar vínculo dependiente")
-    missing_blocks = [i for i,b in enumerate(content.blocks)
-                      if not (b.text.strip() if b.kind == "text" else any(c.strip() for r in b.rows[1:] for c in r))]
+    protected = code == "induction"
+    missing_blocks = [] if protected else [
+        i for i, b in enumerate(content.blocks)
+        if not (b.text.strip() if b.kind == "text" else any(c.strip() for r in b.rows[1:] for c in r))
+    ]
+    present = {b.section or b.title.strip() for b in content.blocks}
+    missing_sections = [] if protected else [s for s in SECTIONS.get(code, []) if s not in present]
+    if missing_sections:
+        errors.append("Faltan apartados obligatorios. Agrega " + ", ".join(missing_sections) + ".")
+    elif not protected and not content.blocks:
+        errors.append("Agrega el contenido del documento.")
     return {"missing_fields": missing, "errors": errors, "missing_blocks": missing_blocks,
+            "missing_sections": missing_sections,
             "title_missing": not content.title.strip(), "requires_review": True,
             "can_issue": False}
 
@@ -191,7 +266,7 @@ CSS = """
 body {font-family:sans-serif;font-size:10pt;color:#26374a;}
 h1 {font-size:17pt;color:#173b61;margin:6pt 0 12pt;}
 h2 {font-size:12pt;color:#173b61;margin-top:12pt;}
-p {margin:4pt 0 7pt;overflow-wrap:break-word;}
+p {margin:2pt 0 4pt;overflow-wrap:break-word;}
 table {border-collapse:collapse;width:100%;margin:6pt 0;}
 td,th {border:0.6pt solid #a9b8c6;padding:4pt;vertical-align:top;font-size:9pt;}
 th {background:#e9f0f7;color:#173b61;}
@@ -199,23 +274,70 @@ th {background:#e9f0f7;color:#173b61;}
 """
 
 
-def _safe(value: str) -> str:
-    return escape(value).replace("\n", "<br/>")
+def _safe(value: str, width: int = 36) -> str:
+    # Story otherwise enlarges the entire table to fit an unbroken token.
+    def wrap(match: re.Match) -> str:
+        token = match.group()
+        if len(token) <= width * 2 and fitz.get_text_length(token, fontname="hebo") <= width * 11:
+            return token
+        return "\n".join(token[i:i+width] for i in range(0, len(token), width))
+    wrapped = re.sub(r"\S{" + str(width+1) + r",}", wrap, value)
+    return escape(wrapped).replace("\n", "<br/>")
+
+
+def _fragments(value: str) -> list[str]:
+    # A Story table row cannot straddle pages. Bound its height by breaking
+    # long cells into continuation rows, without losing empty lines.
+    lines = []
+    for line in value.split("\n"):
+        lines.extend(wrap(line, width=72, break_on_hyphens=False, replace_whitespace=False) or [""])
+    return ["\n".join(lines[i:i+5]) for i in range(0, len(lines), 5)]
+
+
+def _table_parts(rows: list[list[str]]) -> list[str]:
+    # Split wide tables into vertical panels. Row numbers preserve the association
+    # even when one panel paginates differently from another.
+    cols = len(rows[0]) if rows else 0
+    parts = []
+    for start in range(0, cols, 4):
+        end = min(cols, start+4)
+        if cols > 4:
+            parts.append(f'<p class="header">Columnas {start+1} a {end} de {cols}</p>')
+        parts.append("<table>")
+        for i, row in enumerate(rows):
+            tag = "th" if i == 0 else "td"
+            label = ("Fila" if i == 0 else str(i)) if cols > 4 else ""
+            first = f"<{tag}>{label}</{tag}>" if label else ""
+            fragments = [_fragments(cell) for cell in row[start:end]]
+            for cells in zip_longest(*fragments, fillvalue=""):
+                parts.append("<tr>" + first + "".join(
+                    f"<{tag}>{_safe(cell, 11)}</{tag}>" for cell in cells
+                ) + "</tr>")
+        parts.append("</table>")
+    return parts
+
+
+def _glyphs(text: str) -> Counter:
+    # Expansion of ligatures (e.g. ﬁ) is necessary when reading MuPDF's output.
+    return Counter(c for c in normalize("NFKC", text) if not c.isspace() and c != "\u00ad")
 
 
 def render_draft(code: str, content: Content) -> bytes:
     """Paged A4 using MuPDF Story, with an explicit draft marker on EVERY page."""
     if code == "induction":
         raise ValueError("La inducción requiere su formato original validado.")
+    if _date_errors(code, content):
+        raise ValueError("Corrige las fechas y los períodos antes de imprimir.")
     parts = ['<p class="header">'+_safe(content.header)+'</p>',
-             '<h1>'+_safe(content.title or "Documento sin título")+'</h1>',
+             '<h1>'+_safe(content.title or "Documento sin título", 24)+'</h1>',
              '<table>']
     fields = [(key, LABELS.get(key, key)) for key in required_fields(code)]
     fields.extend((f.key, f.label) for f in content.extra_fields)
     for key, label in fields:
         value = content.values.get(key, "").strip()
-        parts.append("<tr><th>"+_safe(label)+"</th><td>"+
-                     (_safe(value) if value else '<span class="missing">Pendiente</span>')+"</td></tr>")
+        for fragment in _fragments(value):
+            parts.append("<tr><th>"+_safe(label, 20)+"</th><td>"+
+                         (_safe(fragment, 27) if value else '<span class="missing">Pendiente</span>')+"</td></tr>")
     parts.append("</table>")
     for block in content.blocks:
         parts.append("<h2>"+_safe(block.title or "Apartado sin título")+"</h2>")
@@ -224,11 +346,7 @@ def render_draft(code: str, content: Content) -> bytes:
             if not block.text.strip():
                 parts.append('<p class="missing">Contenido pendiente de revisión.</p>')
         else:
-            parts.append("<table>")
-            for i,row in enumerate(block.rows):
-                tag = "th" if i == 0 else "td"
-                parts.append("<tr>"+ "".join(f"<{tag}>{_safe(cell)}</{tag}>" for cell in row)+"</tr>")
-            parts.append("</table>")
+            parts.extend(_table_parts(block.rows))
     parts.append("<p>"+_safe(content.footer)+"</p>")
     story = fitz.Story(html="<html><body>"+"".join(parts)+"</body></html>", user_css=CSS)
     a4 = fitz.paper_rect("a4")
@@ -249,6 +367,12 @@ def render_draft(code: str, content: Content) -> bytes:
         finally:
             writer.close()
         with fitz.open(target) as pdf:
+            # A cropped cell may disappear entirely from get_text("blocks").
+            # Verify actual printed content before adding page numbers or notices.
+            expected = _glyphs(unescape(re.sub(r"<[^>]*>", "", "".join(parts))))
+            actual = _glyphs("".join(page.get_text() for page in pdf))
+            if expected - actual:
+                raise ValueError("El PDF perdería contenido. Revisa la tabla y los caracteres especiales.")
             for number, page in enumerate(pdf, 1):
                 page.insert_text((40, 34), "BORRADOR - NO VALIDADO / NO ACREDITA FIRMA NI ENTREGA", fontsize=9, color=(.6,.15,.15))
                 page.insert_text((40, a4.height-25), f"Página {number} de {len(pdf)}", fontsize=8)

@@ -69,3 +69,30 @@ comprueba catálogo, pendientes, fuente por cargo, borradores distintos por
 actividad, copia no destructiva, PDF multipágina A4 y límites de tablas.
 
 CI completa pendiente de ejecución en la rama; ningún cambio en producción.
+
+## Revisión del piloto y exportación para análisis
+
+En el centro de edición, **Configuración → Descargar ZIP** permite analizar todos los
+cargos o uno solo. En modo de revisión externa, examinar primero LEEME.txt,
+inventario.json y ejemplos/. Cada IRL relaciona tareas, peligros, riesgos y medidas
+con su fila de origen. Una referencia del catálogo no reemplaza al libro privado.
+Revisar todo texto libre antes de compartirlo. La copia interna incluye información
+personal, exige confirmación y debe permanecer en la organización. Ambos modos
+excluyen firmas, binarios y secretos. La descarga es para análisis, no para restauración.
+
+El editor conserva las revisiones del formato y ofrece deshacer y rehacer en sesión.
+El autoguardado del borrador es opcional. Cambiar de cargo con referencias vinculadas
+exige crear otro borrador. La comparación con el expediente usa la previsualización
+vigente y conserva sus controles de acceso, selección y revisión. No incluye las
+ediciones del piloto. La inducción continúa protegida.
+
+La extracción lee las matrices privadas sin escribir en el libro. En ausencia de libro
+se mantiene el catálogo de referencia y se señala la falta de la matriz de riesgos.
+Conservar todas las filas de riesgo y sus números. Si el libro tiene una celda vacía,
+corregir la fuente y regenerar el borrador. No inferir medidas preventivas.
+
+Para comparar los diez formatos, seguir las instrucciones de scripts/javiera_verify_parity.py
+con datos sintéticos idénticos y dos carpetas de PDF obtenidos de forma independiente.
+Comparar por separado identidad visual y tamaño de página. El piloto no sustituye al
+generador vigente mientras falten pares o existan diferencias. No subir libros privados
+ni exportaciones a GitHub.

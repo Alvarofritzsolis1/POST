@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
@@ -14,8 +14,12 @@ from sqlalchemy.exc import IntegrityError
 from .db import get_db
 from .javiera_logic import DOCUMENT_BY_CODE, normalize_cargo
 from .javiera_models import JavieraTemplate
-from .javiera_studio import Content, catalog, import_reference, seed_content, status, render_draft
+from .javiera_studio import (
+    Content, catalog, import_reference, reference_warnings, render_draft, required_fields,
+    seed_content, status, studio_role,
+)
 from .javiera_studio_models import JavieraStudioDraft, JavieraStudioFormatRevision
+from .javiera_studio_sources import reference_source
 from .javiera_v166_models import JavieraLocalCompany, JavieraLocalDossier, JavieraLocalPerson
 from .models import AuditEvent, User, utcnow
 from .ops_models import Worksite
@@ -53,10 +57,29 @@ def snapshot(db, user, dossier, code):
     return data
 
 
+def source_conflict(provenance, content):
+    """A draft must never silently switch the source of its preventive content."""
+    reference = provenance.get("reference") or {}
+    design = provenance.get("format") or {}
+    role = studio_role(content.values.get("role", ""))
+    for source in (reference, design):
+        if source.get("role") and studio_role(source["role"]) != role:
+            return "El cargo difiere de las referencias o del diseño. Crea otro borrador con el cargo correcto."
+    activity = content.values.get("extra.activity", "").strip().casefold()
+    if design.get("activity") and design["activity"].strip().casefold() != activity:
+        return "La actividad difiere del diseño. Crea otro PTS para esa actividad."
+    return None
+
+
 def serialize(row):
     content = Content.model_validate(row.content)
+    result = status(row.code, content)
+    result["errors"].extend(row.provenance.get("reference_warnings", []))
+    conflict = source_conflict(row.provenance, content)
+    if conflict:
+        result["errors"].append(conflict)
     return {"id": row.id, "code": row.code, "revision": row.revision, "content": row.content,
-            "provenance": row.provenance, "status": status(row.code, content)}
+            "provenance": row.provenance, "status": result}
 
 
 class CreateDraft(BaseModel):
@@ -126,6 +149,8 @@ def save_format(code: str, payload: FormatUpdate, user: User = Depends(administr
         raise HTTPException(409, "La inducción de contratistas conserva el formato original. Su diseño nativo requiere validación visual.")
     if payload.content.values:
         raise HTTPException(422, "No se permiten datos de trabajadores o empresas en los formatos reutilizables")
+    if not payload.content.title.strip() or any(not field.label.strip() for field in payload.content.extra_fields):
+        raise HTTPException(422, "Completa el título y los nombres de los datos adicionales.")
     previous = latest_format(db, user, code, role, activity)
     revision = previous.revision if previous else 0
     if revision != payload.expected_revision:
@@ -149,11 +174,13 @@ def get_catalog(user: User = Depends(administrator)):
 
 
 @router.get("/dossiers/{ident}/drafts")
-def get_drafts(ident: str, user: User = Depends(administrator), db: Session = Depends(get_db)):
+def get_drafts(ident: str, user: User = Depends(administrator), db: Session = Depends(get_db),
+               offset: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=100)):
     owned(db, JavieraLocalDossier, ident, user)
     rows = db.scalars(select(JavieraStudioDraft).where(
         JavieraStudioDraft.org_id == user.org_id, JavieraStudioDraft.dossier_id == ident
-    ).order_by(JavieraStudioDraft.updated_at.desc()).limit(100)).all()
+    ).order_by(JavieraStudioDraft.updated_at.desc(), JavieraStudioDraft.id.desc())
+      .offset(offset).limit(limit)).all()
     return [serialize(row) for row in rows]
 
 
@@ -178,7 +205,12 @@ def create(ident: str, payload: CreateDraft, user: User = Depends(administrator)
         base_role = str(data.get("role") or "")
         role, act = scope(payload.code, base_role, payload.activity if normalize_cargo(base_role) else "")
         format_row = None
-        for candidate_role, candidate_act in dict.fromkeys([(role, act), (role, ""), ("", "")]):
+        # Preserve existing format keys. Prefer an exact match before using a
+        # canonical alias, and an activity-specific format before a generic one.
+        alias = studio_role(role)
+        for candidate_role, candidate_act in dict.fromkeys([
+            (role, act), (alias, act), (role, ""), (alias, ""), ("", "")
+        ]):
             format_row = latest_format(db, user, payload.code, candidate_role, candidate_act)
             if format_row and payload.code != "induction":
                 break
@@ -192,11 +224,16 @@ def create(ident: str, payload: CreateDraft, user: User = Depends(administrator)
         if payload.include_reference and payload.code in {"irl", "pts"}:
             path = Path(__file__).parent/"data"/"javiera_25_cargos_related_matrices.json"
             ref = json.loads(path.read_text(encoding="utf-8"))
-            extra = import_reference(payload.code, str(data.get("role") or ""), ref)
+            ref = reference_source(db, user.org_id, payload.code, ref)
+            extra = import_reference(payload.code, base_role, ref)
+            warnings = reference_warnings(payload.code, base_role, ref)
+            if not extra and not warnings:
+                warnings = ["No se encontraron referencias para este cargo. Verifica el cargo y prepara otro borrador."]
+            provenance["reference_warnings"] = warnings
             if extra:
                 content = Content.model_validate({**content.model_dump(), "blocks":
                     [b.model_dump() for b in [*content.blocks, *extra]]})
-                provenance["reference"] = {"role": normalize_cargo(str(data.get("role") or "")),
+                provenance["reference"] = {"role": studio_role(base_role), "revision": ref.get("revision"),
                     "sha256": ref.get("source_sha256"), "status": "REFERENCE_PENDING_REVIEW",
                     "imported_sections": len(extra)}
     except (ValueError, OSError) as exc:
@@ -219,6 +256,14 @@ def save(ident: str, payload: UpdateDraft, user: User = Depends(administrator), 
         raise HTTPException(404, "Borrador no encontrado")
     if row.revision != payload.expected_revision:
         raise HTTPException(409, "El borrador cambió. Recarga antes de guardar.")
+    conflict = source_conflict(row.provenance, payload.content)
+    if conflict:
+        raise HTTPException(409, conflict)
+    if any(not field.label.strip() for field in payload.content.extra_fields):
+        raise HTTPException(422, "Completa los nombres de los datos adicionales.")
+    allowed = set(required_fields(row.code)) | {field.key for field in payload.content.extra_fields}
+    if payload.content.values.keys() - allowed:
+        raise HTTPException(422, "Hay datos que no pertenecen a este documento. Recarga el borrador.")
     if row.code == "induction":
         before = Content.model_validate(row.content).model_dump(exclude={"values"})
         after = payload.content.model_dump(exclude={"values"})
@@ -238,7 +283,11 @@ def pdf(ident: str, user: User = Depends(administrator), db: Session = Depends(g
     if row.code == "induction":
         raise HTTPException(409, "La inducción permanece en el generador original hasta validar la fidelidad de impresión.")
     try:
-        raw = render_draft(row.code, Content.model_validate(row.content))
+        content = Content.model_validate(row.content)
+        conflict = source_conflict(row.provenance, content)
+        if conflict:
+            raise HTTPException(409, conflict)
+        raw = render_draft(row.code, content)
     except (RuntimeError, ValueError) as exc:
         raise HTTPException(422, "No se pudo paginar el borrador; revisa la extensión y las tablas.") from exc
     return Response(content=raw, media_type="application/pdf", headers={
