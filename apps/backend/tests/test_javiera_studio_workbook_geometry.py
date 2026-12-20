@@ -58,3 +58,43 @@ class Geometry(unittest.TestCase):
         self.assertFalse(_matrix_text_matches("• UnoDos", "• Uno\n• Dos"))
         self.assertFalse(_matrix_text_matches("100", "10 0"))
         self.assertFalse(_matrix_text_matches("dosuno", "uno\ndos"))
+
+    def test_growth_preserves_custom_heights_and_hidden_rows(self):
+        from app.javiera_workbook import _grow_print_rows
+        root = ET.Element(Q("worksheet"))
+        ET.SubElement(root, Q("sheetFormatPr"), defaultRowHeight="15")
+        data = ET.SubElement(root, Q("sheetData"))
+        first = ET.SubElement(data, Q("row"), r="82", ht="35")
+        second = ET.SubElement(data, Q("row"), r="83")
+        hidden = ET.SubElement(data, Q("row"), r="84", hidden="1")
+        _grow_print_rows(root, 82, 83, 90)
+        _grow_print_rows(root, 82, 83, 60)
+        _grow_print_rows(root, 83, 84, 400)
+        self.assertEqual(float(first.get("ht")), 55)
+        self.assertEqual(float(second.get("ht")), 35)
+        self.assertEqual(second.get("customHeight"), "1")
+        self.assertIsNone(hidden.get("ht"))
+
+    def test_pts_only_grows_reviewed_merged_sections_on_copy(self):
+        from unittest.mock import patch
+        from app.javiera_workbook import _fit_pts_sections, PTS_CELLS
+        from app.javiera_workbook import pack
+        with ZipFile(BytesIO(fixture([]))) as z:
+            root = ET.Element(Q("worksheet"))
+            data = ET.SubElement(root, Q("sheetData"))
+            for n in range(54, 190):
+                ET.SubElement(data, Q("row"), r=str(n), ht="15")
+            merges = ET.SubElement(root, Q("mergeCells"))
+            ends = (54, 56, 58, 71, 79, 86, 97, 105, 119, 134, 144, 154, 158, 163, 167, 171, 189)
+            for key, end in zip(PTS_CELLS, ends):
+                ET.SubElement(merges, Q("mergeCell"), ref=f"{key}:G{end}")
+            raw = pack(z, {"xl/workbook.xml": z.read("xl/workbook.xml").replace(b'"IRL"', b'"PTS."'),
+                           "xl/worksheets/sheet2.xml": ET.tostring(root)})
+        with patch("app.javiera_workbook.matrix_records", return_value=[{"values": {"I": "Control\n" * 10}}]):
+            result = _fit_pts_sections(raw, "CARPINTERO")
+        with ZipFile(BytesIO(result)) as z:
+            sheet = ET.fromstring(z.read("xl/worksheets/sheet2.xml"))
+            heights = {r.get("r"):float(r.get("ht")) for r in sheet.iter(Q("row"))}
+            self.assertGreater(heights["82"], 15)
+            self.assertEqual(heights["81"], 15)
+            self.assertEqual(heights["87"], 15)

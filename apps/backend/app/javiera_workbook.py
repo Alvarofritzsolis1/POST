@@ -1047,6 +1047,13 @@ def irl_continuations(raw: bytes, role: str) -> tuple[bytes, list[str]]:
             count = min(12, len(records) - offset)
             page = deepcopy(first)
             put_irl_risks(page, records[offset:offset + count], rows)
+            if rows == (40, 42, 44, 46, 48, 50, 52, 54, 56, 63, 65, 67):
+                # The 19.6 continuation reuses a 78 pt row even for long controls.
+                font = _irl_font("Arial")
+                for row, record in zip(rows, records[offset:offset + count]):
+                    height = max(_irl_text_height(record["values"].get(col, ""), width, 9, font)
+                                 for col, width in zip("CDEF", (120, 136, 144, 168)))
+                    _grow_print_rows(page, row, row, height)
             if actual_template:
                 # The title belongs to the detected source block, not a
                 # hard-coded legacy row that can print twice on one page.
@@ -1325,6 +1332,42 @@ def _measure_formula_values(raw: bytes, source: ET.Element, name: str) -> None:
                 ET.SubElement(cell, Q("v")).text = values[cell.get("r")]
     finally:
         CONVERSIONS.release()
+
+
+def _grow_print_rows(root: ET.Element, start: int, end: int, needed: float) -> None:
+    """Expand a wrapped cell on a print copy, preserving larger source heights."""
+    defaults = root.find(Q("sheetFormatPr"))
+    default = defaults.get("defaultRowHeight", "15") if defaults is not None else "15"
+    rows = [row for row in root.iter(Q("row")) if start <= int(row.get("r", "0")) <= end]
+    if len(rows) != end - start + 1 or any(r.get("hidden") in ("1", "true") for r in rows):
+        return
+    heights = [float(row.get("ht", default)) for row in rows]
+    delta = (needed - sum(heights)) / len(rows)
+    if delta > 0:
+        for row, height in zip(rows, heights):
+            row.set("ht", str(min(409.5, height + delta)))
+            row.set("customHeight", "1")
+
+
+def _fit_pts_sections(raw: bytes, role: str) -> bytes:
+    """Size only the known 17 merged PTS sections on the disposable copy."""
+    ends = (54, 56, 58, 71, 79, 86, 97, 105, 119, 134, 144, 154, 158, 163, 167, 171, 189)
+    with ZipFile(io.BytesIO(raw)) as z:
+        files = sheet_files(z)
+        path = files[resolve_sheet(files, "PTS.")]
+        root = ET.fromstring(z.read(path))
+        merges = {cell.get("ref") for cell in root.iter(Q("mergeCell"))}
+        if not all(f"{coord}:G{end}" in merges for coord, end in zip(PTS_CELLS, ends)):
+            return raw
+        records = matrix_records(raw, role, "PTS")
+        if not records:
+            return raw
+        font = _irl_font("Arial")
+        for coord, end, column in zip(PTS_CELLS, ends, "DEFGHIJKLMNOPQRST"):
+            value = records[0]["values"].get(column, "")
+            needed = _irl_text_height(value, 480, 10, font)
+            _grow_print_rows(root, int(coord[1:]), end, needed)
+        return pack(z, {path: xml(root)})
 
 
 def readable_form_profile(raw: bytes, code: str) -> bytes:
@@ -2094,6 +2137,8 @@ def cached_pdf(raw: bytes, code: str, data: dict, org_id: str, cache: Path, prev
             source_data = {**data, "role": source_role}
         filled = readable_form_profile(fill_workbook(raw, source_data, code), code)
         continuation_sheets = []
+        if code == "pts":
+            filled = _fit_pts_sections(filled, source_data.get("role", ""))
         if code == "irl":
             filled, continuation_sheets = irl_continuations(
                 filled, source_data.get("role", "")
