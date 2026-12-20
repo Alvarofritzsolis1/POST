@@ -113,6 +113,8 @@ window.__vite_plugin_react_preamble_installed__=true;
             expect(page.get_by_role('button', name='Ir a página 2')).to_be_visible()
             expect(page.get_by_label('Página del PDF')).to_have_value('1')
             assert not errors, errors
+            from qa_javiera_studio import check_studio
+            check_studio(browser, args.url, args.output, frontend)
             browser.close()
         (args.output / 'report.json').write_text(json.dumps({'status':'PASS', 'pages':2,
             'checks':['navigation','thumbnails','zoom','fit','page warnings','download bytes','print control','mobile overflow','browser errors','ready callback','bottom-left viewer failure']}, indent=2))
