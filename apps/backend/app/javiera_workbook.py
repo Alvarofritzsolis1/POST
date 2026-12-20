@@ -647,7 +647,14 @@ def repair_master(raw: bytes) -> tuple[bytes, list[str]]:
         files = sheet_files(z); strings = shared_strings(z)
         try:
             name = resolve_sheet(files, "IRL"); root = ET.fromstring(z.read(files[name]))
-            for col in "ABCD":
+            # In complete layouts row 61 is a spacer below the page heading.
+            # The legacy +9 repair would duplicate risk 9 and create a 13th
+            # formula slot. Only attempt it on an incomplete legacy layout.
+            linked = {c.get("r") for c in root.iter(Q("c"))
+                      if "MATRIZ IRL" in c.findtext(Q("f"), "").upper()}
+            complete_rows = sum(all(col + str(n) in linked for col in "ABCD")
+                                for n in range(35, 71))
+            for col in ("ABCD" if complete_rows < 12 else ""):
                 target = root.find(".//" + Q("c") + "[@r='" + col + "61']")
                 source = root.find(".//" + Q("c") + "[@r='" + col + "63']")
                 f = source.find(Q("f")) if source is not None else None
@@ -1615,6 +1622,15 @@ def irl_print_sections(raw: bytes, role: str,
         return pack(z, changes), print_names
 
 
+def _matrix_text_matches(rendered: str, source: str) -> bool:
+    # Calc can omit line separators in cached formula strings while preserving
+    # them in the source cell. Only allow this exact transformation. In
+    # particular, removing a normal space or changing a bullet is not allowed.
+    if " ".join(rendered.split()) == " ".join(source.split()):
+        return True
+    return ("\n" in source or "\r" in source) and rendered == source.replace("\r", "").replace("\n", "")
+
+
 def validate_matrix_results(calculated: bytes, role: str, code: str, continuations: list[str]) -> None:
     if code not in {"irl", "pts", "pts_receipt"}: return
     kind = "IRL" if code == "irl" else "PTS"; records = matrix_records(calculated, role, kind)
@@ -1640,7 +1656,7 @@ def validate_matrix_results(calculated: bytes, role: str, code: str, continuatio
             root = ET.fromstring(z.read(files[resolve_sheet(files, "PTS.")]))
             for coordinate, value in zip(PTS_CELLS, expected[0]):
                 c = root.find(".//" + Q("c") + "[@r='" + coordinate + "']")
-                if c is None or normalize(cell_text(c, strings)) != normalize(value):
+                if c is None or not _matrix_text_matches(cell_text(c, strings), value):
                     raise LayoutError("El PTS no coincide con la matriz Excel en " + coordinate)
         else:
             names = [resolve_sheet(files, "IRL"), *continuations]
@@ -1653,7 +1669,7 @@ def validate_matrix_results(calculated: bytes, role: str, code: str, continuatio
                 row = print_rows[i % 12]
                 for col, value in zip("ABCD", values):
                     cell = root.find(".//" + Q("c") + "[@r='" + col + str(row) + "']")
-                    if cell is None or normalize(cell_text(cell, strings)) != normalize(value):
+                    if cell is None or not _matrix_text_matches(cell_text(cell, strings), value):
                         raise LayoutError(
                             "El IRL no coincide con la matriz exacta del cargo: " +
                             names[i // 12] + "!" + col + str(row)
