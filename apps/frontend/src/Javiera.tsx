@@ -1,6 +1,7 @@
-import {lazy, Suspense} from "react";
+import {lazy, Suspense, useState} from "react";
 const JavieraWorkbookAdmin=lazy(()=>import("./JavieraWorkbookAdmin"));
 const JavieraSimple=lazy(()=>import("./JavieraSimple"));
+const JavieraStudio=lazy(()=>import("./JavieraStudio"));
 const JavieraLegacy=lazy(()=>import("./JavieraLegacy"));
 
 /**
@@ -10,11 +11,15 @@ const JavieraLegacy=lazy(()=>import("./JavieraLegacy"));
  * Los expedientes y emisiones anteriores permanecen en la base de datos.
  */
 export default function Javiera(props:{configuration?:boolean;onBack?:()=>void;onConfig?:()=>void}){
+  const [studio,setStudio]=useState(false);
   const legacy=new URLSearchParams(window.location.search).get("legacy")==="1";
   return <Suspense fallback={<div role="status">Abriendo Proyecto Javiera…</div>}>
+    {studio?<JavieraStudio onBack={()=>setStudio(false)}/>:<>
+    <div style={{display:"flex",justifyContent:"flex-end",marginBottom:10}}><button type="button" onClick={()=>setStudio(true)} style={{background:"#2167a5",color:"#fff",border:0,borderRadius:8,padding:"10px 16px",fontWeight:650,cursor:"pointer"}}>Abrir nuevo centro de edición · piloto</button></div>
     {props.configuration
       ? <JavieraWorkbookAdmin onBack={props.onBack||(()=>window.history.back())}/>
       : legacy?<JavieraLegacy {...props}/>
-      : <JavieraSimple onBack={props.onBack} onConfig={props.onConfig}/>}
+      : <JavieraSimple onBack={props.onBack} onConfig={props.onConfig}/>}</>}
   </Suspense>;
 }
+

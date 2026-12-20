@@ -67,6 +67,7 @@ from .ai_real_learning_api import router as ai_real_learning_router
 from .max_power_api import router as max_power_router
 from .max_power_finetune_api import router as max_power_finetune_router
 from .javiera_api import router as javiera_router
+from .javiera_studio_api import router as javiera_studio_router
 from .javiera_v166_api import router as javiera_v166_router
 from .javiera_v17_api import router as javiera_v17_router
 from .javiera_v18_api import router as javiera_v18_router
@@ -88,6 +89,7 @@ app.include_router(ai_real_learning_router)
 app.include_router(max_power_router)
 app.include_router(max_power_finetune_router)
 app.include_router(javiera_router)
+app.include_router(javiera_studio_router)
 app.include_router(javiera_v166_router)
 app.include_router(javiera_v17_router)
 app.include_router(javiera_v18_router)
@@ -404,3 +406,4 @@ def export(doc_id: str, user: User = Depends(authorized_user), db: Session = Dep
     return Response(content=content, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Content-Disposition": f'attachment; filename="galant-{doc_id}.xlsx"',
                              "Cache-Control": "no-store"})
+
