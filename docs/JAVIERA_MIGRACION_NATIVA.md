@@ -7,7 +7,8 @@ JAVIERA para poder comparar los dos recorridos sin pérdida de datos.
 ## Primer corte funcional
 
 1. Elegir uno o varios tipos documentales (los diez tipos del catálogo existente).
-2. Elegir un expediente documental existente; copiar sus datos específicos, los
+2. Elegir un expediente documental existente o crear uno con empresa/trabajador
+   operativo o documental y alta exclusivamente documental; copiar sus datos específicos, los
    datos comunes de empresa/persona/obra y los antecedentes del documento.
 3. Crear uno o varios borradores independientes, incluidos varios PTS por
    actividad del mismo cargo. El editor pide solo los campos del tipo elegido.
@@ -49,8 +50,8 @@ no equivale a un veredicto de cumplimiento legal.
   inventario/hash del original y verificación semántica y visual por formato.
 - Completar la biblioteca maestra ya iniciada con campos condicionales, imágenes,
   reglas por condiciones reales y revisión de aplicabilidad.
-- Agregar flujo nativo de alta de expedientes y pegado masivo de personas y actividades. Este corte trabaja con expedientes
-  existentes y pegado de datos por campo y tablas.
+- Ampliar el flujo nativo de alta con pegado masivo de personas y actividades;
+  este corte permite expedientes nuevos/existentes y pegado de datos por campo y tablas.
 - Añadir exploración/restauración de revisiones de diseño guardadas y publicación por
   revisión profesional independiente; la previsualización no se considera emisión.
 - Verificar permisos por organización, concurrencia, migración DB, servidor,
