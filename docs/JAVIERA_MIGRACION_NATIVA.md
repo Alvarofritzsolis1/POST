@@ -13,11 +13,18 @@ JAVIERA para poder comparar los dos recorridos sin pérdida de datos.
    actividad del mismo cargo. El editor pide solo los campos del tipo elegido.
 4. Corregir los datos pendientes en rojo, editar encabezado, título, apartados,
    tablas y pie del borrador. Se permite pegar varias filas y columnas de una vez.
-5. Guardar en una tabla nueva aislada por organización, con revisión y auditoría,
+5. Administrar formatos reutilizables por tipo, cargo y actividad, guardar revisiones
+   independientes y añadir campos obligatorios u opcionales. Pegar datos por nombre
+   de campo y tablas. Guardar en una tabla nueva aislada por organización, con revisión y auditoría,
    y solicitar una vista PDF A4 con PyMuPDF Story (sin LibreOffice ni planillas).
 6. Si existe una plantilla textual publicada, preservar una copia exacta del texto
    como referencia editable. Para IRL/PTS puede recuperarse el catálogo de
    referencia por cargo del JSON ya versionado. No supone aprobación.
+
+La inducción de contratistas es una excepción explícita: el formato debe ser fiel al
+original. El diseño y PDF nativo quedan bloqueados para inducción hasta comparar
+la plantilla privada y verificar su paginación, recursos y estructura exactos.
+Solo se permite editar sus datos de borrador; el formato vigente sigue intacto.
 
 La previsualización utiliza una ruta nativa exclusiva; lleva un aviso de
 borrador en cada página. No crea emisiones, firmas, constancias ni aprobaciones.
@@ -40,11 +47,11 @@ no equivale a un veredicto de cumplimiento legal.
 
 - Migrar cada plantilla privada, variable, fórmula y recurso gráfico; conservar
   inventario/hash del original y verificación semántica y visual por formato.
-- Crear biblioteca maestra de formatos/versiones por documento, cargo y actividad,
-  con campos condicionales, tablas, imágenes, reglas y revisión de aplicabilidad.
-- Agregar flujo nativo de alta de expedientes y pegado masivo de personas, campos y
-  actividades. Este corte trabaja con expedientes existentes y pegado de tablas.
-- Implementar historial de versiones/restauración del diseño y publicación por
+- Completar la biblioteca maestra ya iniciada con campos condicionales, imágenes,
+  reglas por condiciones reales y revisión de aplicabilidad.
+- Agregar flujo nativo de alta de expedientes y pegado masivo de personas y actividades. Este corte trabaja con expedientes
+  existentes y pegado de datos por campo y tablas.
+- Añadir exploración/restauración de revisiones de diseño guardadas y publicación por
   revisión profesional independiente; la previsualización no se considera emisión.
 - Verificar permisos por organización, concurrencia, migración DB, servidor,
   frontend, impresión con fuentes e imágenes, casos reales, formatos y cargas.

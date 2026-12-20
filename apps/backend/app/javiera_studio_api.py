@@ -9,12 +9,13 @@ from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
 
 from .db import get_db
 from .javiera_logic import DOCUMENT_BY_CODE, normalize_cargo
 from .javiera_models import JavieraTemplate
 from .javiera_studio import Content, catalog, import_reference, seed_content, status, render_draft
-from .javiera_studio_models import JavieraStudioDraft
+from .javiera_studio_models import JavieraStudioDraft, JavieraStudioFormatRevision
 from .javiera_v166_models import JavieraLocalCompany, JavieraLocalDossier, JavieraLocalPerson
 from .models import AuditEvent, User, utcnow
 from .ops_models import Worksite
@@ -71,6 +72,77 @@ class UpdateDraft(BaseModel):
     content: Content
 
 
+def scope(code, role, activity):
+    if code not in DOCUMENT_BY_CODE:
+        raise HTTPException(404, "Tipo documental desconocido")
+    role = normalize_cargo(role) if code in {"irl", "pts"} else ""
+    activity = activity.strip().casefold() if code == "pts" else ""
+    if activity and not role:
+        raise HTTPException(422, "Indica el cargo para configurar una actividad")
+    if len(role) > 160 or len(activity) > 180:
+        raise HTTPException(422, "Cargo o actividad demasiado extensos")
+    return role, activity
+
+
+def latest_format(db, user, code, role, activity):
+    return db.scalar(select(JavieraStudioFormatRevision).where(
+        JavieraStudioFormatRevision.org_id == user.org_id,
+        JavieraStudioFormatRevision.code == code,
+        JavieraStudioFormatRevision.role_scope == role,
+        JavieraStudioFormatRevision.activity_scope == activity,
+    ).order_by(JavieraStudioFormatRevision.revision.desc()).limit(1))
+
+
+def format_response(code, role, activity, row):
+    if row:
+        return {"code": code, "role": role, "activity": activity,
+                "revision": row.revision, "content": row.layout, "requires_review": True}
+    default = seed_content(code, {}).model_dump()
+    default["values"] = {}
+    return {"code": code, "role": role, "activity": activity,
+            "revision": 0, "content": default, "requires_review": True}
+
+
+class FormatUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    role: str = Field(default="", max_length=160)
+    activity: str = Field(default="", max_length=180)
+    expected_revision: int = Field(ge=0)
+    content: Content
+
+
+@router.get("/formats/{code}")
+def get_format(code: str, role: str = "", activity: str = "",
+               user: User = Depends(administrator), db: Session = Depends(get_db)):
+    role, activity = scope(code, role, activity)
+    return format_response(code, role, activity, latest_format(db, user, code, role, activity))
+
+
+@router.put("/formats/{code}")
+def save_format(code: str, payload: FormatUpdate, user: User = Depends(administrator),
+                db: Session = Depends(get_db)):
+    role, activity = scope(code, payload.role, payload.activity)
+    if code == "induction":
+        raise HTTPException(409, "La inducción de contratistas conserva el formato original. Su diseño nativo requiere validación visual.")
+    if payload.content.values:
+        raise HTTPException(422, "No se permiten datos de trabajadores o empresas en los formatos reutilizables")
+    previous = latest_format(db, user, code, role, activity)
+    revision = previous.revision if previous else 0
+    if revision != payload.expected_revision:
+        raise HTTPException(409, "El formato cambió. Recarga la última revisión.")
+    row = JavieraStudioFormatRevision(org_id=user.org_id, code=code, role_scope=role,
+        activity_scope=activity, revision=revision+1, layout=payload.content.model_dump(), created_by=user.id)
+    db.add(row)
+    try:
+        db.flush()
+        db.add(AuditEvent(org_id=user.org_id, user_id=user.id, action="javiera.studio.format_revision", resource_id=row.id))
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "Otro usuario guardó una revisión del formato; recarga.") from exc
+    return format_response(code, role, activity, row)
+
+
 @router.get("/catalog")
 def get_catalog(user: User = Depends(administrator)):
     return catalog()
@@ -101,8 +173,22 @@ def create(ident: str, payload: CreateDraft, user: User = Depends(administrator)
     source = template.body if template else ""
     try:
         content = seed_content(payload.code, data, source or "", activity=payload.activity)
-        provenance = {"dossier_revision": dossier.revision, "historical_template_revision":
+        provenance = {"dossier_revision": dossier.revision, "format": None, "historical_template_revision":
                       template.published_version if template else None, "reference": None}
+        base_role = str(data.get("role") or "")
+        role, act = scope(payload.code, base_role, payload.activity if normalize_cargo(base_role) else "")
+        format_row = None
+        for candidate_role, candidate_act in dict.fromkeys([(role, act), (role, ""), ("", "")]):
+            format_row = latest_format(db, user, payload.code, candidate_role, candidate_act)
+            if format_row and payload.code != "induction":
+                break
+        if format_row and payload.code != "induction":
+            layout = Content.model_validate(format_row.layout)
+            content = Content.model_validate({**layout.model_dump(), "values": content.values})
+            provenance["format"] = {"revision": format_row.revision, "role": format_row.role_scope,
+                                    "activity": format_row.activity_scope}
+            # The reusable design wins; the historical text remains in its original source.
+            provenance["historical_template_revision"] = None
         if payload.include_reference and payload.code in {"irl", "pts"}:
             path = Path(__file__).parent/"data"/"javiera_25_cargos_related_matrices.json"
             ref = json.loads(path.read_text(encoding="utf-8"))
@@ -133,6 +219,11 @@ def save(ident: str, payload: UpdateDraft, user: User = Depends(administrator), 
         raise HTTPException(404, "Borrador no encontrado")
     if row.revision != payload.expected_revision:
         raise HTTPException(409, "El borrador cambió. Recarga antes de guardar.")
+    if row.code == "induction":
+        before = Content.model_validate(row.content).model_dump(exclude={"values"})
+        after = payload.content.model_dump(exclude={"values"})
+        if before != after:
+            raise HTTPException(409, "La diagramación de inducción está protegida hasta migrar el original fielmente.")
     row.content = payload.content.model_dump()
     row.revision += 1
     row.updated_by, row.updated_at = user.id, utcnow()
@@ -144,6 +235,8 @@ def save(ident: str, payload: UpdateDraft, user: User = Depends(administrator), 
 @router.get("/drafts/{ident}/pdf")
 def pdf(ident: str, user: User = Depends(administrator), db: Session = Depends(get_db)):
     row = owned(db, JavieraStudioDraft, ident, user)
+    if row.code == "induction":
+        raise HTTPException(409, "La inducción permanece en el generador original hasta validar la fidelidad de impresión.")
     try:
         raw = render_draft(row.code, Content.model_validate(row.content))
     except (RuntimeError, ValueError) as exc:

@@ -5,7 +5,9 @@ a complete form does not establish a legal obligation, approval, delivery or sig
 """
 from __future__ import annotations
 
+from datetime import date
 from html import escape
+import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Literal
@@ -75,6 +77,14 @@ class Block(BaseModel):
         return self
 
 
+class ExtraField(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    key: str = Field(pattern=r"^custom\.[a-z0-9_]{1,60}$")
+    label: str = Field(min_length=1, max_length=120)
+    type: Literal["text", "date", "month", "textarea"] = "text"
+    required: bool = True
+
+
 class Content(BaseModel):
     model_config = ConfigDict(extra="forbid")
     title: str = Field(max_length=220)
@@ -82,9 +92,12 @@ class Content(BaseModel):
     footer: str = Field(default="", max_length=300)
     values: dict[str, str] = Field(default_factory=dict, max_length=100)
     blocks: list[Block] = Field(default_factory=list, max_length=150)
+    extra_fields: list[ExtraField] = Field(default_factory=list, max_length=40)
 
     @model_validator(mode="after")
     def bounded(self):
+        if len({f.key for f in self.extra_fields}) != len(self.extra_fields):
+            raise ValueError("Los datos personalizados no pueden repetirse")
         if any(len(key) > 100 or len(value) > 20_000 for key, value in self.values.items()):
             raise ValueError("Dato documental demasiado extenso")
         if len(self.model_dump_json().encode()) > MAX_CONTENT:
@@ -151,6 +164,20 @@ def status(code: str, content: Content) -> dict:
         else:
             data[key] = value
     missing, errors = validate_requirements(data, required)
+    missing.extend(f.key for f in content.extra_fields if f.required and not values.get(f.key, "").strip())
+    for custom in content.extra_fields:
+        value = values.get(custom.key, "").strip()
+        if not value:
+            continue
+        if custom.type == "date":
+            try:
+                if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+                    raise ValueError
+                date.fromisoformat(value)
+            except ValueError:
+                errors.append(custom.key + ": fecha inválida")
+        elif custom.type == "month" and not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", value):
+            errors.append(custom.key + ": mes inválido")
     if code == "labor_contract" and data.get("employment_type") not in {"dependiente", ""}:
         errors.append("employment_type: confirmar vínculo dependiente")
     missing_blocks = [i for i,b in enumerate(content.blocks)
@@ -178,12 +205,16 @@ def _safe(value: str) -> str:
 
 def render_draft(code: str, content: Content) -> bytes:
     """Paged A4 using MuPDF Story, with an explicit draft marker on EVERY page."""
+    if code == "induction":
+        raise ValueError("La inducción requiere su formato original validado.")
     parts = ['<p class="header">'+_safe(content.header)+'</p>',
              '<h1>'+_safe(content.title or "Documento sin título")+'</h1>',
              '<table>']
-    for key in required_fields(code):
+    fields = [(key, LABELS.get(key, key)) for key in required_fields(code)]
+    fields.extend((f.key, f.label) for f in content.extra_fields)
+    for key, label in fields:
         value = content.values.get(key, "").strip()
-        parts.append("<tr><th>"+_safe(LABELS.get(key, key))+"</th><td>"+
+        parts.append("<tr><th>"+_safe(label)+"</th><td>"+
                      (_safe(value) if value else '<span class="missing">Pendiente</span>')+"</td></tr>")
     parts.append("</table>")
     for block in content.blocks:

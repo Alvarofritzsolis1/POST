@@ -5,7 +5,7 @@ from pathlib import Path
 
 import fitz
 
-from app.javiera_studio import Block, Content, catalog, import_reference, render_draft, required_fields, seed_content, status
+from app.javiera_studio import Block, Content, ExtraField, catalog, import_reference, render_draft, required_fields, seed_content, status
 
 
 class NativeStudioTests(unittest.TestCase):
@@ -59,6 +59,17 @@ class NativeStudioTests(unittest.TestCase):
                 self.assertAlmostEqual(page.rect.height, 842, delta=2)
                 self.assertIn("BORRADOR - NO VALIDADO", page.get_text())
             self.assertIn("Persona <script>", pdf[0].get_text())
+
+    def test_custom_fields_and_protected_induction(self):
+        form = seed_content("irl", {})
+        form.extra_fields = [ExtraField(key="custom.licencia", label="Licencia", type="date"),
+                             ExtraField(key="custom.observacion", label="Observación", required=False)]
+        self.assertIn("custom.licencia", status("irl", form)["missing_fields"])
+        self.assertNotIn("custom.observacion", status("irl", form)["missing_fields"])
+        form.values["custom.licencia"] = "2026-02-31"
+        self.assertIn("custom.licencia: fecha inválida", status("irl", form)["errors"])
+        with self.assertRaises(ValueError):
+            render_draft("induction", seed_content("induction", {}))
 
     def test_table_rectangular_limits(self):
         with self.assertRaises(ValueError):
