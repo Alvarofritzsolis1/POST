@@ -457,6 +457,12 @@ def _irl_role_key(value: str) -> str:
     return re.sub(r"\s+", " ", "".join(c for c in plain if not unicodedata.combining(c))).strip()
 
 
+def _summary_matches(role: str, by_key: dict) -> list:
+    """Prefer the supplied job name. Never use an alias to hide duplicate rows."""
+    key = _irl_role_key(role)
+    return by_key.get(key, by_key.get(_IRL_SUMMARY_ALIASES.get(key, key), []))
+
+
 def bind_irl_summary_lookup(z: ZipFile, files: dict, target: ET.Element, role: str) -> bool:
     """Repara referencias VLOOKUP rotas en la COPIA desechable del Excel.
 
@@ -481,16 +487,15 @@ def bind_irl_summary_lookup(z: ZipFile, files: dict, target: ET.Element, role: s
     source_name = resolve_sheet(files, "Matriz IRL Optimizada")
     source = ET.fromstring(z.read(files[source_name]))
     strings = shared_strings(z)
-    key = _irl_role_key(role)
-    target_key = _IRL_SUMMARY_ALIASES.get(key, key)
-    matches = []
+    by_key = {}
     for row in source.findall(".//" + Q("row")):
         number = int(row.get("r", "0"))
         if number < 2:
             continue
         cell = row.find(Q("c") + "[@r='A" + str(number) + "']")
-        if cell is not None and _irl_role_key(cell_text(cell, strings)) == target_key:
-            matches.append((number, row))
+        if cell is not None:
+            by_key.setdefault(_irl_role_key(cell_text(cell, strings)), []).append((number, row))
+    matches = _summary_matches(role, by_key)
 
     if len(matches) != 1:
         raise LayoutError(
@@ -830,8 +835,7 @@ def audit_preventive_master(raw: bytes) -> dict:
                 add(role, "PTS", "PTS", "A" + str(procedures[1]["row"]),
                     "CONFLICTING_PTS", "Existen procedimientos diferentes para una misma clave")
         if risks:
-            summary_key = _IRL_SUMMARY_ALIASES.get(_irl_role_key(role), _irl_role_key(role))
-            matches = normalized_summary.get(summary_key, [])
+            matches = _summary_matches(role, normalized_summary)
             if len(matches) != 1:
                 add(role, "IRL", "PUESTOS", "A2", "MISSING_SUMMARY",
                     "La matriz de condiciones no contiene una correspondencia única para este cargo")

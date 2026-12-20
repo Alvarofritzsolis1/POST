@@ -98,3 +98,13 @@ class Geometry(unittest.TestCase):
             self.assertGreater(heights["82"], 15)
             self.assertEqual(heights["81"], 15)
             self.assertEqual(heights["87"], 15)
+
+    def test_exact_workplace_wins_and_duplicate_rows_stay_ambiguous(self):
+        from app.javiera_workbook import _summary_matches
+        rows = {"ALBANILERIA": [5]}
+        self.assertEqual(_summary_matches("Albañil", rows), [5])
+        rows["ALBANIL"] = [12]
+        self.assertEqual(_summary_matches("Albañil", rows), [12])
+        rows["ALBANIL"].append(17)
+        self.assertEqual(_summary_matches("Albañil", rows), [12, 17])
+        self.assertEqual(_summary_matches("Impermeabilizador", {"MEMBRANA ASFALTICA": [9]}), [])
