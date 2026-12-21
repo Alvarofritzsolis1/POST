@@ -114,14 +114,20 @@ def catalog_reference() -> dict:
 def reference_row_provenance(code: str, role: str, source: dict) -> list[dict]:
     """Attach the actual selected source records, including IRL repeated rows."""
     # Import the existing selector lazily: it is also used to render the blocks.
-    from .javiera_studio import _references
+    from .javiera_studio import _references, unresolved_substance_alias
 
     records, _ = _references(code, role, source)
-    return [
-        {"kind": record["kind"], "source_role": record.get("source_role", record["cargo"]),
-         "sheet": record.get("sheet", record.get("source_sheet")),
-         "row": record.get("row", record.get("source_row")),
-         "sha256": source.get("source_sha256"),
-         "revision": source.get("revision")}
-        for record in records
-    ]
+
+    def metadata(record, status):
+        return {"kind": record["kind"], "source_role": record.get("source_role") or record["cargo"],
+                "sheet": record.get("sheet", record.get("source_sheet")),
+                "row": record.get("row", record.get("source_row")),
+                "sha256": source.get("source_sha256"),
+                "revision": source.get("revision"), "status": status}
+
+    evidence = [metadata(record, "REFERENCE_PENDING_REVIEW") for record in records]
+    if code == "irl":
+        evidence.extend(metadata(record, "EXCLUDED_PENDING_HDS_REVIEW")
+                        for record in source.get("matrices", [])
+                        if unresolved_substance_alias(role, record))
+    return evidence

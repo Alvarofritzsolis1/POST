@@ -5,7 +5,6 @@ a complete form does not establish a legal obligation, approval, delivery or sig
 """
 from __future__ import annotations
 
-from collections import Counter
 from datetime import date
 from html import escape, unescape
 import re
@@ -154,6 +153,29 @@ def studio_role(role: str | None) -> str:
             "HOJALATERIA": "HOJALATERO"}.get(key, key)
 
 
+def unresolved_substance_alias(role, row):
+    """An alias used to find audit evidence is not a verified HDS linkage.
+
+    Explicit review/alias markers and broad occupation equivalences may contain
+    products from a different job. Preserve their source identity for review
+    without copying those substance controls into the selected occupation.
+    """
+    if row.get("kind") != "SUSTANCIAS":
+        return False
+    original = row.get("source_role") or row.get("cargo", "")
+    key = studio_role(role)
+    if not key or studio_role(row.get("cargo", "")) != key:
+        return False
+    source_key = normalize_cargo(original)
+    if "REVISAR HDS" in source_key or "(ALIAS)" in source_key:
+        return True
+    # ELETRICO is the exact spelling of the occupation in both MATRIZ IRL
+    # and Base_Datos_Sustancias of the known source, not a different task.
+    if source_key == "ELETRICO" and key == "ELECTRICO":
+        return False
+    return source_key != key
+
+
 def _references(code, role, source):
     kinds = {"pts": ("PTS",), "irl": ("PERFILES", "PUESTOS", "IRL", "SUSTANCIAS")}.get(code, ())
     key = studio_role(role)
@@ -164,6 +186,15 @@ def _references(code, role, source):
         unique = {}
         for row in source.get("matrices", []):
             if row["kind"] != kind or studio_role(row["cargo"]) != key:
+                continue
+            if unresolved_substance_alias(role, row):
+                sheet = row.get("sheet", row.get("source_sheet", "Base_Datos_Sustancias"))
+                number = row.get("row", row.get("source_row", "de referencia"))
+                original = row.get("source_role") or row["cargo"]
+                warnings.append(
+                    f"HDS pendiente de validación: no se importó {original} ({sheet}, fila {number}). "
+                    "Verifica el vínculo y los productos reales del cargo antes de incorporar esta referencia."
+                )
                 continue
             # Keep every risk row and its original number, even when text repeats.
             signature = (tuple(row["sections"]), row.get("row") if kind == "IRL" else None)
@@ -178,8 +209,6 @@ def _references(code, role, source):
         for row in unique.values():
             if any(not str(s or "").strip() for s in row["sections"]):
                 warnings.append(f"{kind} tiene datos pendientes en la fila {row.get('row', 'de referencia')}.")
-            if "REVISAR HDS" in row["cargo"].upper():
-                warnings.append("Paisajista requiere comprobar la ficha de datos de seguridad (HDS).")
             records.append(row)
     return records, list(dict.fromkeys(warnings))
 
@@ -317,13 +346,32 @@ def _table_parts(rows: list[list[str]]) -> list[str]:
     return parts
 
 
-def _glyphs(text: str) -> Counter:
-    # Expansion of ligatures (e.g. ﬁ) is necessary when reading MuPDF's output.
-    return Counter(c for c in normalize("NFKC", text) if not c.isspace() and c != "\u00ad")
+def _glyphs(text: str) -> str:
+    # Compare the entire sequence, not only a count of each character: repeated
+    # or reordered text is a parity failure. Canonical Unicode and standard font
+    # ligatures permit equivalent renderings without equating e.g. ² with 2.
+    ligatures = str.maketrans({"ﬀ": "ff", "ﬁ": "fi", "ﬂ": "fl", "ﬃ": "ffi", "ﬄ": "ffl", "ﬅ": "st", "ﬆ": "st"})
+    return normalize("NFC", "".join(text.split()).translate(ligatures))
+
+
+class _PdfParityError(ValueError):
+    """Story returned a PDF that differs from the intended textual content."""
 
 
 def render_draft(code: str, content: Content) -> bytes:
     """Paged A4 using MuPDF Story, with an explicit draft marker on EVERY page."""
+    try:
+        return _render_draft(code, content, fresh_tables=False)
+    except _PdfParityError:
+        if not any(block.kind == "table" for block in content.blocks):
+            raise
+        # Story can silently skip several table rows when a long table starts
+        # part-way down a page. Retry ONCE with tables on a fresh page. The
+        # exact same parity check still applies; never return a partial PDF.
+        return _render_draft(code, content, fresh_tables=True)
+
+
+def _render_draft(code: str, content: Content, *, fresh_tables: bool) -> bytes:
     if code == "induction":
         raise ValueError("La inducción requiere su formato original validado.")
     if _date_errors(code, content):
@@ -340,7 +388,7 @@ def render_draft(code: str, content: Content) -> bytes:
                          (_safe(fragment, 27) if value else '<span class="missing">Pendiente</span>')+"</td></tr>")
     parts.append("</table>")
     for block in content.blocks:
-        parts.append("<h2>"+_safe(block.title or "Apartado sin título")+"</h2>")
+        parts.append(("<h2 style='page-break-before:always'>" if fresh_tables and block.kind == "table" else "<h2>")+_safe(block.title or "Apartado sin título")+"</h2>")
         if block.kind == "text":
             parts.extend("<p>"+_safe(p)+"</p>" for p in block.text.split("\n") if p.strip())
             if not block.text.strip():
@@ -371,8 +419,8 @@ def render_draft(code: str, content: Content) -> bytes:
             # Verify actual printed content before adding page numbers or notices.
             expected = _glyphs(unescape(re.sub(r"<[^>]*>", "", "".join(parts))))
             actual = _glyphs("".join(page.get_text() for page in pdf))
-            if expected - actual:
-                raise ValueError("El PDF perdería contenido. Revisa la tabla y los caracteres especiales.")
+            if expected != actual:
+                raise _PdfParityError("El PDF perdería contenido. Revisa la tabla y los caracteres especiales.")
             for number, page in enumerate(pdf, 1):
                 page.insert_text((40, 34), "BORRADOR - NO VALIDADO / NO ACREDITA FIRMA NI ENTREGA", fontsize=9, color=(.6,.15,.15))
                 page.insert_text((40, a4.height-25), f"Página {number} de {len(pdf)}", fontsize=8)

@@ -233,10 +233,11 @@ def create(ident: str, payload: CreateDraft, user: User = Depends(administrator)
             if extra:
                 content = Content.model_validate({**content.model_dump(), "blocks":
                     [b.model_dump() for b in [*content.blocks, *extra]]})
+            evidence = reference_row_provenance(payload.code, base_role, ref)
+            if extra or evidence:
                 provenance["reference"] = {"role": studio_role(base_role), "revision": ref.get("revision"),
                     "sha256": ref.get("source_sha256"), "status": "REFERENCE_PENDING_REVIEW",
-                    "imported_sections": len(extra),
-                    "source_rows": reference_row_provenance(payload.code, base_role, ref),
+                    "imported_sections": len(extra), "source_rows": evidence,
                     "catalog_sha256": ref.get("catalog_sha256")}
     except (ValueError, OSError) as exc:
         raise HTTPException(422, "No se pudo preparar el contenido de origen; revisa la extensión y fuente.") from exc
