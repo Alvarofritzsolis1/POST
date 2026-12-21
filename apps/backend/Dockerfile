@@ -13,7 +13,10 @@ RUN --mount=type=secret,id=proxy_ca,required=false \
     else pip install --no-cache-dir -r requirements.txt; fi
 COPY apps/backend/app ./app
 ARG SOURCE_COMMIT=unknown
-RUN printf 'SOURCE_COMMIT = "%s"\n' "$SOURCE_COMMIT" > /srv/app/build_revision.py
+ARG GALANT_HELD_CHILETRABAJOS_COMMIT=""
+RUN printf 'SOURCE_COMMIT = "%s"\n' "$SOURCE_COMMIT" > /srv/app/build_revision.py \
+    && python -c 'import os, re; pin = os.environ["GALANT_HELD_CHILETRABAJOS_COMMIT"]; assert not pin or re.fullmatch("[0-9a-f]{40}", pin); print(f"HELD_CHILETRABAJOS_COMMIT = {pin!r}")' >> /srv/app/build_revision.py
+LABEL org.galant.held-chiletrabajos-commit="${GALANT_HELD_CHILETRABAJOS_COMMIT}"
 # git checkout de despliegue utiliza umask 077: el contexto puede contener
 # archivos 0600 y directorios 0700. COPY preserva esos permisos.
 # Dejar el código legible (no escribible) para UID 10001 sin relajar permisos

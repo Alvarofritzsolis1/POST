@@ -126,3 +126,25 @@ def test_retry_requires_timestamp_and_stays_outside_portal_payload(monkeypatch):
     command = api.publish("qa", offer(retryOf=timestamp), None, None)
     assert command["retryOf"] == timestamp
     assert "retryOf" not in command["offer"]
+
+
+def test_independent_javiera_release_keeps_exact_worker_revision(monkeypatch):
+    api_commit = "a" * 40
+    held_commit = "b" * 40
+    monkeypatch.setattr(api, "SOURCE_COMMIT", api_commit)
+    monkeypatch.setattr(api, "HELD_CHILETRABAJOS_COMMIT", held_commit)
+    calls = []
+    active_commit = held_commit
+
+    def exchange(user, path, data=None, timeout=8):
+        calls.append((path, data))
+        return {"build": active_commit} if path == "/revision" else {"state": "verification_pending"}
+
+    monkeypatch.setattr(api, "_exchange", exchange)
+    assert api.worker(None, "/publish", {"id": "qa"}) == {"state": "verification_pending"}
+    assert calls == [("/revision", None), ("/publish", {"id": "qa", "build": held_commit})]
+
+    calls.clear()
+    active_commit = api_commit
+    assert api.worker(None, "/verify", {"id": "qa"}) == {"state": "outdated"}
+    assert calls == [("/revision", None)]
