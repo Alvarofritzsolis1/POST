@@ -81,7 +81,7 @@ def test_native_template_requires_verified_content_and_does_not_run_html():
         assert "Contenido de prueba" in pdf[0].get_text()
 
 
-def _local_dossier(client, headers):
+def _local_dossier(client, headers, *, role="CARPINTERO", old_regulation_field=False):
     site = client.get("/api/v1/ops/sites").json()[0]["id"]
     company = client.post(BASE + "/companies", headers=headers, json={
         "site_id": site, "origin": "new",
@@ -95,11 +95,11 @@ def _local_dossier(client, headers):
         "site_id": site, "company_id": company.json()["id"],
         "person_id": person.json()["id"], "relationship": "contractor",
         "selected_codes": ["internal_rules_receipt", "induction", "irl"],
-        "shared": {"role": "CARPINTERO"},
+        "shared": {"role": role},
         "document_data": {
             "internal_rules_receipt": {
                 "event": {"date": "2026-11-09"},
-                "extra": {"regulation_version": "Reglamento 2026"}},
+                ("contract" if old_regulation_field else "extra"): {"regulation_version": "Reglamento 2026"}},
             "induction": {"event": {"date": "2026-11-09",
                 "induction_topics": "Uso de EPP\nRiesgos del cargo\nEmergencias"}},
             "irl": {"event": {"date": "2026-11-09"}},
@@ -107,6 +107,21 @@ def _local_dossier(client, headers):
     })
     assert draft.status_code == 200, draft.text
     return draft.json()["id"]
+
+
+def test_native_preview_reuses_legacy_regulation_and_requires_induction_role(env):
+    client, _ = env
+    admin = login(client, "a@example.cl")
+    dossier = _local_dossier(client, admin, role="", old_regulation_field=True)
+    receipt = client.post(ROOT + "/preview", headers=admin, json={
+        "dossier_id": dossier, "code": "internal_rules_receipt"})
+    assert receipt.status_code == 200, receipt.text[:500]
+    with fitz.open(stream=receipt.content, filetype="pdf") as pdf:
+        assert "Reglamento 2026" in "".join(page.get_text() for page in pdf)
+    induction = client.post(ROOT + "/preview", headers=admin, json={
+        "dossier_id": dossier, "code": "induction"})
+    assert induction.status_code == 422
+    assert "role" in induction.json()["detail"]
 
 
 def test_native_preview_reads_only_local_dossier_and_never_changes_operational_users(env):

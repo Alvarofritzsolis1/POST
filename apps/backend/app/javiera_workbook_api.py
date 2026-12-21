@@ -403,7 +403,15 @@ def preview(ident: str, payload: PreviewInput, user: User = Depends(administrato
     from .javiera_api import evaluated
     check = next(item for item in evaluated(db, user, data, payload.dossier_id) if item['code'] == payload.code)
     if not check['can_preview']:
-        raise HTTPException(409, check['reason'] or 'Completa los antecedentes obligatorios del documento')
+        from .javiera_studio import LABELS
+        missing = [LABELS.get(key, key) for key in check["missing_fields"]]
+        errors = [LABELS.get(key, key) + separator + detail
+                  for key, separator, detail in (error.partition(":") for error in check["blocking_errors"])]
+        raise HTTPException(409, {
+            "reason": check["reason"] or "Revisa los antecedentes del expediente.",
+            "missing": missing,
+            "errors": errors,
+        })
     try:
         raw, report = cached_pdf(raw_for(obj), payload.code, data, user.org_id,
                                 root_for(user.org_id) / "pdf-cache", True,

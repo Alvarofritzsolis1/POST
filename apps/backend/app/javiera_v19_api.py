@@ -18,7 +18,7 @@ from .config import settings
 from .db import get_db
 from .javiera_matrices import latest_approved_matrix
 from .javiera_formula_equivalence import pesos_a_letras_excel, INVALID_AMOUNT
-from .javiera_logic import DOCUMENT_BY_CODE, render_tokens, check_template_fields, rut_valid
+from .javiera_logic import DOCUMENT_BY_CODE, render_tokens, check_template_fields, rut_valid, validate_requirements
 from .javiera_irl import preventive_matrix_blocker
 from .javiera_models import JavieraRevision, JavieraTemplate
 from .javiera_native_edit import TOKEN, NativeHtmlError, bind_native_html, plain_text_to_html, validate_native_html
@@ -429,6 +429,15 @@ def preview_native_batch(payload: NativeBatchInput,
     )
 
 
+def _validate_preview_fields(code: str, data: dict) -> None:
+    person_name = "extra.representative_name" if code == "sworn_declaration" else "worker.name"
+    fields = ["employer.name", person_name, "site.name", *NATIVE_BASE_FIELDS[code]]
+    missing, errors = validate_requirements(data, list(dict.fromkeys(fields)))
+    if missing or errors:
+        detail = (["Falta completar: " + ", ".join(missing)] if missing else []) + errors
+        raise HTTPException(422, ". ".join(detail))
+
+
 @router.post("/preview")
 def preview_native(payload: NativePreviewInput,
                    user: User = Depends(administrator),
@@ -439,6 +448,16 @@ def preview_native(payload: NativePreviewInput,
     if payload.code not in record.selected_codes:
         raise HTTPException(422, "Selecciona el documento dentro del expediente.")
     data = _document(record, payload.code, db, user)
+    if payload.code == "internal_rules_receipt":
+        extra = data.get("extra") or {}
+        legacy_version = (data.get("contract") or {}).get("regulation_version")
+        if "regulation_version" not in extra and legacy_version:
+            data["extra"] = {**extra, "regulation_version": legacy_version}
+    elif payload.code == "induction":
+        event = data.get("event") or {}
+        legacy_topics = (data.get("extra") or {}).get("induction_topics")
+        if not event.get("induction_topics") and legacy_topics:
+            data["event"] = {**event, "induction_topics": legacy_topics}
     if payload.code in {"irl", "pts"}:
         document_fields = record.document_data or {}
         manual = []
@@ -505,6 +524,7 @@ def preview_native(payload: NativePreviewInput,
         from .javiera_layout_api import latest_layout, make_pdf
         layout = latest_layout(db, user.org_id, "irl", approved=False)
         if layout:
+            _validate_preview_fields(payload.code, data)
             pdf = make_pdf(db, user, layout, data, preview=True)
             return Response(content=pdf, media_type="application/pdf", headers={
                 "Cache-Control": "no-store, private",
@@ -548,6 +568,7 @@ def preview_native(payload: NativePreviewInput,
             ) from None
         if "{{" in approved_text or "}}" in approved_text:
             raise HTTPException(422, "El texto contiene variables sin resolver.")
+    _validate_preview_fields(payload.code, data)
     irl_context = None
     irl_original = None
     if payload.code == "irl":

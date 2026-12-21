@@ -1,6 +1,6 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from "react";
 import type {CSSProperties} from "react";
-import {ArrowLeft, Check, Download, FileSpreadsheet, FileText, History, Layers3, Save, ShieldCheck, Undo2, Redo2, Upload, Eye, Settings2, RefreshCw} from "lucide-react";
+import {ArrowLeft, Check, Download, FileSpreadsheet, FileText, History, Layers3, Save, ShieldCheck, Undo2, Redo2, Upload, Eye, Settings2, RefreshCw, Search, CircleAlert, ChevronLeft, ChevronRight} from "lucide-react";
 import {ApiError,request} from "./api";
 import "./javiera-workbook.css";
 import {parseSheetClipboard} from "./javiera-sheet-paste";
@@ -8,11 +8,11 @@ import {parseSheetClipboard} from "./javiera-sheet-paste";
 type SheetInfo={name:string;purpose:string;formulas:number;cells:number;merged:string[];dependencies:string[];print_areas:string[]};
 type Revision={id:string;revision:number;sha256:string;original_sha256:string;reason:string;created_at:string;author_id:string;inventory:{sheet_count:number;formula_count:number;media_count:number;emf_count:number;print_area_count:number;sheets:SheetInfo[];matrix_pending?:{sheet:string;row:number;role:string;columns:string[]}[]}};
 type Workspace={current:Revision|null;publications:Record<string,string>;engine:{name:string;available:boolean;max_parallel:number};documents:{code:string;sheet:string}[]};
-type Cell={cell:string;row:number;value:string;formula:string|null;style:string;type:string};
+type Cell={cell:string;row:number;value:string;formula:string|null;calculated?:boolean;style:string;type:string};
 type Grid={name:string;cells:Cell[];styles:CSSProperties[];merged:string[];columns:{min:string;max:string;width:string}[];heights:Record<string,string>;last_row:number;start:number;count:number};
 type CellFormat={bold?:boolean;italic?:boolean;font_size?:number;fill_color?:string;align?:"left"|"center"|"right"|"justify";wrap?:boolean};
 type Edit={format?:CellFormat;cell:string;value?:string|number;formula?:string;style_from?:string;row_height?:number};
-type Dossier={id:string;revision:number};
+type Dossier={id:string;revision:number;worker_name?:string;employer_name?:string};
 type Plan={sha256:string;counts:Record<string,number>};
 type Reset={id:string;sha256:string;counts:Record<string,number>;created_at:string;restored:boolean};
 type Validation={code:string;result:{pages:number;elapsed_ms:number;images:number;formulas_checked:number}};
@@ -22,6 +22,15 @@ const titles:Record<string,string>={labor_contract:"Contrato de trabajo",transfe
 const matrixSheets:Record<string,string>={IRL:"MATRIZ IRL",PTS:"MATRIZ PTS",PUESTOS:"Matriz IRL Optimizada",PERFILES:"MATRIZ DESCRIPCION DE CARGO IRL",SUSTANCIAS:"Base_Datos_Sustancias"};
 const matrixNames:Record<string,string>={IRL:"Actividades y riesgos",PTS:"Procedimientos seguros",PUESTOS:"Condiciones de trabajo",PERFILES:"Descripción del cargo",SUSTANCIAS:"Productos y sustancias"};
 const message=(e:unknown)=>e instanceof Error?e.message:String(e);
+const searchable=(text:string)=>text.toLowerCase().normalize("NFD").replace(/\p{M}/gu,"");
+function textLabel(value:string){
+ const first=value.trim().split(/\r?\n/,1)[0];
+ if(/^(?:horario|jornada)\b/i.test(first))return "Horario y jornada";
+ if(/\b(?:firma|firmas)\b/i.test(first)&&first.length<50)return first;
+ if(first.length<=60)return first;
+ const end=first.lastIndexOf(" ",58);
+ return first.slice(0,end>15?end:58)+"…";
+}
 function formatCss(format?:CellFormat):CSSProperties{
  if(!format)return {};
  return {...(format.bold!==undefined?{fontWeight:format.bold?"bold":"normal"}:{}),...(format.italic!==undefined?{fontStyle:format.italic?"italic":"normal"}:{}),...(format.font_size?{fontSize:format.font_size}:{}),...(format.fill_color?{backgroundColor:format.fill_color}:{}),...(format.align?{textAlign:format.align}:{})};
@@ -29,11 +38,21 @@ function formatCss(format?:CellFormat):CSSProperties{
 function columnNumber(value:string){return [...value].reduce((n,c)=>n*26+c.charCodeAt(0)-64,0);}
 function columnName(value:number){let out="";for(let n=value;n;n=Math.floor((n-1)/26))out=String.fromCharCode(65+(n-1)%26)+out;return out;}
 function address(value:string){const m=/^([A-Z]+)(\d+)$/.exec(value);return m?{col:columnNumber(m[1]),row:Number(m[2])}:{col:1,row:1};}
-async function openPdf(path:string,body:unknown){
+async function fetchPdf(path:string,body:unknown){
  const csrf=document.cookie.split("; ").find(v=>v.startsWith("galant_post_csrf="))?.split("=")[1]||"";
  const response=await fetch("/api/v1/javiera/workbook"+path,{method:"POST",credentials:"include",headers:{"Content-Type":"application/json","X-CSRF-Token":csrf},body:JSON.stringify(body)});
- if(!response.ok){const data=await response.json();throw new Error(typeof data.detail==="string"?data.detail:"No se pudo generar la vista previa");}
- const url=URL.createObjectURL(await response.blob());window.open(url,"_blank","noopener,noreferrer");window.setTimeout(()=>URL.revokeObjectURL(url),120000);
+ if(!response.ok){
+  const data=await response.json().catch(()=>null),detail=data?.detail;
+  if(typeof detail==="string")throw new Error(detail);
+  const missing=Array.isArray(detail?.missing)&&detail.missing.length?"Falta en el expediente: "+detail.missing.join(", ")+".":"";
+  const errors=Array.isArray(detail?.errors)?detail.errors.join(". "):"";
+  throw new Error([detail?.reason||"No se pudo generar la vista previa.",missing,errors].filter(Boolean).join(" "));
+ }
+ return URL.createObjectURL(await response.blob());
+}
+async function openPdf(path:string,body:unknown){
+ const url=await fetchPdf(path,body);
+ window.open(url,"_blank","noopener,noreferrer");window.setTimeout(()=>URL.revokeObjectURL(url),120000);
 }
 
 export default function JavieraWorkbookAdmin({onBack}:{onBack:()=>void}){
@@ -41,12 +60,14 @@ export default function JavieraWorkbookAdmin({onBack}:{onBack:()=>void}){
  const [releaseVersion,setReleaseVersion]=useState<string>("…");
  useEffect(()=>{void request<{version:string}>("/version").then(v=>setReleaseVersion(v.version)).catch(()=>setReleaseVersion("no disponible"));},[]);
  const [advanced,setAdvanced]=useState(false);
+ const [documentQuery,setDocumentQuery]=useState(""),[textQuery,setTextQuery]=useState("");
  const [code,setCode]=useState("labor_contract"),[sheet,setSheet]=useState("Contrato Imprimible"),[grid,setGrid]=useState<Grid|null>(null);
  const [start,setStart]=useState(1),[selected,setSelected]=useState(""),[input,setInput]=useState(""),[formulaMode,setFormulaMode]=useState(false);
  const [inputDirty,setInputDirty]=useState(false);
  const [conflict,setConflict]=useState(false);
  const [reloadKey,setReloadKey]=useState(0);
  const [jump,setJump]=useState<string|null>(null);
+ const pendingFocus=useRef<{sheet:string;cell:string}|null>(null);
  const [clauseDraft,setClauseDraft]=useState<string|null>(null);
  const [editHistory,setEditHistory]=useState<Record<string,Edit>[]>([{}]),[cursor,setCursor]=useState(0),[reason,setReason]=useState("");
  const [revisions,setRevisions]=useState<Revision[]>([]),[roleIndex,setRoleIndex]=useState<Record<string,Record<string,number[]>>>({});
@@ -58,6 +79,12 @@ export default function JavieraWorkbookAdmin({onBack}:{onBack:()=>void}){
  const [preventiveAudit,setPreventiveAudit]=useState<PreventiveAudit|null>(null);
  const recoveryAttempted=useRef(new Set<string>());
  const current=state?.current,edits=editHistory[cursor],dirty=Object.keys(edits).length>0||clauseDraft!==null||inputDirty;
+ const [preview,setPreview]=useState<{url:string;key:string}|null>(null);
+ const [previewError,setPreviewError]=useState("");
+ const previewKey=[current?.id,code,dossier].join("/");
+ useEffect(()=>()=>{if(preview)URL.revokeObjectURL(preview.url);},[preview]);
+ useEffect(()=>{setTextQuery("");},[tab,sheet,start]);
+ useEffect(()=>{setPreview(null);setPreviewError("");},[previewKey,tab]);
  const path=current?"/javiera/workbook/"+current.id:"";
  const refresh=useCallback(async()=>{
   const s=await request<Workspace>("/javiera/workbook");setState(s);
@@ -71,6 +98,12 @@ export default function JavieraWorkbookAdmin({onBack}:{onBack:()=>void}){
   request<Grid>(path+"/sheet?name="+encodeURIComponent(sheet)+"&start="+start+"&count=55").then(g=>{if(active){setGrid(g);setSelected("");setInput("");}}).catch(e=>{if(active){setGrid(null);setError(message(e));}}).finally(()=>{if(active)setLoading(false);});
   return()=>{active=false;};
  },[path,sheet,start,current?.id,reloadKey]);
+ useEffect(()=>{
+  const target=pendingFocus.current;
+  if(!advanced||loading||!target||grid?.name!==target.sheet||grid.start!==start)return;
+  const field=document.querySelector<HTMLTextAreaElement>('[data-cell="'+target.cell+'"]');
+  if(field){field.focus();pendingFocus.current=null;}
+ },[advanced,grid,loading,start]);
  useEffect(()=>{if(tab==="templates"&&current){void request<Dossier[]>("/javiera/dossiers").then(setDossiers).catch(e=>setError(message(e)));return;}if(tab!=="versions")return;
   void Promise.all([request<Reset[]>("/javiera/workbook/reset/history").then(setResets),request<Dossier[]>("/javiera/dossiers").then(setDossiers),current?request<Validation[]>(path+"/validations").then(setValidations):Promise.resolve()]).catch(e=>setError(message(e)));
  },[tab,path,current?.id]);
@@ -109,7 +142,7 @@ export default function JavieraWorkbookAdmin({onBack}:{onBack:()=>void}){
  const clear=()=>{setEditHistory([{}]);setCursor(0);setReason("");setClauseDraft(null);setInputDirty(false);setConflict(false);};
  function navigate(next:()=>void){if(busy||loading)return;if(dirty){setError("Hay cambios pendientes. Guarda la revisión o descártalos antes de cambiar de hoja.");return;}setError("");next();}
  function chooseDoc(next:string){navigate(()=>{setAdvanced(false);setCode(next);setSheet(state?.documents.find(d=>d.code===next)?.sheet||"");setStart(1);});}
- function chooseMatrix(kind:string,role=cargo){navigate(()=>{setAdvanced(false);setMatrix(kind);setSheet(matrixSheets[kind]);setStart(Math.max(1,(roleIndex[role]?.[kind]?.[0]||2)-1));});}
+ function chooseMatrix(kind:string,role=cargo){navigate(()=>{setTab("matrices");setAdvanced(false);setMatrix(kind);setSheet(matrixSheets[kind]);setStart(Math.max(1,(roleIndex[role]?.[kind]?.[0]||2)-1));});}
  async function action(fn:()=>Promise<void>){setBusy(true);setError("");setNotice("");try{await fn();}catch(e){setError(message(e));}finally{setBusy(false);}}
  async function upload(file:File){await action(async()=>{const form=new FormData();form.append("file",file);await request("/javiera/workbook/import?expected_revision="+(current?.revision||0),{method:"POST",body:form});clear();await refresh();setNotice("Excel importado. Original preservado. Los formatos disponibles se han registrado automáticamente.");});}
  async function save(){if(!current)return;await action(async()=>{
@@ -161,14 +194,100 @@ export default function JavieraWorkbookAdmin({onBack}:{onBack:()=>void}){
   }catch(e){setError(message(e));}
  }
  function formatSelected(format:CellFormat){if(selected)mutate({cell:selected,format});}
+ const onMatrix=tab==="matrices";
  const roleRows=new Set(cargo ? (roleIndex[cargo]?.[matrix] || []) : []);
- const editableEntries=(grid?.cells||[]).filter(x=>!x.formula&&x.type!=="n"&&String(x.value||"").trim().length>=2&&(tab!=="matrices"||!!cargo&&roleRows.has(x.row))).slice(0,24);
- const easyView=<section className="jw-easy" aria-label="Editor fácil">
-  <header className="jw-easy-head"><div><small>{tab==="matrices"?"MATRIZ POR CARGO":"DOCUMENTO"}</small><h2>{tab==="matrices"?matrixNames[matrix]+" · "+(cargo||"Selecciona un cargo"):titles[code]||sheet}</h2><p>{tab==="matrices"?"Edita los antecedentes del cargo. Las fórmulas se mantienen protegidas.":"Modifica textos fijos sin buscar celdas; los datos personales se completan en cada expediente."}</p></div><button type="button" disabled={busy||dirty||loading} onClick={()=>setAdvanced(true)}><Settings2 size={16}/> Excel avanzado</button></header>
-  {loading?<p role="status">Abriendo contenido…</p>:tab==="matrices"&&!cargo?<p>Selecciona primero un cargo.</p>:editableEntries.length?<div className="jw-easy-fields">{editableEntries.map((cell,i)=><label key={cell.cell}>{tab==="matrices"?"Dato de matriz "+(i+1):"Texto fijo "+(i+1)}<textarea rows={Math.max(2,Math.min(5,Math.ceil(cell.value.length/85)))} value={String(edits[cell.cell]?.value??cell.value)} onChange={e=>mutate({cell:cell.cell,value:e.target.value})} disabled={busy}/></label>)}</div>:<p>Estos datos proceden de fórmulas u otras hojas. Abre Excel avanzado para editar su origen de forma segura.</p>}
-  {!!grid&&<div className="jw-easy-pages"><span>Filas {start}–{Math.min(start+54,grid.last_row)}</span><button type="button" disabled={start===1||dirty||busy||loading} onClick={()=>setStart(Math.max(1,start-55))}>Anterior</button><button type="button" disabled={start+55>grid.last_row||dirty||busy||loading} onClick={()=>setStart(start+55)}>Ver más textos</button></div>}
-  {tab==="templates"&&<div className="jw-easy-preview"><h3>Vista previa PDF</h3><p>Utiliza un expediente guardado para comprobar el resultado. No registra firmas.</p><label>Expediente<select value={dossier} onChange={e=>setDossier(e.target.value)}><option value="">Selecciona un expediente</option>{dossiers.map(d=><option key={d.id} value={d.id}>Expediente {d.id.slice(0,8)}</option>)}</select></label><button type="button" disabled={!dossier||busy||dirty} onClick={()=>void action(async()=>{await openPdf("/"+current?.id+"/preview",{code,dossier_id:dossier});setNotice("PDF generado para revisión visual.");})}><Eye size={15}/> Abrir vista previa</button>{!dossiers.length&&<p>Primero guarda un expediente desde la pantalla de generación.</p>}</div>}
-  <div className="jw-easy-save"><label>Motivo del cambio<input value={reason} onChange={e=>setReason(e.target.value)} placeholder="Por ejemplo: corregir una cláusula"/></label><button type="button" className="jw-primary" disabled={busy||!Object.keys(edits).length||reason.trim().length<10} onClick={()=>void save()}><Save size={16}/> Guardar cambios</button>{dirty&&<button type="button" disabled={busy} onClick={()=>{clear();setSelected("");setInput("");}}>Descartar</button>}{!!Object.keys(edits).length&&reason.trim().length<10&&<p>Describe el cambio con al menos 10 caracteres para guardar.</p>}</div>
+ const editableEntries=(grid?.cells||[]).filter(cell=>!cell.calculated&&!cell.formula
+  &&cell.type!=="n"&&cell.value.trim()&&!mergeMap.hidden.has(cell.cell)&&!mergeMap.locked.has(cell.cell)
+  &&(!onMatrix||roleRows.has(cell.row)));
+ const visibleEntries=editableEntries.filter(cell=>searchable(cell.cell+" "+cell.value+" "+(edits[cell.cell]?.value??"")).includes(searchable(textQuery.trim())));
+ const editCount=Object.keys(edits).length;
+ const emptyEdits=editableEntries.filter(cell=>edits[cell.cell]?.value!==undefined&&!String(edits[cell.cell].value).trim());
+ const needsReason=editCount>0&&reason.trim().length<10;
+ const canSaveEasy=editCount>0&&!needsReason&&!emptyEdits.length&&!busy&&!loading;
+ const currentDocument=state?.documents.find(doc=>doc.code===code);
+ const documentStatus=state?.publications[code]===current?.id?"Disponible para generar":state?.publications[code]?"Usa una versión anterior":"Sin habilitar";
+ const filteredDocuments=(state?.documents||[]).filter(doc=>searchable(titles[doc.code]||doc.code).includes(searchable(documentQuery.trim())));
+ const matrixGaps=preventiveAudit?.findings.filter(finding=>finding.severity==="error"&&finding.role===cargo&&finding.matrix===matrix)||[];
+ const numberedPage=Math.floor((start-1)/55)+1;
+ function goToFinding(finding:MatrixFinding){
+  navigate(()=>{
+   setTab("matrices");setAdvanced(true);setCargo(finding.role);setMatrix(finding.matrix);setSheet(matrixSheets[finding.matrix]);
+   const row=Number(finding.cell.match(/\d+/)?.[0]||2);
+   setStart(Math.floor((row-1)/55)*55+1);setJump(finding.cell);
+   if(/^[A-Z]{1,3}[1-9]\d*$/.test(finding.cell))pendingFocus.current={sheet:matrixSheets[finding.matrix],cell:finding.cell};
+  });
+ }
+ const easyView=<section className="jw-easy" aria-label={onMatrix?"Editor de matriz":"Editor de formato"} aria-busy={loading}>
+  <header className="jw-easy-head">
+   <div>
+    <div className="jw-editor-context">{onMatrix?"Matriz por cargo":"Formato de documento"}{!onMatrix&&<span className={"jw-document-state "+(state?.publications[code]===current?.id?"ready":"")}>{documentStatus}</span>}</div>
+    <h2>{onMatrix?matrixNames[matrix]+(cargo?" · "+cargo:""):titles[code]||sheet}</h2>
+    <p>{onMatrix?"Completa los antecedentes de la matriz para el cargo seleccionado.":"Edita los textos de la plantilla. El nombre, RUT y demás datos de una persona se completan en su expediente."}</p>
+   </div>
+   <div className="jw-format-actions">
+    {!onMatrix&&<button type="button" onClick={()=>document.getElementById("jw-format-preview")?.focus()}><Eye size={16}/> Ir a vista previa</button>}
+    <button type="button" disabled={busy||dirty||loading} onClick={()=>setAdvanced(true)}><Settings2 size={16}/> Excel avanzado</button>
+   </div>
+  </header>
+  {onMatrix&&!!matrixGaps.length&&<div className="jw-review-block" role="status"><CircleAlert size={18}/><div>
+   <strong>{matrixGaps.length} {matrixGaps.length===1?"pendiente en esta matriz":"pendientes en esta matriz"}</strong>
+   <ul>{matrixGaps.map((finding,index)=><li key={finding.cell+index}><button type="button" disabled={busy||dirty||loading} onClick={()=>goToFinding(finding)}>{finding.cell} · {finding.message}</button></li>)}</ul>
+  </div></div>}
+  <div className="jw-format-content">
+   <div className="jw-section-heading">
+    <div><h3>{onMatrix?"Antecedentes editables":"Textos de la plantilla"}</h3>
+    {!!grid&&!loading&&(!onMatrix||!!cargo)&&<p>{editableEntries.length} {editableEntries.length===1?"texto editable":"textos editables"} en esta página</p>}</div>
+    {!!editableEntries.length&&!loading&&<label className="jw-search"><span className="jw-sr">Buscar texto en esta página</span><Search size={17}/><input type="search" value={textQuery} onChange={e=>setTextQuery(e.target.value)} placeholder="Buscar en esta página"/></label>}
+   </div>
+   {loading?<p role="status">Abriendo contenido…</p>:onMatrix&&!cargo?<div className="jw-format-empty">Elige un cargo para ver sus antecedentes y pendientes.</div>:!grid?<div className="jw-format-empty">No se pudo abrir el contenido de esta hoja.</div>:visibleEntries.length?
+    <div className="jw-easy-fields">{visibleEntries.map(cell=>{
+     const value=String(edits[cell.cell]?.value??cell.value),empty=emptyEdits.includes(cell),changed=value!==cell.value;
+     const name=textLabel(cell.value),id="jw-format-"+cell.cell,description=id+"-state";
+     return <div className={"jw-text-card"+(empty?" missing":changed?" changed":"")} key={cell.cell}>
+      <div className="jw-text-card-title"><label htmlFor={id}>{name}</label><span title="Celda en Excel">{cell.cell}</span></div>
+      <textarea id={id} rows={Math.max(2,Math.min(7,Math.ceil(cell.value.length/76)))} value={value}
+       onChange={e=>mutate({cell:cell.cell,value:e.target.value})} disabled={busy}
+       aria-invalid={empty||undefined} aria-describedby={changed?description:undefined}/>
+      {changed&&<div className="jw-text-card-footer"><span id={description}>{empty?"Texto vacío. Complétalo o restáuralo.":"Modificado"}</span>
+       <button type="button" disabled={busy} onClick={()=>{const next={...edits};delete next[cell.cell];setEditHistory(old=>[...old.slice(0,cursor+1),next]);setCursor(cursor+1);}}>Restaurar texto</button>
+      </div>}
+     </div>;
+    })}</div>:<div className="jw-format-empty">{textQuery?"No hay coincidencias en esta página.":"No hay texto fijo editable aquí. Puedes revisar las fórmulas y sus orígenes en Excel avanzado."}</div>}
+   {!!grid&&(!onMatrix||!!cargo)&&grid.last_row>55&&<div className="jw-easy-pages">
+    <span>Página {numberedPage} de {Math.ceil(grid.last_row/55)} · Filas {start}–{Math.min(start+54,grid.last_row)}</span>
+    <button type="button" disabled={start===1||dirty||busy||loading} onClick={()=>setStart(Math.max(1,start-55))}><ChevronLeft size={15}/> Anterior</button>
+    <button type="button" disabled={start+55>grid.last_row||dirty||busy||loading} onClick={()=>setStart(start+55)}>Siguiente <ChevronRight size={15}/></button>
+   </div>}
+  </div>
+  {!onMatrix&&<section id="jw-format-preview" tabIndex={-1} className="jw-easy-preview" aria-label="Vista previa PDF">
+   <div><h3>Comprobar el PDF</h3><p>{dirty?"Guarda o descarta los cambios para comprobar el formato.":dossiers.length?"Usa un expediente guardado para comprobar el texto, los datos y la impresión.":"Guarda un expediente en Javiera para comprobar este formato con sus datos."}</p></div>
+   {!!dossiers.length&&<div className="jw-preview-controls"><label>Expediente<select aria-label="Expediente" value={dossier} onChange={e=>{setDossier(e.target.value);setPreview(null);}} disabled={busy}>
+    <option value="">Seleccionar expediente</option>{dossiers.map(item=><option key={item.id} value={item.id}>{[item.worker_name,item.employer_name].filter(Boolean).join(" · ")||"Expediente "+item.id.slice(0,8)} · rev. {item.revision}</option>)}
+   </select></label><button type="button" disabled={!dossier||busy||dirty||loading||!currentDocument} onClick={()=>void action(async()=>{
+    setPreviewError("");setPreview(null);
+    try{
+     const url=await fetchPdf("/"+current?.id+"/preview",{code,dossier_id:dossier});
+     setPreview({url,key:previewKey});
+    }catch(error){setPreviewError(message(error));}
+   })}><Eye size={16}/> Generar vista previa</button></div>}
+   {previewError&&<div className="jw-error" role="alert"><CircleAlert size={17}/>{previewError}</div>}
+   {!dirty&&preview?.key===previewKey&&<a href={preview.url} target="_blank" rel="noopener noreferrer"><FileText size={16}/> Abrir PDF generado</a>}
+  </section>}
+  <div className={"jw-easy-save"+(dirty?" pending":"")}>
+   <div className="jw-save-status" aria-live="polite">
+    {dirty?<CircleAlert size={17}/>:<Check size={17}/>}
+    <div><strong>{dirty?editCount+" "+(editCount===1?"cambio sin guardar":"cambios sin guardar"):"Sin cambios pendientes"}</strong>
+     {emptyEdits.length>0&&<p>{emptyEdits.length} {emptyEdits.length===1?"texto quedó vacío":"textos quedaron vacíos"}. Completa o restaura los campos marcados.</p>}
+     {emptyEdits.length>0&&textQuery&&<button type="button" onClick={()=>setTextQuery("")}>Quitar filtro para revisar</button>}
+    </div>
+   </div>
+   {dirty&&<>
+    <label>Motivo del cambio <input value={reason} onChange={e=>setReason(e.target.value)} placeholder="Ej. Actualizar el horario del contrato"
+     aria-describedby="jw-reason-help" required disabled={busy}/><small id="jw-reason-help">{needsReason?"Faltan "+(10-reason.trim().length)+" caracteres.":"Se guardará en el historial."}</small></label>
+    <div className="jw-save-actions"><button type="button" disabled={busy} onClick={()=>{clear();setSelected("");setInput("");}}>Descartar</button>
+    <button type="button" className="jw-primary" disabled={!canSaveEasy} onClick={()=>void save()}><Save size={16}/> Guardar revisión</button></div>
+   </>}
+  </div>
  </section>;
  const gridView=<fieldset disabled={busy||loading||!grid} className="jw-editor" aria-busy={loading}>
   <div className="jw-editor-heading"><div><span className="jw-overline">HOJA ORIGINAL</span><h2>{sheet.trim()}</h2></div><span className="jw-tag">{dirty?"Cambios sin guardar":"Revisión "+(current?.revision||1)}</span></div>
@@ -196,28 +315,27 @@ export default function JavieraWorkbookAdmin({onBack}:{onBack:()=>void}){
   <div className="jw-save-area"><label>Motivo de la revisión<input value={reason} onChange={e=>setReason(e.target.value)} placeholder="Describe el cambio para el historial"/></label><button className="jw-primary" disabled={!Object.keys(edits).length||clauseDraft!==null||inputDirty||reason.trim().length<10||busy} onClick={()=>void save()}><Save size={16}/>{busy?"Guardando…":"Guardar revisión"}</button>{dirty&&<button disabled={busy} onClick={()=>{clear();setSelected("");setInput("");}}>Descartar cambios</button>}</div>
   <details className="jw-format"><summary>Ajustar formato de la celda seleccionada</summary><div><label>Copiar estilo de otra celda<input placeholder="Por ejemplo A2" disabled={!selected} onBlur={e=>{if(selected&&/^[A-Z]{1,3}[1-9]\d*$/.test(e.target.value))mutate({cell:selected,style_from:e.target.value});}}/></label><label>Alto de la fila (pt)<input type="number" min="10" max="409" disabled={!selected} onBlur={e=>{const n=Number(e.target.value);if(selected&&n>=10&&n<=409)mutate({cell:selected,row_height:n});}}/></label></div></details>
  </fieldset>;
- return <main className="jw-app" onKeyDown={e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="s"){e.preventDefault();if(!busy&&Object.keys(edits).length&&reason.trim().length>=10&&clauseDraft===null&&!inputDirty)void save();else setError("Indica el motivo de la revisión y aplica los textos pendientes antes de guardar.");}}}>
+ return <main className="jw-app" onKeyDown={e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="s"){e.preventDefault();if(!busy&&Object.keys(edits).length&&reason.trim().length>=10&&clauseDraft===null&&!inputDirty&&(advanced||!emptyEdits.length))void save();else setError("Completa los textos marcados y el motivo del cambio antes de guardar.");}}}>
   <header className="jw-header"><button className="jw-back" onClick={()=>navigate(onBack)}><ArrowLeft size={17}/> Volver a GALANT</button><div className="jw-title"><small>GALANT · PROYECTO JAVIERA</small><h1>Documentos y matrices</h1><p>Modifica textos y datos. El Excel conserva fórmulas, imágenes y formatos.</p></div><span className="jw-version">v{releaseVersion}</span></header>
   <nav className="jw-tabs" aria-label="Configuración de Javiera">{([["templates",FileText,"Documentos"],["matrices",Layers3,"Matrices y cargos"],["versions",History,"Administración avanzada"]] as const).map(([id,Icon,title])=><button key={id} className={tab===id?"active":""} aria-current={tab===id?"page":undefined} onClick={()=>navigate(()=>{setAdvanced(false);setTab(id);if(id==="templates"){setSheet(state?.documents.find(d=>d.code===code)?.sheet||"Contrato Imprimible");setStart(1);}if(id==="matrices"){setSheet(matrixSheets[matrix]);setStart(Math.max(1,(roleIndex[cargo]?.[matrix]?.[0]||2)-1));}})}><Icon size={17}/>{title}</button>)}</nav>
   {error&&<div className="jw-error" role="alert">{error}{!grid&&current&&<button disabled={busy||loading} onClick={()=>setReloadKey(n=>n+1)}>Reintentar abrir hoja</button>}</div>}{notice&&<div className="jw-success" role="status"><Check size={17}/>{notice}</div>}
   {conflict&&<section className="jw-conflict" role="status"><p>La revisión cambió mientras editabas. Tus cambios siguen aquí. Guarda una copia antes de abrir la revisión actual.</p><button onClick={downloadDraft}>Guardar copia de mis cambios</button><button disabled={busy} onClick={()=>void action(async()=>{clear();await refresh();setReloadKey(n=>n+1);setNotice("Revisión actual abierta. Revisa la copia de los cambios si la descargaste.");})}>Descartar cambios y abrir revisión actual</button></section>}
   {!state?<div className="jw-empty">Cargando el espacio de trabajo…</div>:!current?<section className="jw-empty"><div className="jw-empty-icon"><FileSpreadsheet size={34}/></div><h2>Comienza con tu Excel maestro</h2><p>Importa <b>galant proyect.xlsx</b> para conservar sus hojas, fórmulas y diseños originales. Los documentos generados comenzarán vacíos.</p><label className="jw-upload jw-primary"><Upload size={17}/>{busy?"Importando…":"Importar Excel maestro"}<input type="file" accept=".xlsx" disabled={busy} onChange={e=>{const f=e.target.files?.[0];if(f)void upload(f);e.target.value="";}}/></label><small>Archivo privado · hasta 12 MB · sin macros</small></section>:
   <>
-   <div className="jw-summary"><div><span className="jw-excel-mark"><FileSpreadsheet size={21}/></span><div><strong>Excel maestro de Javiera</strong><small>Revisión {current.revision} · {current.inventory.sheet_count} hojas · {current.inventory.formula_count} fórmulas · {current.inventory.media_count} recursos gráficos</small></div></div><span className="jw-tag"><i className="jw-dot editable"/>Original preservado</span></div>
-   {preventiveAudit&&preventiveAudit.blocking_count>0&&<section className="jw-error" role="alert">
-    <strong>{preventiveAudit.blocking_count} problemas preventivos · {preventiveAudit.roles_total} cargos auditados</strong>
-    <p>Se muestran únicamente los datos pendientes reales del cargo; los demás documentos siguen disponibles.</p>
-    {preventiveAudit.findings.filter(x=>x.severity==="error").slice(0,12).map((finding,i)=><button key={finding.role+finding.cell+i} type="button" disabled={busy||dirty}
-      onClick={()=>{setTab("matrices");setAdvanced(true);setCargo(finding.role);setMatrix(finding.matrix);setSheet(matrixSheets[finding.matrix]);
-        const row=Number(finding.cell.match(/\d+/)?.[0]||2);setStart(Math.floor((row-1)/55)*55+1);setJump(finding.cell);}}>
-      {finding.role} · {matrixSheets[finding.matrix]}!{finding.cell}: {finding.message}
-    </button>)}
-   </section>}
-   {preventiveAudit&&preventiveAudit.warning_count>0&&<p role="status">Observaciones informativas de matriz: {preventiveAudit.warning_count}.</p>}
-   {tab==="matrices"&&!!current.inventory.matrix_pending?.some(p=>!cargo||p.role===cargo)&&<div className="jw-error" role="status">Hay filas con antecedentes preventivos pendientes en esta matriz. Completa y revisa los riesgos y medidas del cargo antes de habilitar su IRL.</div>}
+   <div className="jw-summary"><div><span className="jw-excel-mark"><FileSpreadsheet size={20}/></span><div><strong>Excel maestro</strong><small>Revisión {current.revision} · {current.inventory.sheet_count} hojas</small></div></div>
+    {tab!=="matrices"&&preventiveAudit&&(preventiveAudit.blocking_count>0||preventiveAudit.warning_count>0)&&
+     <button type="button" className="jw-audit-link" onClick={()=>chooseMatrix(matrix,cargo)} disabled={dirty||busy||loading}><CircleAlert size={15}/>{preventiveAudit.blocking_count?preventiveAudit.blocking_count+" pendientes en matrices":preventiveAudit.warning_count+" observaciones en matrices"}</button>}
+   </div>
+   {tab==="matrices"&&preventiveAudit&&preventiveAudit.findings.length>0&&<details className="jw-audit-details">
+    <summary>{preventiveAudit.blocking_count} pendientes · {preventiveAudit.warning_count} observaciones · {preventiveAudit.roles_total} cargos revisados</summary>
+    <ul>{preventiveAudit.findings.map((finding,i)=><li key={finding.role+finding.cell+i}><button type="button" onClick={()=>goToFinding(finding)} disabled={busy||dirty||loading}><span>{finding.severity==="error"?"Pendiente":"Observación"}</span> {finding.role} · {finding.cell} · {finding.message}</button></li>)}</ul>
+   </details>}
    {tab==="templates"&&<>
-    <div className="jw-workspace jw-simplified"><aside className="jw-documents"><div className="jw-side-title">DOCUMENTOS <span>{state.documents.length}</span></div>
-      {state.documents.map(doc=><button key={doc.code} className={code===doc.code?"chosen":""} onClick={()=>chooseDoc(doc.code)}><FileText size={17}/><span>{titles[doc.code]||doc.code}<small>{state.publications[doc.code]===current.id?"Disponible para generar":state.publications[doc.code]?"Usa una versión anterior":"Sin habilitar"}</small></span></button>)}
+    <div className="jw-workspace jw-simplified"><aside className="jw-documents jw-format-nav" aria-label="Elegir documento"><div className="jw-side-title">Documentos <span>{state.documents.length}</span></div>
+      <label className="jw-search"><span className="jw-sr">Buscar documento</span><Search size={16}/><input type="search" value={documentQuery} onChange={e=>setDocumentQuery(e.target.value)} placeholder="Buscar documento"/></label>
+      <label className="jw-mobile-documents">Documento<select aria-label="Documento" value={code} onChange={e=>chooseDoc(e.target.value)} disabled={busy||loading}>{state.documents.map(doc=><option key={doc.code} value={doc.code}>{titles[doc.code]||doc.code}</option>)}</select></label>
+      {!filteredDocuments.length&&<p className="jw-doc-none">No hay documentos que coincidan.</p>}
+      {filteredDocuments.map(doc=><button key={doc.code} aria-current={code===doc.code?"true":undefined} className={code===doc.code?"chosen":""} onClick={()=>chooseDoc(doc.code)}><FileText size={17}/><span>{titles[doc.code]||doc.code}<small>{state.publications[doc.code]===current.id?"Disponible para generar":state.publications[doc.code]?"Usa una versión anterior":"Sin habilitar"}</small></span></button>)}
       {advanced&&<div className="jw-aux"><label>Hoja del Excel<select value={sheet} onChange={e=>navigate(()=>{setSheet(e.target.value);setStart(1);})}>{current.inventory.sheets.map(s=><option key={s.name}>{s.name}</option>)}</select></label></div>}
     </aside>{advanced?<div className="jw-advanced-wrap"><button type="button" onClick={()=>{if(!dirty)setAdvanced(false);else setError("Guarda o descarta los cambios antes de salir.");}}><ArrowLeft size={15}/> Volver al editor sencillo</button>{gridView}</div>:easyView}</div>
    </>}
