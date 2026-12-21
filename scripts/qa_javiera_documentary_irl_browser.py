@@ -198,6 +198,30 @@ def main():
             report["scenarios"]["mobile_actions_aligned"] = "PASS"
             page.screenshot(path=str(args.output / "javiera-documental-mobile.png"), full_page=True)
             report["scenarios"]["mobile_no_horizontal_scroll"] = "PASS"
+            page.set_viewport_size({"width": 1440, "height": 940})
+            page.get_by_role("button", name="Limpiar selección").click()
+            page.get_by_label("Buscar documento").fill("Contrato de trabajo")
+            page.locator(".jv-picker-card input").check()
+            employment = page.get_by_role("combobox", name="Vínculo laboral", exact=True)
+            expect(employment).to_have_value("")
+            with page.expect_response(lambda response: "/preflight?" in response.url) as unconfirmed:
+                page.get_by_role("button", name="Guardar ficha y verificar").click()
+            contract = unconfirmed.value.json()["documents"][0]
+            assert contract["status"] == "POR_DETERMINAR", contract
+            expect(employment).to_have_attribute("aria-invalid", "true")
+            employment.select_option("dependiente")
+            with page.expect_response(lambda response: "/preflight?" in response.url) as confirmed:
+                page.get_by_role("button", name="Guardar ficha y verificar").click()
+            contract = confirmed.value.json()["documents"][0]
+            assert contract["status"] == "FALTAN_DATOS", contract
+            expect(employment).not_to_have_attribute("aria-invalid", "true")
+            page.get_by_role("region",name="Proyecto Javiera").get_by_role("button",name="Proyecto JAVIERA").click()
+            page.get_by_role("button", name="Contratista existente").click()
+            page.get_by_role("combobox", name="Obra", exact=True).select_option(site["id"])
+            page.get_by_role("combobox", name="Empresa registrada").select_option(company_value)
+            page.get_by_role("combobox", name="Trabajador").select_option(worker_value)
+            expect(employment).to_have_value("dependiente")
+            report["scenarios"]["labor_contract_requires_and_recovers_explicit_employment"] = "PASS"
             page.get_by_role("button", name="Editar formatos y matrices").click()
             expect(page.get_by_role("heading", name="Documentos y matrices")).to_be_visible(timeout=12000)
             report["scenarios"]["excel_master_editor_reachable"] = "PASS"
