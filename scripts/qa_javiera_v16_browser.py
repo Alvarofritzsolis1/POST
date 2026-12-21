@@ -28,7 +28,8 @@ def main():
               "scenarios": {}, "console_errors": [], "server_errors": []}
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(
-            headless=True, executable_path=os.environ.get("GALANT_QA_BROWSER_EXECUTABLE") or None)
+            headless=True, channel="chromium",
+            executable_path=os.environ.get("GALANT_QA_BROWSER_EXECUTABLE") or None)
         context = browser.new_context(viewport={"width": 1440, "height": 1000},
                                       reduced_motion="reduce", accept_downloads=True)
         page = context.new_page()
@@ -210,16 +211,25 @@ def main():
             assert "Diseño disponible" in page.locator(".j166-status").inner_text()
             report["scenarios"]["html_status_without_legacy_issue"] = "PASS"
             expect(page.get_by_role("button", name="Preparar paquete PDF A4 (1)")).to_be_visible()
-            with page.expect_response(
-                lambda response: response.url.endswith("/api/v1/javiera/v19/preview/batch")
-                and response.request.method == "POST",
-                timeout=30000,
-            ) as response_info:
-                page.get_by_role("button", name="Preparar paquete PDF A4 (1)").click()
+            with context.expect_page() as pdf_tab:
+                with page.expect_response(
+                    lambda response: response.url.endswith("/api/v1/javiera/v19/preview/batch")
+                    and response.request.method == "POST",
+                    timeout=30000,
+                ) as response_info:
+                    page.get_by_role("button", name="Preparar paquete PDF A4 (1)").click()
             result = response_info.value
             assert result.status == 200, "No se pudo generar el PDF HTML A4: " + str(result.status)
             assert result.headers["content-type"].startswith("application/pdf")
-            assert result.body()[:4] == b"%PDF"
+            expect(pdf_tab.value).to_have_url(re.compile(r"^blob:"))
+            assert page.evaluate(
+                """async url => {
+                    const pdf = await (await fetch(url)).blob();
+                    return pdf.slice(0, 4).text();
+                }""",
+                pdf_tab.value.url,
+            ) == "%PDF"
+            pdf_tab.value.close()
             report["scenarios"]["html_a4_primary_batch_pdf"] = "PASS"
             page.screenshot(path=str(args.output / "javiera_paquete.png"), full_page=True)
 

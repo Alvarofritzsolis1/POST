@@ -163,11 +163,17 @@ def validate_requirements(data: dict, required: list[str]) -> tuple[list[str], l
     # EPP se comprueba antes de LibreOffice: una fecha no es un elemento,
     # y no debe aparecer como un inespecífico "error de plantilla".
     if "event.epp_items" in required and "event.epp_items" not in missing:
-        from .javiera_epp import EppInputError, epp_quantities
+        from .javiera_epp import DATE_LIKE, EppInputError, epp_quantities
+        items = str(field(data, "event.epp_items"))
         try:
-            epp_quantities(str(field(data, "event.epp_items")))
-        except EppInputError as exc:
-            errors.append("event.epp_items: " + str(exc))
+            epp_quantities(items)
+        except EppInputError:
+            # Parser errors can quote the submitted value. Only public guidance
+            # belongs in status responses, including previously stored drafts.
+            if any(DATE_LIKE.fullmatch(part.strip()) for part in re.split(r"[,;\n]", items)):
+                errors.append("event.epp_items: una fecha no es un EPP. Usa Fecha efectiva del evento y selecciona los EPP entregados.")
+            else:
+                errors.append("event.epp_items: revisa el nombre de cada EPP y su cantidad (1 a 30). Separa los elementos con punto y coma.")
     for key in ("worker.rut", "employer.rut", "extra.representative_rut"):
         if key not in missing and key in required and not rut_valid(field(data, key)):
             errors.append(key + ": RUT inválido")

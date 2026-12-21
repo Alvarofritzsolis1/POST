@@ -21,7 +21,7 @@ from . import facebook_publication_models  # cache/queue without Page Access Tok
 from . import galancito_knowledge_models
 from . import ai_models
 from .migrations import v20_7_5_galancito_learning, v20_8_0_ai_control_center, v20_8_1_ai_collaboration, v20_8_7_global_lightning, v20_8_8_galancito_intake
-from .migrations import javiera_quality_checks
+from .migrations import javiera_quality_checks, javiera_studio_drafts, javiera_studio_formats
 from .migrations import galancito_training
 from .migrations import v20_9_32_employee_count, resident_chat_notes, contractor_directory, directory_interests, network_zones
 from .migrations import v20_9_0_galancito_links, v20_9_1_galancito_memory, v20_9_4_facebook_contact_sheet, v20_9_7_facebook_publications, v20_9_8_facebook_interactions, v20_9_9_network_candidates, v20_9_14_contact_email, v20_9_14_internal_conversation
@@ -199,6 +199,12 @@ def migrate(db):
     if not db.get(SchemaVersion, v20_9_32_employee_count.MIGRATION_ID):
         v20_9_32_employee_count.upgrade(db.connection())
         db.add(SchemaVersion(version=v20_9_32_employee_count.MIGRATION_ID))
+    if not db.get(SchemaVersion, javiera_studio_drafts.MIGRATION_ID):
+        javiera_studio_drafts.upgrade(db.connection())
+        db.add(SchemaVersion(version=javiera_studio_drafts.MIGRATION_ID))
+    if not db.get(SchemaVersion, javiera_studio_formats.MIGRATION_ID):
+        javiera_studio_formats.upgrade(db.connection())
+        db.add(SchemaVersion(version=javiera_studio_formats.MIGRATION_ID))
     if not db.get(SchemaVersion, javiera_quality_checks.MIGRATION_ID):
         javiera_quality_checks.upgrade(db.connection())
         db.add(SchemaVersion(version=javiera_quality_checks.MIGRATION_ID))
@@ -366,3 +372,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

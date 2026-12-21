@@ -1,4 +1,5 @@
 {
+  "git": {"deploymentEnabled": {"feat/javiera-centro-edicion-nativo": false}},
   "framework": "vite",
   "buildCommand": "npm run build -- --mode vercel-diagnostic",
   "outputDirectory": "dist",

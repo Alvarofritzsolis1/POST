@@ -457,6 +457,12 @@ def _irl_role_key(value: str) -> str:
     return re.sub(r"\s+", " ", "".join(c for c in plain if not unicodedata.combining(c))).strip()
 
 
+def _summary_matches(role: str, by_key: dict) -> list:
+    """Prefer the supplied job name. Never use an alias to hide duplicate rows."""
+    key = _irl_role_key(role)
+    return by_key.get(key, by_key.get(_IRL_SUMMARY_ALIASES.get(key, key), []))
+
+
 def bind_irl_summary_lookup(z: ZipFile, files: dict, target: ET.Element, role: str) -> bool:
     """Repara referencias VLOOKUP rotas en la COPIA desechable del Excel.
 
@@ -481,16 +487,15 @@ def bind_irl_summary_lookup(z: ZipFile, files: dict, target: ET.Element, role: s
     source_name = resolve_sheet(files, "Matriz IRL Optimizada")
     source = ET.fromstring(z.read(files[source_name]))
     strings = shared_strings(z)
-    key = _irl_role_key(role)
-    target_key = _IRL_SUMMARY_ALIASES.get(key, key)
-    matches = []
+    by_key = {}
     for row in source.findall(".//" + Q("row")):
         number = int(row.get("r", "0"))
         if number < 2:
             continue
         cell = row.find(Q("c") + "[@r='A" + str(number) + "']")
-        if cell is not None and _irl_role_key(cell_text(cell, strings)) == target_key:
-            matches.append((number, row))
+        if cell is not None:
+            by_key.setdefault(_irl_role_key(cell_text(cell, strings)), []).append((number, row))
+    matches = _summary_matches(role, by_key)
 
     if len(matches) != 1:
         raise LayoutError(
@@ -647,7 +652,14 @@ def repair_master(raw: bytes) -> tuple[bytes, list[str]]:
         files = sheet_files(z); strings = shared_strings(z)
         try:
             name = resolve_sheet(files, "IRL"); root = ET.fromstring(z.read(files[name]))
-            for col in "ABCD":
+            # In complete layouts row 61 is a spacer below the page heading.
+            # The legacy +9 repair would duplicate risk 9 and create a 13th
+            # formula slot. Only attempt it on an incomplete legacy layout.
+            linked = {c.get("r") for c in root.iter(Q("c"))
+                      if "MATRIZ IRL" in c.findtext(Q("f"), "").upper()}
+            complete_rows = sum(all(col + str(n) in linked for col in "ABCD")
+                                for n in range(35, 71))
+            for col in ("ABCD" if complete_rows < 12 else ""):
                 target = root.find(".//" + Q("c") + "[@r='" + col + "61']")
                 source = root.find(".//" + Q("c") + "[@r='" + col + "63']")
                 f = source.find(Q("f")) if source is not None else None
@@ -823,8 +835,7 @@ def audit_preventive_master(raw: bytes) -> dict:
                 add(role, "PTS", "PTS", "A" + str(procedures[1]["row"]),
                     "CONFLICTING_PTS", "Existen procedimientos diferentes para una misma clave")
         if risks:
-            summary_key = _IRL_SUMMARY_ALIASES.get(_irl_role_key(role), _irl_role_key(role))
-            matches = normalized_summary.get(summary_key, [])
+            matches = _summary_matches(role, normalized_summary)
             if len(matches) != 1:
                 add(role, "IRL", "PUESTOS", "A2", "MISSING_SUMMARY",
                     "La matriz de condiciones no contiene una correspondencia única para este cargo")
@@ -1040,6 +1051,13 @@ def irl_continuations(raw: bytes, role: str) -> tuple[bytes, list[str]]:
             count = min(12, len(records) - offset)
             page = deepcopy(first)
             put_irl_risks(page, records[offset:offset + count], rows)
+            if rows == (40, 42, 44, 46, 48, 50, 52, 54, 56, 63, 65, 67):
+                # The 19.6 continuation reuses a 78 pt row even for long controls.
+                font = _irl_font("Arial")
+                for row, record in zip(rows, records[offset:offset + count]):
+                    height = max(_irl_text_height(record["values"].get(col, ""), width, 9, font)
+                                 for col, width in zip("CDEF", (120, 136, 144, 168)))
+                    _grow_print_rows(page, row, row, height)
             if actual_template:
                 # The title belongs to the detected source block, not a
                 # hard-coded legacy row that can print twice on one page.
@@ -1318,6 +1336,42 @@ def _measure_formula_values(raw: bytes, source: ET.Element, name: str) -> None:
                 ET.SubElement(cell, Q("v")).text = values[cell.get("r")]
     finally:
         CONVERSIONS.release()
+
+
+def _grow_print_rows(root: ET.Element, start: int, end: int, needed: float) -> None:
+    """Expand a wrapped cell on a print copy, preserving larger source heights."""
+    defaults = root.find(Q("sheetFormatPr"))
+    default = defaults.get("defaultRowHeight", "15") if defaults is not None else "15"
+    rows = [row for row in root.iter(Q("row")) if start <= int(row.get("r", "0")) <= end]
+    if len(rows) != end - start + 1 or any(r.get("hidden") in ("1", "true") for r in rows):
+        return
+    heights = [float(row.get("ht", default)) for row in rows]
+    delta = (needed - sum(heights)) / len(rows)
+    if delta > 0:
+        for row, height in zip(rows, heights):
+            row.set("ht", str(min(409.5, height + delta)))
+            row.set("customHeight", "1")
+
+
+def _fit_pts_sections(raw: bytes, role: str) -> bytes:
+    """Size only the known 17 merged PTS sections on the disposable copy."""
+    ends = (54, 56, 58, 71, 79, 86, 97, 105, 119, 134, 144, 154, 158, 163, 167, 171, 189)
+    with ZipFile(io.BytesIO(raw)) as z:
+        files = sheet_files(z)
+        path = files[resolve_sheet(files, "PTS.")]
+        root = ET.fromstring(z.read(path))
+        merges = {cell.get("ref") for cell in root.iter(Q("mergeCell"))}
+        if not all(f"{coord}:G{end}" in merges for coord, end in zip(PTS_CELLS, ends)):
+            return raw
+        records = matrix_records(raw, role, "PTS")
+        if not records:
+            return raw
+        font = _irl_font("Arial")
+        for coord, end, column in zip(PTS_CELLS, ends, "DEFGHIJKLMNOPQRST"):
+            value = records[0]["values"].get(column, "")
+            needed = _irl_text_height(value, 480, 10, font)
+            _grow_print_rows(root, int(coord[1:]), end, needed)
+        return pack(z, {path: xml(root)})
 
 
 def readable_form_profile(raw: bytes, code: str) -> bytes:
@@ -1615,6 +1669,15 @@ def irl_print_sections(raw: bytes, role: str,
         return pack(z, changes), print_names
 
 
+def _matrix_text_matches(rendered: str, source: str) -> bool:
+    # Calc can omit line separators in cached formula strings while preserving
+    # them in the source cell. Only allow this exact transformation. In
+    # particular, removing a normal space or changing a bullet is not allowed.
+    if " ".join(rendered.split()) == " ".join(source.split()):
+        return True
+    return ("\n" in source or "\r" in source) and rendered == source.replace("\r", "").replace("\n", "")
+
+
 def validate_matrix_results(calculated: bytes, role: str, code: str, continuations: list[str]) -> None:
     if code not in {"irl", "pts", "pts_receipt"}: return
     kind = "IRL" if code == "irl" else "PTS"; records = matrix_records(calculated, role, kind)
@@ -1626,13 +1689,23 @@ def validate_matrix_results(calculated: bytes, role: str, code: str, continuatio
     missing = [r['row'] for r, values in zip(first, expected) if any(not str(v).strip() for v in values)]
     if missing:
         raise LayoutError('Matriz '+kind+' pendiente para '+role+': faltan antecedentes preventivos en filas '+', '.join(map(str,missing)))
-    normalize = lambda text: " ".join(str(text).split())
-    remaining = records[len(first):] if kind == 'PTS' else []
-    if remaining:
-        if len(remaining) % len(first) or any(
-            [normalize(r['values'].get(c, '')) for c in columns] != [normalize(v) for v in expected[i % len(first)]]
-            for i, r in enumerate(remaining)):
-            raise LayoutError("La clave del cargo tiene matrices duplicadas con contenido diferente; revisión obligatoria")
+    if kind == "PTS" and len(records) > 1:
+        with ZipFile(io.BytesIO(calculated)) as z:
+            files = sheet_files(z)
+            matrix = ET.fromstring(z.read(files[resolve_sheet(files, "MATRIZ PTS")]))
+            for duplicate in records[1:]:
+                for col, original in zip(columns, expected[0]):
+                    value = duplicate["values"].get(col, "")
+                    if " ".join(value.split()) == " ".join(original.split()):
+                        continue
+                    # Calc strips line breaks from cached direct references (e.g.
+                    # Gásfiter F9 = F3). No such exception for independent data.
+                    address = col + str(duplicate["row"])
+                    cell = matrix.find(".//" + Q("c") + "[@r='" + address + "']")
+                    formula = cell.findtext(Q("f"), "") if cell is not None else ""
+                    if (formula.replace("$", "").strip().upper() != col + str(first[0]["row"])
+                            or not _matrix_text_matches(value, original)):
+                        raise LayoutError("La clave del cargo tiene matrices duplicadas con contenido diferente; revisión obligatoria")
     if code == "pts_receipt": return
     with ZipFile(io.BytesIO(calculated)) as z:
         files = sheet_files(z); strings = shared_strings(z)
@@ -1640,7 +1713,7 @@ def validate_matrix_results(calculated: bytes, role: str, code: str, continuatio
             root = ET.fromstring(z.read(files[resolve_sheet(files, "PTS.")]))
             for coordinate, value in zip(PTS_CELLS, expected[0]):
                 c = root.find(".//" + Q("c") + "[@r='" + coordinate + "']")
-                if c is None or normalize(cell_text(c, strings)) != normalize(value):
+                if c is None or not _matrix_text_matches(cell_text(c, strings), value):
                     raise LayoutError("El PTS no coincide con la matriz Excel en " + coordinate)
         else:
             names = [resolve_sheet(files, "IRL"), *continuations]
@@ -1653,7 +1726,7 @@ def validate_matrix_results(calculated: bytes, role: str, code: str, continuatio
                 row = print_rows[i % 12]
                 for col, value in zip("ABCD", values):
                     cell = root.find(".//" + Q("c") + "[@r='" + col + str(row) + "']")
-                    if cell is None or normalize(cell_text(cell, strings)) != normalize(value):
+                    if cell is None or not _matrix_text_matches(cell_text(cell, strings), value):
                         raise LayoutError(
                             "El IRL no coincide con la matriz exacta del cargo: " +
                             names[i // 12] + "!" + col + str(row)
@@ -2078,6 +2151,8 @@ def cached_pdf(raw: bytes, code: str, data: dict, org_id: str, cache: Path, prev
             source_data = {**data, "role": source_role}
         filled = readable_form_profile(fill_workbook(raw, source_data, code), code)
         continuation_sheets = []
+        if code == "pts":
+            filled = _fit_pts_sections(filled, source_data.get("role", ""))
         if code == "irl":
             filled, continuation_sheets = irl_continuations(
                 filled, source_data.get("role", "")
