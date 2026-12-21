@@ -5,7 +5,7 @@ from unicodedata import normalize
 
 import fitz
 
-from app.javiera_studio import Content, _glyphs, import_reference, render_draft
+from app.javiera_studio import Content, _glyphs, catalog, import_reference, render_draft, seed_content, status
 from app.javiera_studio_catalog import catalog_reference
 
 
@@ -44,6 +44,17 @@ class NativeCatalogPdfTests(unittest.TestCase):
                             self.assertAlmostEqual(page.rect.height, 841.89, delta=1)
                             self.assertIn("BORRADOR - NO VALIDADO", page.get_text())
                             self.assertIn(f"Página {number} de {len(pdf)}", page.get_text())
+
+    def test_induction_asks_for_all_fourteen_source_formula_fields(self):
+        bound = {"employer.name", "employer.rut", "extra.representative_name",
+                 "extra.representative_rut", "event.date", "extra.specialty",
+                 "extra.employer_email", "extra.employer_phone", "extra.employer_address",
+                 "site.name", "extra.site_address", "worker.name", "worker.rut", "role"}
+        induction = next(item for item in catalog() if item["code"] == "induction")
+        self.assertTrue(bound <= {field["key"] for field in induction["fields"]})
+        empty = seed_content("induction", {})
+        self.assertTrue(bound <= set(empty.values))
+        self.assertTrue(bound <= set(status("induction", empty)["missing_fields"]))
 
     def test_parity_distinguishes_reordered_added_and_semantically_changed_glyphs(self):
         self.assertNotEqual(_glyphs("AB"), _glyphs("BA"))

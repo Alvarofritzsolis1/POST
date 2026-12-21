@@ -34,6 +34,7 @@ LABELS = {
     "extra.representative_nationality": "Nacionalidad del representante",
     "extra.employer_address": "Domicilio de empresa", "extra.employer_commune": "Comuna de empresa",
     "extra.employer_city": "Ciudad de empresa", "extra.employer_phone": "Teléfono de empresa",
+    "extra.employer_email": "Correo de empresa",
     "extra.worker_nationality": "Nacionalidad del trabajador",
     "extra.worker_birthdate": "Fecha de nacimiento", "extra.worker_marital_status": "Estado civil",
     "extra.worker_address": "Domicilio del trabajador", "extra.worker_commune": "Comuna del trabajador",
@@ -47,7 +48,7 @@ EXTRA = {
     "labor_contract": ["employment_type"],
     "pts": ["extra.activity"],
     "internal_rules_receipt": ["extra.regulation_version"],
-    "induction": ["event.induction_topics"],
+    "induction": ["event.induction_topics", "employer.rut", "extra.employer_email"],
 }
 # These are migration candidates, not an assertion that every field is legally mandatory.
 SECTIONS = {

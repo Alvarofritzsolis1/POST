@@ -76,14 +76,19 @@ def seed(context, base, suffix):
     return a, b, role, draft_a, rut(15000000 + seed_number)
 
 
+def studio(page):
+    """Scope wizard interactions away from the shell/sidebar/navigation."""
+    return page.locator(".js-studio")
+
+
 def select_documents(page):
     expect(page.locator(".js-doc-grid label")).to_have_count(10)
     for title in ("PTS", "Inducción de Prevención para contratistas"):
         card = page.locator(".js-doc-grid label").filter(has=page.get_by_text(title, exact=True))
         expect(card).to_have_count(1)
         card.locator("input[type=checkbox]").check()
-    page.get_by_role("button", name="Continuar", exact=True).click()
-    expect(page.get_by_role("heading", name="¿Para quién?", exact=True)).to_be_visible()
+    studio(page).get_by_role("button", name="Continuar", exact=True).click()
+    expect(studio(page).get_by_role("heading", name="¿Para quién?", exact=True)).to_be_visible()
 
 
 def person_radio(page, dossier):
@@ -92,14 +97,14 @@ def person_radio(page, dossier):
 
 def open_person(page, dossier):
     person_radio(page, dossier).check()
-    page.get_by_role("button", name="Abrir centro de edición", exact=True).click()
+    studio(page).get_by_role("button", name="Abrir centro de edición", exact=True).click()
     expect(page.locator(".js-editor")).to_be_visible(timeout=15000)
 
 
 def open_studio(page, base):
     page.goto(base + "/proyecto-javiera", wait_until="domcontentloaded")
     page.get_by_role("button", name=re.compile("Abrir nuevo centro de edición")).click()
-    expect(page.get_by_role("heading", name="¿Qué documentos necesitas?", exact=True)).to_be_visible()
+    expect(studio(page).get_by_role("heading", name="¿Qué documentos necesitas?", exact=True)).to_be_visible()
 
 
 def draft_row(page, marker):
@@ -113,10 +118,10 @@ def field(page, key):
 def saved(page, draft_id):
     with page.expect_response(lambda r: r.request.method == "PUT" and
                               urlparse(r.url).path.endswith("/studio/drafts/" + draft_id)) as response:
-        page.get_by_role("button", name="Guardar", exact=True).click()
+        studio(page).get_by_role("button", name="Guardar", exact=True).click()
     assert response.value.status == 200, response.value.text()[:1000]
     result = response.value.json()
-    expect(page.get_by_role("button", name="Guardar", exact=True)).to_be_disabled()
+    expect(studio(page).get_by_role("button", name="Guardar", exact=True)).to_be_disabled()
     return result
 
 
@@ -142,7 +147,7 @@ def test_dossier_race(page, context, base, a, b, draft_a):
     page.route(target, intercept)
     try:
         person_radio(page, a).check()
-        open_button = page.get_by_role("button", name=re.compile("Abrir centro de edición|Abriendo expediente"))
+        open_button = studio(page).get_by_role("button", name=re.compile("Abrir centro de edición|Abriendo expediente"))
         with page.expect_request(lambda r: r.method == "GET" and urlparse(r.url).path == API_PREFIX + a["path"]):
             open_button.click()
         expect(open_button).to_be_disabled()
@@ -160,8 +165,8 @@ def test_dossier_race(page, context, base, a, b, draft_a):
             expect(other).to_be_checked()
         else:
             # A racing back/new-expediente action must be locked just like the radios.
-            expect(page.get_by_role("button", name="Atrás", exact=True)).to_be_disabled()
-            expect(page.get_by_role("button", name="Nuevo expediente", exact=True)).to_be_disabled()
+            expect(studio(page).get_by_role("button", name="Atrás", exact=True)).to_be_disabled()
+            expect(studio(page).get_by_role("button", name="Nuevo expediente", exact=True)).to_be_disabled()
         with page.expect_response(lambda r: r.request.method == "GET" and
                                   urlparse(r.url).path == API_PREFIX + a["path"]) as response:
             held.pop().continue_()
@@ -181,7 +186,7 @@ def test_dossier_race(page, context, base, a, b, draft_a):
             expect(page.locator(".js-context").get_by_text(a["name"], exact=True)).to_be_visible()
             draft_row(page, marker).click()
             assert_worker(page, a["name"], a["rut"])
-            page.get_by_role("button", name="Cambiar selección", exact=True).click()
+            studio(page).get_by_role("button", name="Cambiar selección", exact=True).click()
             select_documents(page)
             open_person(page, b)
         expect(draft_row(page, marker)).to_have_count(0)
@@ -254,8 +259,8 @@ def main():
             checks["format_revision_and_conflict"] = "PASS"
 
             open_studio(page, base)
-            page.get_by_role("button", name="Configuración", exact=True).click()
-            settings = page.get_by_role("dialog")
+            studio(page).get_by_role("button", name="Configuración", exact=True).click()
+            settings = studio(page).get_by_role("dialog", name="Descargar datos de Javiera", exact=True)
             expect(settings).to_be_visible()
             settings.get_by_role("combobox").select_option("revision")
             settings.get_by_placeholder("Todos los cargos").fill(role)
@@ -269,7 +274,11 @@ def main():
                 for name in archive.namelist():
                     if name.endswith(".json"):
                         assert a["name"].encode() not in archive.read(name), name
-            page.keyboard.press("Escape")
+            # Download event can arrive just before the dialog leaves its busy
+            # state. Wait for the actual dialog close control to be enabled.
+            close = settings.get_by_role("button", name="Cerrar configuración", exact=True)
+            expect(close).to_be_enabled()
+            close.click()
             expect(settings).not_to_be_visible()
             checks["actual_review_zip_redaction"] = "PASS"
             select_documents(page)
@@ -279,12 +288,12 @@ def main():
 
             # This uniquely scoped synthetic role has no private preventive matrix.
             # Opt out rather than inheriting unrelated references or warnings.
-            page.get_by_label("Recuperar referencia del cargo", exact=True).uncheck()
-            activity_input = page.get_by_label("Actividad del PTS", exact=True)
+            studio(page).get_by_label("Recuperar referencia del cargo", exact=True).uncheck()
+            activity_input = studio(page).get_by_label("Actividad del PTS", exact=True)
             pts_create = page.locator(".js-create").get_by_role("button", name="PTS", exact=True)
             expect(pts_create).to_be_disabled()
             activity_input.fill(activity_corte)
-            page.get_by_role("button", name="Preparar seleccionados", exact=True).click()
+            studio(page).get_by_role("button", name="Preparar seleccionados", exact=True).click()
             expect(page.locator(".js-side-list button")).to_have_count(2, timeout=20000)
             records = call(context, base, b["path"])
             assert {d["code"] for d in records} == {"pts", "induction"}
@@ -376,22 +385,22 @@ def main():
             with context.expect_page() as popup:
                 with page.expect_response(lambda r: r.request.method == "GET" and
                                           urlparse(r.url).path.endswith("/studio/drafts/" + corte["id"] + "/pdf")) as preview:
-                    page.get_by_role("button", name="PDF del editor", exact=True).click()
+                    studio(page).get_by_role("button", name="PDF del editor", exact=True).click()
                 assert preview.value.status == 200, preview.value.text()[:1000]
                 assert "application/pdf" in preview.value.headers.get("content-type", "")
                 assert "no-store" in preview.value.headers.get("cache-control", "")
                 assert "expected_revision=" + str(corte["revision"]) in urlparse(preview.value.url).query
                 assert preview.value.body().startswith(b"%PDF")
             popup.value.close()
-            expect(page.get_by_role("button", name="PDF del editor", exact=True)).to_be_enabled(timeout=15000)
+            expect(studio(page).get_by_role("button", name="PDF del editor", exact=True)).to_be_enabled(timeout=15000)
             call(context, base, STUDIO + "/drafts/" + corte["id"] + "/pdf?expected_revision=" +
                  str(corte["revision"] - 1), status=409)
             checks["preview_pins_revision_and_returns_real_pdf"] = "PASS"
 
 
             draft_row(page, "Inducción").click()
-            expect(page.get_by_role("button", name="Editar documento", exact=True)).to_be_disabled()
-            expect(page.get_by_role("button", name="PDF del editor", exact=True)).to_have_count(0)
+            expect(studio(page).get_by_role("button", name="Editar documento", exact=True)).to_be_disabled()
+            expect(studio(page).get_by_role("button", name="PDF del editor", exact=True)).to_have_count(0)
             field(page, "event.date").fill("2026-12-21")
             induction = saved(page, induction["id"])
             assert induction["content"]["values"]["event.date"] == "2026-12-21"
@@ -406,7 +415,7 @@ def main():
             with context.expect_page() as original_tab:
                 with page.expect_response(lambda r: r.request.method == "POST" and
                                           urlparse(r.url).path.endswith("/studio/drafts/" + induction["id"] + "/original-pdf")) as original_pdf:
-                    page.get_by_role("button", name="PDF con formato del libro", exact=True).click()
+                    studio(page).get_by_role("button", name="PDF con formato del libro", exact=True).click()
                 assert original_pdf.value.status == 409, original_pdf.value.text()[:1000]
                 assert original_pdf.value.request.post_data_json == {"expected_revision": induction["revision"]}
             expect(page.locator(".js-original [role=alert]")).to_contain_text("publicado")
@@ -424,27 +433,27 @@ def main():
             expect(page.locator(".js-work")).to_be_visible()
             page.screenshot(path=str(args.output / "studio-mobile.png"), full_page=True)
             page.set_viewport_size({"width": 1440, "height": 940})
-            page.get_by_role("button", name="Cambiar selección", exact=True).click()
+            studio(page).get_by_role("button", name="Cambiar selección", exact=True).click()
             select_documents(page)
             site = next(s for s in call(context, base, "/ops/sites") if s["name"] == "Brisas de Junquillar")
             site_param = "?site_id=" + site["id"]
             before_contractors = call(context, base, "/ops/contractors" + site_param)
             before_workers = call(context, base, "/ops/workers" + site_param)
-            page.get_by_role("button", name="Nuevo expediente", exact=True).click()
-            expect(page.get_by_role("heading", name="Nuevo expediente documental")).to_be_visible()
-            page.get_by_label("Obra", exact=True).select_option(site["id"])
-            page.get_by_label("Empresa", exact=True).select_option("new")
-            page.get_by_label("Razón social", exact=True).fill("QA STUDIO WIZARD EMPRESA " + suffix)
-            page.get_by_label("RUT empresa (si falta, se marcará después)", exact=True).fill(rut(77000000 + int(suffix, 16) % 999999))
-            page.get_by_role("button", name="Continuar con empresa", exact=True).click()
-            page.get_by_label("Trabajador", exact=True).select_option("new")
+            studio(page).get_by_role("button", name="Nuevo expediente", exact=True).click()
+            expect(studio(page).get_by_role("heading", name="Nuevo expediente documental")).to_be_visible()
+            studio(page).get_by_label("Obra", exact=True).select_option(site["id"])
+            studio(page).get_by_label("Empresa", exact=True).select_option("new")
+            studio(page).get_by_label("Razón social", exact=True).fill("QA STUDIO WIZARD EMPRESA " + suffix)
+            studio(page).get_by_label("RUT empresa (si falta, se marcará después)", exact=True).fill(rut(77000000 + int(suffix, 16) % 999999))
+            studio(page).get_by_role("button", name="Continuar con empresa", exact=True).click()
+            studio(page).get_by_label("Trabajador", exact=True).select_option("new")
             wizard_name = "QA STUDIO WIZARD PERSONA " + suffix
-            page.get_by_label("Nombre completo", exact=True).fill(wizard_name)
-            page.get_by_label("RUT trabajador", exact=True).fill(rut(21000000 + int(suffix, 16) % 999999))
-            page.get_by_label("Cargo", exact=True).fill(role)
+            studio(page).get_by_label("Nombre completo", exact=True).fill(wizard_name)
+            studio(page).get_by_label("RUT trabajador", exact=True).fill(rut(21000000 + int(suffix, 16) % 999999))
+            studio(page).get_by_label("Cargo", exact=True).fill(role)
             with page.expect_response(lambda r: r.request.method == "POST" and
                                       urlparse(r.url).path == API_PREFIX + LEGACY + "/dossiers") as created:
-                page.get_by_role("button", name="Abrir expediente", exact=True).click()
+                studio(page).get_by_role("button", name="Abrir expediente", exact=True).click()
             assert created.value.status == 200, created.value.text()[:1000]
             expect(page.locator(".js-context").get_by_text(wizard_name, exact=True)).to_be_visible(timeout=15000)
             rec = created.value.json()
