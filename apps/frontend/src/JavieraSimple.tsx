@@ -222,6 +222,8 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
   const layout=library?.documents.find(x=>x.code===code);
   const eppDraft=useMemo(()=>parseEppDraft(extras["event.epp_items"]||"",eppOptions),[extras,eppOptions]);
   const workerless=selectedCodes.length===1&&selectedCodes[0]==="sworn_declaration";
+  const requiresEmployment=selectedCodes.includes("labor_contract");
+  const employmentType=extras.employment_type||"";
   const requiresRole=selectedCodes.some(selected=>["irl","pts","pts_receipt","ppe_delivery","induction"].includes(selected));
   const ready=!!site&&!!companyToken&&!!companyId&&selectedCodes.length>0&&
     (!!personToken&&!!personId||workerless)&&!!code&&!!date&&
@@ -245,7 +247,7 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
     if(!revealResults.current)return;
     revealResults.current=false;
     if(!verified.length||current.current?.signature!==signature)return;
-    const invalid=exportPanel.current?.parentElement?.querySelector<HTMLInputElement>('input[aria-invalid="true"]');
+    const invalid=exportPanel.current?.parentElement?.querySelector<HTMLElement>('[aria-invalid="true"]');
     if(invalid){
       invalid.scrollIntoView({block:"center",behavior:"instant"});
       invalid.focus({preventScroll:true});
@@ -290,6 +292,8 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
           if(value!==undefined&&value!==null&&typeof value!=="object")
             filled[section+"."+key]=String(value);
     }
+    const employment=shared.employment_type;
+    if(employment==="dependiente"||employment==="independiente")filled.employment_type=employment;
     setExtras(filled);
     if(typeof shared.role==="string")setRole(shared.role);
     const event=shared.event as Record<string,unknown>|undefined;
@@ -479,6 +483,8 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
       (previous.dossier.person_id||null)===(workerless?null:personId);
     if(sameIdentity&&previous.signature===signature)return previous.dossier;
     const shared=deep({...extras,role,"event.date":date});
+    // Persist an explicit clearing too. The server merges fields from earlier revisions.
+    if(requiresEmployment)shared.employment_type=employmentType;
     const dossier=await request<Dossier>(base+"/dossiers",{
       method:"POST",body:JSON.stringify({
         site_id:site,company_id:companyId,person_id:workerless?null:personId,
@@ -818,7 +824,16 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
               {companyId&&!workerless&&<label>Cargo o especialidad {requiresRole&&<small>Obligatorio para los documentos de prevención seleccionados.</small>}
                 <JavieraRoleSelect value={role} options={roles} onChange={setRole} disabled={busy}/>
               </label>}
-              <p className="jv-hint">El expediente utiliza los documentos seleccionados. No exige vínculo laboral ni motivo adicional.</p>
+              {requiresEmployment&&<label>Vínculo laboral
+                <select aria-label="Vínculo laboral" value={employmentType} disabled={busy}
+                  aria-invalid={(!employmentType&&verified.some(item=>item.code==="labor_contract"))||undefined}
+                  onChange={e=>setExtras(old=>({...old,employment_type:e.target.value}))}>
+                  <option value="">Por confirmar</option>
+                  <option value="dependiente">Trabajador dependiente</option>
+                  <option value="independiente">Trabajador independiente</option>
+                </select>
+                <small>El contrato de trabajo requiere confirmar un vínculo dependiente.</small>
+              </label>}
             </div>
             <div className="jv-section">
               <h3>Datos de prevención y constancias</h3>

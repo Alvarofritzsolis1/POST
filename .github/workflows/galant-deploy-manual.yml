@@ -1,4 +1,5 @@
 name: GALANT - Desplegar VPS (un clic)
+run-name: GALANT · despliegue ${{ inputs.scope }} · ${{ github.sha }}
 
 # ÚNICO disparador del despliegue: acción manual sobre main.
 # No habilitar push, pull_request ni schedule en este archivo.
