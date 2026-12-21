@@ -3,12 +3,13 @@ import {ArrowLeft,Save,ShieldCheck} from "lucide-react";
 import {request} from "./api";
 import type {Catalog,Content} from "./javiera-studio-types";
 import JavieraStudioLayout from "./JavieraStudioLayout";
+import {formatReview} from "./javiera-format-review";
 
 type Scope={code:string;role:string;activity:string};
 type Format=Scope&{revision:number;content:Content;requires_review:boolean};
 const endpoint="/javiera/studio/formats/";
-export default function JavieraStudioFormats({catalog,onBack}:{catalog:Catalog[];onBack:()=>void}){
-  const [filters,setFilters]=useState<Scope>({code:catalog[0]?.code||"irl",role:"",activity:""});
+export default function JavieraStudioFormats({catalog,onBack,initialCode}:{catalog:Catalog[];onBack:()=>void;initialCode?:string}){
+  const [filters,setFilters]=useState<Scope>({code:initialCode||catalog[0]?.code||"irl",role:"",activity:""});
   const {code,role,activity}=filters;
   // Keep the exact search as well as the canonical scope returned by the API.
   // The server may expand an alias, so comparing labels to the response is unsafe.
@@ -58,13 +59,14 @@ export default function JavieraStudioFormats({catalog,onBack}:{catalog:Catalog[]
     }catch(e){setError(e instanceof Error?e.message:String(e))}finally{setBusy(false)}
   };
   const current=catalog.find(c=>c.code===loaded?.code);
+  const applicable=catalog.find(c=>c.code===code);
   return <>
     <div className="js-head"><div>
       <button disabled={busy} onClick={()=>{if(leave())onBack()}}><ArrowLeft size={16}/> Volver a documentos</button>
       <h1 style={{marginTop:12}}>Centro de formatos</h1>
-      <p>Edita una vez el diseño y los datos adicionales para reutilizarlos en nuevos borradores.</p>
+      <p>Organiza el contenido, las tablas y los campos que se reutilizarán en nuevos borradores.</p>
     </div></div>
-    <div className="js-panel" aria-busy={busy}>
+    <div className="js-panel js-format-source" aria-busy={busy}>
       <div className="js-fields">
         <label className="js-form-label">Documento
           <select disabled={busy} value={code} onChange={e=>search({code:e.target.value,role:"",activity:""})}>
@@ -79,7 +81,11 @@ export default function JavieraStudioFormats({catalog,onBack}:{catalog:Catalog[]
         </label>}
       </div>
       {invalid&&<p role="alert" className="js-error">Indica el cargo para usar una actividad específica.</p>}
-      <button className="primary" disabled={busy||invalid} onClick={()=>void open()}>Abrir diseño</button>
+      <div className="js-format-open">
+       <span>{applicable?.title||"Elige un documento"}{role.trim()?" · "+role.trim():""}{activity.trim()?" · "+activity.trim():""}</span>
+       <button className="primary" disabled={busy||invalid||!catalog.length} onClick={()=>void open()}>{busy?"Abriendo diseño…":"Abrir diseño"}</button>
+      </div>
+      {formatReview[code]&&<details className="javiera-content-review"><summary>Qué revisar en el contenido</summary><p>{formatReview[code]}</p></details>}
       {stale&&opened&&<div className="js-note" role="status">
         La selección cambió. Abre el nuevo diseño o vuelve al anterior para continuar editándolo.{" "}
         <button disabled={busy} onClick={()=>search(opened.query)}>Volver al diseño abierto</button>
@@ -87,10 +93,10 @@ export default function JavieraStudioFormats({catalog,onBack}:{catalog:Catalog[]
     </div>
     {error&&<div className="js-error" role="alert">{error}</div>}
     {message&&!dirty&&<div className="js-success" role="status">{message}</div>}
-    {loaded&&layout&&<div className="js-panel" style={{marginTop:14}}>
+    {loaded&&layout&&<div className="js-panel js-format-design">
       <div className="js-work-head">
         <div><h2>{current?.title} · {loaded.role||"General"} {loaded.activity&&" · "+loaded.activity}</h2>
-          <small>Revisión {loaded.revision} · {dirty?"Cambios sin guardar":"Diseño pendiente de revisión"}</small>
+          <small role="status">Revisión {loaded.revision} · {dirty?"Cambios sin guardar":"Diseño pendiente de revisión"}</small>
         </div>
         {!locked&&<button className="primary" disabled={!canSave} onClick={()=>void save()}><Save size={16}/> Guardar revisión</button>}
       </div>

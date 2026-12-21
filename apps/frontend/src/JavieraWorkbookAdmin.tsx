@@ -3,6 +3,7 @@ import type {CSSProperties} from "react";
 import {ArrowLeft, Check, Download, FileSpreadsheet, FileText, History, Layers3, Save, ShieldCheck, Undo2, Redo2, Upload, Eye, Settings2, RefreshCw, Search, CircleAlert, ChevronLeft, ChevronRight} from "lucide-react";
 import {ApiError,request} from "./api";
 import "./javiera-workbook.css";
+import {formatReview} from "./javiera-format-review";
 import {parseSheetClipboard} from "./javiera-sheet-paste";
 
 type SheetInfo={name:string;purpose:string;formulas:number;cells:number;merged:string[];dependencies:string[];print_areas:string[]};
@@ -55,7 +56,7 @@ async function openPdf(path:string,body:unknown){
  window.open(url,"_blank","noopener,noreferrer");window.setTimeout(()=>URL.revokeObjectURL(url),120000);
 }
 
-export default function JavieraWorkbookAdmin({onBack}:{onBack:()=>void}){
+export default function JavieraWorkbookAdmin({onBack,onDesign}:{onBack:()=>void;onDesign?:(documentCode:string)=>void}){
  const [state,setState]=useState<Workspace|null>(null),[tab,setTab]=useState<"templates"|"matrices"|"versions">("templates");
  const [releaseVersion,setReleaseVersion]=useState<string>("…");
  useEffect(()=>{void request<{version:string}>("/version").then(v=>setReleaseVersion(v.version)).catch(()=>setReleaseVersion("no disponible"));},[]);
@@ -226,13 +227,14 @@ export default function JavieraWorkbookAdmin({onBack}:{onBack:()=>void}){
    </div>
    <div className="jw-format-actions">
     {!onMatrix&&<button type="button" onClick={()=>document.getElementById("jw-format-preview")?.focus()}><Eye size={16}/> Ir a vista previa</button>}
-    <button type="button" disabled={busy||dirty||loading} onClick={()=>setAdvanced(true)}><Settings2 size={16}/> Excel avanzado</button>
+    {!onMatrix&&onDesign&&<button type="button" disabled={busy||dirty||loading} onClick={()=>navigate(()=>onDesign(code))}><Layers3 size={16}/> Diseñar formatos</button>}
    </div>
   </header>
   {onMatrix&&!!matrixGaps.length&&<div className="jw-review-block" role="status"><CircleAlert size={18}/><div>
    <strong>{matrixGaps.length} {matrixGaps.length===1?"pendiente en esta matriz":"pendientes en esta matriz"}</strong>
    <ul>{matrixGaps.map((finding,index)=><li key={finding.cell+index}><button type="button" disabled={busy||dirty||loading} onClick={()=>goToFinding(finding)}>{finding.cell} · {finding.message}</button></li>)}</ul>
   </div></div>}
+  {!onMatrix&&formatReview[code]&&<details className="javiera-content-review"><summary>Qué revisar en el contenido</summary><p>{formatReview[code]}</p></details>}
   <div className="jw-format-content">
    <div className="jw-section-heading">
     <div><h3>{onMatrix?"Antecedentes editables":"Textos de la plantilla"}</h3>
@@ -243,8 +245,8 @@ export default function JavieraWorkbookAdmin({onBack}:{onBack:()=>void}){
     <div className="jw-easy-fields">{visibleEntries.map(cell=>{
      const value=String(edits[cell.cell]?.value??cell.value),empty=emptyEdits.includes(cell),changed=value!==cell.value;
      const name=textLabel(cell.value),id="jw-format-"+cell.cell,description=id+"-state";
-     return <div className={"jw-text-card"+(empty?" missing":changed?" changed":"")} key={cell.cell}>
-      <div className="jw-text-card-title"><label htmlFor={id}>{name}</label><span title="Celda en Excel">{cell.cell}</span></div>
+     return <div className={"jw-text-card"+(cell.value.length>140?" full":"")+(empty?" missing":changed?" changed":"")} key={cell.cell}>
+      <div className="jw-text-card-title"><label htmlFor={id}>{name}</label></div>
       <textarea id={id} rows={Math.max(2,Math.min(7,Math.ceil(cell.value.length/76)))} value={value}
        onChange={e=>mutate({cell:cell.cell,value:e.target.value})} disabled={busy}
        aria-invalid={empty||undefined} aria-describedby={changed?description:undefined}/>
@@ -252,7 +254,7 @@ export default function JavieraWorkbookAdmin({onBack}:{onBack:()=>void}){
        <button type="button" disabled={busy} onClick={()=>{const next={...edits};delete next[cell.cell];setEditHistory(old=>[...old.slice(0,cursor+1),next]);setCursor(cursor+1);}}>Restaurar texto</button>
       </div>}
      </div>;
-    })}</div>:<div className="jw-format-empty">{textQuery?"No hay coincidencias en esta página.":"No hay texto fijo editable aquí. Puedes revisar las fórmulas y sus orígenes en Excel avanzado."}</div>}
+    })}</div>:<div className="jw-format-empty">{textQuery?"No hay coincidencias en esta página.":"Esta página no tiene textos editables. Puedes revisar las fórmulas desde Administración avanzada."}</div>}
    {!!grid&&(!onMatrix||!!cargo)&&grid.last_row>55&&<div className="jw-easy-pages">
     <span>Página {numberedPage} de {Math.ceil(grid.last_row/55)} · Filas {start}–{Math.min(start+54,grid.last_row)}</span>
     <button type="button" disabled={start===1||dirty||busy||loading} onClick={()=>setStart(Math.max(1,start-55))}><ChevronLeft size={15}/> Anterior</button>
@@ -341,6 +343,9 @@ export default function JavieraWorkbookAdmin({onBack}:{onBack:()=>void}){
    </>}
    {tab==="matrices"&&<><section className="jw-matrix-heading"><div><h2>Información del cargo y sus matrices</h2><p>Selecciona un cargo y modifica sus datos; las fórmulas y relaciones se conservarán.</p></div><label>Cargo o especialidad<select aria-label="Cargo o especialidad" value={cargo} onChange={e=>{const role=e.target.value;navigate(()=>{setCargo(role);setSheet(matrixSheets[matrix]);setStart(Math.max(1,(roleIndex[role]?.[matrix]?.[0]||2)-1));});}}><option value="">Todos los cargos</option>{Object.keys(roleIndex).sort().map(role=><option key={role}>{role}</option>)}</select></label></section><div className="jw-workspace"><aside className="jw-documents"><div className="jw-side-title">MATRICES ORIGINALES</div>{Object.keys(matrixSheets).map(kind=><button key={kind} className={matrix===kind?"chosen":""} onClick={()=>chooseMatrix(kind)}><Layers3 size={17}/><span>{matrixNames[kind]}<small>{cargo?(roleIndex[cargo]?.[kind]?.length||0)+" filas vinculadas":matrixSheets[kind]}</small></span></button>)}<p className="jw-side-note">Se utiliza la clave exacta del cargo en el Excel. Mantén los antecedentes técnicos y preventivos correctos.</p></aside>{advanced?<div className="jw-advanced-wrap"><button type="button" onClick={()=>{if(!dirty)setAdvanced(false);else setError("Guarda o descarta los cambios antes de salir.");}}><ArrowLeft size={15}/> Volver al editor sencillo</button>{gridView}</div>:easyView}</div></>}
    {tab==="versions"&&<div className="jw-settings">
+    <section className="jw-panel jw-wide"><h2><Settings2 size={20}/> Herramientas del archivo maestro</h2><p>Consulta celdas, fórmulas y ajustes de impresión de la plantilla publicada.</p>
+     <button type="button" disabled={busy||loading} onClick={()=>navigate(()=>{setTab("templates");setAdvanced(true);setSheet(state.documents.find(doc=>doc.code===code)?.sheet||sheet);setStart(1);})}><FileSpreadsheet size={16}/> Abrir cuadrícula del maestro</button>
+    </section>
     <section className="jw-panel"><h2><ShieldCheck size={20}/> Documentos y pruebas</h2><p>Los formatos del Excel maestro quedan disponibles automáticamente. GALANT verifica cada PDF antes de emitirlo.</p><div className="jw-two"><label>Expediente para vista previa<select aria-label="Expediente para vista previa" value={dossier} onChange={e=>setDossier(e.target.value)}><option value="">Selecciona un expediente guardado</option>{dossiers.map(d=><option value={d.id} key={d.id}>Expediente {d.id.slice(0,8)} · revisión {d.revision}</option>)}</select></label><label>Documento<select value={code} onChange={e=>setCode(e.target.value)}>{state.documents.map(d=><option value={d.code} key={d.code}>{titles[d.code]}</option>)}</select></label></div><button disabled={!dossier||busy} onClick={()=>void action(async()=>{await openPdf("/"+current.id+"/preview",{code,dossier_id:dossier});setValidations(await request<Validation[]>(path+"/validations"));setNotice("Vista previa generada y recálculo comprobado. El formato está disponible sin aprobación adicional.");})}><Eye size={16}/> Comprobar PDF</button>
      <div className="jw-publish" aria-live="polite">
        <h3>PDF verificados automáticamente</h3>

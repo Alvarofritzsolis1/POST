@@ -36,7 +36,7 @@ async function readDrafts(id:string){
     if(page.length<100)return Array.from(results.values());
   }
 }
-export default function JavieraStudio({onBack}:{onBack:()=>void}){
+export default function JavieraStudio({onBack,initialView="select",initialCode}:{onBack:()=>void;initialView?:"select"|"formats";initialCode?:string}){
   const [catalog,setCatalog]=useState<Catalog[]>([]);
   const [dossiers,setDossiers]=useState<Dossier[]>([]);
   const [dossier,setDossier]=useState("");
@@ -44,7 +44,7 @@ export default function JavieraStudio({onBack}:{onBack:()=>void}){
   const [drafts,setDrafts]=useState<Draft[]>([]);
   const [current,setCurrent]=useState<Draft|null>(null);
   const [content,setContent]=useState<Content|null>(null);
-  const [step,setStep]=useState<"select"|"dossier"|"edit"|"formats">("select");
+  const [step,setStep]=useState<"select"|"dossier"|"edit"|"formats">(initialView);
   const [mode,setMode]=useState<"data"|"design">("data");
   const [autoSave,setAutoSave]=useState(false);
   const [savingBackground,setSavingBackground]=useState(false);
@@ -184,9 +184,9 @@ export default function JavieraStudio({onBack}:{onBack:()=>void}){
     }finally{setBusy(false)}
   };
   return <div className="js-studio">
-    <header className="js-top">{step!=="formats"&&!newDossier&&<button type="button" disabled={busy} onClick={()=>{if(leave())onBack()}}><ArrowLeft size={16}/> Volver a JAVIERA</button>}<div><strong>Centro de edición</strong><small>JAVIERA · motor documental nativo</small></div><span className="js-neutral">Piloto de migración</span></header>
+    <header className="js-top">{step!=="formats"&&!newDossier&&<button type="button" disabled={busy} onClick={()=>{if(leave())onBack()}}><ArrowLeft size={16}/> Volver a JAVIERA</button>}<div><strong>Centro de edición</strong><small>Proyecto Javiera</small></div></header>
     <div className="js-page">
-    {step==="formats"?<JavieraStudioFormats catalog={catalog} onBack={()=>setStep("select")}/>:<>
+    {step==="formats"?<JavieraStudioFormats catalog={catalog} initialCode={initialCode} onBack={initialView==="formats"?onBack:()=>setStep("select")}/>:<>
       <div className="js-head"><div><h1>Prepara tus documentos</h1><p>Selecciona lo que necesitas, completa los datos pendientes y edita el contenido.</p></div><div className="js-steps">{["select","dossier","edit"].map((s,i)=><span aria-current={step===s?"step":undefined} className={step===s?"active":""} key={s}>{i+1}. {["Documentos","Expediente","Edición"][i]}</span>)}</div></div>
       {error&&<div className="js-error" role="alert"><AlertCircle size={17}/>{error}</div>}{message&&<div className="js-success" role="status"><Check size={17}/>{message}</div>}
       {step==="select"&&<section className="js-panel"><div className="js-work-head"><h2>¿Qué documentos necesitas?</h2><JavieraStudioSettings/><button disabled={!catalog.length} onClick={()=>setStep("formats")}><Settings2 size={17}/> Administrar formatos</button></div><p>Marca uno o varios. Solo se mostrarán sus datos correspondientes.</p><div className="js-doc-grid">{catalog.map(d=><label className={selected.includes(d.code)?"checked":""} key={d.code}><input type="checkbox" checked={selected.includes(d.code)} onChange={e=>setSelected(old=>e.target.checked?[...old,d.code]:old.filter(x=>x!==d.code))}/><FileText size={20}/><div><strong>{d.title}</strong><small>{d.area}</small></div></label>)}</div>

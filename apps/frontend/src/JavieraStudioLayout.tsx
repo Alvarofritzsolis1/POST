@@ -28,6 +28,8 @@ export default function JavieraStudioLayout({content,onChange:commit,allowFields
   };
   const section=(block:Block)=>block.section||(requiredSections.includes(block.title)?block.title:"");
   const missing=requiredSections.filter(name=>!content.blocks.some(b=>section(b)===name));
+  const empty=(block:Block)=>block.kind==="text"?!block.text.trim():!block.rows.slice(1).some(row=>row.some(cell=>cell.trim()));
+  const pendingBlocks=content.blocks.filter(block=>!!section(block)&&empty(block)).length;
   const edit=(i:number,p:Partial<Block>)=>onChange({...content,blocks:content.blocks.map((b,j)=>
     i===j?{...b,...(section(b)?{section:section(b)}:{}),...p}:b)});
 
@@ -38,8 +40,8 @@ export default function JavieraStudioLayout({content,onChange:commit,allowFields
       <button disabled={!history.future.length||pasting} onClick={()=>restore(false)}>Rehacer</button>
       <small>Hasta 40 cambios de diseño en esta edición.</small>
     </div>
-    {missing.length>0&&<div className="js-note" role="status">
-      <p>Faltan apartados obligatorios. Puedes restaurarlos y completar su contenido.</p>
+    {(missing.length>0||pendingBlocks>0)&&<div className="js-note js-format-pending" role="status">
+      <p>{missing.length+pendingBlocks} {(missing.length+pendingBlocks)===1?"apartado obligatorio pendiente":"apartados obligatorios pendientes"}. Completa los campos marcados.</p>
       {missing.map(name=><button key={name} disabled={content.blocks.length>=150}
         onClick={()=>onChange({...content,blocks:[...content.blocks,{...textBlock(),title:name,section:name}]})}>
         Restaurar {name}
@@ -52,8 +54,8 @@ export default function JavieraStudioLayout({content,onChange:commit,allowFields
       onChange({...content,values,extra_fields:(content.extra_fields||[]).filter((_,j)=>i!==j)});
     }}>Quitar</button></div>)}
     <button style={{marginTop:10}} disabled={(content.extra_fields||[]).length>=40} onClick={()=>onChange({...content,extra_fields:[...(content.extra_fields||[]),{key:"custom."+crypto.randomUUID().replaceAll("-","_"),label:"Nuevo dato",type:"text",required:true}]})}><Plus size={14}/> Agregar dato</button></section>}
-    {content.blocks.map((b,i)=><section className="js-block" key={i}>
-      {section(b)&&<p>Obligatorio · {section(b)}</p>}
+    {content.blocks.map((b,i)=><section className={"js-block"+(section(b)&&empty(b)?" js-format-empty-block":"")} key={i}>
+      {section(b)&&<p>{empty(b)?"Falta contenido · ":"Obligatorio · "}{section(b)}</p>}
       <div className="js-block-header"><input aria-label={"Título apartado "+(i+1)} maxLength={220} value={b.title} onChange={e=>edit(i,{title:e.target.value})}/><button aria-label={"Subir apartado "+(i+1)} disabled={i===0} onClick={()=>move(i,-1)}>↑</button><button aria-label={"Bajar apartado "+(i+1)} disabled={i===content.blocks.length-1} onClick={()=>move(i,1)}>↓</button><button className="danger" disabled={!!section(b)} aria-label={"Quitar apartado "+(i+1)} onClick={()=>{if(!section(b)&&window.confirm("¿Quitar este apartado?")){setPaste(null);onChange({...content,blocks:content.blocks.filter((_,j)=>i!==j)})}}}>Quitar</button></div>
       {b.kind==="text"?<textarea aria-label={b.title||"Contenido"} maxLength={45000} rows={Math.min(18,Math.max(4,Math.ceil(b.text.length/105)))} value={b.text} placeholder="Pega o escribe el contenido…" onChange={e=>edit(i,{text:e.target.value})}/>:<><div className="js-table-wrap"><table aria-label={b.title||"Tabla "+(i+1)}><tbody>{b.rows.map((row,r)=><tr key={r}>{row.map((cell,c)=><td key={c}><textarea aria-label={"Tabla "+(i+1)+", fila "+(r+1)+", columna "+(c+1)} rows={2} maxLength={5000} value={cell} onChange={e=>edit(i,{rows:b.rows.map((rr,ri)=>ri===r?rr.map((cc,ci)=>ci===c?e.target.value:cc):rr)})}/></td>)}</tr>)}</tbody></table></div><div className="js-inline"><button onClick={()=>{setError("");setPaste({index:i,value:""})}}><ClipboardPaste size={16}/> Pegar tabla completa</button><button disabled={b.rows.length>=200} onClick={()=>edit(i,{rows:[...b.rows,Array(b.rows[0]?.length||1).fill("")]})}>+ Fila</button><button disabled={!b.rows.length||b.rows[0].length>=12} onClick={()=>edit(i,{rows:b.rows.map(r=>[...r,""])})}>+ Columna</button><button disabled={b.rows.length<=2} onClick={()=>{if(!b.rows[b.rows.length-1].some(v=>v.trim())||window.confirm("¿Eliminar la última fila con su contenido?"))edit(i,{rows:b.rows.slice(0,-1)})}}>− Última fila</button>
         <button disabled={(b.rows[0]?.length||0)<=1} onClick={()=>{if(!b.rows.some(r=>r[r.length-1]?.trim())||window.confirm("¿Eliminar la última columna con su contenido?"))edit(i,{rows:b.rows.map(r=>r.slice(0,-1))})}}>− Última columna</button></div></>}
