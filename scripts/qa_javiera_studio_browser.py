@@ -214,7 +214,8 @@ def main():
               "console_errors": [], "server_errors": []}
     checks = report["scenarios"]
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(headless=True,
+        # Use Chromium's full headless browser so the PDF opens in a tab.
+        browser = pw.chromium.launch(headless=True, channel="chromium",
             executable_path=os.getenv("GALANT_QA_BROWSER_EXECUTABLE") or None)
         context = browser.new_context(viewport={"width": 1440, "height": 940}, reduced_motion="reduce")
         page = context.new_page()
