@@ -109,3 +109,7 @@ assert 'git rev-parse "${worker_ref}:tools/chilebot-local/portal.js"' in updater
 assert 'export GALANT_HELD_CHILETRABAJOS_COMMIT="$previous_held_worker"' in updater
 assert 'verify_held_worker "$target_ref"' in updater
 assert 'CHILETRABAJOS_SYNC=preserved COMMIT=$worker_ref' in updater
+
+chiletrabajos_installer = (ROOT / "scripts/enable-chiletrabajos.sh").read_text(encoding="utf-8")
+assert 'if [[ "$mode" != true ]]; then' in chiletrabajos_installer
+assert chiletrabajos_installer.index('if [[ -n "$held_worker" ]]; then') < chiletrabajos_installer.index('install_tools()')

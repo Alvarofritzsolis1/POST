@@ -39,6 +39,7 @@ DEPLOYMENT_PATHS = {
     "docker-compose.preview.yml",
     "docs/COORDINACION_PUBLICACIONES.md",
     "scripts/check_javiera_release.py",
+    "scripts/enable-chiletrabajos.sh",
     "scripts/qa_manual_deploy_contract.py",
     "scripts/test_javiera_release_scope.py",
     "scripts/update-preview.sh",
