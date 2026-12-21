@@ -108,3 +108,28 @@ class Geometry(unittest.TestCase):
         rows["ALBANIL"].append(17)
         self.assertEqual(_summary_matches("Albañil", rows), [12, 17])
         self.assertEqual(_summary_matches("Impermeabilizador", {"MEMBRANA ASFALTICA": [9]}), [])
+
+    def test_pts_duplicate_must_reference_exact_source_to_lose_line_break(self):
+        from app.javiera_workbook import validate_matrix_results, pack, set_text, LayoutError
+        root = ET.Element(Q("worksheet"))
+        ET.SubElement(root, Q("sheetData"))
+        for n in (3, 9):
+            set_text(root, "A" + str(n), "GASFITER")
+            for col in "DEFGHIJKLMNOPQRST":
+                set_text(root, col + str(n), "Uno\nDos")
+        linked = ensure_cell(root, "F9")
+        for element in list(linked):
+            linked.remove(element)
+        linked.set("t", "str")
+        formula = ET.SubElement(linked, Q("f"))
+        cache = ET.SubElement(linked, Q("v"))
+        with ZipFile(BytesIO(fixture([]))) as z:
+            def validate(reference, value):
+                formula.text, cache.text = reference, value
+                raw = pack(z, {"xl/workbook.xml": z.read("xl/workbook.xml").replace(b'"IRL"', b'"MATRIZ PTS"').replace(b'Datos Contrato', b'MATRIZ IRL'),
+                               "xl/worksheets/sheet2.xml": ET.tostring(root)})
+                validate_matrix_results(raw, "GASFITER", "pts_receipt", [])
+            validate("$F$3", "UnoDos")
+            for ref, value in [("F4", "UnoDos"), ("G3", "UnoDos"), ("F3", "Uno"), ("", "UnoDos")]:
+                with self.assertRaisesRegex(LayoutError, "duplicadas"):
+                    validate(ref, value)

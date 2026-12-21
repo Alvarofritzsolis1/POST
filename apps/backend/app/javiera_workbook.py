@@ -1689,13 +1689,23 @@ def validate_matrix_results(calculated: bytes, role: str, code: str, continuatio
     missing = [r['row'] for r, values in zip(first, expected) if any(not str(v).strip() for v in values)]
     if missing:
         raise LayoutError('Matriz '+kind+' pendiente para '+role+': faltan antecedentes preventivos en filas '+', '.join(map(str,missing)))
-    normalize = lambda text: " ".join(str(text).split())
-    remaining = records[len(first):] if kind == 'PTS' else []
-    if remaining:
-        if len(remaining) % len(first) or any(
-            [normalize(r['values'].get(c, '')) for c in columns] != [normalize(v) for v in expected[i % len(first)]]
-            for i, r in enumerate(remaining)):
-            raise LayoutError("La clave del cargo tiene matrices duplicadas con contenido diferente; revisión obligatoria")
+    if kind == "PTS" and len(records) > 1:
+        with ZipFile(io.BytesIO(calculated)) as z:
+            files = sheet_files(z)
+            matrix = ET.fromstring(z.read(files[resolve_sheet(files, "MATRIZ PTS")]))
+            for duplicate in records[1:]:
+                for col, original in zip(columns, expected[0]):
+                    value = duplicate["values"].get(col, "")
+                    if " ".join(value.split()) == " ".join(original.split()):
+                        continue
+                    # Calc strips line breaks from cached direct references (e.g.
+                    # Gásfiter F9 = F3). No such exception for independent data.
+                    address = col + str(duplicate["row"])
+                    cell = matrix.find(".//" + Q("c") + "[@r='" + address + "']")
+                    formula = cell.findtext(Q("f"), "") if cell is not None else ""
+                    if (formula.replace("$", "").strip().upper() != col + str(first[0]["row"])
+                            or not _matrix_text_matches(value, original)):
+                        raise LayoutError("La clave del cargo tiene matrices duplicadas con contenido diferente; revisión obligatoria")
     if code == "pts_receipt": return
     with ZipFile(io.BytesIO(calculated)) as z:
         files = sheet_files(z); strings = shared_strings(z)
