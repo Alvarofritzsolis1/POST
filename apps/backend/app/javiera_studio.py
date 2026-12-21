@@ -292,15 +292,45 @@ def status(code: str, content: Content) -> dict:
             "can_issue": False}
 
 
-CSS = """
-body {font-family:sans-serif;font-size:10pt;color:#26374a;}
-h1 {font-size:17pt;color:#173b61;margin:6pt 0 12pt;}
-h2 {font-size:12pt;color:#173b61;margin-top:12pt;}
+PRINT_DETAILS = {
+    "labor_contract": ("labor", "Condiciones del contrato", ("employment_type", "contract.start", "contract.end",
+        "contract.hours", "contract.salary", "extra.payment_frequency", "extra.bank_account",
+        "extra.afp", "extra.health_provider", "event.date")),
+    "transfer_addendum": ("labor", "Destino y fecha del traslado", (
+        "site.name", "extra.site_address", "contract.transfer_date", "event.date")),
+    "extension_addendum": ("labor", "Vigencia y prórroga", (
+        "contract.start", "contract.end", "contract.new_end", "event.date")),
+    "sworn_declaration": ("labor", "Alcance de la declaración", ("extra.principal_company", "extra.declaration_period",
+        "contract.declaration_reason", "extra.specialty", "extra.site_address", "event.date")),
+    "internal_rules_receipt": ("record", "Reglamento recibido", ("extra.regulation_version", "event.date")),
+    "ppe_delivery": ("record", "Equipos y cantidades", ("event.epp_items", "event.date")),
+    "irl": ("matrix", "Obra y exposición laboral", ("site.name", "role", "event.date")),
+    "pts": ("matrix", "Alcance del procedimiento", ("extra.activity", "role", "site.name", "event.date")),
+    "pts_receipt": ("record", "Procedimiento recibido", ("event.pts_version", "event.date")),
+}
+PRINT_COLORS = {
+    "labor": ("#1b3c64", "#edf3fa"),
+    "record": ("#135963", "#eaf4f5"),
+    "matrix": ("#295b47", "#eaf3ec"),
+}
+
+PDF_CSS = """
+body {font-family:sans-serif;font-size:10pt;color:#25364a;}
+h1 {font-size:23pt;color:ACCENT;margin:2pt 0 9pt;}
+h2 {font-size:12pt;color:ACCENT;margin:13pt 0 4pt;}
 p {margin:2pt 0 4pt;overflow-wrap:break-word;}
-table {border-collapse:collapse;width:100%;margin:6pt 0;}
-td,th {border:0.6pt solid #a9b8c6;padding:4pt;vertical-align:top;font-size:9pt;}
-th {background:#e9f0f7;color:#173b61;}
-.missing {color:#a52b2b;} .header {font-size:9pt;color:#526575;}
+.area {font-size:9pt;font-weight:bold;color:ACCENT;margin-top:0;}
+.header,.table-guide {font-size:9pt;color:#526475;}
+.document-header {border-bottom:1pt solid ACCENT;margin-bottom:11pt;padding-bottom:7pt;}
+.block-heading {background:TINT;border-left:2pt solid ACCENT;padding:5pt 8pt;}
+.document-footer {border-top:0.6pt solid #b4c1cd;margin-top:12pt;padding-top:5pt;font-size:9pt;color:#526475;}
+table {border-collapse:collapse;width:100%;margin:4pt 0 8pt;}
+td,th {border:0.5pt solid #b4c1cd;padding:4pt 5pt;vertical-align:top;font-size:9pt;}
+th {background:TINT;color:ACCENT;}
+.facts th {width:154pt;text-align:left;}
+.matrix th {background:ACCENT;color:#ffffff;text-align:left;}
+.stripe td {background:#f2f6f8;}
+.missing {color:#982d2d;font-weight:bold;}
 """
 
 
@@ -332,15 +362,15 @@ def _table_parts(rows: list[list[str]]) -> list[str]:
     for start in range(0, cols, 4):
         end = min(cols, start+4)
         if cols > 4:
-            parts.append(f'<p class="header">Columnas {start+1} a {end} de {cols}</p>')
-        parts.append("<table>")
+            parts.append(f'<p class="table-guide">Columnas {start+1} a {end} de {cols}</p>')
+        parts.append('<table class="matrix">')
         for i, row in enumerate(rows):
             tag = "th" if i == 0 else "td"
             label = ("Fila" if i == 0 else str(i)) if cols > 4 else ""
             first = f"<{tag}>{label}</{tag}>" if label else ""
             fragments = [_fragments(cell) for cell in row[start:end]]
             for cells in zip_longest(*fragments, fillvalue=""):
-                parts.append("<tr>" + first + "".join(
+                parts.append(('<tr class="stripe">' if i % 2 == 0 and i else "<tr>") + first + "".join(
                     f"<{tag}>{_safe(cell, 11)}</{tag}>" for cell in cells
                 ) + "</tr>")
         parts.append("</table>")
@@ -377,27 +407,42 @@ def _render_draft(code: str, content: Content, *, fresh_tables: bool) -> bytes:
         raise ValueError("La inducción requiere su formato original validado.")
     if _date_errors(code, content):
         raise ValueError("Corrige las fechas y los períodos antes de imprimir.")
-    parts = ['<p class="header">'+_safe(content.header)+'</p>',
-             '<h1>'+_safe(content.title or "Documento sin título", 24)+'</h1>',
-             '<table>']
-    fields = [(key, LABELS.get(key, key)) for key in required_fields(code)]
-    fields.extend((f.key, f.label) for f in content.extra_fields)
-    for key, label in fields:
-        value = content.values.get(key, "").strip()
-        for fragment in _fragments(value):
-            parts.append("<tr><th>"+_safe(label, 20)+"</th><td>"+
-                         (_safe(fragment, 27) if value else '<span class="missing">Pendiente</span>')+"</td></tr>")
-    parts.append("</table>")
+    area_name = DOCUMENT_BY_CODE[code][1]
+    family, details_title, details_keys = PRINT_DETAILS[code]
+    accent, tint = PRINT_COLORS[family]
+    parts = ['<div class="document-header"><p class="area">'+_safe(area_name)+'</p>']
+    if content.header.strip():
+        parts.append('<p class="header">'+_safe(content.header)+'</p>')
+    parts.extend(['<h1>'+_safe(content.title or "Documento sin título", 24)+'</h1>', '</div>'])
+    fields = {key: LABELS.get(key, key) for key in required_fields(code)}
+    groups = [
+        (details_title, [(key, fields.pop(key)) for key in details_keys if key in fields]),
+        ("Datos de identificación", list(fields.items())),
+        ("Datos adicionales", [(f.key, f.label) for f in content.extra_fields]),
+    ]
+    for heading, entries in groups:
+        if not entries:
+            continue
+        parts.append('<h2>'+_safe(heading)+'</h2><table class="facts">')
+        for key, label in entries:
+            value = content.values.get(key, "").strip()
+            for fragment in _fragments(value):
+                parts.append("<tr><th>"+_safe(label, 20)+"</th><td>"+
+                             (_safe(fragment, 27) if value else '<span class="missing">Pendiente</span>')+"</td></tr>")
+        parts.append("</table>")
     for block in content.blocks:
-        parts.append(("<h2 style='page-break-before:always'>" if fresh_tables and block.kind == "table" else "<h2>")+_safe(block.title or "Apartado sin título")+"</h2>")
+        page_break = ' style="page-break-before:always"' if fresh_tables and block.kind == "table" else ""
+        parts.append(f'<h2 class="block-heading"{page_break}>'+_safe(block.title or "Apartado sin título")+"</h2>")
         if block.kind == "text":
             parts.extend("<p>"+_safe(p)+"</p>" for p in block.text.split("\n") if p.strip())
             if not block.text.strip():
                 parts.append('<p class="missing">Contenido pendiente de revisión.</p>')
         else:
             parts.extend(_table_parts(block.rows))
-    parts.append("<p>"+_safe(content.footer)+"</p>")
-    story = fitz.Story(html="<html><body>"+"".join(parts)+"</body></html>", user_css=CSS)
+    if content.footer.strip():
+        parts.append('<p class="document-footer">'+_safe(content.footer)+'</p>')
+    css = PDF_CSS.replace("ACCENT", accent).replace("TINT", tint)
+    story = fitz.Story(html="<html><body>"+"".join(parts)+"</body></html>", user_css=css)
     a4 = fitz.paper_rect("a4")
     area = fitz.Rect(40, 54, a4.width-40, a4.height-47)
     with TemporaryDirectory(prefix="javiera-studio-") as tmp:
@@ -422,9 +467,14 @@ def _render_draft(code: str, content: Content, *, fresh_tables: bool) -> bytes:
             actual = _glyphs("".join(page.get_text() for page in pdf))
             if expected != actual:
                 raise _PdfParityError("El PDF perdería contenido. Revisa la tabla y los caracteres especiales.")
+            ink = tuple(int(accent[i:i+2], 16) / 255 for i in (1, 3, 5))
             for number, page in enumerate(pdf, 1):
-                page.insert_text((40, 34), "BORRADOR - NO VALIDADO / NO ACREDITA FIRMA NI ENTREGA", fontsize=9, color=(.6,.15,.15))
-                page.insert_text((40, a4.height-25), f"Página {number} de {len(pdf)}", fontsize=8)
+                page.draw_line((40, 23), (a4.width-40, 23), color=ink, width=2)
+                page.insert_text((40, 38), "BORRADOR - NO VALIDADO / NO ACREDITA FIRMA NI ENTREGA", fontsize=8, color=(.6,.15,.15))
+                page.draw_line((40, a4.height-39), (a4.width-40, a4.height-39), color=(.68,.74,.79), width=.6)
+                pagination = f"Página {number} de {len(pdf)}"
+                page.insert_text((a4.width-40-fitz.get_text_length(pagination, fontsize=8), a4.height-24),
+                                 pagination, fontsize=8, color=ink)
                 for b in page.get_text("blocks"):
                     if b[0] < -1 or b[1] < -1 or b[2] > a4.width+1 or b[3] > a4.height+1:
                         raise ValueError("Contenido fuera del área imprimible; revisa las tablas o el texto.")

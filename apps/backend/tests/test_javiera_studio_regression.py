@@ -44,6 +44,28 @@ class StudioRegressionTests(unittest.TestCase):
         self.assertFalse(result["missing_sections"])
         self.assertEqual(result["missing_blocks"], [1])
 
+    def test_print_formats_keep_custom_values_separate_from_their_labels(self):
+        for record in catalog():
+            code = record["code"]
+            if code == "induction":
+                continue
+            with self.subTest(code=code):
+                draft = seed_content(code, {})
+                draft.extra_fields = [ExtraField(key="custom.referencia", label="Referencia documental breve")]
+                draft.values["custom.referencia"] = "VALOR ÚNICO QA"
+                with fitz.open(stream=render_draft(code, draft), filetype="pdf") as pdf:
+                    self.assertTrue(pdf[0].search_for(draft.title))
+                    for page in pdf:
+                        labels = page.search_for("Referencia documental breve")
+                        if labels:
+                            label, = labels
+                            value, = page.search_for("VALOR ÚNICO QA")
+                            self.assertGreater(value.x0, label.x1)
+                            self.assertAlmostEqual(value.y0, label.y0, delta=1)
+                            break
+                    else:
+                        self.fail("No se imprimió el campo adicional")
+
     def test_all_twelve_columns_print_in_a4(self):
         header = [f"Campo{i}" for i in range(12)]
         row = [f"Identificador{i}" for i in range(12)]
