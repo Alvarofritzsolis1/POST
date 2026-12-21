@@ -2,6 +2,7 @@
 from sqlalchemy import select
 from datetime import timedelta
 from app.models import utcnow
+from app.network_service import today
 from app.facebook_crm_models import FacebookLead, FacebookChatMessage, FacebookLeadTrade, FacebookDirectoryNote, FacebookNeedAssociation, FacebookLeadTrace
 from app.network_models import NetworkCandidateFollowUp, NetworkCandidateChatNote
 from test_network import request_body
@@ -82,7 +83,7 @@ def test_integral_profile_edit_preserves_privacy_and_checks_revision(network):
 def test_smart_directory_affinity_and_shortlist_are_scoped_to_work(network):
     n = network
     requirement = n["send"](n["a"], "/requirements", request_body(n)).json()
-    lead_id = _lead(n, availability=utcnow().date().isoformat())
+    lead_id = _lead(n, availability=today().isoformat())
     path = "/contractors-directory?smart=true&site_id=" + requirement["site_id"]
     response = n["send"](n["a"], path + "&available=true&commune=Coronel&limit=1", method="GET")
     assert response.status_code == 200, response.text
