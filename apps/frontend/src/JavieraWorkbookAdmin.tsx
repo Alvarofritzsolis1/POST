@@ -141,7 +141,7 @@ export default function JavieraWorkbookAdmin({onBack,onDesign}:{onBack:()=>void;
  const mutateMany=(changes:Edit[])=>{const next={...edits};for(const edit of changes)next[edit.cell]={...next[edit.cell],...edit,format:{...next[edit.cell]?.format,...edit.format}};if(Object.keys(next).length>500){setError("Esta revisión supera 500 celdas. Guarda los cambios actuales antes de continuar.");return;}setEditHistory(old=>[...old.slice(0,cursor+1),next]);setCursor(cursor+1);setNotice("");};
  const mutate=(edit:Edit)=>mutateMany([edit]);
  const clear=()=>{setEditHistory([{}]);setCursor(0);setReason("");setClauseDraft(null);setInputDirty(false);setConflict(false);};
- function navigate(next:()=>void){if(busy||loading)return;if(dirty){setError("Hay cambios pendientes. Guarda la revisión o descártalos antes de cambiar de hoja.");return;}setError("");next();}
+ function navigate(next:()=>void){if(busy)return;if(dirty){setError("Hay cambios pendientes. Guarda la revisión o descártalos antes de cambiar de hoja.");return;}setError("");next();}
  function chooseDoc(next:string){navigate(()=>{setAdvanced(false);setCode(next);setSheet(state?.documents.find(d=>d.code===next)?.sheet||"");setStart(1);});}
  function chooseMatrix(kind:string,role=cargo){navigate(()=>{setTab("matrices");setAdvanced(false);setMatrix(kind);setSheet(matrixSheets[kind]);setStart(Math.max(1,(roleIndex[role]?.[kind]?.[0]||2)-1));});}
  async function action(fn:()=>Promise<void>){setBusy(true);setError("");setNotice("");try{await fn();}catch(e){setError(message(e));}finally{setBusy(false);}}
