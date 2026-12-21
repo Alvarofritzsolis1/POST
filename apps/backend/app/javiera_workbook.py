@@ -1,4 +1,4 @@
-"""OOXML is the only content store. Calc calculates a disposable full workbook.
+"""OOXML is the only content store. Calc calculates a disposable workbook.
 
 Never save a master with openpyxl/Calc: graphic resources, relationships and
 formulas stay byte-for-byte in the original package except explicitly edited XML.
@@ -60,10 +60,12 @@ def resolve_sheet(files: dict, name: str) -> str:
     return matches[0]
 
 
-def pack(z: ZipFile, changes: dict[str, bytes]) -> bytes:
+def pack(z: ZipFile, changes: dict[str, bytes], *, omit: frozenset[str] = frozenset()) -> bytes:
     out = io.BytesIO()
     with ZipFile(out, "w", ZIP_DEFLATED) as result:
         for item in z.infolist():
+            if item.filename in omit:
+                continue
             original = z.read(item.filename)
             changed = changes.get(item.filename)
             if changed is not None and item.filename.endswith((".xml", ".rels")):
@@ -138,6 +140,7 @@ def read_sheet(raw: bytes, name: str, start: int = 1, count: int = 60) -> dict:
                 formula = c.find(Q("f"))
                 cells.append({"cell": c.get("r"), "row": row,
                     "value": cell_text(c, strings), "formula": formula.text if formula is not None else None,
+                    "calculated": formula is not None,
                     "style": c.get("s", "0"), "type": c.get("t", "n")})
         styles = ET.fromstring(z.read("xl/styles.xml"))
         def items(tag):
@@ -1322,7 +1325,8 @@ def _measure_formula_values(raw: bytes, source: ET.Element, name: str) -> None:
         raise LayoutError("El motor está ocupado; vuelve a intentarlo")
     try:
         with tempfile.TemporaryDirectory(prefix="galant-measure-") as tmp:
-            calculated = run_calc(raw, Path(tmp))
+            scoped, _ = scope_calculation(raw, [name])
+            calculated = run_calc(scoped, Path(tmp))
         with ZipFile(io.BytesIO(calculated)) as computed:
             files = sheet_files(computed)
             root = ET.fromstring(computed.read(files[resolve_sheet(files, name)]))
@@ -1965,6 +1969,103 @@ def select_print_sheet(raw: bytes, selected: str | list[str]) -> bytes:
         return pack(z, {"xl/workbook.xml": xml(book)})
 
 
+_CALC_RANGE = re.compile(
+    r"(?:\$?[A-Z]{1,3}\$?[1-9]\d*(?::\$?[A-Z]{1,3}\$?[1-9]\d*)?"
+    r"|\$?[A-Z]{1,3}:\$?[A-Z]{1,3}|\$?[1-9]\d*:\$?[1-9]\d*)", re.I)
+_SCOPED_FUNCTIONS = set("""
+    ABS AND AVERAGE CHAR CHOOSE CLEAN COLUMN COLUMNS CONCAT CONCATENATE COUNT COUNTA
+    COUNTIF COUNTIFS DATE DATEVALUE DAY EXACT FIND HLOOKUP IF IFERROR IFNA INDEX INT
+    ISBLANK ISERROR ISNA ISNUMBER ISTEXT LEFT LEN LOOKUP LOWER MATCH MAX MID MIN MOD
+    MONTH NOT OR REPLACE REPT RIGHT ROUND ROUNDDOWN ROUNDUP ROW ROWS SEARCH SUBSTITUTE
+    SUM SUMIF SUMIFS SUMPRODUCT TEXT TEXTJOIN TRIM UPPER VALUE VLOOKUP XLOOKUP YEAR
+""".split())
+
+
+def scope_calculation(raw: bytes, selected: list[str]) -> tuple[bytes, int | None]:
+    """Blank unrelated sheets in a disposable copy when dependencies are explicit.
+
+    Keep sheet indices, names, and all retained OOXML parts intact. A workbook
+    with ambiguous references or other data sources keeps its full calculation.
+    """
+    from openpyxl.formula.tokenizer import Tokenizer, TokenizerError
+
+    with ZipFile(io.BytesIO(raw)) as z:
+        files = sheet_files(z)
+        if any(p.startswith(("xl/charts/", "xl/pivot", "xl/externalLinks/", "xl/queryTables/"))
+               or p in {"xl/connections.xml", "xl/vbaProject.bin"}
+               for p in z.namelist()):
+            return raw, None
+        for part in z.namelist():
+            if part.startswith("xl/drawings/") and part.endswith(".xml"):
+                drawing = ET.fromstring(z.read(part))
+                if any(n.tag.rsplit("}", 1)[-1] in {"sp", "cxnSp", "graphicFrame", "contentPart"}
+                       for n in drawing.iter()):
+                    return raw, None
+        book = ET.fromstring(z.read("xl/workbook.xml"))
+        if any(n.get("name") not in {"_xlnm.Print_Area", "_xlnm.Print_Titles"}
+               for n in book.findall(".//" + Q("definedName"))):
+            return raw, None
+        names = {name.casefold(): name for name in files}
+        needed = {resolve_sheet(files, name) for name in selected}
+        pending = list(needed)
+        formula_tags = {Q("f"), Q("formula"), Q("formula1"), Q("formula2")}
+        while pending and len(needed) < len(files):
+            name = pending.pop()
+            root = ET.fromstring(z.read(files[name]))
+            if any(root.find(Q(tag)) is not None for tag in
+                   ("extLst", "legacyDrawing", "oleObjects", "controls", "tableParts")):
+                return raw, None
+            for node in root.iter():
+                if node.tag not in formula_tags:
+                    continue
+                if node.get("t") == "dataTable":
+                    return raw, None
+                if not node.text:
+                    continue
+                try:
+                    tokens = Tokenizer("=" + node.text.lstrip("=")).items
+                except (TokenizerError, IndexError, ValueError):
+                    return raw, None
+                for token in tokens:
+                    if token.type == "FUNC" and token.subtype == "OPEN":
+                        if token.value[:-1].upper().removeprefix("_XLFN.") not in _SCOPED_FUNCTIONS:
+                            return raw, None
+                    if token.type != "OPERAND" or token.subtype != "RANGE":
+                        continue
+                    qualifier, sep, address = token.value.rpartition("!")
+                    if not _CALC_RANGE.fullmatch(address):
+                        return raw, None
+                    if sep:
+                        qualifier = qualifier.removeprefix("'").removesuffix("'").replace("''", "'")
+                        target = names.get(qualifier.casefold())
+                        if target is None:
+                            return raw, None
+                        if target not in needed:
+                            needed.add(target)
+                            pending.append(target)
+        if len(needed) == len(files):
+            return raw, None
+        empty = ET.Element(Q("worksheet"))
+        ET.SubElement(empty, Q("sheetData"))
+        blank = xml(empty)
+        changes = {path: blank for name, path in files.items() if name not in needed}
+        chain = "xl/calcChain.xml"
+        if chain not in z.namelist():
+            return pack(z, changes), len(needed)
+        # Calc rebuilds the optional chain; the original mentions cells on
+        # sheets now empty in this copy.
+        for part, attr, suffix in (
+            ("xl/_rels/workbook.xml.rels", "Type", "/calcChain"),
+            ("[Content_Types].xml", "PartName", "/" + chain),
+        ):
+            manifest = ET.fromstring(z.read(part))
+            for entry in list(manifest):
+                if entry.get(attr, "").endswith(suffix):
+                    manifest.remove(entry)
+            changes[part] = xml(manifest)
+        return pack(z, changes, omit=frozenset({chain})), len(needed)
+
+
 def convert_pdf(raw: bytes, sheet: str, *, preview: bool = False,
                 extra_sheets: list[str] | None = None,
                 matrix_sheets: list[str] | None = None,
@@ -1976,6 +2077,11 @@ def convert_pdf(raw: bytes, sheet: str, *, preview: bool = False,
             from .config import settings
             folder = Path(tmp)
             selected_sheets = [sheet, *(extra_sheets or [])]
+            validation_sheets = {"irl": ["MATRIZ IRL"], "pts": ["MATRIZ PTS"],
+                                 "pts_receipt": ["MATRIZ PTS"]}.get(code, [])
+            raw, scoped_sheets = scope_calculation(
+                raw, selected_sheets + validation_sheets + (matrix_sheets or [])
+            )
             if settings().javiera_calc_url:
                 result = warm_convert(raw, selected_sheets); calculated = base64.b64decode(result['calculated'], validate=True)
                 validation = validate_calculated(calculated, selected_sheets)
@@ -2000,6 +2106,7 @@ def convert_pdf(raw: bytes, sheet: str, *, preview: bool = False,
             validation['continuation_sheets'] = matrix_sheets if matrix_sheets is not None else (extra_sheets or [])
             validation['print_sheets'] = selected_sheets
             validation['matrix_verified'] = code in {'irl', 'pts', 'pts_receipt'}
+            validation["calculation_scope_sheets"] = scoped_sheets
             with fitz.open(stream=pdf, filetype="pdf") as doc:
                 if not 1 <= len(doc) <= 120: raise LayoutError("Cantidad de páginas fuera del límite")
                 empty = [i + 1 for i, page in enumerate(doc) if not page.get_text().strip() and not page.get_images()]

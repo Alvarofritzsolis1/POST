@@ -133,7 +133,7 @@ def normalize_cargo(value: str | None) -> str:
 def ordinary_weekly_hours_limit(effective_date: str | None) -> int:
     """Jornada ordinaria general de Chile, según transición Ley 21.561.
 
-    Se usa la fecha del evento documentado (no la fecha actual del servidor).
+    Se usa la fecha efectiva aplicable al documento.
     Regímenes especiales y excepciones quedan sujetos a revisión laboral.
     """
     try:
@@ -177,7 +177,7 @@ def validate_requirements(data: dict, required: list[str]) -> tuple[list[str], l
     for key in ("worker.rut", "employer.rut", "extra.representative_rut"):
         if key not in missing and key in required and not rut_valid(field(data, key)):
             errors.append(key + ": RUT inválido")
-    for key in ("event.date", "contract.start", "contract.end", "contract.new_end",
+    for key in ("event.date", "contract.start", "contract.end", "contract.new_end", "contract.transfer_date",
                 "extra.worker_birthdate"):
         if key not in required:
             continue
@@ -203,12 +203,21 @@ def validate_requirements(data: dict, required: list[str]) -> tuple[list[str], l
         errors.append("contract.salary: monto inválido")
     if "contract.hours" in required and contract.get("hours"):
         try:
-            documented_date = (data.get("event") or {}).get("date") or contract.get("start")
+            candidates = [(data.get("event") or {}).get("date"), contract.get("start")]
+            dates = []
+            for candidate in candidates:
+                if candidate:
+                    try:
+                        dates.append(date.fromisoformat(str(candidate)))
+                    except ValueError:
+                        # Required dates are reported separately above.
+                        continue
+            documented_date = max(dates).isoformat() if dates else None
             limit = ordinary_weekly_hours_limit(documented_date)
             if not 0 < float(contract["hours"]) <= limit:
                 errors.append(
                     f"contract.hours: supera {limit} horas semanales del régimen ordinario general "
-                    f"aplicable a la fecha del documento; revisar posibles excepciones con responsable laboral")
+                    f"aplicable a la fecha efectiva; revisar posibles excepciones con responsable laboral")
         except (TypeError, ValueError):
             errors.append("contract.hours: jornada inválida")
     return missing, errors

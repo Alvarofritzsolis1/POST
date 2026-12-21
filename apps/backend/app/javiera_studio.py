@@ -45,7 +45,7 @@ LABELS = {
     "extra.regulation_version": "Versión del reglamento", "extra.activity": "Actividad específica del PTS",
 }
 EXTRA = {
-    "labor_contract": ["employment_type"],
+    "labor_contract": ["employment_type", "role"],
     "pts": ["extra.activity"],
     "internal_rules_receipt": ["extra.regulation_version"],
     "induction": ["event.induction_topics", "employer.rut", "extra.employer_email"],

@@ -12,7 +12,7 @@ from app.db import Base
 from app.javiera_excel import LayoutError, Q, sheet_files, shared_strings, cell_text
 from app.javiera_models import JavieraDossier, JavieraIssue
 from app.javiera_workbook import (digest, edit_workbook, inventory, read_sheet, repair_master, clean_master,
-                                  roles, validate_calculated, irl_continuations)
+                                  roles, validate_calculated, irl_continuations, scope_calculation)
 from app.javiera_workbook_models import JavieraWorkbook
 from test_control_api import env, login
 from test_javiera_excel_layout import sample_xlsx
@@ -36,6 +36,39 @@ def master():
     logo = io.BytesIO(); Image.new("RGB", (60, 20), "navy").save(logo, format="PNG"); logo.seek(0)
     wb["Contrato Imprimible"].add_image(ExcelImage(logo), "D8")
     out = io.BytesIO(); wb.save(out); return out.getvalue()
+
+
+@pytest.mark.parametrize("formula, expected_scope", [
+    ("='Datos Contrato'!C17", {"Contrato Imprimible", "Datos Contrato", "Datos auxiliares"}),
+    ('=INDIRECT("Datos auxiliares!A1")', None),
+    ("=SUM('MATRIZ IRL:MATRIZ PTS'!A2)", None),
+])
+def test_calculation_scope_preserves_transitive_dependencies_and_original_parts(formula, expected_scope):
+    workbook = load_workbook(io.BytesIO(master()))
+    helpers = workbook.create_sheet("Datos auxiliares")
+    helpers["A1"] = "VALOR REQUERIDO"
+    workbook["Datos Contrato"]["C17"] = "='Datos auxiliares'!A1"
+    workbook["Contrato Imprimible"]["B3"] = formula
+    out = io.BytesIO()
+    workbook.save(out)
+    original = out.getvalue()
+
+    scoped, count = scope_calculation(original, ["Contrato Imprimible"])
+    if expected_scope is None:
+        assert count is None and scoped == original
+        return
+
+    assert count == len(expected_scope)
+    with ZipFile(io.BytesIO(original)) as before, ZipFile(io.BytesIO(scoped)) as after:
+        files = sheet_files(before)
+        assert sheet_files(after) == files
+        for name, path in files.items():
+            if name in expected_scope:
+                assert after.read(path) == before.read(path)
+            else:
+                assert not ET.fromstring(after.read(path)).findall(".//" + Q("c"))
+        assert all(after.read(name) == before.read(name) for name in before.namelist()
+                   if name.startswith(("xl/drawings/", "xl/media/")) or name == "xl/styles.xml")
 
 
 def prepare(env, monkeypatch, tmp_path):
@@ -68,6 +101,18 @@ def test_native_edit_preserves_formulas_images_styles_merges_print_areas():
         edit_workbook(raw, "Contrato Imprimible", [{"cell": "B3", "value": "Sobrescritura accidental"}])
     for formula in ('WEBSERVICE("https://example.test")', 'HYPERLINK("file:///etc/passwd")', "'[other.xlsx]data'!A1", "cmd|'example'!A1", 'EXEC("example")'):
         with pytest.raises(LayoutError): edit_workbook(raw, "Contrato Imprimible", [{"cell": "B3", "formula": formula}])
+
+
+def test_workbook_preview_explains_which_dossier_fields_are_missing(env, monkeypatch, tmp_path):
+    client, _, headers, revision = prepare(env, monkeypatch, tmp_path)
+    ident = _dossier(client, headers)
+    response = client.post("/api/v1/javiera/workbook/" + revision["id"] + "/preview",
+                           headers=headers, json={"code": "labor_contract", "dossier_id": ident})
+    assert response.status_code == 409, response.text
+    detail = response.json()["detail"]
+    assert detail["reason"]
+    assert "Representante legal" in detail["missing"]
+    assert isinstance(detail["errors"], list)
 
 
 def test_import_cas_history_restore_and_private_tenants(env, monkeypatch, tmp_path):

@@ -666,7 +666,7 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
       </button>
     </div>
     {onConfig&&<button type="button" className="jv-inline-action" onClick={onConfig}>
-      <Settings2 size={16}/> Editar Excel maestro y plantillas
+      <Settings2 size={16}/> Editar formatos y matrices
     </button>}
     {onBack&&<button type="button" className="jv-back" onClick={onBack}><ArrowLeft size={16}/> Volver a GALANT</button>}
     <p className="jv-note">Los documentos preparados aquí no crean contratistas ni asignaciones operativas. La impresión no acredita firmas o entregas reales.</p>
@@ -689,7 +689,7 @@ export default function JavieraSimple({onConfig,onBack}:{onConfig?:()=>void;onBa
       <div className="jv-compact-title"><small>{mode==="new"?"CONTRATISTA NUEVO":"CONTRATISTA EXISTENTE"}</small>
         <h2>Generación documental interactiva</h2></div>
       {onConfig&&<button type="button" disabled={busy} className="jv-back jv-compact-settings" onClick={onConfig}>
-        <Settings2 size={16}/> Editar Excel maestro y plantillas
+        <Settings2 size={16}/> Editar formatos y matrices
       </button>}
     </header>
     <ol className="jv-compact-steps" aria-label="Progreso documental">

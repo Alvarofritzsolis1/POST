@@ -128,6 +128,7 @@ def test_jornada_general_historica_aplica_en_fecha_del_documento(when, limit):
     assert ordinary_weekly_hours_limit(when) == limit
     data = sample()
     data["event"]["date"] = when
+    data["contract"]["start"] = when
     data["contract"]["hours"] = str(limit)
     missing, errors = validate_requirements(data, ["event.date", "contract.hours"])
     assert missing == []
@@ -135,3 +136,15 @@ def test_jornada_general_historica_aplica_en_fecha_del_documento(when, limit):
     data["contract"]["hours"] = str(limit + 1)
     _, errors = validate_requirements(data, ["event.date", "contract.hours"])
     assert any("contract.hours" in e for e in errors)
+
+
+def test_contrato_firmado_antes_de_la_reduccion_respeta_jornada_al_ingreso():
+    data = sample()
+    data["event"]["date"] = "2026-04-25"
+    data["contract"].update(start="2026-04-27", hours="44")
+    required = ["event.date", "contract.start", "contract.hours"]
+    missing, errors = validate_requirements(data, required)
+    assert not missing
+    assert any("42 horas" in error for error in errors)
+    data["contract"]["hours"] = "42"
+    assert validate_requirements(data, required) == ([], [])

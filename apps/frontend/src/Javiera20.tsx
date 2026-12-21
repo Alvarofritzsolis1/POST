@@ -431,7 +431,7 @@ export default function Javiera({configuration=false,onBack,onConfig}:{configura
       <button onClick={()=>{setMode("existing");setSelectedCodes([]);setShowCreate(null);}}><ClipboardList size={28}/><strong>Contratista existente</strong>
         <span>Busca una empresa registrada, recupera sus antecedentes y prepara los documentos que faltan.</span></button>
     </div>
-    {onConfig&&<button type="button" className="jv-inline-action" onClick={()=>{if(!busy)onConfig();}}><Settings2 size={16}/> Editar Excel maestro y plantillas</button>}
+    {onConfig&&<button type="button" className="jv-inline-action" onClick={()=>{if(!busy)onConfig();}}><Settings2 size={16}/> Editar formatos y matrices</button>}
     <p className="jv-note">La emisión no certifica por sí sola firma, recepción, capacitación ni entrega real de EPP.</p>
   </section>;
   const selectedCards=cards.filter(c=>chosenCodes.includes(c.code));
@@ -444,7 +444,7 @@ export default function Javiera({configuration=false,onBack,onConfig}:{configura
     <div className="jv-hero" style={{display:"grid",gridTemplateColumns:"minmax(0, 1fr)",gridAutoFlow:"row",justifyItems:"start",alignContent:"start",rowGap:9}}>
       <div className="jv-hero-back-row" style={{display:"block",width:"100%",minHeight:31,margin:0}}><button type="button" className="jv-back" disabled={busy} onClick={()=>{setMode(null);chooseSite("");setBatchMode(false);setSelectedDossiers([]);}}><ArrowLeft size={18}/> Proyecto JAVIERA</button></div>
       <small style={{display:"block",gridColumn:1}}>{mode==="new"?"CONTRATISTA NUEVO":"CONTRATISTA EXISTENTE"} · EXPEDIENTE</small>
-      {onConfig&&<button type="button" disabled={busy} className="jv-back" onClick={()=>{if(!busy)onConfig();}}><Settings2 size={16}/> Editar Excel maestro y plantillas</button>}
+      {onConfig&&<button type="button" disabled={busy} className="jv-back" onClick={()=>{if(!busy)onConfig();}}><Settings2 size={16}/> Editar formatos y matrices</button>}
       <h2>Generación documental interactiva</h2><p>Gestiona contratos, anexos, declaraciones, IRL, PTS, EPP, reglamento e inducción desde una misma ficha.</p></div>
     {error&&<p role="alert" className="jv-error"><AlertCircle size={16}/>{error}</p>}
     {!error&&notice&&<p role="status" className="jv-success"><CheckCircle2 size={16}/>{notice}</p>}

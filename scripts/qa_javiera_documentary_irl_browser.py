@@ -198,7 +198,7 @@ def main():
             report["scenarios"]["mobile_actions_aligned"] = "PASS"
             page.screenshot(path=str(args.output / "javiera-documental-mobile.png"), full_page=True)
             report["scenarios"]["mobile_no_horizontal_scroll"] = "PASS"
-            page.get_by_role("button", name="Editar Excel maestro y plantillas").click()
+            page.get_by_role("button", name="Editar formatos y matrices").click()
             expect(page.get_by_role("heading", name="Documentos y matrices")).to_be_visible(timeout=12000)
             report["scenarios"]["excel_master_editor_reachable"] = "PASS"
             assert not errors, errors

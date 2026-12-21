@@ -1,0 +1,27 @@
+.javiera-editor-entry { display: flex; justify-content: end; margin: 0 0 10px; }
+.javiera-editor-entry button {
+  background: #2167a5; color: #fff; border: 0; border-radius: 8px;
+  padding: 10px 16px; font-weight: 650; cursor: pointer;
+}
+.jw-text-card.full { grid-column: 1 / -1; }
+.js-format-source .js-fields { align-items: end; margin-top: 0; }
+.js-format-open { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
+.js-format-open span { color: #405a73; font-size: 13px; font-weight: 650; }
+.js-format-design { margin-top: 14px; }
+.js-studio .js-format-pending, .js-studio .js-format-empty-block {
+  border-color: #c37842; background: #fff8ef; color: #784514;
+}
+.js-studio .js-format-pending p, .js-studio .js-format-empty-block > p { color: #784514; font-weight: 650; }
+.js-format-pending button { margin: 7px 7px 0 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .jw-easy-head, .js-format-design { animation: javiera-panel-in 180ms ease-out both; }
+  .jw-text-card, .js-format-empty-block { transition: background-color 150ms ease, border-color 150ms ease; }
+}
+@keyframes javiera-panel-in {
+  from { opacity: .72; }
+  to { opacity: 1; }
+}
+.javiera-content-review { margin: 13px 0 0; color: #35536e; }
+.jw-easy > .javiera-content-review { margin-inline: 24px; }
+.javiera-content-review summary { cursor: pointer; font-weight: 650; }
+.javiera-content-review p { margin: 7px 0 0; max-width: 70ch; }

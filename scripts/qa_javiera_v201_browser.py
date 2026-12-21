@@ -125,10 +125,15 @@ def main():
             assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+2')
             page.screenshot(path=str(args.output/'galant-201-mobile.png'),full_page=True)
             report['scenarios']['mobile_no_horizontal_scroll']='PASS'
-            page.get_by_role('button',name='Editar Excel maestro y plantillas',exact=True).click()
+            page.get_by_role('button',name='Editar formatos y matrices',exact=True).click()
             expect(page.get_by_role('heading',name='Documentos y matrices')).to_be_visible()
             if page.locator('.jw-easy').count():
-                expect(page.get_by_role('button',name='Excel avanzado')).to_be_visible()
+                expect(page.get_by_role('button',name='Diseñar formatos')).to_be_visible()
+                expect(page.get_by_role('button',name='Excel avanzado',exact=True)).to_have_count(0)
+                page.get_by_role('button',name='Administración avanzada').click()
+                page.get_by_role('button',name='Abrir cuadrícula del maestro').click()
+                expect(page.locator('.jw-grid-scroll')).to_be_visible()
+                page.get_by_role('button',name='Volver al editor sencillo').click()
                 expect(page.locator('.jw-grid-scroll')).to_have_count(0)
                 report['scenarios']['simplified_excel_editor']='PASS'
             else:
