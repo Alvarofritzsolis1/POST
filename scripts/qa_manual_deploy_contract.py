@@ -50,6 +50,10 @@ assert "uses: ./.github/workflows/ci.yml" in auto
 assert "needs: [comprobar_version, pruebas]" in auto
 assert "needs.comprobar_version.outputs.deploy == 'true'" in auto
 assert "needs.pruebas.result == 'success'" in auto
+assert "needs.comprobar_version.outputs.manual_required == 'false'" in auto
+auto_ci = auto.split("\n  pruebas:", 1)[1].split("\n  desplegar:", 1)[0]
+assert "manual_required" not in auto_ci, "Release option changes must still run all CI"
+assert 'git diff --quiet "$BEFORE_SHA" "$TARGET_SHA" -- .github/workflows/galant-deploy-manual.yml' in auto
 assert "github.ref == 'refs/heads/main'" in auto
 assert "environment:" in auto and "name: GALANT-VPS" in auto
 assert "group: galant-post-vps-preview" in auto and "cancel-in-progress: false" in auto
@@ -92,3 +96,20 @@ assert 'wait_for_health "$previous_ref"' in updater
 assert 'build "${build_services[@]}"' in updater
 assert updater.index('stop api worker "') < updater.index('backup_output=') < updater.index('migrate-db --verified-backup-sha256 "$backup_sha256"')
 assert 'if (( ! runtime_changed ))' in updater
+
+
+# The opt-in Javiera route still passes through the main-only deploy job and
+# shared rollback. The full release must compare to the held worker, not the API.
+assert 'default: full' in manual and 'DEPLOY_SCOPE: ${{ inputs.scope }}' in manual
+assert 'bash "$bootstrap_script" "$target_ref" "$scope"' in manual
+assert 'scope="${2:-full}"' in updater
+assert updater.index('scripts/check_javiera_release.py') < updater.index('git checkout --detach "$target_ref"')
+assert 'worker_ref="${previous_held_worker:-$previous_ref}"' in updater
+assert 'git rev-parse "${worker_ref}:tools/chilebot-local/portal.js"' in updater
+assert 'export GALANT_HELD_CHILETRABAJOS_COMMIT="$previous_held_worker"' in updater
+assert 'verify_held_worker "$target_ref"' in updater
+assert 'CHILETRABAJOS_SYNC=preserved COMMIT=$worker_ref' in updater
+
+chiletrabajos_installer = (ROOT / "scripts/enable-chiletrabajos.sh").read_text(encoding="utf-8")
+assert 'if [[ "$mode" != true ]]; then' in chiletrabajos_installer
+assert chiletrabajos_installer.index('if [[ -n "$held_worker" ]]; then') < chiletrabajos_installer.index('install_tools()')

@@ -4,6 +4,12 @@ set -Eeuo pipefail
 umask 077
 
 target_ref="${1:?Indica el SHA de 40 caracteres que debe desplegarse}"
+scope="${2:-full}"
+[[ "$scope" == full || "$scope" == javiera ]] || exit 64
+if [[ "$scope" == javiera && "${GALANT_REQUIRE_MAIN_SHA:-no}" != yes ]]; then
+    echo "La publicación independiente requiere el workflow de main." >&2
+    exit 64
+fi
 if [[ ! "$target_ref" =~ ^[0-9a-f]{40}$ ]]; then
     echo "El objetivo debe ser un SHA de commit de 40 caracteres." >&2
     exit 64
@@ -77,6 +83,14 @@ configure_compose() {
     fi
 }
 configure_compose
+# Preserve the running API's pinned worker revision when rebuilding it on rollback.
+previous_api="$("${compose[@]}" ps --all --quiet api)"
+previous_held_worker=""
+if [[ -n "$previous_api" ]]; then
+    previous_held_worker="$(docker inspect --format '{{with index .Config.Labels "org.galant.held-chiletrabajos-commit"}}{{.}}{{end}}' "$previous_api")"
+    [[ -z "$previous_held_worker" || "$previous_held_worker" =~ ^[0-9a-f]{40}$ ]]
+fi
+export GALANT_HELD_CHILETRABAJOS_COMMIT=""
 previous_training=()
 previous_max_power=()
 legacy_neural_container=""
@@ -138,6 +152,7 @@ rollback() {
             "${compose[@]}" stop javiera-calc || true
         fi
         export SOURCE_COMMIT="$previous_ref"
+        export GALANT_HELD_CHILETRABAJOS_COMMIT="$previous_held_worker"
         if git checkout --detach "$previous_ref" \
             && configure_compose \
             && "${compose[@]}" config --quiet \
@@ -184,9 +199,51 @@ PY
         CHILETRABAJOS_DATA_DIR=/var/lib/galant-chiletrabajos \
         "$node" tools/chiletrabajos-server/worker.mjs --check-selected-plan
 )
-if [[ -f /etc/galant/chiletrabajos-worker.env ]] && systemctl is-active --quiet galant-chiletrabajos.service \
-   && ! git diff --quiet "$previous_ref" "$target_ref" -- tools/chilebot-local/portal.js; then
-    check_chiletrabajos_price
+worker_ref="${previous_held_worker:-$previous_ref}"
+worker_invocation=""
+verify_held_worker() {
+    "${compose[@]}" exec -T api python - "$1" "$worker_ref" "${2:-false}" <<'PYTHON'
+import sys
+from types import SimpleNamespace
+
+from app.config import settings
+from app import network_chiletrabajos_api as chiletrabajos
+from app.version import SOURCE_COMMIT
+
+api_commit, worker_commit, require_idle = sys.argv[1:]
+expected = getattr(chiletrabajos, "HELD_CHILETRABAJOS_COMMIT", "") or SOURCE_COMMIT
+if SOURCE_COMMIT != api_commit or expected != worker_commit:
+    raise SystemExit("La API no está vinculada a la revisión esperada de Chiletrabajos.")
+config = settings()
+if config.chiletrabajos_worker_url != chiletrabajos.SOCKET_URL or not config.chiletrabajos_org_id:
+    raise SystemExit("No se pudo verificar el canal privado de Chiletrabajos.")
+revision = chiletrabajos.worker(SimpleNamespace(org_id=config.chiletrabajos_org_id), "/revision")
+if revision.get("build") != worker_commit:
+    raise SystemExit("La revisión activa de Chiletrabajos no coincide con la esperada.")
+if require_idle == "true" and revision.get("occupied") is not False:
+    raise SystemExit("Chiletrabajos está ocupado; vuelve a intentar la publicación de Javiera.")
+PYTHON
+}
+if [[ "$scope" == javiera ]]; then
+    git show "${target_ref}:scripts/check_javiera_release.py" | python3 - "$previous_ref" "$target_ref"
+    if [[ -f /etc/galant/chiletrabajos-worker.env ]]; then
+        systemctl is-active --quiet galant-chiletrabajos.service
+        worker_invocation="$(systemctl show --property=InvocationID --value galant-chiletrabajos.service)"
+        [[ "$worker_invocation" =~ ^[0-9a-f]{32}$ && "$worker_invocation" != 00000000000000000000000000000000 ]]
+        verify_held_worker "$previous_ref"
+        export GALANT_HELD_CHILETRABAJOS_COMMIT="$worker_ref"
+    elif systemctl is-active --quiet galant-chiletrabajos.service || [[ -n "$previous_held_worker" ]]; then
+        echo "No se puede verificar la configuración activa de Chiletrabajos." >&2
+        exit 1
+    fi
+elif [[ -f /etc/galant/chiletrabajos-worker.env ]] && systemctl is-active --quiet galant-chiletrabajos.service; then
+    # A prior Javiera release left this worker on its old revision. Compare
+    # against that revision so a later full release still runs the price gate.
+    deployed_portal="$(git rev-parse "${worker_ref}:tools/chilebot-local/portal.js")"
+    target_portal="$(git rev-parse "${target_ref}:tools/chilebot-local/portal.js")"
+    if [[ "$deployed_portal" != "$target_portal" ]]; then
+        check_chiletrabajos_price
+    fi
 fi
 git checkout --detach "$target_ref"
 switched=1
@@ -237,6 +294,9 @@ fi
 if [[ "${GALANT_REQUIRE_MAIN_SHA:-no}" == yes ]]; then
     main_ref="$(git ls-remote origin refs/heads/main | awk 'NR == 1 {print $1}')"
     [[ "$main_ref" == "$target_ref" ]] || { echo "main avanzó durante la preparación; no migrar" >&2; exit 1; }
+fi
+if [[ -n "$worker_invocation" ]]; then
+    verify_held_worker "$previous_ref" true
 fi
 runtime_changed=1
 # Freeze writers before reprojecting legacy attendance. Old rows remain intact.
@@ -355,7 +415,19 @@ print(json.dumps({"proxy": "ok", "frontend_assets": len(assets), **health}))
 PY
 # Last transactional step. The private browser has a separate systemd unit.
 # Only refresh a deployment that was already enabled by its administrator.
-if [[ -f /etc/galant/chiletrabajos-worker.env ]] && systemctl is-active --quiet galant-chiletrabajos.service; then
+if [[ "$scope" == javiera && -n "$worker_invocation" ]]; then
+    verify_held_worker "$target_ref"
+    systemctl is-active --quiet galant-chiletrabajos.service
+    [[ "$(systemctl show --property=InvocationID --value galant-chiletrabajos.service)" == "$worker_invocation" ]]
+    echo "CHILETRABAJOS_SYNC=preserved COMMIT=$worker_ref"
+elif [[ "$scope" == javiera ]]; then
+    [[ ! -f /etc/galant/chiletrabajos-worker.env ]]
+    if systemctl is-active --quiet galant-chiletrabajos.service; then
+        echo "Chiletrabajos se activó durante la publicación de Javiera." >&2
+        exit 1
+    fi
+    echo "CHILETRABAJOS_SYNC=not_active"
+elif [[ -f /etc/galant/chiletrabajos-worker.env ]] && systemctl is-active --quiet galant-chiletrabajos.service; then
     bash scripts/enable-chiletrabajos.sh "$target_ref" "" sync
 else
     echo "CHILETRABAJOS_SYNC=not_active"

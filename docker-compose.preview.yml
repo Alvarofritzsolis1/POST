@@ -22,7 +22,12 @@ services:
       driver: json-file
       options: {max-size: "10m", max-file: "3"}
   api:
-    build: {context: ., dockerfile: apps/backend/Dockerfile, args: {SOURCE_COMMIT: "${SOURCE_COMMIT:-unknown}"}}
+    build:
+      context: .
+      dockerfile: apps/backend/Dockerfile
+      args:
+        SOURCE_COMMIT: "${SOURCE_COMMIT:-unknown}"
+        GALANT_HELD_CHILETRABAJOS_COMMIT: "${GALANT_HELD_CHILETRABAJOS_COMMIT:-}"
     restart: unless-stopped
     environment: &backend
       APP_SECRET: ${APP_SECRET:?Missing APP_SECRET}

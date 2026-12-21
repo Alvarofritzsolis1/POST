@@ -22,6 +22,11 @@ from .version import SOURCE_COMMIT
 from .network_service import can_review_network, requirement_for
 from .security import administrator, authorized_user
 
+try:
+    from .build_revision import HELD_CHILETRABAJOS_COMMIT
+except ImportError:  # Local development and images built before independent releases.
+    HELD_CHILETRABAJOS_COMMIT = ""
+
 router = APIRouter(prefix="/api/v1/network/chiletrabajos", tags=["Chiletrabajos"])
 
 
@@ -61,12 +66,13 @@ def configuration(user):
 def worker(user, path, data=None, timeout=8):
     # Legacy workers ignore unknown payload fields. Check the running process
     # first, then bind the command itself to the same build across restarts.
-    if SOURCE_COMMIT != "unbuilt" and path != "/revision":
+    expected_commit = HELD_CHILETRABAJOS_COMMIT or SOURCE_COMMIT
+    if expected_commit != "unbuilt" and path != "/revision":
         revision = _exchange(user, "/revision")
-        if revision.get("build") != SOURCE_COMMIT:
+        if revision.get("build") != expected_commit:
             return {"state": "outdated"}
         if path in {"/publish", "/verify"}:
-            data = {**data, "build": SOURCE_COMMIT}
+            data = {**data, "build": expected_commit}
     return _exchange(user, path, data, timeout)
 
 

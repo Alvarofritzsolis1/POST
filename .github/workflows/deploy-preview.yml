@@ -22,6 +22,7 @@ jobs:
     outputs:
       deploy: ${{ steps.version.outputs.deploy }}
       detail: ${{ steps.version.outputs.detail }}
+      manual_required: ${{ steps.version.outputs.manual_required }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -38,6 +39,14 @@ jobs:
           python3 scripts/check_auto_release.py \
             --base "$BEFORE_SHA" --head "$TARGET_SHA" \
             --github-output "$GITHUB_OUTPUT"
+          # When the release options themselves change, run the same CI but
+          # wait for an operator to select the intended publication scope.
+          if git diff --quiet "$BEFORE_SHA" "$TARGET_SHA" -- .github/workflows/galant-deploy-manual.yml; then
+            echo 'manual_required=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'manual_required=true' >> "$GITHUB_OUTPUT"
+            echo 'La CI se ejecutará. Selecciona el alcance en el workflow manual para publicar.'
+          fi
 
   pruebas:
     name: Ejecutar TODA la CI antes de desplegar
@@ -50,7 +59,7 @@ jobs:
   desplegar:
     name: Desplegar GALANT con respaldo y rollback
     needs: [comprobar_version, pruebas]
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.comprobar_version.outputs.deploy == 'true' && needs.pruebas.result == 'success' }}
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.comprobar_version.outputs.deploy == 'true' && needs.pruebas.result == 'success' && needs.comprobar_version.outputs.manual_required == 'false' }}
     runs-on: ubuntu-latest
     # Builds, model downloads, restore validation and rollback need time on CPU VPS.
     timeout-minutes: 90

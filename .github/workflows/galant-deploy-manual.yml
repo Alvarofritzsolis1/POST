@@ -4,6 +4,14 @@ name: GALANT - Desplegar VPS (un clic)
 # No habilitar push, pull_request ni schedule en este archivo.
 on:
   workflow_dispatch:
+    inputs:
+      scope:
+        description: Componentes que se publicarán
+        type: choice
+        default: full
+        options:
+          - full
+          - javiera
 
 permissions:
   contents: read
@@ -39,6 +47,7 @@ jobs:
       VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
       VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
       DEPLOY_SHA: ${{ github.sha }}
+      DEPLOY_SCOPE: ${{ inputs.scope }}
 
     steps:
       - name: Comprobar autorización y configuración SSH
@@ -80,6 +89,7 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
+          [[ "$DEPLOY_SCOPE" == full || "$DEPLOY_SCOPE" == javiera ]]
           ssh_port="${VPS_PORT:-22}"
           ssh -i "$RUNNER_TEMP/galant_vps_key" \
             -o BatchMode=yes \
@@ -91,9 +101,11 @@ jobs:
             -o ServerAliveCountMax=6 \
             -p "$ssh_port" \
             "$VPS_USER@$VPS_HOST" \
-            "bash -s -- '$DEPLOY_SHA'" <<'REMOTE'
+            "bash -s -- '$DEPLOY_SHA' '$DEPLOY_SCOPE'" <<'REMOTE'
           set -Eeuo pipefail
           target_ref="$1"
+          scope="$2"
+          [[ "$scope" == full || "$scope" == javiera ]]
           [[ "$target_ref" =~ ^[0-9a-f]{40}$ ]] || exit 64
           cd /opt/galant-post
           # Si main cambió después del clic, detener antes de modificar el VPS.
@@ -110,7 +122,7 @@ jobs:
           # Incluye respaldo PostgreSQL + PDF, restauración aislada, migraciones,
           # reconstrucción de contenedores, health check y rollback de código.
           export GALANT_REQUIRE_MAIN_SHA=yes
-          GALANT_DEPLOY_DIR=/opt/galant-post bash "$bootstrap_script" "$target_ref"
+          GALANT_DEPLOY_DIR=/opt/galant-post bash "$bootstrap_script" "$target_ref" "$scope"
           REMOTE
 
       - name: Limpiar archivos de credenciales temporales

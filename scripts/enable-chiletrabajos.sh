@@ -20,6 +20,13 @@ dc=(docker compose --env-file .env.preview --env-file .env.javiera20
 api_id=$("${dc[@]}" ps -q api)
 test -n "$api_id"
 test "$SOURCE_COMMIT" = "$("${dc[@]}" exec -T api python -c 'from app.version import SOURCE_COMMIT; print(SOURCE_COMMIT)')"
+if [[ "$mode" != true ]]; then
+    held_worker="$("${dc[@]}" exec -T api python -c 'from app.network_chiletrabajos_api import HELD_CHILETRABAJOS_COMMIT; print(HELD_CHILETRABAJOS_COMMIT)')"
+    if [[ -n "$held_worker" ]]; then
+        echo "Chiletrabajos conserva un worker validado; usa el despliegue completo para actualizarlo." >&2
+        exit 1
+    fi
+fi
 port=$(awk -F= '$1 == "PORT" {print $2; exit}' .env.preview)
 port=${port:-18512}
 [[ "$port" =~ ^[0-9]{1,5}$ ]]
