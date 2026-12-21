@@ -54,6 +54,7 @@ def test_local_channel_scope_auth_and_busy(tmp_path, monkeypatch):
     from threading import Thread
 
     monkeypatch.setattr(api, "SOURCE_COMMIT", "unbuilt")
+    monkeypatch.setattr(api, "HELD_CHILETRABAJOS_COMMIT", "")
     path = str(tmp_path / "worker.sock")
     monkeypatch.setattr(api, "SOCKET_PATH", path)
     owner = SimpleNamespace(org_id="owner")
@@ -99,6 +100,7 @@ def test_local_channel_scope_auth_and_busy(tmp_path, monkeypatch):
 
 def test_revision_mismatch_blocks_publication_even_with_old_worker(monkeypatch):
     monkeypatch.setattr(api, "SOURCE_COMMIT", "a" * 40)
+    monkeypatch.setattr(api, "HELD_CHILETRABAJOS_COMMIT", "")
     calls = []
     revision = {}
 
