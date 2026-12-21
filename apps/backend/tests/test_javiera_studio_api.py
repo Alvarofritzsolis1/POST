@@ -52,10 +52,14 @@ def test_native_drafts_and_formats_are_isolated_and_revisioned(env):
     assert changed.status_code == 200, changed.text
     assert "custom.herramienta" not in changed.json()["status"]["missing_fields"]
     assert client.put(url, headers=headers, json=payload).status_code == 409
-    pdf = client.get(url+"/pdf")
+    stale = client.get(url + "/pdf?expected_revision=1")
+    assert stale.status_code == 409, stale.text
+    assert client.get(url + "/pdf?expected_revision=0").status_code == 422
+    pdf = client.get(url + "/pdf?expected_revision=2")
     assert pdf.status_code == 200, pdf.text
     with fitz.open(stream=pdf.content, filetype="pdf") as result:
         assert "BORRADOR" in result[0].get_text()
+    assert client.get(url + "/pdf").status_code == 200, "Preserve old preview callers"
     old = client.get("/api/v1/javiera/v166/dossiers/"+dossier["id"]).json()
     assert old["person_name"] == dossier["person_name"]
     assert old["revision"] == dossier["revision"]
@@ -63,7 +67,36 @@ def test_native_drafts_and_formats_are_isolated_and_revisioned(env):
     login(client, "outside@example.cl")
     assert client.get(drafts).status_code == 404
     assert client.get(url+"/pdf").status_code == 404
+    assert client.get(url+"/pdf?expected_revision=1").status_code == 404
     assert client.get(path+"?role=Carpintero&activity=corte").json()["revision"] == 0
+
+
+def test_native_format_ignores_unused_historical_body(env):
+    from sqlalchemy import select
+    from app.javiera_models import JavieraTemplate
+    from app.models import User
+
+    client, sessions = env
+    headers = login(client, "a@example.cl")
+    _, _, dossier, _ = setup_dossier(client, headers)
+    path = ROOT + "/formats/pts"
+    design = client.get(path + "?role=Carpintero&activity=corte").json()["content"]
+    design["title"] = "Formato nativo independiente"
+    saved = client.put(path, headers=headers, json={
+        "role": "Carpintero", "activity": "corte", "expected_revision": 0, "content": design})
+    assert saved.status_code == 200, saved.text
+    # Emulate imported/recovered data larger than today's editor input limit.
+    with sessions.begin() as db:
+        user = db.scalar(select(User).where(User.email == "a@example.cl"))
+        db.add(JavieraTemplate(org_id=user.org_id, code="pts", title="Anterior", area="Prevención",
+                               fields=["worker.name"], body="x" * 360_000, published_version=1))
+    drafts = ROOT + "/dossiers/" + dossier["id"] + "/drafts"
+    native = client.post(drafts, headers=headers, json={"code":"pts","activity":"Corte"})
+    assert native.status_code == 200, native.text
+    assert native.json()["content"]["title"] == "Formato nativo independiente"
+    assert native.json()["provenance"]["historical_template_revision"] is None
+    fallback = client.post(drafts, headers=headers, json={"code":"pts","activity":"Moldaje"})
+    assert fallback.status_code == 422
 
 
 def test_induction_allows_data_but_never_generic_layout_or_pdf(env):

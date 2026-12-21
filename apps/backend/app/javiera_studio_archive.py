@@ -49,6 +49,7 @@ def example(role, code, records, columns):
                            "pendiente": text is None or not str(text).strip()})
         source = {"tipo": r["kind"], "origen": r["origin"], "hoja": r.get("sheet", r.get("source_sheet")),
                   "fila": r.get("row", r.get("source_row")), "revision": r.get("revision"),
+                   "sha256": r.get("sha256"),
                   "cargo_original": r.get("source_role", r.get("cargo", role))}
         points.append({**source, "campos": fields})
         missing = [f["etiqueta"] for f in fields if f["pendiente"]]

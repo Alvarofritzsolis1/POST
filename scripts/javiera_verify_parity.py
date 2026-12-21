@@ -58,10 +58,38 @@ def relationships(book: ZipFile, part: str) -> dict[str, str]:
 def inventory(path: Path) -> dict:
     """Count formula cells and pictures without loading private cell values into the report."""
     result = {}
+    all_formula_cells = 0
+    all_formula_hash = hashlib.sha256()
+    cached_formula_errors = 0
     with ZipFile(path) as book:
         workbook = "xl/workbook.xml"
         refs = relationships(book, workbook)
         sheets = ET.fromstring(book.read(workbook)).findall("./{*}sheets/{*}sheet")
+        # Inventory every formula, including support sheets and shared formulas.
+        # Digest sheet names, coordinates, formula attributes and expressions;
+        # never expose source formulas, cached values or private sheet names.
+        formulas_by_part = {}
+        for sheet in sheets:
+            part = refs[sheet.attrib[RID]]
+            root = ET.fromstring(book.read(part))
+            formula_hash = hashlib.sha256()
+            count = errors = 0
+            for cell in root.findall(".//{*}c"):
+                formula = cell.find("{*}f")
+                if formula is None:
+                    continue
+                count += 1
+                errors += cell.get("t") == "e"
+                item = json.dumps([cell.get("r", ""), sorted(formula.attrib.items()),
+                                   formula.text or ""], ensure_ascii=False,
+                                  separators=(",", ":")).encode("utf-8")
+                formula_hash.update(item + b"\n")
+            all_formula_cells += count
+            cached_formula_errors += errors
+            all_formula_hash.update(json.dumps([sheet.get("name", ""), count,
+                                               formula_hash.hexdigest()],
+                                              ensure_ascii=False).encode("utf-8") + b"\n")
+            formulas_by_part[part] = (count, formula_hash.hexdigest())
         for code, name in SHEETS.items():
             matches = [s for s in sheets if s.get("name", "").strip() == name]
             if len(matches) != 1:
@@ -74,8 +102,12 @@ def inventory(path: Path) -> dict:
                 target = relationships(book, part)[drawing.attrib[RID]]
                 pictures += len(ET.fromstring(book.read(target)).findall(".//{*}pic"))
             result[code] = {"sheet": name, "status": "present",
-                            "formulas": len(xml.findall(".//{*}c/{*}f")), "pictures": pictures}
-    return {"workbook_sha256": digest(path), "documents": result}
+                            "formulas": formulas_by_part[part][0],
+                            "formula_sha256": formulas_by_part[part][1], "pictures": pictures}
+    return {"workbook_sha256": digest(path), "documents": result,
+            "formula_inventory": {"sheets": len(sheets), "formula_cells": all_formula_cells,
+                                  "cached_formula_errors": cached_formula_errors,
+                                  "formula_sha256": all_formula_hash.hexdigest()}}
 
 
 def fingerprint(page: fitz.Page) -> dict:
@@ -174,3 +206,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+

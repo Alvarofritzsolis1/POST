@@ -7,7 +7,7 @@ from pathlib import Path
 
 import fitz
 
-from scripts.javiera_verify_parity import SHEETS, compare, verify
+from scripts.javiera_verify_parity import SHEETS, compare, inventory, verify
 
 
 def write_pdf(path, title="", pages=1, width=595):
@@ -51,6 +51,29 @@ class TestParity(unittest.TestCase):
         (self.new / "induction.pdf").unlink()
         self.assertFalse(verify(self.xlsx, self.ref, self.new)["verified"])
 
+    def test_formula_inventory_is_private_and_detects_changes(self):
+        original = inventory(self.xlsx)
+        self.assertEqual(original["formula_inventory"]["formula_cells"], 10)
+        self.assertEqual(original["formula_inventory"]["sheets"], 10)
+        self.assertEqual(original["formula_inventory"]["cached_formula_errors"], 0)
+        members = {}
+        with zipfile.ZipFile(self.xlsx) as book:
+            members.update((name, book.read(name)) for name in book.namelist())
+        members["xl/worksheets/induction.xml"] = (
+            b'<worksheet><c r="A1" t="e"><f>PRIVATE_LITERAL</f><v>PRIVATE_VALUE</v></c></worksheet>'
+        )
+        with zipfile.ZipFile(self.xlsx, "w") as book:
+            for name, raw in members.items():
+                book.writestr(name, raw)
+        changed = inventory(self.xlsx)
+        self.assertEqual(changed["formula_inventory"]["formula_cells"], 10)
+        self.assertEqual(changed["formula_inventory"]["cached_formula_errors"], 1)
+        self.assertNotEqual(original["formula_inventory"]["formula_sha256"],
+                            changed["formula_inventory"]["formula_sha256"])
+        self.assertNotEqual(original["documents"]["induction"]["formula_sha256"],
+                            changed["documents"]["induction"]["formula_sha256"])
+        self.assertNotIn("PRIVATE_", json.dumps(changed))
+
     def test_visual_page_and_file_integrity(self):
         a, b = self.ref / "irl.pdf", self.new / "irl.pdf"
         write_pdf(a, "A")
@@ -66,3 +89,4 @@ class TestParity(unittest.TestCase):
         self.assertFalse(compare(a, b)["a4"])
         write_pdf(b)
         self.assertEqual(compare(a, b)["pages"][0]["differences"], ["blank_page"])
+

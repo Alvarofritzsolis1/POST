@@ -168,7 +168,7 @@ export default function JavieraStudio({onBack}:{onBack:()=>void}){
     if(!d){tab.close();return}
     setBusy(true);setError("");
     try{
-      const response=await fetch("/api/v1"+root+"/drafts/"+encodeURIComponent(d.id)+"/pdf",
+      const response=await fetch("/api/v1"+root+"/drafts/"+encodeURIComponent(d.id)+"/pdf?expected_revision="+d.revision,
         {credentials:"include",cache:"no-store"});
       if(!response.ok||response.headers.get("Content-Type")?.split(";")[0]!=="application/pdf"){
         if(response.status===401)window.dispatchEvent(new Event("galant-session-ended"));

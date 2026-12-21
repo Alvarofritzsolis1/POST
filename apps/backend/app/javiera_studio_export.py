@@ -1,6 +1,4 @@
 """Administrator-only export of JAVIERA for offline review, scoped to one organization."""
-import json
-from pathlib import Path
 from tempfile import SpooledTemporaryFile
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -17,6 +15,7 @@ from .javiera_studio_api import serialize
 from .javiera_studio_archive import example, write_archive
 from .javiera_studio_models import JavieraStudioDraft, JavieraStudioFormatRevision
 from .javiera_studio_sources import workbook_matrices
+from .javiera_studio_catalog import catalog_reference
 from .javiera_v166_models import (JavieraLocalCompany, JavieraLocalDossier, JavieraLocalPerson,
                                   JavieraLocalIssue, JavieraLocalBatch, JavieraQualityCheck)
 from .javiera_workbook_api import active_workbook, head_for, raw_for
@@ -32,8 +31,7 @@ def _fields(row, keys):
 
 
 def _sources(db, org, role, warnings):
-    source = json.loads((Path(__file__).parent / "data" / "javiera_25_cargos_related_matrices.json")
-                        .read_text(encoding="utf-8"))
+    source = catalog_reference()
     records = [dict(r, origin="Referencia sin aprobar", sha256=source["source_sha256"])
                for r in source["matrices"]]
     books = {}
@@ -45,7 +43,7 @@ def _sources(db, org, role, warnings):
         if book and book.org_id == org:
             books.setdefault(book.id, (book, []))[1].append("Publicado " + code.upper() if code else "Actual")
     if not books:
-        warnings.append("Sin libro activo. Las referencias de catálogo no incluyen la matriz IRL de riesgos.")
+        warnings.append("Sin libro activo. Se incluye únicamente la referencia de catálogo versionada, sin aprobación.")
     for book, origins in books.values():
         try:
             matrices = workbook_matrices(raw_for(book))

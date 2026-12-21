@@ -1,9 +1,6 @@
 """Guided native drafts. Existing files and operational identities are not modified."""
 from __future__ import annotations
 
-import json
-from pathlib import Path
-
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
@@ -20,6 +17,7 @@ from .javiera_studio import (
 )
 from .javiera_studio_models import JavieraStudioDraft, JavieraStudioFormatRevision
 from .javiera_studio_sources import reference_source
+from .javiera_studio_catalog import catalog_reference, reference_row_provenance
 from .javiera_v166_models import JavieraLocalCompany, JavieraLocalDossier, JavieraLocalPerson
 from .models import AuditEvent, User, utcnow
 from .ops_models import Worksite
@@ -194,37 +192,39 @@ def create(ident: str, payload: CreateDraft, user: User = Depends(administrator)
     if payload.code != "sworn_declaration" and not dossier.person_id:
         raise HTTPException(422, "Selecciona un expediente individual para este documento")
     data = snapshot(db, user, dossier, payload.code)
-    template = db.scalar(select(JavieraTemplate).where(
-        JavieraTemplate.org_id == user.org_id, JavieraTemplate.code == payload.code,
-        JavieraTemplate.published_version > 0))
-    source = template.body if template else ""
     try:
-        content = seed_content(payload.code, data, source or "", activity=payload.activity)
         provenance = {"dossier_revision": dossier.revision, "format": None, "historical_template_revision":
-                      template.published_version if template else None, "reference": None}
+                      None, "reference": None}
         base_role = str(data.get("role") or "")
         role, act = scope(payload.code, base_role, payload.activity if normalize_cargo(base_role) else "")
         format_row = None
         # Preserve existing format keys. Prefer an exact match before using a
         # canonical alias, and an activity-specific format before a generic one.
         alias = studio_role(role)
-        for candidate_role, candidate_act in dict.fromkeys([
-            (role, act), (alias, act), (role, ""), (alias, ""), ("", "")
-        ]):
-            format_row = latest_format(db, user, payload.code, candidate_role, candidate_act)
-            if format_row and payload.code != "induction":
-                break
-        if format_row and payload.code != "induction":
+        if payload.code != "induction":
+            for candidate_role, candidate_act in dict.fromkeys([
+                (role, act), (alias, act), (role, ""), (alias, ""), ("", "")
+            ]):
+                format_row = latest_format(db, user, payload.code, candidate_role, candidate_act)
+                if format_row:
+                    break
+        if format_row:
+            # The design replaces the historical body, so do not read or
+            # validate that unused body against native content limits.
+            seeded = seed_content(payload.code, data, activity=payload.activity)
             layout = Content.model_validate(format_row.layout)
-            content = Content.model_validate({**layout.model_dump(), "values": content.values})
+            content = Content.model_validate({**layout.model_dump(), "values": seeded.values})
             provenance["format"] = {"revision": format_row.revision, "role": format_row.role_scope,
                                     "activity": format_row.activity_scope}
-            # The reusable design wins; the historical text remains in its original source.
-            provenance["historical_template_revision"] = None
+        else:
+            template = db.scalar(select(JavieraTemplate).where(
+                JavieraTemplate.org_id == user.org_id, JavieraTemplate.code == payload.code,
+                JavieraTemplate.published_version > 0))
+            source = template.body if template else ""
+            content = seed_content(payload.code, data, source or "", activity=payload.activity)
+            provenance["historical_template_revision"] = template.published_version if template else None
         if payload.include_reference and payload.code in {"irl", "pts"}:
-            path = Path(__file__).parent/"data"/"javiera_25_cargos_related_matrices.json"
-            ref = json.loads(path.read_text(encoding="utf-8"))
-            ref = reference_source(db, user.org_id, payload.code, ref)
+            ref = reference_source(db, user.org_id, payload.code, catalog_reference())
             extra = import_reference(payload.code, base_role, ref)
             warnings = reference_warnings(payload.code, base_role, ref)
             if not extra and not warnings:
@@ -235,7 +235,9 @@ def create(ident: str, payload: CreateDraft, user: User = Depends(administrator)
                     [b.model_dump() for b in [*content.blocks, *extra]]})
                 provenance["reference"] = {"role": studio_role(base_role), "revision": ref.get("revision"),
                     "sha256": ref.get("source_sha256"), "status": "REFERENCE_PENDING_REVIEW",
-                    "imported_sections": len(extra)}
+                    "imported_sections": len(extra),
+                    "source_rows": reference_row_provenance(payload.code, base_role, ref),
+                    "catalog_sha256": ref.get("catalog_sha256")}
     except (ValueError, OSError) as exc:
         raise HTTPException(422, "No se pudo preparar el contenido de origen; revisa la extensión y fuente.") from exc
     row = JavieraStudioDraft(org_id=user.org_id, dossier_id=dossier.id, code=payload.code,
@@ -278,8 +280,11 @@ def save(ident: str, payload: UpdateDraft, user: User = Depends(administrator), 
 
 
 @router.get("/drafts/{ident}/pdf")
-def pdf(ident: str, user: User = Depends(administrator), db: Session = Depends(get_db)):
+def pdf(ident: str, user: User = Depends(administrator), db: Session = Depends(get_db),
+        expected_revision: int | None = Query(None, ge=1)):
     row = owned(db, JavieraStudioDraft, ident, user)
+    if expected_revision is not None and row.revision != expected_revision:
+        raise HTTPException(409, "El borrador cambió antes de previsualizar. Recarga la última revisión.")
     if row.code == "induction":
         raise HTTPException(409, "La inducción permanece en el generador original hasta validar la fidelidad de impresión.")
     try:

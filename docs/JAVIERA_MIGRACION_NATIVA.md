@@ -106,3 +106,43 @@ ni exportaciones a GitHub.
 El ZIP detalla los campos faltantes por fila en cada ejemplo. Las equivalencias de
 la hoja de puestos conservan la denominación original y no se trasladan a riesgos
 ni sustancias. Comprobar por separado los nombres de productos y las HDS.
+
+
+## Revisión provisional de fuentes de noviembre (20-12-2026)
+
+El usuario autorizó usar estas copias para desarrollo, **no para producción**.
+No se incluyen binarios ni datos del libro en GitHub. Inventario offline:
+
+| Referencia provisional | Hojas | Fórmulas en todo el libro | Fórmulas en las diez hojas de impresión | Imágenes en impresión |
+|---|---:|---:|---:|---:|
+| 06-11, copia de referencia del catálogo | 21 | 381 | 199 | 31 |
+| 14-11, copia de revisión posterior | 35 | 457 | 198 | 31 |
+
+La primera coincide con el SHA-256 de las referencias versionadas en el
+repositorio (`2a6657a0f6c7d78731565ecbb59485542343629903aaf161aacfbea405da5edd`).
+La segunda tiene SHA-256
+`81efa702676d0f8e6cee2ab99e1a7ae84c59970efb90c8263298558688993708`.
+Ninguna acredita por sí sola la revisión actualmente publicada en una organización.
+En ambas la inducción tiene 42 fórmulas y 26 imágenes. El inventario de IRL
+cambia de 74 a 73 fórmulas; no asumir equivalencia.
+
+El comparador incluye una huella del conjunto de fórmulas y de las fórmulas por
+documento, sin exportar expresiones, valores ni nombres de hojas privadas
+adicionales. Tres pruebas locales de este comparador aprobadas. Los resultados
+de inventario tienen `verified: false`; no sustituyen la evaluación independiente
+de parejas de PDF, valores calculados y revisión preventiva.
+
+En el HEAD anterior `9960b934` aprobaron 6/6 workflows, 11/11 jobs de CI,
+2.196 pruebas de backend (3 omitidas, 68 subtests), QA sintética de diez PDF y
+el navegador Studio con API simulada (invocado desde el QA del visor).
+La nueva aceptación Chromium contra API y base de datos aisladas y la prueba
+del comparador se agregan a CI y requieren resultado del nuevo commit.
+
+Se mantiene el bloqueo de la inducción nativa, las fuentes privadas y la
+validación documental profesional. No fusionar, no ejecutar migraciones del
+VPS y no desplegar hasta obtener aprobación explícita y evidencia de todos los
+requisitos definitivos.
+
+La referencia versionada de respaldo combina las 338 filas de IRL para 25 cargos y los 106 registros relacionados, conservando el origen y los faltantes. Es referencia no aprobada. La fuente privada seleccionada mantiene precedencia en el borrador. Se fijó la revisión de previsualización y se añadieron pruebas de caducidad y aislamiento.
+
+Comparación de fuente offline: los 444 registros (338 IRL y 106 relacionados) de la copia del 06-11 coinciden exactamente, por tipo, hoja, fila y texto, con los dos JSON combinados. La revisión 14-11 contiene 445 registros: 443 coinciden; una fila IRL fue modificada y una fila PUESTOS fue añadida. Esta equivalencia del contenido de matrices no acredita el cálculo de fórmulas ni la fidelidad PDF. En la prueba de impresión nativa por cargo, 23 de 25 IRL se generaron y 2 se rechazaron por el control de integridad; no se debe desactivar ese control.
