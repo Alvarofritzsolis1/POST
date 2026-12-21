@@ -389,8 +389,17 @@ def main():
                 assert preview.value.status == 200, preview.value.text()[:1000]
                 assert "application/pdf" in preview.value.headers.get("content-type", "")
                 assert "no-store" in preview.value.headers.get("cache-control", "")
-                assert "expected_revision=" + str(corte["revision"]) in urlparse(preview.value.url).query
-                assert preview.value.body().startswith(b"%PDF")
+                assert urlparse(preview.value.url).query == urlencode({"expected_revision": corte["revision"]})
+            expect(popup.value).to_have_url(re.compile(r"^blob:"))
+            # Read the Blob opened by the editor. Chromium's DevTools network
+            # response can omit the binary body even when fetch received it.
+            assert page.evaluate(
+                """async url => {
+                    const pdf = await (await fetch(url)).blob();
+                    return pdf.slice(0, 4).text();
+                }""",
+                popup.value.url,
+            ) == "%PDF"
             popup.value.close()
             expect(studio(page).get_by_role("button", name="PDF del editor", exact=True)).to_be_enabled(timeout=15000)
             call(context, base, STUDIO + "/drafts/" + corte["id"] + "/pdf?expected_revision=" +

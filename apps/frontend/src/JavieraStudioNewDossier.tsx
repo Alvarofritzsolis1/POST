@@ -1,4 +1,4 @@
-import {useEffect,useState} from "react";
+import {useEffect,useId,useState} from "react";
 import {request} from "./api";
 
 type Identity={id:string;name:string;rut:string;origin:"operational"|"documentary"};
@@ -10,6 +10,7 @@ const post=<T,>(endpoint:string,data:unknown)=>request<T>(path+endpoint,{method:
 const err=(e:unknown)=>e instanceof Error?e.message:String(e);
 
 export default function JavieraStudioNewDossier({selected,needsRole,onOpen,onCancel}:{selected:string[];needsRole:boolean;onOpen:(d:Dossier)=>void;onCancel:()=>void}){
+  const formId=useId();
   const [sources,setSources]=useState(empty);
   const [site,setSite]=useState("");
   const [companyChoice,setCompanyChoice]=useState("");
@@ -76,17 +77,44 @@ export default function JavieraStudioNewDossier({selected,needsRole,onOpen,onCan
     {!sourceReady&&!busy&&<button onClick={()=>setRetry(n=>n+1)}>Volver a cargar las opciones</button>}
     <fieldset className="js-fieldset" disabled={busy||!sourceReady} aria-busy={busy}>
     {!company?<><div className="js-fields">
-      <label className="js-form-label">Obra<select disabled={busy} value={site} onChange={e=>{if(companyChoice&&!window.confirm("¿Cambiar de obra y borrar la selección de empresa?"))return;setSite(e.target.value);setSourceReady(false);resetCompany()}}><option value="">Seleccionar obra</option>{sources.sites.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
-      {site&&sourceReady&&<label className="js-form-label">Empresa<select disabled={busy} value={companyChoice} onChange={e=>setCompanyChoice(e.target.value)}><option value="">Seleccionar contratista</option>{sources.companies.map(x=><option key={x.origin+x.id} value={x.origin+":"+x.id}>{x.name} · ficha documental</option>)}{sources.operational_companies.map(x=><option key={x.origin+x.id} value={x.origin+":"+x.id}>{x.name} · existente en obra</option>)}<option value="new">+ Nueva empresa</option></select></label>}
+      <div className="js-form-label">
+        <label htmlFor={formId+"-site"}>Obra</label>
+        <select id={formId+"-site"} disabled={busy} value={site} onChange={e=>{if(companyChoice&&!window.confirm("¿Cambiar de obra y borrar la selección de empresa?"))return;setSite(e.target.value);setSourceReady(false);resetCompany()}}>
+          <option value="">Seleccionar obra</option>
+          {sources.sites.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}
+        </select>
+      </div>
+      {site&&sourceReady&&<div className="js-form-label">
+        <label htmlFor={formId+"-company"}>Empresa</label>
+        <select id={formId+"-company"} disabled={busy} value={companyChoice} onChange={e=>setCompanyChoice(e.target.value)}>
+          <option value="">Seleccionar contratista</option>
+          {sources.companies.map(x=><option key={x.origin+x.id} value={x.origin+":"+x.id}>{x.name} · ficha documental</option>)}
+          {sources.operational_companies.map(x=><option key={x.origin+x.id} value={x.origin+":"+x.id}>{x.name} · existente en obra</option>)}
+          <option value="new">+ Nueva empresa</option>
+        </select>
+      </div>}
       {companyChoice==="new"&&<><label className="js-form-label">Razón social<input value={companyName} onChange={e=>setCompanyName(e.target.value)} placeholder="Nombre de empresa"/></label><label className="js-form-label">RUT empresa (si falta, se marcará después)<input value={companyRut} onChange={e=>setCompanyRut(e.target.value)}/></label></>}
     </div><button className="primary" disabled={busy||!site||!companyChoice||(companyChoice==="new"&&companyName.trim().length<2)} onClick={()=>void saveCompany()}>Continuar con empresa</button></>:<>
     <div className="js-info"><strong>{sources.sites.find(s=>s.id===site)?.name} · {company.name}</strong> <button disabled={busy} onClick={()=>{if(!(personChoice||role||parent)||window.confirm("¿Cambiar de empresa y descartar los datos pendientes del trabajador?"))resetCompany()}}>Cambiar</button></div>
     <div className="js-fields">{!declaration&&<>
-      <label className="js-form-label">Trabajador<select disabled={busy} value={personChoice} onChange={e=>{setPersonChoice(e.target.value);setRole("")}}><option value="">Seleccionar trabajador</option>{people.map(x=><option key={x.origin+x.id} value={x.origin+":"+x.id}>{x.name} · {x.rut||"sin RUT"} · {x.origin==="documentary"?"documental":"obra"}</option>)}<option value="new">+ Nuevo trabajador</option></select></label>
+      <div className="js-form-label">
+        <label htmlFor={formId+"-person"}>Trabajador</label>
+        <select id={formId+"-person"} disabled={busy} value={personChoice} onChange={e=>{setPersonChoice(e.target.value);setRole("")}}>
+          <option value="">Seleccionar trabajador</option>
+          {people.map(x=><option key={x.origin+x.id} value={x.origin+":"+x.id}>{x.name} · {x.rut||"sin RUT"} · {x.origin==="documentary"?"documental":"obra"}</option>)}
+          <option value="new">+ Nuevo trabajador</option>
+        </select>
+      </div>
       {personChoice==="new"&&<><label className="js-form-label">Nombre completo<input value={personName} onChange={e=>setPersonName(e.target.value)}/></label><label className="js-form-label">RUT trabajador<input value={personRut} onChange={e=>setPersonRut(e.target.value)}/></label></>}
       {needsRole&&<label className="js-form-label">Cargo<input maxLength={160} value={role} onChange={e=>setRole(e.target.value)} placeholder="Ej. Carpintero"/></label>}
     </>}
-      <label className="js-form-label">Relación contractual<select value={relationship} onChange={e=>setRelationship(e.target.value)}><option value="contractor">Contratista</option><option value="subcontractor">Subcontratista</option></select></label>
+      <div className="js-form-label">
+        <label htmlFor={formId+"-relationship"}>Relación contractual</label>
+        <select id={formId+"-relationship"} value={relationship} onChange={e=>setRelationship(e.target.value)}>
+          <option value="contractor">Contratista</option>
+          <option value="subcontractor">Subcontratista</option>
+        </select>
+      </div>
       {relationship==="subcontractor"&&<label className="js-form-label">Contratista principal<input value={parent} onChange={e=>setParent(e.target.value)}/></label>}
     </div><button className="primary" disabled={busy||(!declaration&&(!personChoice||(personChoice==="new"&&personName.trim().length<2)))||(relationship==="subcontractor"&&!parent.trim())} onClick={()=>void finish()}>Abrir expediente</button></>}
     </fieldset>
