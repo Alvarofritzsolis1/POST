@@ -269,7 +269,7 @@ def main():
 
             # This uniquely scoped synthetic role has no private preventive matrix.
             # Opt out rather than inheriting unrelated references or warnings.
-            studio(page).get_by_label("Recuperar referencia del cargo", exact=True).uncheck()
+            studio(page).get_by_label("Recuperar referencia del cargo para PTS", exact=True).uncheck()
             activity_input = studio(page).get_by_label("Actividad del PTS", exact=True)
             pts_create = page.locator(".js-create").get_by_role("button", name="Procedimiento de trabajo seguro", exact=True)
             expect(pts_create).to_be_disabled()

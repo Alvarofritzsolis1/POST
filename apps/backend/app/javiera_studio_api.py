@@ -72,10 +72,16 @@ def serialize(row):
     content = Content.model_validate(row.content)
     result = status(row.code, content)
     result["warnings"] = row.provenance.get("reference_warnings", [])
-    if row.code == "irl" and row.provenance.get("reference"):
-        matrices = [b for b in content.blocks if b.kind == "table" and len(b.rows) >= 2 and len(b.rows[0]) >= 4]
-        if not matrices or any(not cell.strip() for b in matrices for r in b.rows for cell in r):
-            result["errors"].append("Completa la matriz de tareas, peligros, riesgos y controles.")
+    if row.code == "irl":
+        from .javiera_irl_dpr import components
+        try:
+            _, _, rows, _ = components(content)
+            source = (row.provenance.get("reference") or {}).get("source_rows", [])
+            expected = sum(item["kind"] == "IRL" for item in source)
+            if len(rows) < expected:
+                result["errors"].append(f"La matriz debe conservar las {expected} actividades del cargo.")
+        except ValueError as error:
+            result["errors"].append(str(error))
     conflict = source_conflict(row.provenance, content)
     if conflict:
         result["errors"].append(conflict)
@@ -219,14 +225,14 @@ def create(ident: str, payload: CreateDraft, user: User = Depends(administrator)
                                     "activity": format_row.activity_scope}
         else:
             content = initial(payload.code, data, payload.activity)
-        if payload.include_reference and payload.code in {"irl", "pts"}:
+        if payload.code == "irl" or (payload.include_reference and payload.code == "pts"):
             ref = catalog_reference()
             extra = import_reference(payload.code, base_role, ref)
             warnings = reference_warnings(payload.code, base_role, ref)
             if not extra and not warnings:
                 warnings = ["No se encontraron referencias para este cargo. Verifica el cargo y prepara otro borrador."]
             provenance["reference_warnings"] = warnings
-            if extra and not format_row:
+            if extra and (not format_row or payload.code == "irl"):
                 integrate(content, payload.code, extra)
                 content = Content.model_validate(content.model_dump())
             elif extra:
@@ -285,6 +291,11 @@ def pdf(ident: str, user: User = Depends(administrator), db: Session = Depends(g
         conflict = source_conflict(row.provenance, content)
         if conflict:
             raise HTTPException(409, conflict)
+        if row.code == "irl":
+            # Never present an incomplete free-layout proof as the official form.
+            errors = serialize(row)["status"]["errors"]
+            if errors:
+                raise HTTPException(422, errors[0])
         raw = render_draft(row.code, content)
     except (RuntimeError, ValueError) as exc:
         raise HTTPException(422, "No se pudo paginar el borrador; revisa la extensión y las tablas.") from exc

@@ -43,16 +43,30 @@ def integrate(content, code, extra):
                 tables.append(block)
             else:
                 groups[3 if block.title.startswith("SUSTANCIAS") else 0].append(block)
+        by_name = {b.section or b.title:b for b in content.blocks}
+        if not all(label in by_name for label in SECTIONS["irl"]):
+            raise ValueError("Faltan apartados del IRL")
+        standard = [by_name[label] for label in SECTIONS["irl"]]
         if tables:
-            content.blocks[1].text = "Consulte los peligros y riesgos de cada tarea en la matriz siguiente."
-            content.blocks[2].text = "Verifique los controles de cada tarea antes de comenzar y manténgalos durante el trabajo."
+            standard[1].text = standard[1].text or "Consulte los peligros y riesgos de cada tarea en la matriz siguiente."
+            if not standard[2].text.strip():
+                from .javiera_studio import import_reference
+                from .javiera_studio_catalog import catalog_reference
+                pts = import_reference("pts", content.values.get("role",""), catalog_reference())
+                method = [b.text for b in pts if "TAREA QUE REALIZA" in b.title or "10.1. EN LAS TAREAS" in b.title]
+                standard[2].text = "\n".join(method) or "Verifique los controles de cada tarea antes de comenzar y manténgalos durante el trabajo."
             for table in tables:
                 for row in table.rows[1:]:
                     row[0] = row[0].partition(" · ")[2] or row[0]
     else:
         groups = [extra[:1], extra[1:2], extra[2:8], extra[8:]]
         tables = []
-    for block, group in zip(content.blocks, groups):
-        if group:
+    for block, group in zip(standard if code == "irl" else content.blocks, groups):
+        if group and not block.text.strip():
             block.text = "\n\n".join(b.title.split(" · ", 1)[-1].strip().capitalize() + ":\n" + b.text for b in group)
-    content.blocks[3:3] = tables
+    if code == "irl":
+        from .javiera_irl_dpr import PRODUCT, COLUMNS
+        if not standard[3].text.strip():
+            standard[3].text = "\n\n".join(name + ":\n" for name in PRODUCT)
+        if not any(b.rows and b.rows[0] == COLUMNS for b in content.blocks):
+            content.blocks[3:3] = tables

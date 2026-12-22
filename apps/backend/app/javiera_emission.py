@@ -81,7 +81,10 @@ def issue(ident: str, order: Order, user: User = Depends(administrator), db: Ses
                 if row.revision != revision:
                     raise HTTPException(409, "El documento cambió. Actualiza antes de emitir.")
                 content = validate(row, dossier)
-                uid = str(uuid5(NAMESPACE_URL, f"javiera/{user.org_id}/{key}/{revision}"))
+                # A previous compact IRL must remain downloadable, but must never
+                # be returned instead of the complete form for the same draft.
+                edition = "/DPR-IRL-03-v8" if row.code == "irl" else ""
+                uid = str(uuid5(NAMESPACE_URL, f"javiera/{user.org_id}/{key}/{revision}{edition}"))
                 previous = db.get(JavieraLocalIssue, uid)
                 if previous:
                     _, path = _file(db, user, uid)

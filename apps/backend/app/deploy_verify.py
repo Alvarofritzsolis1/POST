@@ -17,7 +17,9 @@ from .galancito_memory import aware
 from .galancito_training import WORKER_STALE_SECONDS
 from .galancito_training_models import TrainingWorker
 from .javiera_studio import render_document
-from .javiera_formats import initial
+from .javiera_formats import initial, integrate
+from .javiera_studio_catalog import catalog_reference
+from .javiera_studio import import_reference
 from .migrations.v20_0_0 import MIGRATION_ID
 from .migrations.v20_8_0_ai_control_center import MIGRATION_ID as AI_MIGRATION_ID
 from .migrations.v20_8_1_ai_collaboration import MIGRATION_ID as AI_REVIEW_MIGRATION_ID
@@ -84,10 +86,12 @@ def verify(expected_commit: str):
             if error.code != 401:
                 raise RuntimeError("Respuesta inesperada de autenticación") from None
     sample = initial("irl", {"worker": {"name": "GALANT QA"}, "unused": "PRIVATE_INPUT_MUST_NOT_BE_EXPORTED"})
+    sample.values["role"] = "ESTRUCTURERO METÁLICO"
+    integrate(sample, "irl", import_reference("irl", sample.values["role"], catalog_reference()))
     raw = render_document("irl", sample, folio="QA")
     with fitz.open(stream=raw, filetype="pdf") as document:
         text = "\n".join(page.get_text() for page in document)
-        if "GALANT QA" not in text or "Folio QA" not in text or "BORRADOR" in text:
+        if len(document)!=14 or "DPR-IRL-03" not in text or "GALANT QA" not in text or "Folio QA" not in text or "BORRADOR" in text:
             raise RuntimeError("El PDF nativo no contiene los datos esperados")
         if "PRIVATE_INPUT_MUST_NOT_BE_EXPORTED" in text:
             raise RuntimeError("Se imprimió un campo ajeno al documento")

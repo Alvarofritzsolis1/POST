@@ -404,6 +404,18 @@ def render_draft(code: str, content: Content) -> bytes:
 
 
 def render_document(code: str, content: Content, *, folio: str = "") -> bytes:
+    if code == "irl":
+        from .javiera_irl_dpr import components, render
+        if _date_errors(code, content):
+            raise ValueError("Corrige las fechas del IRL antes de imprimir.")
+        try:
+            components(content)
+        except ValueError:
+            # Un borrador parcial admite maquetación libre. Nunca emitir esa vista.
+            if folio:
+                raise
+        else:
+            return render(content, folio)
     try:
         return _render_draft(code, content, folio=folio, fresh_tables=False)
     except _PdfParityError:
