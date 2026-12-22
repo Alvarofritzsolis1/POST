@@ -1,0 +1,75 @@
+"""Native JAVIERA acceptance against the isolated two-admin stack."""
+import argparse
+import os
+import re
+from copy import deepcopy
+from pathlib import Path
+from urllib.parse import urlparse
+from uuid import uuid4
+
+from playwright.sync_api import expect, sync_playwright
+
+from qa_javiera_studio_browser import STUDIO, call, seed, studio
+
+
+def login(browser, base, email):
+    page = browser.new_page()
+    page.goto(base, wait_until="domcontentloaded")
+    page.get_by_label("Correo electrónico", exact=True).fill(email)
+    page.get_by_label("Contraseña", exact=True).fill(os.environ["GALANT_JAVIERA_QA_PASSWORD"])
+    page.get_by_role("button", name="Ingresar a GALANT").click()
+    expect(page.get_by_role("button", name="Menú de usuario")).to_be_visible(timeout=15000)
+    return page
+
+
+def check(browser, base, output):
+    first = login(browser, base, os.environ["GALANT_JAVIERA_QA_EMAIL"])
+    second = login(browser, base, os.environ["GALANT_JAVIERA_QA_REVIEWER_EMAIL"])
+    a, b, _, draft, _ = seed(first.context, base, uuid4().hex[:8])
+    item = STUDIO + "/drafts/" + draft["id"]
+    assert call(second.context, base, a["path"])[0]["id"] == draft["id"]
+    update = {"expected_revision": draft["revision"], "content": deepcopy(draft["content"])}
+    update["content"]["header"] = "Revisión QA"
+    saved = call(first.context, base, item, "PUT", update)
+    assert saved["revision"] == draft["revision"] + 1
+    call(second.context, base, item, "PUT", update, status=409)
+    call(second.context, base, item + "/pdf?expected_revision=1", status=409)
+    pdf = call(second.context, base, item + "/pdf?expected_revision=" + str(saved["revision"]), raw=True)
+    assert pdf.headers["content-type"].startswith("application/pdf")
+    assert pdf.body().startswith(b"%PDF") and b"%%EOF" in pdf.body()[-128:]
+    assert call(second.context, base, b["path"]) == []
+    call(first.context, base, "/javiera/admin/reviews/reviewers", "PUT", {}, status=404)
+
+    for width in (1440, 390):
+        second.set_viewport_size({"width": width, "height": 844})
+        second.goto(base + "/proyecto-javiera?modo=simple", wait_until="domcontentloaded")
+        cards = studio(second).locator(".js-doc-grid label")
+        expect(cards).to_have_count(10, timeout=15000)
+        proceed = studio(second).get_by_role("button", name="Continuar", exact=True)
+        expect(proceed).to_be_disabled()
+        irl = cards.filter(has_text="Información de riesgos laborales").get_by_role("checkbox")
+        irl.focus()
+        irl.press("Space")
+        expect(irl).to_be_checked()
+        assert second.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        second.screenshot(path=output / f"irl-{width}.png", full_page=True)
+        proceed.click()
+        second.get_by_placeholder("Buscar expediente…").fill(b["name"])
+        expect(studio(second).get_by_role("radio")).to_have_count(1)
+        expect(studio(second).get_by_role("radio")).to_have_accessible_name(
+            re.compile(b["name"]))
+    print("PASS JAVIERA: two sessions, revision conflicts, PDF, IRL, keyboard and mobile")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--url", required=True)
+    parser.add_argument("--output", required=True, type=Path)
+    args = parser.parse_args()
+    if urlparse(args.url).hostname not in ("localhost", "127.0.0.1"):
+        raise SystemExit("Solo QA local aislado")
+    args.output.mkdir(parents=True, exist_ok=True)
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=os.getenv("GALANT_QA_BROWSER_EXECUTABLE") or None)
+        check(browser, args.url.rstrip("/"), args.output)
+        browser.close()

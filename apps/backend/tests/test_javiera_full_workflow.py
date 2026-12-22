@@ -6,7 +6,8 @@ from hashlib import sha256
 
 from sqlalchemy import select
 from app.models import User
-from test_control_api import env, login, create_company
+from javiera_compat import env
+from test_control_api import login, create_company
 from test_platform import rut
 
 

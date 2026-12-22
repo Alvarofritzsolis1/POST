@@ -1,9 +1,4 @@
-"""Catálogo EPP del Excel maestro de Proyecto Javiera.
-
-La hoja original tiene exactamente ocho filas de cantidad (D12:D19).
-Nunca inferir elementos entregados a partir de fechas, texto libre o ejemplos.
-Este módulo no depende del motor PDF y se reutiliza en el formulario y validación.
-"""
+"""Catálogo de equipos de protección personal y cantidades entregadas."""
 from __future__ import annotations
 
 import re
@@ -98,6 +93,27 @@ def epp_quantities(raw: str) -> list[int]:
     if not sum(quantities):
         raise EppInputError("Selecciona al menos un EPP efectivamente entregado y su cantidad.")
     return quantities
+
+
+
+def native_delivery_items(raw: str) -> list[tuple[int, str]]:
+    """Keep the actual equipment names and quantities from the delivery."""
+    items = []
+    for line in re.split(r"[;\n]", raw):
+        if not line.strip():
+            continue
+        match = re.fullmatch(r"([1-9]\d{0,3})(?:\s*[x×]\s*|\s+)(.+)", line.strip(), re.I)
+        if not match:
+            raise EppInputError("Indica cantidad y equipo en cada entrada. Ejemplo: 1 casco; 2 pares de guantes.")
+        name = match.group(2).strip()
+        if not re.search(r"[^\W\d_]", name) or normalize_epp(name) in {
+            "guantes", "mascarilla", "proteccion auditiva/mascarilla", "proteccion", "epp"
+        }:
+            raise EppInputError("Identifica el tipo de equipo. Registra por separado la protección respiratoria y la auditiva.")
+        items.append((int(match.group(1)), name))
+    if not items:
+        raise EppInputError("Registra al menos un equipo efectivamente entregado.")
+    return items
 
 
 def epp_catalog() -> list[dict]:

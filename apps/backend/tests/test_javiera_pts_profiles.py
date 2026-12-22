@@ -1,0 +1,59 @@
+from unicodedata import normalize
+
+import fitz
+
+from app.javiera_formats import initial
+from app.javiera_pts_profiles import apply_profile, profiles, technical_profile
+from app.javiera_studio import render_draft, studio_role
+from app.javiera_studio_catalog import catalog_reference
+
+
+def compact(text):
+    return "".join(normalize("NFKC", text).split())
+
+
+def test_every_catalog_role_has_distinct_verified_printable_stages(tmp_path):
+    roles = list(dict.fromkeys(
+        studio_role(row["cargo"]) for row in catalog_reference()["matrices"] if row["kind"] == "IRL"
+    ))
+    assert len(roles) == 25 and set(roles) == set(profiles())
+    assert len({tuple(tuple(stage) for stage in profile["stages"]) for profile in profiles().values()}) == 25
+    for number, role in enumerate(roles, 1):
+        profile = technical_profile(role)
+        content = initial("pts", {
+            "role": role,
+            "site": {"name": "Obra Mirador del Sur"},
+            "employer": {"name": "Constructora Bosque Sur SpA", "rut": "10.000.111-K"},
+            "event": {
+                "date": "2026-12-01", "pts_code": f"PTS-QA-{number:02}", "pts_version": "1",
+                "technical_owner": "Jefatura de terreno ficticia",
+                "work_front": "Frente demostrativo",
+                "risk_matrix": f"MIPER-QA-{number:02}, rev. 1",
+                "pts_scope": profile["scope"],
+                "control_references": "Caso ilustrativo. Individualizar planos, permisos y controles vigentes antes de ejecutar.",
+                "emergency_plan": "Caso ilustrativo. Completar alarma, ruta y contacto del frente.",
+                "stop_conditions": "Caso ilustrativo. La supervisión documenta la corrección antes de autorizar la reanudación.",
+                "work_closeout": profile["stages"][-1][-1],
+            },
+        }, profile["stages"][0][0] + " y etapas siguientes")
+        content.header = "MUESTRA TÉCNICA · DATOS FICTICIOS · PENDIENTE DE VALIDACIÓN EN OBRA"
+        apply_profile(content, profile)
+        pdf = render_draft("pts", content)
+        path = tmp_path / f"{number:02}-{role.replace('/', '-')}.pdf"
+        path.write_bytes(pdf)
+        with fitz.open(stream=pdf, filetype="pdf") as proof:
+            pages = [compact(page.get_text()) for page in proof]
+            assert all(compact(f"PTS-QA-{number:02}") in page for page in pages), role
+            assert len(pages) == 3, role
+            assert "Verificaciónalcierre" in pages[-1] and "Responsabletécnico" in pages[-1], role
+            for step, hazards, controls, evidence in profile["stages"]:
+                assert any(all(compact(value) in page for value in (step, hazards, controls, evidence))
+                           for page in pages), (role, step)
+            assert compact(profile["resources"]) in "".join(pages), role
+
+
+def test_aliases_resolve_to_the_intended_profiles():
+    assert technical_profile("Maestro albañil") is technical_profile("ALBAÑIL")
+    assert technical_profile("Carpintería en terminaciones") is not technical_profile("Carpintero")
+    assert technical_profile("ELETRICO") is technical_profile("Eléctrico")
+    assert technical_profile("Cargo personalizado") is None

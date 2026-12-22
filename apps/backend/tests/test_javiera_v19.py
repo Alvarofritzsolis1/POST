@@ -11,7 +11,8 @@ from app.javiera_models import JavieraMatrix
 from app.javiera_native import NativeDocumentError, render_native_pdf
 from app.models import User
 from app.ops_models import Contractor, Worker, WorkerAssignment
-from test_control_api import env, login
+from javiera_compat import env
+from test_control_api import login
 from test_platform import rut
 
 ROOT = "/api/v1/javiera/v19"

@@ -11,7 +11,8 @@ from openpyxl import Workbook
 from app.javiera_excel import LayoutError
 from app.javiera_layout_api import source_leaks
 from app import javiera_api
-from test_control_api import env, login
+from javiera_compat import env
+from test_control_api import login
 from test_javiera_full_workflow import _dossier
 
 

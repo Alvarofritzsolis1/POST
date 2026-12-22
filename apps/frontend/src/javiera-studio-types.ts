@@ -1,4 +1,4 @@
-export type Field = {key:string;label:string;type:string;required?:boolean};
+export type Field = {key:string;label:string;type:string;required?:boolean;options?:Record<string,string>};
 export type Catalog = {code:string;area:string;title:string;fields:Field[];required_sections?:string[]};
 export type Block = {section?:string;kind:"text"|"table";title:string;text:string;rows:string[][]};
 export type Content = {title:string;header:string;footer:string;values:Record<string,string>;blocks:Block[];extra_fields?:Field[]};
@@ -6,7 +6,7 @@ export const textBlock=():Block=>({kind:"text",title:"Nuevo apartado",text:"",ro
 export const tableBlock=():Block=>({kind:"table",title:"Nueva tabla",text:"",rows:[["Actividad","Riesgo","Control"],["","",""]]});
 export function pasteTable(text:string):string[][]{
   if(!text.trim())throw new Error("Pega los encabezados y las filas antes de aplicar.");
-  // Excel quotes multiline cells and escapes embedded quotes as doubled quotes.
+  // Tab-separated text supports quoted multiline cells and escapes embedded quotes as doubled quotes.
   const rows:string[][]=[];
   let row:string[]=[], cell="", quoted=false, width=0;
   const endCell=()=>{

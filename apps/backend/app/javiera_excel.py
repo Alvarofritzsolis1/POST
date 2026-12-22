@@ -20,6 +20,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, BadZipFile
 from xml.etree import ElementTree as ET
 import fitz
 from .xlsx_package import preserve_namespaces
+from .javiera_document_quality import LayoutError
 from .rut_format import format_rut, is_rut_field
 
 M = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
@@ -312,11 +313,6 @@ RESTRICTED_PARTS = ("vbaproject.bin", "externallinks/", "connections.xml", "oleo
 # Referencias fijas de empresas mandantes del Excel de origen (no guardar
 # nombres reales ni direcciones dentro del código). Se cambia por mandante real.
 MANDANTE_PATTERN = re.compile(r"CONSTRUCTORA\s+[A-ZÁÉÍÓÚÑ][A-ZÁÉÍÓÚÑ\s]{2,38}\s+(?:LIMITADA|LTDA\.?)\b", re.I)
-
-
-
-class LayoutError(ValueError):
-    pass
 
 
 def validate_xlsx(raw: bytes):

@@ -1,0 +1,76 @@
+{
+  "intro": "Registro para documentar la información sobre los riesgos, medidas preventivas y métodos de trabajo del cargo",
+  "basis": [
+    "Artículo 15 del Decreto Supremo N.º 44",
+    "La empleadora debe garantizar que la persona reciba información oportuna y adecuada antes del inicio de sus labores, conforme a los riesgos del puesto, la matriz y el programa preventivo. Se debe informar nuevamente cuando se incorpore a un proceso nuevo o cambien las tecnologías, los materiales o las sustancias utilizadas."
+  ],
+  "notice": "Usa estas instrucciones junto con los procedimientos, controles y plan de emergencia del frente identificado.",
+  "rules": [
+    [
+      "Seguro de accidentes del trabajo y enfermedades profesionales",
+      "Informa de inmediato a la supervisión si ocurre un accidente o si existe sospecha de enfermedad profesional. La empleadora tramita la DIAT o DIEP con su organismo administrador según corresponda.",
+      "Identifica el centro asistencial del organismo administrador y el procedimiento de atención aplicable a la obra."
+    ],
+    [
+      "Manejo manual de cargas",
+      "Prioriza ayudas mecánicas. Si la manipulación es inevitable y estas no se pueden usar, 25 kg es el máximo general, sujeto a reducción por factores agravantes.",
+      "El máximo sin ayuda mecánica es de 20 kg para menores de 18 años y mujeres, con las medidas de seguridad que correspondan. La carga y descarga manual está prohibida para la trabajadora embarazada."
+    ],
+    [
+      "Emergencias, catástrofes y desastres",
+      "Sigue el plan de la obra. Identifica alarma, rutas, punto de encuentro y responsables del frente. Avisa si una ruta se encuentra obstruida o los medios de respuesta no están disponibles."
+    ],
+    [
+      "Accidentes graves o fatales · Ley 16.744, art. 76 y Compendio SUSESO",
+      "La empleadora suspende de inmediato la faena afectada y evacua cuando corresponda. Notifica de inmediato a la Inspección del Trabajo y a la SEREMI de Salud. Remite además la DIAT al organismo administrador.",
+      "Aplica los criterios vigentes de SUSESO, incluidos los supuestos de reanimación, rescate, caída de más de 1,8 m, pérdida inmediata de una parte del cuerpo, condiciones hiperbáricas o afectación del funcionamiento normal según el número de personas involucradas.",
+      "La faena afectada solo puede reanudarse una vez que el organismo fiscalizador compruebe que se subsanaron las deficiencias."
+    ],
+    [
+      "Elementos de protección personal",
+      "La empleadora entrega sin costo los EPP adecuados al riesgo residual, con certificación vigente o registro ISP según corresponda. Verifica ajuste, estado y compatibilidad antes de usar.",
+      "Registra separadamente entrega, recambio, capacitación y refuerzo según el artículo 13 del DS 44."
+    ],
+    [
+      "Ergonomía de la tarea",
+      "Revisa las exigencias reales de fuerza, posturas, repetición y duración. Implementa las ayudas, ajustes y medidas definidos en la evaluación del puesto."
+    ],
+    [
+      "Prevención de incendios y extintores",
+      "Conoce la alarma y los medios disponibles. La instrucción y el entrenamiento en extintores se registran en la actividad correspondiente conforme al DS 594."
+    ],
+    [
+      "Señalización y segregación",
+      "Respeta la señalización de seguridad, el perímetro de exclusión y las rutas de tránsito y evacuación de la obra."
+    ],
+    [
+      "Análisis de riesgos antes de ejecutar",
+      "Verifica cambios e interferencias al preparar el trabajo. Aplica los análisis, permisos y criterios de detención que determine la obra para esa tarea."
+    ],
+    [
+      "Procedimientos de trabajo seguro",
+      "Utiliza el PTS aplicable a la tarea y sus versiones vigentes. En máquinas y herramientas motrices con riesgo de corte, atrapamiento, lesión o amputación, aplica también los controles de operación, mantención y protecciones previstos en el artículo 10 del DS 44."
+    ],
+    [
+      "Control de energías peligrosas",
+      "Cuando la evaluación lo determine, aplica el procedimiento de aislamiento y verificación establecido para el equipo y el frente, con personal autorizado."
+    ],
+    [
+      "Vigilancia ocupacional",
+      "Aplica los protocolos de vigilancia que correspondan a los agentes y factores de riesgo efectivamente evaluados. Mantén reserva de los datos de salud."
+    ],
+    [
+      "Productos y sustancias",
+      "Identifica los productos reales y consulta la hoja de datos de seguridad y el etiquetado vigentes. Verifica las medidas de almacenamiento, primeros auxilios y control de exposición de cada producto."
+    ]
+  ],
+  "duties": [
+    " Cumplir instrucciones de seguridad, procedimientos de trabajo seguro, señalización y medidas de control definidas por la obra. ",
+    " Usar y cuidar los elementos de protección personal entregados, solicitando reposición cuando estén dañados o no correspondan al riesgo. ",
+    " Informar de inmediato incidentes, accidentes, cuasi accidentes, condiciones inseguras, herramientas defectuosas o interferencias con otros trabajos. ",
+    " No ejecutar trabajos para los que no se encuentre autorizado, capacitado o instruido. ",
+    " Mantener orden y aseo del frente de trabajo, especialmente escombros, clavos, cables, baldes, herramientas y materiales sueltos. ",
+    " Participar en inducciones, charlas, capacitaciones, simulacros y actividades preventivas definidas por la empresa."
+  ],
+  "declaration": "La firma da constancia de la información registrada y de su recepción en la fecha indicada."
+}

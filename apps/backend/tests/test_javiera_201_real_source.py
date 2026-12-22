@@ -9,7 +9,8 @@ from app.config import settings
 from app.javiera_workbook import inventory
 from app.javiera_excel import sheet_files,Q
 from app.xlsx_package import root_namespaces
-from test_control_api import env,login
+from javiera_compat import env
+from test_control_api import login
 
 @pytest.mark.skipif(not os.getenv('GALANT_JAVIERA_SOURCE_XLSX'),reason='Requiere el Excel privado autorizado para QA')
 def test_private_original_import_edit_download_keeps_graphics_and_namespaces(env,monkeypatch,tmp_path):

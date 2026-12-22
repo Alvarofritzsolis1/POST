@@ -24,11 +24,14 @@ export default function JavieraStudioNewDossier({selected,needsRole,onOpen,onCan
   const [role,setRole]=useState("");
   const [relationship,setRelationship]=useState("contractor");
   const [parent,setParent]=useState("");
+  const [parentRut,setParentRut]=useState("");
+  const [principal,setPrincipal]=useState("");
+  const [principalRut,setPrincipalRut]=useState("");
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const [sourceReady,setSourceReady]=useState(false);
   const [retry,setRetry]=useState(0);
-  const dirty=!!(site||companyChoice||personChoice||role||parent);
+  const dirty=!!(site||companyChoice||personChoice||role||parent||principal||principalRut||parentRut);
   useEffect(()=>{
     if(!dirty)return;
     const warn=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue=""};
@@ -37,7 +40,7 @@ export default function JavieraStudioNewDossier({selected,needsRole,onOpen,onCan
   },[dirty]);
   const declaration=selected.includes("sworn_declaration");
   useEffect(()=>{let active=true;setBusy(true);setSourceReady(false);setError("");request<Sources>(path+"/sources"+(site?"?site_id="+encodeURIComponent(site):"")).then(d=>{if(active){setSources(d);setSourceReady(true)}}).catch(e=>{if(active)setError(err(e))}).finally(()=>{if(active)setBusy(false)});return()=>{active=false}},[site,retry]);
-  const resetCompany=()=>{setRole("");setRelationship("contractor");setParent("");setError("");setCompany(null);setCompanyChoice("");setCompanyName("");setCompanyRut("");setPeople([]);setPersonChoice("");setPersonName("");setPersonRut("")};
+  const resetCompany=()=>{setRole("");setRelationship("contractor");setParent("");setParentRut("");setPrincipal("");setPrincipalRut("");setError("");setCompany(null);setCompanyChoice("");setCompanyName("");setCompanyRut("");setPeople([]);setPersonChoice("");setPersonName("");setPersonRut("")};
   const saveCompany=async()=>{
     if(!sourceReady||!site||!companyChoice||busy)return;
     setBusy(true);setError("");
@@ -67,7 +70,9 @@ export default function JavieraStudioNewDossier({selected,needsRole,onOpen,onCan
         return;
       }
       const created=await post<Dossier>("/dossiers",{site_id:site,company_id:company.id,person_id:person?.id||null,relationship,
-        parent_name:relationship==="subcontractor"?parent:null,selected_codes:selected,shared:role.trim()?{role:role.trim()}:{},document_data:{}});
+        parent_name:relationship==="subcontractor"?parent.trim():null,selected_codes:selected,
+        shared:{role:role.trim(),extra:{principal_company:principal.trim(),principal_rut:principalRut.trim(),
+          ...(relationship==="subcontractor"?{direct_contractor_rut:parentRut.trim()}:{})}},document_data:{}});
       onOpen(created);
     }catch(e){setError(err(e))}finally{setBusy(false)}
   };
@@ -115,7 +120,12 @@ export default function JavieraStudioNewDossier({selected,needsRole,onOpen,onCan
           <option value="subcontractor">Subcontratista</option>
         </select>
       </div>
-      {relationship==="subcontractor"&&<label className="js-form-label">Contratista principal<input value={parent} onChange={e=>setParent(e.target.value)}/></label>}
+      <label className="js-form-label">Empresa principal (mandante)<input value={principal} onChange={e=>setPrincipal(e.target.value)}/></label>
+      <label className="js-form-label">RUT de la empresa principal<input value={principalRut} onChange={e=>setPrincipalRut(e.target.value)}/></label>
+      {relationship==="subcontractor"&&<>
+        <label className="js-form-label">Contratista que encarga la subcontrata<input value={parent} onChange={e=>setParent(e.target.value)}/></label>
+        <label className="js-form-label">RUT de ese contratista<input value={parentRut} onChange={e=>setParentRut(e.target.value)}/></label>
+      </>}
     </div><button className="primary" disabled={busy||(!declaration&&(!personChoice||(personChoice==="new"&&personName.trim().length<2)))||(relationship==="subcontractor"&&!parent.trim())} onClick={()=>void finish()}>Abrir expediente</button></>}
     </fieldset>
   </div>

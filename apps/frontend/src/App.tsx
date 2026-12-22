@@ -41,7 +41,7 @@ const GeneralConfiguration = lazy(() => import("./GeneralConfiguration"));
 const AIAdminPanel = lazy(() => import("./AIAdminPanel"));
 const Ine = lazy(() => import("./Ine"));
 const Javiera = lazy(() => import("./Javiera"));
-const JavieraReviewerV17 = lazy(() => import("./JavieraReviewerV17"));
+const JavieraCatalog = lazy(() => import("./JavieraCatalog"));
 const RedDeObras = lazy(() => import("./Network"));
 const ResidentNetwork = lazy(() =>
   import("./Network").then(module => ({default: module.ResidentNetwork}))
@@ -546,7 +546,7 @@ function App() {
   if (user.role === "admin" && !profile) return <StartupSplash />;
   if (user.role === "doc_reviewer") return section === "ine" && hasAccountPermission(user, "ine_read")
     ? <ErrorBoundary name="Histórico INE"><Suspense fallback={<div className="app-loading">Cargando histórico INE…</div>}><Ine user={user} version={version} onBack={() => setSection("home")}/></Suspense></ErrorBoundary>
-    : <div>{hasAccountPermission(user, "ine_read") && <button className="ine-reviewer-entry" type="button" onClick={() => setSection("ine")}>Consultar histórico INE · solo lectura</button>}<ErrorBoundary name="Revisión documental JAVIERA"><Suspense fallback={<div className="app-loading">Cargando mesa documental…</div>}><JavieraReviewerV17 canDecide={hasAccountPermission(user, "review_decide")} onLogout={() => void logout()} /></Suspense></ErrorBoundary></div>;
+    : <div>{hasAccountPermission(user, "ine_read") && <button className="ine-reviewer-entry" type="button" onClick={() => setSection("ine")}>Consultar histórico INE · solo lectura</button>}<ErrorBoundary name="Revisión documental JAVIERA"><Suspense fallback={<div className="app-loading">Cargando mesa documental…</div>}><JavieraCatalog onLogout={() => void logout()} /></Suspense></ErrorBoundary></div>;
   if (section === "javiera_config" && user.role !== "admin") return <main className="panel"><h1>Acceso restringido</h1><button onClick={() => go("home")}>Volver</button></main>;
   if (section === "configuration" && user.role !== "admin") return <main className="panel" style={{ margin: "40px auto", maxWidth: 620 }}><h1>Acceso restringido</h1><p>Configuración General está disponible exclusivamente para administradores.</p><button type="button" onClick={() => { window.history.replaceState({}, "", "/"); setSection("home"); }}>← Volver</button></main>;
   if (section === "ai_admin" && user.role !== "admin") return <main className="panel" style={{ margin: "40px auto", maxWidth: 620 }}><h1>Acceso restringido</h1><p>Las herramientas de IA están disponibles solo para administradores.</p><button type="button" onClick={() => { window.history.replaceState({}, "", "/"); setSection("home"); }}>Volver al inicio</button></main>;
@@ -694,7 +694,7 @@ function App() {
           </button>
           <div className="v16-account-cluster">
             <NetworkAccountMenu user={user} logout={() => void logout()} openNetwork={() => go("network")} openSettings={() => go("settings")} openUsersSignal={networkUsersSignal} />
-            {user.role === "admin" && section === "javiera" && <button type="button" className="v16-automation-entry" onClick={() => go("javiera_config")} title="Editar documentos, matrices y reglas de JAVIERA" aria-label="Configuración de automatización"><SettingsIcon size={16} /> <span>Configuración de automatización</span></button>}
+            {user.role === "admin" && section === "javiera" && <button type="button" className="v16-automation-entry" onClick={() => go("javiera_config")} title="Editar formatos de JAVIERA" aria-label="Configuración de automatización"><SettingsIcon size={16} /> <span>Configuración de automatización</span></button>}
           </div>
         </header>
         <div className="page galant-page-view" key={section}>

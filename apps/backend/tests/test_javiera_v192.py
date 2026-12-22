@@ -4,7 +4,8 @@ from sqlalchemy import func, select
 from app.javiera_native_edit import NativeHtmlError, validate_native_html
 from app.javiera_models import JavieraDossier, JavieraMatrix
 from app.ops_models import Worker, Contractor, WorkerAssignment
-from test_control_api import env, login
+from javiera_compat import env
+from test_control_api import login
 import pytest
 
 

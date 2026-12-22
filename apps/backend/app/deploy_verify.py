@@ -1,8 +1,6 @@
 """Post-deploy checks with synthetic bytes only; no production records are written."""
 import argparse
-import base64
 from datetime import timedelta
-import io
 import json
 from pathlib import Path
 import tempfile
@@ -11,16 +9,17 @@ from urllib.error import HTTPError
 from urllib.request import urlopen
 
 import fitz
-from openpyxl import Workbook, load_workbook
 from sqlalchemy import inspect
 
-from . import cli  # Register the complete, additive schema.
 from .config import settings
 from .db import SessionLocal, engine
 from .galancito_memory import aware
 from .galancito_training import WORKER_STALE_SECONDS
 from .galancito_training_models import TrainingWorker
-from .javiera_workbook import warm_convert
+from .javiera_irl_dpr import PRODUCT
+from .javiera_studio import SECTIONS, import_reference, render_document
+from .javiera_formats import initial, integrate
+from .javiera_studio_catalog import catalog_reference
 from .migrations.v20_0_0 import MIGRATION_ID
 from .migrations.v20_8_0_ai_control_center import MIGRATION_ID as AI_MIGRATION_ID
 from .migrations.v20_8_1_ai_collaboration import MIGRATION_ID as AI_REVIEW_MIGRATION_ID
@@ -77,7 +76,7 @@ def verify(expected_commit: str):
         stream.seek(0)
         if stream.read() != b"galant-private-storage-check":
             raise RuntimeError("El almacenamiento privado no permite lectura y escritura")
-    for path in ("/api/v1/javiera/workbook", "/api/v1/javiera/dossiers",
+    for path in ("/api/v1/javiera/studio/catalog", "/api/v1/javiera/v166/dossiers",
                  "/api/v1/admin/ai/bootstrap",
                  "/api/v1/admin/ai/real-learning/plan"):
         try:
@@ -86,35 +85,32 @@ def verify(expected_commit: str):
         except HTTPError as error:
             if error.code != 401:
                 raise RuntimeError("Respuesta inesperada de autenticación") from None
-    book = Workbook()
-    inputs = book.active
-    inputs.title = "Inputs"
-    inputs["A1"] = 7
-    inputs["A2"] = "PRIVATE_INPUT_MUST_NOT_BE_EXPORTED"
-    output = book.create_sheet("Deployment")
-    output["A1"] = "GALANT QA"
-    output.column_dimensions["A"].width = 45
-    output["A2"] = "='Inputs'!A1*2"
-    output.print_area = "A1:B3"
-    raw = io.BytesIO()
-    book.save(raw)
-    result = warm_convert(raw.getvalue(), ["Deployment"])
-    calculated = load_workbook(io.BytesIO(base64.b64decode(result["calculated"], validate=True)), data_only=True)
-    if calculated["Deployment"]["A2"].value != 14:
-        raise RuntimeError("Calc no ha recalculado las referencias entre hojas")
-    pdf = base64.b64decode(result["pdf"], validate=True)
-    with fitz.open(stream=pdf, filetype="pdf") as document:
-        text = "\n".join(page.get_text() for page in document)
-        if len(document) != 1 or "GALANT QA" not in text or "14" not in text:
-            raise RuntimeError("El PDF sintético no coincide con el Excel recalculado")
-        if "PRIVATE_INPUT_MUST_NOT_BE_EXPORTED" in text:
-            raise RuntimeError("Calc exportó una hoja no seleccionada")
+    verify_native_pdf()
     return {"version": VERSION, "commit": SOURCE_COMMIT, "migration": MIGRATION_ID,
             "ai_migration": AI_MIGRATION_ID, "ai_review_migration": AI_REVIEW_MIGRATION_ID,
             "real_learning_migration": REAL_LEARNING_MIGRATION_ID,
             "private_storage": "ok", "anonymous_access": "blocked",
-            "calc_recalculation": "ok", "selected_sheet_pdf": "ok",
-            "calc_engine_ms": result.get("engine_ms")}
+            "native_pdf": "ok"}
+
+
+def verify_native_pdf():
+    sample = initial("irl", {"worker": {"name": "GALANT QA"}, "unused": "PRIVATE_INPUT_MUST_NOT_BE_EXPORTED"})
+    sample.values["role"] = "ESTRUCTURERO METÁLICO"
+    integrate(sample, "irl", import_reference("irl", sample.values["role"], catalog_reference()))
+    product = next(block for block in sample.blocks if block.section == SECTIONS["irl"][3])
+    product.text = "\n".join(
+        f"{label}:\nDato sintético QA-{index:02d}"
+        for index, label in enumerate(PRODUCT, 1)
+    )
+    raw = render_document("irl", sample, folio="QA")
+    with fitz.open(stream=raw, filetype="pdf") as document:
+        text = "\n".join(page.get_text() for page in document)
+        if len(document) != 12 or "DPR-IRL-03" not in text or "GALANT QA" not in text or "Folio QA" not in text or "BORRADOR" in text:
+            raise RuntimeError("El PDF nativo no contiene los datos esperados")
+        if any(f"QA-{index:02d}" not in text for index in range(1, len(PRODUCT) + 1)):
+            raise RuntimeError("El PDF nativo omitió datos de la ficha de seguridad")
+        if "PRIVATE_INPUT_MUST_NOT_BE_EXPORTED" in text:
+            raise RuntimeError("Se imprimió un campo ajeno al documento")
 
 
 if __name__ == "__main__":

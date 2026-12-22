@@ -12,14 +12,12 @@ from __future__ import annotations
 import argparse
 from copy import deepcopy
 from datetime import datetime, timezone
-from io import BytesIO
 import json
 import os
 from pathlib import Path
 import re
 from urllib.parse import urlencode, urlparse
 from uuid import uuid4
-from zipfile import ZipFile
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -83,7 +81,7 @@ def studio(page):
 
 def select_documents(page):
     expect(page.locator(".js-doc-grid label")).to_have_count(10)
-    for title in ("PTS", "Inducción de Prevención para contratistas"):
+    for title in ("Procedimiento de trabajo seguro", "Inducción de contratistas"):
         card = page.locator(".js-doc-grid label").filter(has=page.get_by_text(title, exact=True))
         expect(card).to_have_count(1)
         card.locator("input[type=checkbox]").check()
@@ -103,7 +101,7 @@ def open_person(page, dossier):
 
 def open_studio(page, base):
     page.goto(base + "/proyecto-javiera", wait_until="domcontentloaded")
-    page.get_by_role("button", name=re.compile("Abrir nuevo centro de edición")).click()
+    expect(page.locator(".js-studio")).to_be_visible()
     expect(studio(page).get_by_role("heading", name="¿Qué documentos necesitas?", exact=True)).to_be_visible()
 
 
@@ -260,28 +258,10 @@ def main():
             checks["format_revision_and_conflict"] = "PASS"
 
             open_studio(page, base)
-            studio(page).get_by_role("button", name="Configuración", exact=True).click()
-            settings = studio(page).get_by_role("dialog", name="Descargar datos de Javiera", exact=True)
-            expect(settings).to_be_visible()
-            settings.get_by_role("combobox").select_option("revision")
-            settings.get_by_placeholder("Todos los cargos").fill(role)
-            with page.expect_download() as download:
-                settings.get_by_role("button", name="Descargar ZIP", exact=True).click()
-            assert download.value.suggested_filename == "javiera-revision.zip"
-            with ZipFile(BytesIO(download.value.path().read_bytes())) as archive:
-                assert "borradores.json" in archive.namelist()
-                assert "personas.json" not in archive.namelist()
-                assert len(json.loads(archive.read("borradores.json"))) == 1
-                for name in archive.namelist():
-                    if name.endswith(".json"):
-                        assert a["name"].encode() not in archive.read(name), name
-            # Download event can arrive just before the dialog leaves its busy
-            # state. Wait for the actual dialog close control to be enabled.
-            close = settings.get_by_role("button", name="Cerrar configuración", exact=True)
-            expect(close).to_be_enabled()
-            close.click()
-            expect(settings).not_to_be_visible()
-            checks["actual_review_zip_redaction"] = "PASS"
+            expect(studio(page).get_by_text("Historial de emisiones", exact=True)).to_be_visible()
+            expect(page.get_by_text("Abrir nuevo centro de edición", exact=True)).to_have_count(0)
+            call(context, base, STUDIO + "/export", status=404)
+            checks["native_home_and_retired_export"] = "PASS"
             select_documents(page)
             checks["guided_document_selection"] = "PASS"
             test_dossier_race(page, context, base, a, b, draft_a)
@@ -289,9 +269,9 @@ def main():
 
             # This uniquely scoped synthetic role has no private preventive matrix.
             # Opt out rather than inheriting unrelated references or warnings.
-            studio(page).get_by_label("Recuperar referencia del cargo", exact=True).uncheck()
+            studio(page).get_by_label("Cargar pauta técnica del cargo para PTS", exact=True).uncheck()
             activity_input = studio(page).get_by_label("Actividad del PTS", exact=True)
-            pts_create = page.locator(".js-create").get_by_role("button", name="PTS", exact=True)
+            pts_create = page.locator(".js-create").get_by_role("button", name="Procedimiento de trabajo seguro", exact=True)
             expect(pts_create).to_be_disabled()
             activity_input.fill(activity_corte)
             studio(page).get_by_role("button", name="Preparar seleccionados", exact=True).click()
@@ -321,6 +301,19 @@ def main():
             field(page, "event.date").fill("2026-12-20")
             field(page, "extra.representative_name").fill("Representante QA")
             field(page, "extra.representative_rut").fill(rep_rut)
+            for key, value in {
+                "event.pts_code": "PTS-QA",
+                "event.pts_version": "1",
+                "event.technical_owner": "Responsable técnico de prueba",
+                "event.work_front": "Frente de prueba",
+                "event.risk_matrix": "MIPER sintética rev. 2",
+                "event.control_references": "Permisos, planos y controles sintéticos",
+                "event.emergency_plan": "Plan QA · Ruta A · Zona segura B",
+                "event.pts_scope": "Solo corte de madera en el banco del taller. Excluye montaje y trabajo en altura.",
+                "event.stop_conditions": "Detener si cambia el frente. La jefatura verifica la reanudación.",
+                "event.work_closeout": "La supervisión registra el cierre del frente.",
+            }.items():
+                field(page, key).fill(value)
             corte = saved(page, corte["id"])
             assert corte["revision"] == 2
             assert not corte["status"]["missing_fields"], corte["status"]
@@ -345,14 +338,19 @@ def main():
 
             # A malformed nonempty value is not a complete/green state, even
             # before saving; save can retain a draft but never declare validation.
-            field(page, "worker.rut").fill("RUT-INVALIDO")
+            expect(field(page, "worker.rut")).to_have_attribute("readonly", "")
+            changed = deepcopy(corte["content"])
+            changed["values"]["worker.rut"] = "RUT-INVALIDO"
+            call(context, base, STUDIO + "/drafts/" + corte["id"], "PUT",
+                 {"expected_revision": corte["revision"], "content": changed}, status=409)
+            field(page, "extra.principal_rut").fill("RUT-INVALIDO")
             expect(control.locator(".js-count.green")).to_have_count(0)
             corte = saved(page, corte["id"])
-            assert any(e.startswith("worker.rut:") for e in corte["status"]["errors"]), corte["status"]
-            expect(field(page, "worker.rut")).to_have_attribute("aria-invalid", "true")
+            assert any(e.startswith("extra.principal_rut:") for e in corte["status"]["errors"]), corte["status"]
+            expect(field(page, "extra.principal_rut")).to_have_attribute("aria-invalid", "true")
             expect(page.locator(".js-fields").get_by_text(re.compile("RUT inválido"))).to_be_visible()
             expect(control.locator(".js-count.green")).to_have_count(0)
-            field(page, "worker.rut").fill(b["rut"])
+            field(page, "extra.principal_rut").fill("")
             corte = saved(page, corte["id"])
             assert not corte["status"]["errors"]
             checks["invalid_nonempty_value_never_false_green"] = "PASS"
@@ -386,7 +384,7 @@ def main():
             with context.expect_page() as popup:
                 with page.expect_response(lambda r: r.request.method == "GET" and
                                           urlparse(r.url).path.endswith("/studio/drafts/" + corte["id"] + "/pdf")) as preview:
-                    studio(page).get_by_role("button", name="PDF del editor", exact=True).click()
+                    studio(page).get_by_role("button", name="Vista previa", exact=True).click()
                 assert preview.value.status == 200, preview.value.text()[:1000]
                 assert "application/pdf" in preview.value.headers.get("content-type", "")
                 assert "no-store" in preview.value.headers.get("cache-control", "")
@@ -402,43 +400,26 @@ def main():
                 popup.value.url,
             ) == "%PDF"
             popup.value.close()
-            expect(studio(page).get_by_role("button", name="PDF del editor", exact=True)).to_be_enabled(timeout=15000)
+            expect(studio(page).get_by_role("button", name="Vista previa", exact=True)).to_be_enabled(timeout=15000)
             call(context, base, STUDIO + "/drafts/" + corte["id"] + "/pdf?expected_revision=" +
                  str(corte["revision"] - 1), status=409)
             checks["preview_pins_revision_and_returns_real_pdf"] = "PASS"
 
 
             draft_row(page, "Inducción").click()
-            expect(studio(page).get_by_role("button", name="Editar documento", exact=True)).to_be_disabled()
-            expect(studio(page).get_by_role("button", name="PDF del editor", exact=True)).to_have_count(0)
+            expect(studio(page).get_by_role("button", name="Editar documento", exact=True)).to_be_enabled()
+            expect(studio(page).get_by_role("button", name="Vista previa", exact=True)).to_be_enabled()
             field(page, "event.date").fill("2026-12-21")
             induction = saved(page, induction["id"])
-            assert induction["content"]["values"]["event.date"] == "2026-12-21"
             item = STUDIO + "/drafts/" + induction["id"]
             changed = deepcopy(induction["content"])
-            changed["header"] = "DIAGRAMACIÓN NO AUTORIZADA " + suffix
-            call(context, base, item, "PUT", {"expected_revision": induction["revision"], "content": changed}, status=409)
-            call(context, base, item + "/pdf", status=409)
-            call(context, base, item + "/original-pdf", "POST", {"expected_revision": induction["revision"] - 1}, status=409)
-            # No private workbook publication is configured on the fresh QA
-            # organization. A saved revision must surface that real API guard.
-            with context.expect_page() as original_tab:
-                with page.expect_response(lambda r: r.request.method == "POST" and
-                                          urlparse(r.url).path.endswith("/studio/drafts/" + induction["id"] + "/original-pdf")) as original_pdf:
-                    studio(page).get_by_role("button", name="PDF con formato del libro", exact=True).click()
-                assert original_pdf.value.status == 409, original_pdf.value.text()[:1000]
-                assert original_pdf.value.request.post_data_json == {"expected_revision": induction["revision"]}
-            expect(page.locator(".js-original [role=alert]")).to_contain_text("publicado")
-            if not original_tab.value.is_closed():
-                original_tab.value.close()
-            current = next(d for d in call(context, base, b["path"]) if d["id"] == induction["id"])
-            assert current["content"] == induction["content"] and current["revision"] == induction["revision"]
-            original = call(context, base, STUDIO + "/formats/induction")
-            call(context, base, STUDIO + "/formats/induction", "PUT", {
-                "expected_revision": original["revision"], "content": original["content"],
-            }, status=409)
-            checks["induction_data_only_layout_and_pdf_api_protected"] = "PASS"
-            page.screenshot(path=str(args.output / "studio-induccion-protegida.png"), full_page=True)
+            changed["header"] = "INDUCCIÓN QA " + suffix
+            updated = call(context, base, item, "PUT", {"expected_revision": induction["revision"], "content": changed})
+            assert updated["content"]["header"] == changed["header"]
+            assert call(context, base, item + "/pdf", raw=True).body().startswith(b"%PDF")
+            call(context, base, item + "/original-pdf", "POST", {"expected_revision": induction["revision"]}, status=404)
+            checks["native_induction_layout_and_pdf"] = "PASS"
+            page.screenshot(path=str(args.output / "studio-induccion.png"), full_page=True)
             page.set_viewport_size({"width": 390, "height": 844})
             expect(page.locator(".js-work")).to_be_visible()
             page.screenshot(path=str(args.output / "studio-mobile.png"), full_page=True)
@@ -486,7 +467,7 @@ def main():
             (args.output / "studio-report.json").write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
             context.close()
             browser.close()
-    print("PASS: JAVIERA Studio — selección guiada, identidad, PTS, revisión, pendientes e inducción protegida")
+    print("PASS: JAVIERA Studio — selección guiada, identidad, PTS, revisión, pendientes e inducción nativa")
 
 
 if __name__ == "__main__":

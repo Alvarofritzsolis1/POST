@@ -2,7 +2,8 @@ import json
 from io import BytesIO
 from zipfile import ZipFile
 
-from test_control_api import env, login
+from javiera_compat import env
+from test_control_api import login
 from test_javiera_v166 import setup_dossier
 
 ROOT = "/api/v1/javiera/studio"

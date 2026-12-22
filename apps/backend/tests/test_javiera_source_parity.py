@@ -16,7 +16,7 @@ from app.javiera_models import JavieraDossier
 from app.javiera_workbook import digest, pack
 from app.javiera_workbook_models import JavieraWorkbook, JavieraWorkbookHead
 from app.models import User
-from test_control_api import env
+from javiera_compat import env
 from test_javiera_full_workflow import _dossier
 from test_javiera_workbook import prepare
 

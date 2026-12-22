@@ -23,7 +23,7 @@ class NativeStudioTests(unittest.TestCase):
         self.assertIn("role", result["missing_fields"])
         self.assertNotIn("worker.name", result["missing_fields"])
         self.assertFalse(result["can_issue"])
-        self.assertTrue(result["requires_review"])
+        self.assertFalse(result["requires_review"])
 
     def test_multiple_pts_have_distinct_activity_and_content(self):
         a = seed_content("pts", {"role": "Carpintero"}, activity="Moldaje")
@@ -60,7 +60,7 @@ class NativeStudioTests(unittest.TestCase):
                 self.assertIn("BORRADOR - NO VALIDADO", page.get_text())
             self.assertIn("Persona <script>", pdf[0].get_text())
 
-    def test_custom_fields_and_protected_induction(self):
+    def test_custom_fields_and_native_induction(self):
         form = seed_content("irl", {})
         form.extra_fields = [ExtraField(key="custom.licencia", label="Licencia", type="date"),
                              ExtraField(key="custom.observacion", label="Observación", required=False)]
@@ -68,8 +68,7 @@ class NativeStudioTests(unittest.TestCase):
         self.assertNotIn("custom.observacion", status("irl", form)["missing_fields"])
         form.values["custom.licencia"] = "2026-02-31"
         self.assertIn("custom.licencia: fecha inválida", status("irl", form)["errors"])
-        with self.assertRaises(ValueError):
-            render_draft("induction", seed_content("induction", {}))
+        self.assertTrue(render_draft("induction", seed_content("induction", {})).startswith(b"%PDF"))
 
     def test_table_rectangular_limits(self):
         with self.assertRaises(ValueError):

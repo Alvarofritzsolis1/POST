@@ -12,7 +12,8 @@ from app.javiera_logic import normalize_cargo
 from app.javiera_v194_api import lookup_role
 from app.javiera_workbook import resolve_workbook_role
 from app.ops_models import Contractor, ContractorWorksite, Worker, WorkerAssignment
-from test_control_api import env, login, create_company
+from javiera_compat import env
+from test_control_api import login, create_company
 from test_platform import rut
 
 

@@ -8,7 +8,8 @@ from types import SimpleNamespace
 
 from app import javiera_v195_api as visual
 from app.javiera_irl_render_context import original_context
-from test_control_api import env, login
+from javiera_compat import env
+from test_control_api import login
 
 ROOT = "/api/v1/javiera/v195"
 SOURCE = "a" * 64
@@ -162,8 +163,8 @@ def test_unapproved_excel_layout_cannot_publish_or_override_original_images(env,
     assert "approved_editable_blocks" not in edited
 
 
-def test_designated_doc_reviewer_can_sign_and_admin_can_publish(env, monkeypatch):
-    """Cuentas reviewer pueden aprobar; el autor admin no firma lo suyo."""
+def test_only_designated_admin_can_sign_legacy_blocks(env, monkeypatch):
+    """La firma requiere una cuenta administradora independiente."""
     from sqlalchemy import select
     from app.models import User
     from app.security import hash_password
@@ -192,7 +193,11 @@ def test_designated_doc_reviewer_can_sign_and_admin_can_publish(env, monkeypatch
     assert draft.status_code == 200, draft.text
     revision_id = draft.json()["id"]
 
-    # Un revisor con rol distinto al administrador tiene acceso a su checklist.
+    reviewer_headers = login(client, "reviewer@example.cl")
+    assert client.get(ROOT + "/irl-blocks/review-queue").status_code == 403
+    assert client.post("/api/v1/javiera/admin/reviews/signoff", headers=reviewer_headers, json={}).status_code == 403
+    with sessions.begin() as db:
+        db.get(User, reviewer.id).role = "admin"
     reviewer_headers = login(client, "reviewer@example.cl")
     checklist = client.get("/api/v1/javiera/admin/reviews/checklists",
                            headers=reviewer_headers)

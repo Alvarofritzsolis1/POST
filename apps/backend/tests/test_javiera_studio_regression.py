@@ -47,8 +47,6 @@ class StudioRegressionTests(unittest.TestCase):
     def test_print_formats_keep_custom_values_separate_from_their_labels(self):
         for record in catalog():
             code = record["code"]
-            if code == "induction":
-                continue
             with self.subTest(code=code):
                 draft = seed_content(code, {})
                 draft.extra_fields = [ExtraField(key="custom.referencia", label="Referencia documental breve")]

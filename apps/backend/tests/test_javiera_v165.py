@@ -12,7 +12,8 @@ from app.javiera_logic import (
 from app.javiera_layout_api import matrix_sections
 from app.javiera_models import JavieraMatrix, JavieraTemplate
 from app.models import User
-from test_control_api import env, login, create_company
+from javiera_compat import env
+from test_control_api import login, create_company
 
 
 @pytest.mark.parametrize("raw,expected",[

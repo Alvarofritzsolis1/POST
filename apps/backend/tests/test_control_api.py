@@ -2,6 +2,7 @@
 from datetime import date
 from io import BytesIO
 
+from contextlib import contextmanager
 import pytest
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
@@ -20,6 +21,12 @@ from app.security import hash_password
 
 @pytest.fixture
 def env(monkeypatch):
+    with environment(monkeypatch) as value:
+        yield value
+
+
+@contextmanager
+def environment(monkeypatch):
     monkeypatch.setenv("APP_SECRET", "s"*96)
     monkeypatch.setenv("SECURE_COOKIES", "false")
     settings.cache_clear()

@@ -14,7 +14,8 @@ from app.javiera_models import JavieraDossier, JavieraIssue
 from app.javiera_workbook import (digest, edit_workbook, inventory, read_sheet, repair_master, clean_master,
                                   roles, validate_calculated, irl_continuations, scope_calculation)
 from app.javiera_workbook_models import JavieraWorkbook
-from test_control_api import env, login
+from javiera_compat import env
+from test_control_api import login
 from test_javiera_excel_layout import sample_xlsx
 from test_javiera_full_workflow import _dossier
 

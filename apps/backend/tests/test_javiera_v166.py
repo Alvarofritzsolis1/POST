@@ -1,8 +1,8 @@
 """Regression: document preparation must never create operational personnel or companies."""
 import fitz
-from fastapi import HTTPException
+from pathlib import Path
 from sqlalchemy import func, select, inspect
-from app.javiera_models import JavieraTemplate
+from app.javiera_logic import DOCUMENT_BY_CODE
 from app.javiera_v166_models import JavieraLocalCompany, JavieraLocalPerson, JavieraLocalIssue, JavieraLocalBatch
 from app.models import User
 from app.ops_models import Contractor, Worker, WorkerAssignment
@@ -58,108 +58,83 @@ def test_documentary_identity_is_not_a_worker_or_contractor(env):
     assert client.get(BASE + "/sources?company_id=" + company["id"]).status_code == 404
 
 
+STUDIO = "/api/v1/javiera/studio"
+
+
+def prepare_transfer(client, headers, doc, address):
+    path = STUDIO + "/dossiers/" + doc["id"]
+    draft = client.post(path+"/drafts", headers=headers, json={"code":"transfer_addendum"}).json()
+    content = draft["content"]
+    content["values"].update({"extra.site_address":address,"extra.employer_city":"Santiago",
+                              "event.date":"2026-11-09", "contract.original_ref": "Contrato de prueba",
+                              "contract.origin": "Obra anterior", "extra.representative_name": "Ana Ejemplo"})
+    saved = client.put(STUDIO+"/drafts/"+draft["id"], headers=headers,
+                       json={"expected_revision":1,"content":content}).json()
+    assert saved["status"]["can_issue"], saved["status"]
+    return {"id":draft["id"],"revision":saved["revision"]}
+
+
 def test_documentary_multi_issue_packet_reuse_and_immutable_reissue(env):
     client, sessions = env
     headers = login(client, "a@example.cl")
-    company, person, doc, payload = setup_dossier(client, headers)
-    with sessions.begin() as db:
-        user = db.scalar(select(User).where(User.email == "a@example.cl"))
-        for code, event, text in [
-            ("labor_contract", "ingreso", "Contrato sintético de prueba"),
-            ("transfer_addendum", "traslado", "Anexo sintético de prueba"),
-        ]:
-            db.add(JavieraTemplate(
-                org_id=user.org_id, code=code, area="Zona Subcontratos",
-                title=text, body=text + " de {{worker.name}} para {{employer.name}} en {{site.name}}.",
-                fields=["worker.name", "employer.name", "site.name"], published_version=1))
-    check = client.get(BASE + "/dossiers/" + doc["id"] + "/eligibility")
-    assert check.status_code == 200, check.text
-    assert all(x["can_issue"] for x in check.json()["documents"]), check.json()
-    result = client.post(BASE + "/issue/batch", headers=headers,
-                         json={"dossier_id": doc["id"], "codes": payload["selected_codes"]})
-    assert result.status_code == 200, result.text
-    assert result.json()["issued"] == 2
-    pdf = client.get(result.json()["pdf_url"])
-    assert pdf.status_code == 200
-    with fitz.open(stream=pdf.content, filetype="pdf") as file:
-        text = " ".join(page.get_text() for page in file)
-        assert len(file) >= 2
-        assert "Contrato sintético" in text and "Anexo sintético" in text
-    from pathlib import Path
+    _, _, doc, payload = setup_dossier(client, headers)
+    path = STUDIO + "/dossiers/" + doc["id"] + "/issue"
+    items = [prepare_transfer(client,headers,doc,value) for value in ("Destino uno","Destino dos")]
+    def emit():
+        result = client.post(path, headers=headers, json={"documents":items})
+        assert result.status_code == 200, result.text
+        return result.json()
+    first = emit()
+    assert emit()["url"] == first["url"]
+    with fitz.open(stream=client.get(first["url"]).content, filetype="pdf") as pdf:
+        assert len(pdf)==2
+        assert "Destino uno" in pdf[0].get_text() and "Destino dos" in pdf[1].get_text()
     with sessions() as db:
-        batch = db.get(JavieraLocalBatch, result.json()["id"])
-        assert any(r.get("package_sha256") for r in batch.results)
+        batch = db.get(JavieraLocalBatch, first["url"].split("/")[-2])
+        assert batch.results[0]["package_sha256"]
         package_path = Path(batch.storage_path)
-    package_path.write_bytes(package_path.read_bytes() + b"\n% altered package fixture")
-    assert client.get(result.json()["pdf_url"]).status_code == 409
-    initial_ids = [r["id"] for r in result.json()["results"]]
-    repeat = client.post(BASE + "/issue/batch", headers=headers,
-                         json={"dossier_id": doc["id"], "codes": payload["selected_codes"]})
-    assert repeat.status_code == 200
-    assert all(x["reused"] for x in repeat.json()["results"])
-    assert [r["id"] for r in repeat.json()["results"]] == initial_ids
-    edited = {**payload, "dossier_id": doc["id"], "expected_revision": doc["revision"],
-              "shared": {**payload["shared"], "contract": {
-                  **payload["shared"]["contract"], "salary": "910000"}}}
-    revised = client.post(BASE + "/dossiers", headers=headers, json=edited)
-    assert revised.status_code == 200, revised.text
-    # Una corrección de datos reales no exige aprobar otra vez el documento.
-    # Su nuevo hash crea un PDF inmutable y registra un motivo técnico.
-    correction = client.post(BASE + "/issue/batch", headers=headers,
-                                 json={"dossier_id": doc["id"], "codes": ["labor_contract"]})
-    assert correction.status_code == 200, correction.text
-    assert correction.json()["issued"] == 1
-    assert correction.json()["results"][0]["id"] not in initial_ids
-    repeat_reissue = client.post(BASE + "/issue/batch", headers=headers,
-        json={"dossier_id": doc["id"], "codes": ["labor_contract"]})
-    assert repeat_reissue.json()["results"][0]["reused"] is True
-    assert repeat_reissue.json()["results"][0]["id"] == correction.json()["results"][0]["id"]
-    assert client.get(BASE + "/issues/" + initial_ids[0] + "/pdf").status_code == 200
+    package_path.write_bytes(package_path.read_bytes() + b"altered")
+    assert client.get(first["url"]).status_code == 409
+    original = first["documents"][0]["id"]
+    saved = client.get(STUDIO+"/dossiers/"+doc["id"]+"/drafts").json()
+    content = next(d["content"] for d in saved if d["id"] == items[0]["id"])
+    content["values"]["extra.site_address"] = "Destino actualizado"
+    update = client.put(STUDIO+"/drafts/"+items[0]["id"],headers=headers,
+                        json={"expected_revision":2,"content":content})
+    assert update.status_code==200
+    assert client.post(path,headers=headers,json={"documents":items}).status_code==409
+    items[0]["revision"] = 3
+    changed = emit()
+    assert changed["documents"][0]["id"] != original
+    assert changed["documents"][1] == first["documents"][1]
+    assert client.get(BASE+"/issues/"+original+"/pdf").status_code == 200
     with sessions() as db:
         assert db.scalar(select(func.count(JavieraLocalIssue.id))) == 3
 
 
 def test_single_download_reuses_issue_and_preflight_blocks_bad_pdf(env, monkeypatch):
-    from app import javiera_v166_api as api
+    from app import javiera_studio
     client, sessions = env
     headers = login(client, "a@example.cl")
     _, _, dossier, _ = setup_dossier(client, headers)
-    with sessions.begin() as db:
-        user = db.scalar(select(User).where(User.email == "a@example.cl"))
-        db.add(JavieraTemplate(
-            org_id=user.org_id, code="labor_contract", area="Zona Subcontratos",
-            title="Contrato sintético aprobado",
-            body="Contrato sintético aprobado de {{worker.name}} para {{employer.name}}.",
-            fields=["worker.name", "employer.name"], published_version=1))
-    path = BASE + "/dossiers/" + dossier["id"] + "/preflight"
-    checked = client.post(path, headers=headers)
-    assert checked.status_code == 200, checked.text
-    assert checked.json()["documents"][0]["can_issue"] is True
-    action = {"dossier_id": dossier["id"], "code": "labor_contract"}
-    first = client.post(BASE + "/issue", headers=headers, json=action)
-    second = client.post(BASE + "/issue", headers=headers, json=action)
-    assert first.status_code == second.status_code == 200
-    assert second.json()["reused"] is True
-    assert second.json()["id"] == first.json()["id"]
-    assert client.get(BASE + "/issues/" + first.json()["id"] + "/pdf").content.startswith(b"%PDF-")
+    item = prepare_transfer(client,headers,dossier,"Destino de ejemplo")
+    path = BASE + "/dossiers/" + dossier["id"] + "/preflight?code=transfer_addendum"
+    assert client.post(path, headers=headers).json()["documents"][0]["can_issue"]
+    url = STUDIO + "/dossiers/" + dossier["id"] + "/issue"
+    first = client.post(url,headers=headers,json={"documents":[item]}).json()
+    assert client.post(url,headers=headers,json={"documents":[item]}).json()==first
+    assert client.get(first["url"]).content.startswith(b"%PDF-")
+    def broken_pdf(*args,**kwargs):
+        raise ValueError("Error de paginación")
+    monkeypatch.setattr(javiera_studio,"render_draft",broken_pdf)
+    blocked = client.post(path, headers=headers).json()["documents"][0]
+    assert not blocked["can_issue"] and not blocked["can_preview"]
+    assert "imprimir" in blocked["reason"]
     with sessions() as db:
         assert db.scalar(select(func.count(JavieraLocalIssue.id))) == 1
-    original = api._build_pdf
-    def broken_pdf(db, user, record, code, data, preview=False, metrics=None):
-        if code == "labor_contract":
-            raise HTTPException(409, {"reason": "La plantilla de prueba no convierte"})
-        return original(db, user, record, code, data, preview, metrics=metrics)
-    monkeypatch.setattr(api, "_build_pdf", broken_pdf)
-    blocked = client.post(path, headers=headers).json()["documents"][0]
-    assert blocked["status"] == "BLOQUEADO_PLANTILLA"
-    assert blocked["can_issue"] is False and blocked["can_preview"] is False
-    assert "no convierte" in blocked["reason"]
-    from pathlib import Path
-    with sessions() as db:
-        path = Path(db.get(JavieraLocalIssue, first.json()["id"]).storage_path)
-    path.write_bytes(path.read_bytes() + b"\n% altered synthetic fixture")
-    response = client.get(BASE + "/issues/" + first.json()["id"] + "/pdf", headers=headers)
-    assert response.status_code == 409
+        target = Path(db.get(JavieraLocalIssue,first["documents"][0]["id"]).storage_path)
+    target.write_bytes(target.read_bytes()+b"altered")
+    assert client.get(first["url"]).status_code == 409
 
 
 def test_declaration_is_company_only_and_requires_real_confirmation(env):
@@ -211,28 +186,21 @@ def test_operational_sources_are_read_only_documentary_copies(env):
         assert db.get(JavieraLocalPerson, copied["id"]).name == "Identidad solo documental"
 
 
-def test_issuance_partial_success_preserves_eligible_pdf(env):
+def test_incomplete_packet_is_atomic_and_valid_documents_remain_available(env):
     client, sessions = env
-    admin = login(client, "a@example.cl")
-    firm, person, record, payload = setup_dossier(client, admin)
-    with sessions.begin() as db:
-        user = db.scalar(select(User).where(User.email == "a@example.cl"))
-        db.add(JavieraTemplate(
-            org_id=user.org_id, code="labor_contract", area="Zona Subcontratos",
-            title="Contrato sintético aprobado",
-            body="Contrato sintético aprobado: {{worker.name}} en {{site.name}}.",
-            fields=["worker.name", "site.name"], published_version=1))
-    response = client.post(BASE + "/issue/batch", headers=admin, json={
-        "dossier_id": record["id"],
-        "codes": ["labor_contract", "transfer_addendum"]})
-    assert response.status_code == 200, response.text
-    result = response.json()
-    assert result["issued"] == 1, result
-    assert result["failed"] == 1
-    assert result["results"][0]["ok"] is True
-    assert result["results"][1]["ok"] is False
-    assert client.get(BASE + "/issues/" + result["results"][0]["id"] + "/pdf").status_code == 200
-    assert client.get(result["pdf_url"]).status_code == 200
+    headers = login(client, "a@example.cl")
+    _, _, record, _ = setup_dossier(client, headers)
+    path = STUDIO+"/dossiers/"+record["id"]
+    valid = prepare_transfer(client,headers,record,"Destino")
+    draft = client.post(path+"/drafts",headers=headers,json={"code":"labor_contract"}).json()
+    bad = {"id":draft["id"],"revision":1}
+    result = client.post(path+"/issue",headers=headers,json={"documents":[valid,bad]})
+    assert result.status_code==422
+    with sessions() as db:
+        assert db.scalar(select(func.count(JavieraLocalIssue.id))) == 0
+        assert db.scalar(select(func.count(JavieraLocalBatch.id))) == 0
+    result = client.post(path+"/issue",headers=headers,json={"documents":[valid]})
+    assert client.get(result.json()["url"]).status_code == 200
 
 
 def test_print_does_not_require_delivery_or_signature_to_have_occurred(env):
@@ -267,19 +235,17 @@ def test_local_source_references_do_not_block_operational_lifecycle(env):
         assert not any("workers" == fk.get("referred_table") for fk in worker_refs)
 
 
-def test_library_reports_all_ten_links_and_requires_real_approval(env):
+def test_library_reports_ten_native_formats_without_sheet_publication(env):
     client, _ = env
-    admin = login(client, "a@example.cl")
-    response = client.get(BASE + "/templates/status", headers=admin)
-    assert response.status_code == 200, response.text
-    payload = response.json()
-    assert len(payload["documents"]) == 10
-    mapping = {entry["code"]: entry for entry in payload["documents"]}
-    assert mapping["internal_rules_receipt"]["sheet"] == "REGLAMENTO INTERNO"
-    assert mapping["pts_receipt"]["sheet"] == "ENTREGA PTS"
-    assert all(entry["linked"] for entry in payload["documents"])
-    assert all(entry["state"] == "not_imported" for entry in payload["documents"])
-    assert all(not entry["ready"] for entry in payload["documents"])
+    login(client,"a@example.cl")
+    catalog = client.get(STUDIO+"/catalog").json()
+    assert {row["code"] for row in catalog} == set(DOCUMENT_BY_CODE)
+    assert len(catalog) == 10
+    for row in catalog:
+        design = client.get(STUDIO+"/formats/"+row["code"]).json()
+        assert design["content"]["title"] == row["title"]
+        assert not design["requires_review"]
+    assert client.get(BASE+"/templates/status").status_code==404
 
 
 def test_document_specific_fields_survive_empty_ui_patch_and_stale_actions(env):
@@ -300,10 +266,10 @@ def test_document_specific_fields_survive_empty_ui_patch_and_stale_actions(env):
     action = {"dossier_id": record["id"], "code": "labor_contract", "expected_revision": record["revision"]}
     assert client.post(BASE + "/dossiers/" + record["id"] + "/preflight", headers=headers,
                        params={"expected_revision": record["revision"]}).status_code == 409
-    assert client.post(BASE + "/preview", headers=headers, json=action).status_code == 409
-    assert client.post(BASE + "/issue", headers=headers, json=action).status_code == 409
+    assert client.post(BASE + "/preview", headers=headers, json=action).status_code == 404
+    assert client.post(BASE + "/issue", headers=headers, json=action).status_code == 404
     batch = {"dossier_id": record["id"], "codes": ["labor_contract"], "expected_revision": record["revision"]}
-    assert client.post(BASE + "/issue/batch", headers=headers, json=batch).status_code == 409
+    assert client.post(BASE + "/issue/batch", headers=headers, json=batch).status_code == 404
 
 
 def test_quality_checks_keep_history_and_scope_rechecks_to_selected_documents(env):

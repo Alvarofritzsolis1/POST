@@ -1,10 +1,7 @@
-"""JAVIERA structured draft engine. No workbook, office process or external URL.
-
-This bounded draft path is deliberately independent from definitive issuance:
-a complete form does not establish a legal obligation, approval, delivery or signature.
-"""
+"""Motor A4 compartido por vista previa y emisión directa."""
 from __future__ import annotations
 
+from calendar import monthrange
 from datetime import date
 from html import escape, unescape
 import re
@@ -18,10 +15,20 @@ from typing import Literal
 import fitz
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from .javiera_logic import DOCUMENTS, DOCUMENT_BY_CODE, LAYOUT_REQUIRED, field, normalize_cargo, validate_requirements
+from .javiera_epp import native_delivery_items
+from .javiera_logic import DOCUMENTS, DOCUMENT_BY_CODE, LAYOUT_REQUIRED, field, normalize_cargo, rut_valid, validate_requirements
+
+NATIVE_TITLES = {
+    "irl": "Información de riesgos laborales",
+    "pts": "Procedimiento de trabajo seguro",
+    "pts_receipt": "Recepción del procedimiento de trabajo seguro",
+    "ppe_delivery": "Entrega de equipos de protección personal",
+    "extension_addendum": "Anexo de prórroga de contrato",
+    "induction": "Inducción de contratistas",
+}
 
 LABELS = {
-    "employer.name": "Razón social", "employer.rut": "RUT de empresa",
+    "employer.name": "Razón social de la empleadora", "employer.rut": "RUT de la empleadora",
     "worker.name": "Nombre del trabajador", "worker.rut": "RUT del trabajador",
     "site.name": "Obra", "role": "Cargo", "employment_type": "Vínculo laboral",
     "contract.start": "Fecha de ingreso", "contract.end": "Fecha de término",
@@ -40,16 +47,90 @@ LABELS = {
     "extra.worker_address": "Domicilio del trabajador", "extra.worker_commune": "Comuna del trabajador",
     "extra.payment_frequency": "Periodicidad de pago", "extra.bank_account": "Datos de pago",
     "extra.afp": "AFP", "extra.health_provider": "Sistema de salud",
-    "extra.principal_company": "Empresa mandante", "extra.declaration_period": "Período de declaración",
+    "extra.principal_company": "Empresa principal (mandante)", "extra.declaration_period": "Período de declaración",
     "extra.site_address": "Dirección de obra", "extra.specialty": "Especialidad",
     "extra.regulation_version": "Versión del reglamento", "extra.activity": "Actividad específica del PTS",
 }
+LABELS.update({
+    "extra.principal_rut": "RUT de la empresa principal",
+    "extra.direct_contractor": "Contratista que encarga la subcontrata",
+    "extra.direct_contractor_rut": "RUT del contratista que encarga la subcontrata",
+    "event.effective_start_date": "Inicio efectivo de las labores informadas",
+    "event.instructor": "Quien informa o instruye (nombre y cargo)",
+    "event.risk_matrix": "MIPER de la faena (código y revisión)",
+    "event.preventive_program": "Programa preventivo (código y revisión)",
+    "event.work_front": "Frente o área de trabajo",
+    "event.emergency_plan": "Plan de emergencia, alarma, ruta, punto de encuentro y contacto",
+    "event.hds_reference": "Productos y HDS verificadas (proveedor y revisión), o justificación si no aplica",
+    "event.pts_code": "Código del PTS",
+    "event.pts_version": "Revisión del PTS",
+    "event.pts_folio": "PTS emitido en este expediente",
+    "event.pts_title": "Título del PTS recibido",
+    "event.technical_owner": "Responsable técnico (nombre y cargo)",
+    "event.control_references": "Planos, permisos y controles previos aplicables",
+    "event.induction_company": "Entidad que imparte la inducción",
+    "event.induction_duration": "Duración de la inducción",
+    "event.epp_delivered_by": "Responsable de la entrega (nombre y cargo)",
+    "event.epp_items": "EPP entregados (ej. 1 casco; 2 pares de guantes anticorte)",
+    "event.epp_specs": "Modelo y referencia de certificación o registro de cada EPP",
+    "event.epp_reason": "Motivo de la entrega (inicial, reposición u otro)",
+    "extra.regulation_type": "Tipo de reglamento (RIHS o RIOHS)",
+    "extra.regulation_effective_date": "Vigencia del reglamento",
+    "extra.regulation_reference": "Identificación del ejemplar entregado",
+    "contract.kind": "Modalidad del contrato",
+    "contract.service": "Funciones pactadas",
+    "contract.work_scope_end": "Obra o faena específica y condición verificable de término",
+    "contract.schedule": "Distribución de jornada o referencia al sistema de turnos",
+    "contract.payment_method": "Forma de pago",
+    "contract.original_ref": "Contrato original (fecha y referencia)",
+    "contract.origin": "Lugar de trabajo anterior",
+    "contract.renewal_count": "Número de renovación",
+    "extra.contract_city": "Lugar de celebración del contrato",
+    "extra.worker_email": "Correo de la persona trabajadora, si dispone",
+    "contract.additional_terms": "Otros pactos o beneficios, si fueron acordados",
+    "event.pts_scope": "Alcance en esta faena (tareas incluidas, excluidas y límites)",
+    "event.stop_conditions": "Condiciones de detención y quién autoriza la reanudación",
+    "event.work_closeout": "Verificaciones y responsable al cierre de la tarea",
+    "event.declaration_evidence": "Registros de asistencia o acceso revisados (identificación y fecha de corte)",
+})
+
+COMMON = ("employer.name", "employer.rut", "site.name")
 EXTRA = {
-    "labor_contract": ["employment_type", "role"],
-    "pts": ["extra.activity"],
-    "internal_rules_receipt": ["extra.regulation_version"],
-    "induction": ["event.induction_topics", "employer.rut", "extra.employer_email"],
+    "irl": ("event.effective_start_date", "event.instructor", "event.risk_matrix",
+            "event.preventive_program", "event.work_front", "event.emergency_plan", "event.hds_reference"),
+    "pts": ("extra.activity", "event.pts_code", "event.pts_version", "event.technical_owner",
+            "event.work_front", "event.risk_matrix", "event.control_references", "event.emergency_plan",
+            "event.pts_scope", "event.stop_conditions", "event.work_closeout"),
+    "pts_receipt": ("event.pts_folio", "event.instructor"),
+    "labor_contract": ("employment_type", "role", "contract.kind", "contract.service", "contract.schedule",
+                       "contract.payment_method", "extra.site_address", "extra.contract_city"),
+    "transfer_addendum": ("contract.original_ref", "contract.origin", "extra.representative_name"),
+    "extension_addendum": ("contract.original_ref", "contract.renewal_count"),
+    "internal_rules_receipt": ("extra.regulation_type", "extra.regulation_version",
+                               "extra.regulation_effective_date", "extra.regulation_reference"),
+    "ppe_delivery": ("event.epp_delivered_by", "event.epp_specs", "event.epp_reason"),
+    "induction": ("extra.employer_email", "event.induction_topics", "event.induction_company", "event.induction_duration",
+                  "event.instructor", "event.work_front", "event.emergency_plan", "extra.principal_rut"),
+    "sworn_declaration": ("event.declaration_evidence", "extra.principal_rut"),
 }
+PARTIES = ("extra.principal_company", "extra.principal_rut", "extra.direct_contractor", "extra.direct_contractor_rut")
+PTS_RECEIPT_DERIVED = ("event.pts_code", "event.pts_version", "event.pts_title")
+OPTIONAL = {
+    "labor_contract": ("contract.end", "contract.work_scope_end", "extra.bank_account", "extra.worker_marital_status",
+                       "extra.afp", "extra.health_provider", "extra.employer_email", "extra.worker_email",
+                       "contract.additional_terms"),
+    "pts_receipt": PTS_RECEIPT_DERIVED,
+}
+CHOICES = {
+    "employment_type": {"dependiente": "Dependiente"},
+    "contract.kind": {"indefinido": "Indefinido", "plazo_fijo": "Plazo fijo", "obra_faena": "Por obra o faena"},
+    "extra.regulation_type": {"RIHS": "Reglamento Interno de Higiene y Seguridad",
+                              "RIOHS": "Reglamento Interno de Orden, Higiene y Seguridad"},
+}
+LONG_FIELDS = {"event.epp_items", "event.induction_topics", "event.emergency_plan", "event.control_references",
+               "event.epp_specs", "event.hds_reference", "contract.service", "contract.work_scope_end", "contract.schedule",
+               "contract.additional_terms", "event.pts_scope", "event.stop_conditions", "event.work_closeout",
+               "event.declaration_evidence"}
 # These are migration candidates, not an assertion that every field is legally mandatory.
 SECTIONS = {
     "irl": ["Descripción del puesto y condiciones", "Riesgos identificados y consecuencias",
@@ -112,7 +193,13 @@ class Content(BaseModel):
 
 
 def required_fields(code: str) -> list[str]:
-    return list(dict.fromkeys([*DOCUMENT_BY_CODE[code][4], *LAYOUT_REQUIRED.get(code, []), *EXTRA.get(code, [])]))
+    optional = OPTIONAL.get(code, ())
+    fields = (*COMMON, *DOCUMENT_BY_CODE[code][4], *LAYOUT_REQUIRED.get(code, ()), *EXTRA[code])
+    return list(dict.fromkeys(key for key in fields if key not in optional))
+
+
+def document_fields(code: str) -> list[str]:
+    return list(dict.fromkeys([*required_fields(code), *PARTIES, *OPTIONAL.get(code, ())]))
 
 
 def _date_field(key: str) -> bool:
@@ -120,31 +207,33 @@ def _date_field(key: str) -> bool:
 
 
 def catalog() -> list[dict]:
-    return [{"code": code, "area": area, "title": title,
-             "required_sections": SECTIONS.get(code, []) if code != "induction" else [],
+    return [{"code": code, "area": area, "title": NATIVE_TITLES.get(code, title),
+             "required_sections": SECTIONS.get(code, []),
              "fields": [{"key": key, "label": LABELS.get(key, key),
+                         "required": key in required_fields(code),
                          "type": "date" if _date_field(key)
                          else "month" if key == "extra.declaration_period"
-                         else "textarea" if key in {"event.epp_items", "event.induction_topics"}
-                         else "select" if key == "employment_type" else "text"}
-                        for key in required_fields(code)]}
+                         else "textarea" if key in LONG_FIELDS
+                         else "select" if key in CHOICES else "text",
+                         **({"options": CHOICES[key]} if key in CHOICES else {})}
+                        for key in document_fields(code) if key not in PTS_RECEIPT_DERIVED or code != "pts_receipt"]}
             for code, area, title, _, _ in DOCUMENTS]
 
 
 def seed_content(code: str, data: dict, source_text: str = "", *, activity: str = "") -> Content:
     values = {}
-    for key in required_fields(code):
+    for key in document_fields(code):
         value = field(data, key)
         # Preserve scalar values; do not stringify unknown structured data as real evidence.
         values[key] = str(value) if isinstance(value, (str, int, float)) else ""
     if code == "pts":
-        values["extra.activity"] = activity.strip()
+        values["extra.activity"] = activity.strip() or values["extra.activity"]
     blocks = [Block(title=name, section=name) for name in SECTIONS.get(code, ["Contenido del documento"])]
     if source_text:
         # Preserve exact source as text. Native editor does not execute stored markup.
         for start in range(0, len(source_text), 40_000):
             blocks.append(Block(title="Texto histórico para revisión", text=source_text[start:start+40_000]))
-    return Content(title=DOCUMENT_BY_CODE[code][2], values=values, blocks=blocks)
+    return Content(title=NATIVE_TITLES.get(code, DOCUMENT_BY_CODE[code][2]), values=values, blocks=blocks)
 
 
 def studio_role(role: str | None) -> str:
@@ -240,7 +329,7 @@ def import_reference(code: str, role: str, source: dict) -> list[Block]:
 
 def _date_errors(code: str, content: Content) -> list[str]:
     errors = []
-    formats = {k: "date" for k in required_fields(code) if _date_field(k)}
+    formats = {k: "date" for k in document_fields(code) if _date_field(k)}
     if "extra.declaration_period" in required_fields(code):
         formats["extra.declaration_period"] = "month"
     formats.update((f.key, f.type) for f in content.extra_fields if f.type in {"date", "month"})
@@ -268,70 +357,163 @@ def status(code: str, content: Content) -> dict:
             data.setdefault(group, {})[name] = value
         else:
             data[key] = value
-    missing, errors = validate_requirements(data, required)
+    missing, errors = validate_requirements(data, [key for key in required if key != "event.epp_items"])
+    if code == "ppe_delivery":
+        if not values.get("event.epp_items", "").strip():
+            missing.append("event.epp_items")
+        else:
+            try:
+                native_delivery_items(values["event.epp_items"])
+            except ValueError as exc:
+                errors.append(f"event.epp_items: {exc}")
     missing.extend(f.key for f in content.extra_fields if f.required and not values.get(f.key, "").strip())
     for error in _date_errors(code, content):
         if not any(e.startswith(error.partition(":")[0] + ":") for e in errors):
             errors.append(error)
-    if code == "labor_contract" and data.get("employment_type") not in {"dependiente", ""}:
-        errors.append("employment_type: confirmar vínculo dependiente")
-    protected = code == "induction"
-    missing_blocks = [] if protected else [
+    for key, choices in CHOICES.items():
+        if key in required and values.get(key) and values[key] not in choices:
+            errors.append(key + ": selecciona una opción válida")
+    for key in ("extra.principal_rut", "extra.direct_contractor_rut"):
+        if values.get(key) and not rut_valid(values[key]):
+            errors.append(key + ": RUT inválido")
+    when = values.get("event.date", "")
+    if code in {"irl", "internal_rules_receipt"}:
+        key = "event.effective_start_date" if code == "irl" else "extra.regulation_effective_date"
+        effective = values.get(key, "")
+        if when and effective and ((when > effective) if code == "irl" else (when < effective)):
+            message = "la información debe entregarse antes de iniciar las labores" if code == "irl" else "el ejemplar indicado aún no estaba vigente"
+            errors.append("event.date: " + message)
+    if code == "labor_contract":
+        placeholders = {"ejemplo", "pendiente", "por definir", "por confirmar", "n/a", "no aplica",
+                        "completar", "según contrato", "segun contrato"}
+        for key in ("contract.service", "contract.schedule", "contract.payment_method",
+                    "extra.contract_city", "extra.site_address", "extra.employer_address",
+                    "extra.worker_address", "contract.work_scope_end"):
+            if values.get(key, "").strip().strip(".").casefold() in placeholders:
+                errors.append(key + ": registra la estipulación real antes de emitir")
+        kind = values.get("contract.kind")
+        end = values.get("contract.end", "")
+        if kind == "plazo_fijo":
+            if not end:
+                missing.append("contract.end")
+            elif values.get("contract.start") and end < values["contract.start"]:
+                errors.append("contract.end: término anterior al ingreso")
+        elif end:
+            errors.append("contract.end: reserva el término por fecha para un contrato a plazo fijo")
+        if kind == "obra_faena" and not values.get("contract.work_scope_end", "").strip():
+            errors.append("contract.work_scope_end: identifica la obra y el hecho que determina su término")
+    if code == "extension_addendum":
+        if values.get("contract.renewal_count") not in {"", "1", None}:
+            errors.append("contract.renewal_count: registra la primera renovación. La segunda convierte el vínculo en indefinido.")
+        if when and values.get("contract.end") and when > values["contract.end"]:
+            errors.append("event.date: verifica si el vínculo continuó después del vencimiento antes de registrar una prórroga")
+    if code == "sworn_declaration" and not errors:
+        period = values.get("extra.declaration_period", "")
+        if when and period:
+            year, month = map(int, period.split("-"))
+            last = date(year, month, monthrange(year, month)[1])
+            if date.fromisoformat(when) < last:
+                errors.append("event.date: el mes declarado debe haber terminado")
+            elif date.fromisoformat(when) > date.today():
+                errors.append("event.date: registra la fecha efectiva de la declaración")
+    missing_blocks = [
         i for i, b in enumerate(content.blocks)
         if not (b.text.strip() if b.kind == "text" else any(c.strip() for r in b.rows[1:] for c in r))
     ]
     present = {b.section or b.title.strip() for b in content.blocks}
-    missing_sections = [] if protected else [s for s in SECTIONS.get(code, []) if s not in present]
+    missing_sections = [s for s in SECTIONS.get(code, []) if s not in present]
     if missing_sections:
         errors.append("Faltan apartados obligatorios. Agrega " + ", ".join(missing_sections) + ".")
-    elif not protected and not content.blocks:
+    elif not content.blocks and code not in INSTRUMENTS:
         errors.append("Agrega el contenido del documento.")
     return {"missing_fields": missing, "errors": errors, "missing_blocks": missing_blocks,
             "missing_sections": missing_sections,
-            "title_missing": not content.title.strip(), "requires_review": True,
-            "can_issue": False}
+            "title_missing": not content.title.strip(), "requires_review": False,
+            "can_issue": bool(content.title.strip()) and not (missing or errors or missing_blocks or missing_sections)}
 
 
-PRINT_DETAILS = {
-    "labor_contract": ("labor", "Condiciones del contrato", ("employment_type", "contract.start", "contract.end",
-        "contract.hours", "contract.salary", "extra.payment_frequency", "extra.bank_account",
-        "extra.afp", "extra.health_provider", "event.date")),
-    "transfer_addendum": ("labor", "Destino y fecha del traslado", (
-        "site.name", "extra.site_address", "contract.transfer_date", "event.date")),
-    "extension_addendum": ("labor", "Vigencia y prórroga", (
-        "contract.start", "contract.end", "contract.new_end", "event.date")),
-    "sworn_declaration": ("labor", "Alcance de la declaración", ("extra.principal_company", "extra.declaration_period",
-        "contract.declaration_reason", "extra.specialty", "extra.site_address", "event.date")),
-    "internal_rules_receipt": ("record", "Reglamento recibido", ("extra.regulation_version", "event.date")),
-    "ppe_delivery": ("record", "Equipos y cantidades", ("event.epp_items", "event.date")),
-    "irl": ("matrix", "Obra y exposición laboral", ("site.name", "role", "event.date")),
-    "pts": ("matrix", "Alcance del procedimiento", ("extra.activity", "role", "site.name", "event.date")),
-    "pts_receipt": ("record", "Procedimiento recibido", ("event.pts_version", "event.date")),
+INSTRUMENTS = {"labor_contract", "transfer_addendum", "extension_addendum", "sworn_declaration"}
+RECORD_GROUPS = {
+    "induction": (
+        ("Inducción", ("event.date", "event.induction_duration", "event.induction_company", "event.instructor",
+                       "site.name", "event.work_front", "extra.site_address")),
+        ("Persona participante", ("worker.name", "worker.rut", "role", "employer.name", "employer.rut")),
+        ("Contacto de la empresa", ("extra.representative_name", "extra.representative_rut",
+                                    "extra.employer_email", "extra.employer_phone",
+                                    "extra.employer_address", "extra.specialty")),
+        ("Temas abordados", ("event.induction_topics",)),
+        ("Plan de emergencia", ("event.emergency_plan",)),
+    ),
+    "internal_rules_receipt": (
+        ("Persona receptora", ("worker.name", "worker.rut", "employer.name", "employer.rut", "site.name")),
+        ("Ejemplar entregado", ("extra.regulation_type", "extra.regulation_version",
+                                 "extra.regulation_effective_date", "extra.regulation_reference", "event.date")),
+    ),
+    "ppe_delivery": (
+        ("Datos de la entrega", ("event.date", "site.name", "employer.name", "employer.rut",
+                                "worker.name", "worker.rut", "role", "event.epp_delivered_by", "event.epp_reason")),
+        ("Equipos entregados", ("event.epp_items", "event.epp_specs")),
+    ),
+    "pts_receipt": (
+        ("Procedimiento recibido", ("event.pts_title", "event.pts_code", "event.pts_version", "event.pts_folio")),
+        ("Recepción", ("event.date", "site.name", "worker.name", "worker.rut", "role", "employer.name",
+                       "employer.rut", "event.instructor")),
+    ),
+    "pts": (
+        ("Control del procedimiento", ("event.pts_code", "event.pts_version", "event.date", "event.technical_owner",
+                                       "extra.activity", "role", "site.name", "event.work_front", "event.risk_matrix", "employer.rut")),
+        ("Alcance específico", ("event.pts_scope",)),
+        ("Verificaciones previas de la faena", ("event.control_references",)),
+    ),
+    "irl": (
+        ("Datos del puesto", ("site.name", "role", "event.date", "worker.name", "worker.rut", "employer.name",
+                              "employer.rut", "event.effective_start_date", "event.instructor", "event.work_front",
+                              "event.risk_matrix", "event.preventive_program", "event.emergency_plan", "event.hds_reference")),
+    ),
 }
-PRINT_COLORS = {
-    "labor": ("#1b3c64", "#edf3fa"),
-    "record": ("#135963", "#eaf4f5"),
-    "matrix": ("#295b47", "#eaf3ec"),
+PTS_OPERATION_FIELDS = ("event.emergency_plan", "event.stop_conditions", "event.work_closeout")
+DISPLAY_LABELS = {
+    "event.date": "Fecha",
+    "event.pts_folio": "Folio del PTS",
+    "event.pts_title": "Procedimiento",
+    "event.pts_version": "Revisión del PTS",
+    "event.control_references": "Planos, permisos y controles previos aplicables",
+    "event.emergency_plan": "Plan, alarma, evacuación y contacto",
+    "event.epp_specs": "Modelo y certificación o registro",
+    "extra.regulation_type": "Tipo de reglamento",
 }
 
 PDF_CSS = """
-body {font-family:sans-serif;font-size:10pt;color:#25364a;}
-h1 {font-size:23pt;color:ACCENT;margin:2pt 0 9pt;}
-h2 {font-size:12pt;color:ACCENT;margin:13pt 0 4pt;}
+body {font-family:sans-serif;font-size:10pt;line-height:1.27;color:#222;}
+h1 {font-size:19pt;line-height:1.22;color:#181818;margin:4pt 0 5pt;}
+h2 {font-size:11pt;line-height:1.22;color:#202020;margin:9pt 0 4pt;page-break-after:avoid;}
 p {margin:2pt 0 4pt;overflow-wrap:break-word;}
-.area {font-size:9pt;font-weight:bold;color:ACCENT;margin-top:0;}
-.header,.table-guide {font-size:9pt;color:#526475;}
-.document-header {border-bottom:1pt solid ACCENT;margin-bottom:11pt;padding-bottom:7pt;}
-.block-heading {background:TINT;border-left:2pt solid ACCENT;padding:5pt 8pt;}
-.document-footer {border-top:0.6pt solid #b4c1cd;margin-top:12pt;padding-top:5pt;font-size:9pt;color:#526475;}
-table {border-collapse:collapse;width:100%;margin:4pt 0 8pt;}
-td,th {border:0.5pt solid #b4c1cd;padding:4pt 5pt;vertical-align:top;font-size:9pt;}
-th {background:TINT;color:ACCENT;}
-.facts th {width:154pt;text-align:left;}
-.matrix th {background:ACCENT;color:#ffffff;text-align:left;}
-.stripe td {background:#f2f6f8;}
-.missing {color:#982d2d;font-weight:bold;}
+code {font-family:monospace;font-size:9pt;}
+body.formal-contract {font-family:serif;font-size:10.5pt;line-height:1.24;}
+.formal-contract .document-header {text-align:center;border:0;margin:0 0 9pt;padding:0;}
+.formal-contract h1 {font-family:serif;font-size:18pt;}
+.formal-contract .contract-party {margin:0 0 6pt;}
+.formal-contract .contract-clause {font-family:serif;font-size:11pt;margin:6pt 0 2pt;}
+.formal-contract .contract-text {line-height:1.24;margin-bottom:3pt;}
+.header,.table-guide {font-family:sans-serif;font-size:8pt;color:#595959;}
+.document-header {border-bottom:.6pt solid #aaa;margin-bottom:9pt;padding-bottom:5pt;}
+.block-heading {border-bottom:.45pt solid #b0b0b0;padding-bottom:3pt;}
+.document-footer {border-top:.5pt solid #aaa;margin-top:12pt;padding-top:5pt;font-size:9pt;color:#444;}
+table {border-collapse:collapse;width:100%;margin:3pt 0 6pt;}
+td,th {border:.4pt solid #aaa;padding:4pt 6pt;line-height:1.23;vertical-align:top;font-size:9.5pt;}
+th {background:#ededed;}
+.facts th {width:180pt;text-align:left;}
+.matrix th {text-align:left;}
+.stripe td {background:#f7f7f7;}
+.compact td {border:0;border-bottom:.45pt solid #b0b0b0;padding:3pt 4pt;}
+p.step {margin:0 0 1pt;}
+.operational td {border:0;border-top:.45pt solid #aaa;padding:5pt;}
+.pts-stage th {text-align:left;font-weight:bold;border:0;border-bottom:.55pt solid #aaa;}
+.pts-stage td {border:0;padding:4pt 6pt 5pt;}
+.subtitle {font-size:10pt;margin:4pt 0 1pt;color:#222;font-weight:bold;}
+.missing {color:#842929;font-weight:bold;}
 """
+
 
 
 def _safe(value: str, width: int = 36) -> str:
@@ -390,61 +572,271 @@ class _PdfParityError(ValueError):
 
 
 def render_draft(code: str, content: Content) -> bytes:
-    """Paged A4 using MuPDF Story, with an explicit draft marker on EVERY page."""
+    return render_document(code, content)
+
+
+def render_document(code: str, content: Content, *, folio: str = "") -> bytes:
+    if code == "irl":
+        from .javiera_irl_dpr import components, render
+        if _date_errors(code, content):
+            raise ValueError("Corrige las fechas del IRL antes de imprimir.")
+        try:
+            components(content)
+        except ValueError:
+            # Un borrador parcial admite maquetación libre. Nunca emitir esa vista.
+            if folio:
+                raise
+        else:
+            return render(content, folio)
     try:
-        return _render_draft(code, content, fresh_tables=False)
+        return _render_draft(code, content, folio=folio, fresh_tables=False)
     except _PdfParityError:
         if not any(block.kind == "table" for block in content.blocks):
             raise
         # Story can silently skip several table rows when a long table starts
         # part-way down a page. Retry ONCE with tables on a fresh page. The
         # exact same parity check still applies; never return a partial PDF.
-        return _render_draft(code, content, fresh_tables=True)
+        return _render_draft(code, content, folio=folio, fresh_tables=True)
 
 
-def _render_draft(code: str, content: Content, *, fresh_tables: bool) -> bytes:
-    if code == "induction":
-        raise ValueError("La inducción requiere su formato original validado.")
+def _contract_body(values: dict[str, str]) -> list[str]:
+    """Render the agreed terms as operative clauses, rather than an input summary."""
+    pending = '<span class="missing">Por completar</span>'
+
+    def value(key):
+        raw = values.get(key, "").strip()
+        return _safe(raw) if raw else pending
+
+    def day(key):
+        raw = values.get(key)
+        return date.fromisoformat(raw).strftime("%d/%m/%Y") if raw else pending
+
+    def place(address, commune):
+        return ", ".join(value(key) for key in (address, commune))
+
+    def email(key):
+        return ", correo " + value(key) if values.get(key, "").strip() else ""
+
+    def clause(title, text):
+        return '<h2 class="contract-clause">' + title + '</h2><p class="contract-text">' + text + "</p>"
+
+    workplace = value("site.name") + ", " + value("extra.site_address")
+    amount = values.get("contract.salary", "").replace(".", "").strip()
+    if amount.isascii() and amount.isdecimal() and len(amount) <= 15:
+        amount = "$" + f"{int(amount):,}".replace(",", ".") + " CLP"
+    else:
+        amount = value("contract.salary")
+    kind = values.get("contract.kind")
+    terms = {
+        "plazo_fijo": lambda: "El contrato es a plazo fijo, desde el " + day("contract.start") + " hasta el " + day("contract.end") + ".",
+        "indefinido": lambda: "El contrato es de duración indefinida y las labores comienzan el " + day("contract.start") + ".",
+        "obra_faena": lambda: ("El contrato comienza el " + day("contract.start")
+                              + " y se celebra por la obra o faena individualizada a continuación. El término se determina por la conclusión del trabajo convenido.<br/>"
+                              + value("contract.work_scope_end")),
+    }
+    result = [
+        '<p class="contract-text">En ' + value("extra.contract_city") + ", el " + day("event.date")
+        + ", las partes individualizadas a continuación acuerdan este contrato de trabajo.</p>",
+        '<p class="contract-party"><b>Empleadora.</b> ' + value("employer.name") + ", RUT " + value("employer.rut")
+        + ", representada por " + value("extra.representative_name") + ", RUT " + value("extra.representative_rut")
+        + ", ambos con domicilio para estos efectos en " + place("extra.employer_address", "extra.employer_commune")
+        + email("extra.employer_email") + ".</p>",
+        '<p class="contract-party"><b>Persona trabajadora.</b> ' + value("worker.name") + ", RUT " + value("worker.rut")
+        + ", nacionalidad " + value("extra.worker_nationality") + ", con fecha de nacimiento "
+        + day("extra.worker_birthdate") + ", con domicilio en "
+        + place("extra.worker_address", "extra.worker_commune") + email("extra.worker_email") + ".</p>",
+        clause("Primera. Servicios y lugar de trabajo",
+               "La persona trabajadora prestará servicios como " + value("role") + " en " + workplace
+               + ", bajo la dependencia de la empleadora. Las funciones pactadas son las siguientes.<br/>"
+               + value("contract.service")),
+        clause("Segunda. Jornada de trabajo",
+               "La jornada ordinaria será de " + value("contract.hours")
+               + " horas semanales y se distribuirá de la siguiente manera.<br/>" + value("contract.schedule")),
+        clause("Tercera. Remuneración y pago",
+               "La empleadora pagará un sueldo base de " + amount + ". La periodicidad de pago será "
+               + value("extra.payment_frequency") + " y la forma de pago será " + value("contract.payment_method") + "."),
+        clause("Cuarta. Inicio y duración", terms.get(kind, lambda: "Modalidad " + pending)()),
+    ]
+    result.extend([
+        clause("Quinta. Asistencia, descansos y horas extraordinarias",
+               "La persona trabajadora registrará su asistencia por el medio habilitado por la empleadora. "
+               "Los descansos se otorgarán conforme a la ley y a la jornada pactada. Las horas extraordinarias "
+               "se ajustarán a las causales, límites, formalidades y recargos legales."),
+        clause("Sexta. Seguridad y salud en el trabajo",
+               "La empleadora informará los riesgos antes del inicio de las labores, impartirá la instrucción "
+               "aplicable y proporcionará sin costo los elementos de protección adecuados al riesgo. "
+               "La persona trabajadora seguirá los procedimientos del frente, cuidará el equipo e informará "
+               "de inmediato las condiciones inseguras. Podrá interrumpir el trabajo ante un riesgo grave e inminente en los términos legales."),
+        clause("Séptima. Reglamento y modificaciones",
+               "La empleadora entregará el reglamento interno que corresponda. Las modificaciones pactadas "
+               "se consignarán por escrito y serán suscritas por ambas partes."),
+    ])
+    if values.get("contract.additional_terms", "").strip():
+        result.append(clause("Octava. Otros pactos y beneficios", value("contract.additional_terms")))
+    return result
+
+
+def _related_instrument(code: str, values: dict[str, str]) -> list[str]:
+    def display(key):
+        return _print_field(values, key)
+
+    def paragraph(text):
+        return '<p class="contract-text">' + text + "</p>"
+
+    employer = display("employer.name") + ", RUT " + display("employer.rut")
+    representative = display("extra.representative_name")
+    if values.get("extra.representative_rut"):
+        representative += ", RUT " + display("extra.representative_rut")
+    destination = display("site.name") + ", " + display("extra.site_address")
+    if code == "sworn_declaration":
+        return [
+            paragraph("Con fecha " + display("event.date") + ", yo, " + representative
+                      + ", en representación de " + employer + ", declaro bajo juramento que la empresa "
+                      "no tuvo personal prestando servicios en " + destination + " durante "
+                      + display("extra.declaration_period") + "."),
+            paragraph("<b>Destinataria.</b> " + display("extra.principal_company") + ", RUT "
+                      + display("extra.principal_rut") + "."),
+            paragraph("<b>Motivo consignado.</b> " + display("contract.declaration_reason")),
+            paragraph("<b>Registros revisados.</b> " + display("event.declaration_evidence")),
+        ]
+    result = [
+        paragraph("Con fecha " + display("event.date") + ", comparecen " + employer + ", representada por "
+                  + representative + ", y " + display("worker.name") + ", RUT " + display("worker.rut")
+                  + ". Las partes acuerdan modificar el contrato individualizado a continuación."),
+        paragraph("<b>Contrato original.</b> " + display("contract.original_ref")),
+    ]
+    if code == "transfer_addendum":
+        result.append(paragraph("<b>Primera. Lugar de prestación.</b> A contar del " + display("contract.transfer_date")
+                                + ", la persona trabajadora prestará servicios como " + display("role")
+                                + " en " + destination + ". El lugar anterior era " + display("contract.origin") + "."))
+        result.append(paragraph("<b>Información preventiva.</b> Antes de iniciar labores en el nuevo frente, la "
+                                "empleadora informará los riesgos y medidas aplicables y coordinará las interferencias de la faena."))
+    else:
+        result.append(paragraph("<b>Primera. Prórroga.</b> El contrato a plazo fijo iniciado el " + display("contract.start")
+                                + ", con vencimiento original el " + display("contract.end") + ", se prorroga "
+                                "por primera vez hasta el " + display("contract.new_end") + "."))
+    result.append(paragraph("<b>Segunda. Estipulaciones vigentes.</b> Las demás cláusulas del contrato se mantienen vigentes."))
+    return result
+
+
+def _print_field(values, key):
+    raw = values.get(key, "").strip()
+    if not raw:
+        return '<span class="missing">Por completar</span>'
+    if _date_field(key):
+        raw = date.fromisoformat(raw).strftime("%d/%m/%Y")
+    if key == "event.pts_folio":
+        return "<code>" + _safe(raw, 40) + "</code>"
+    return _safe(raw)
+
+
+def _record_fields(code, values):
+    parts = []
+    for title, keys in RECORD_GROUPS[code]:
+        parts.append('<h2>' + title + '</h2>')
+        if code == "pts" and title == "Control del procedimiento":
+            parts.append('<table class="compact">')
+            for i in range(0, len(keys), 2):
+                cells = [
+                    '<td width="50%"><b>' + LABELS[key] + '.</b> ' + _print_field(values, key) + '</td>'
+                    for key in keys[i:i+2]
+                ]
+                parts.append("<tr>" + "".join(cells) + ("<td></td>" if len(cells) == 1 else "") + "</tr>")
+            parts.append("</table>")
+            continue
+        for key in keys:
+            if key == "event.epp_items" and values.get(key):
+                try:
+                    equipment = native_delivery_items(values[key])
+                except ValueError:
+                    equipment = []
+                if equipment:
+                    table = [["Equipo de protección personal", "Cantidad"]]
+                    table.extend([[item, str(count)] for count, item in equipment])
+                    parts.extend(_table_parts(table))
+                    continue
+            label = DISPLAY_LABELS.get(key, LABELS[key])
+            parts.append('<p><b>' + _safe(label) + '.</b> ' + _print_field(values, key) + '</p>')
+    parties = [key for key in PARTIES if values.get(key, "").strip()]
+    if parties:
+        parts.append('<h2>Coordinación de faena</h2>')
+        parts.extend('<p><b>' + LABELS[key] + '.</b> ' + _print_field(values, key) + '</p>' for key in parties)
+    return parts
+
+
+def _render_draft(code: str, content: Content, *, folio: str, fresh_tables: bool) -> bytes:
     if _date_errors(code, content):
         raise ValueError("Corrige las fechas y los períodos antes de imprimir.")
-    area_name = DOCUMENT_BY_CODE[code][1]
-    family, details_title, details_keys = PRINT_DETAILS[code]
-    accent, tint = PRINT_COLORS[family]
-    parts = ['<div class="document-header"><p class="area">'+_safe(area_name)+'</p>']
+    instrument = code in INSTRUMENTS
+    parts = ['<div class="document-header">']
     if content.header.strip():
         parts.append('<p class="header">'+_safe(content.header)+'</p>')
-    parts.extend(['<h1>'+_safe(content.title or "Documento sin título", 24)+'</h1>', '</div>'])
-    fields = {key: LABELS.get(key, key) for key in required_fields(code)}
-    groups = [
-        (details_title, [(key, fields.pop(key)) for key in details_keys if key in fields]),
-        ("Datos de identificación", list(fields.items())),
-        ("Datos adicionales", [(f.key, f.label) for f in content.extra_fields]),
-    ]
-    for heading, entries in groups:
-        if not entries:
-            continue
-        parts.append('<h2>'+_safe(heading)+'</h2><table class="facts">')
-        for key, label in entries:
-            value = content.values.get(key, "").strip()
+    parts.extend(['<h1>'+_safe(content.title or "Documento sin título", 35)+'</h1>', '</div>'])
+    values = {**content.values}
+    for key, choices in CHOICES.items():
+        if values.get(key) in choices:
+            values[key] = choices[values[key]]
+    if code == "labor_contract":
+        parts.extend(_contract_body(content.values))
+    elif instrument:
+        parts.extend(_related_instrument(code, values))
+    else:
+        parts.extend(_record_fields(code, values))
+    if content.extra_fields:
+        parts.append('<h2>Datos adicionales</h2><table class="facts">')
+        for extra in content.extra_fields:
+            value = values.get(extra.key, "").strip()
             for fragment in _fragments(value):
-                parts.append("<tr><th>"+_safe(label, 20)+"</th><td>"+
-                             (_safe(fragment, 27) if value else '<span class="missing">Pendiente</span>')+"</td></tr>")
-        parts.append("</table>")
+                val = _safe(fragment, 27) if value else '<span class="missing">Por completar</span>'
+                parts.append('<tr><th>' + _safe(extra.label, 20) + '</th><td>' + val + '</td></tr>')
+        parts.append('</table>')
+    has_pts_stages = code == "pts" and any(block.section.startswith("pts-etapa-") for block in content.blocks)
+    pts_page_sections = {SECTIONS["pts"][3], SECTIONS["pts"][4], "pts-respuesta-referencia"}
     for block in content.blocks:
-        page_break = ' style="page-break-before:always"' if fresh_tables and block.kind == "table" else ""
+        if (code == "pts" and block.section.startswith("pts-etapa-") and block.kind == "text"
+                and 0 < len(block.text) <= 1350):
+            lines = []
+            for line in block.text.splitlines():
+                label, colon, body_text = line.partition(": ")
+                lines.append("<b>" + _safe(label) + ".</b> " + _safe(body_text) if colon else _safe(line))
+            parts.append('<table class="pts-stage"><tr><td><b>' + _safe(block.title) + "</b><br/>"
+                         + "<br/>".join(lines) + "</td></tr></table>")
+            continue
+        separate = ((fresh_tables or len(block.rows) > 5) and block.kind == "table"
+                    or has_pts_stages and block.section in pts_page_sections
+                    or code == "irl" and block.section in {"Productos, sustancias y fichas de seguridad", "Información de emergencia"}
+                    and any(len(b.rows) > 5 for b in content.blocks))
+        page_break = ' style="page-break-before:always"' if separate else ""
         parts.append(f'<h2 class="block-heading"{page_break}>'+_safe(block.title or "Apartado sin título")+"</h2>")
         if block.kind == "text":
-            parts.extend("<p>"+_safe(p)+"</p>" for p in block.text.split("\n") if p.strip())
+            for paragraph in block.text.split("\n"):
+                if paragraph.strip():
+                    tag = '<p class="subtitle">' if paragraph.endswith(":") else (
+                        '<p class="step">' if code == "pts" and paragraph.lstrip().startswith("•") else "<p>")
+                    parts.append(tag + _safe(paragraph) + "</p>")
             if not block.text.strip():
                 parts.append('<p class="missing">Contenido pendiente de revisión.</p>')
         else:
             parts.extend(_table_parts(block.rows))
+    if code == "pts":
+        for title, key in zip(
+            ("Plan de emergencia de la faena", "Detención y reanudación", "Verificación al cierre"),
+            PTS_OPERATION_FIELDS,
+        ):
+            if len(values.get(key, "")) <= 380:
+                parts.append('<table class="operational"><tr><td><b>' + title + '</b><br/>'
+                             + _print_field(values, key) + '</td></tr></table>')
+            else:
+                parts.append('<h2 class="block-heading">' + title + '</h2><p>' + _print_field(values, key) + '</p>')
+    if instrument and code != "sworn_declaration":
+        parts.append('<p class="contract-text">Se firma en dos ejemplares de igual tenor. Cada parte conserva el suyo.</p>')
     if content.footer.strip():
         parts.append('<p class="document-footer">'+_safe(content.footer)+'</p>')
-    css = PDF_CSS.replace("ACCENT", accent).replace("TINT", tint)
-    story = fitz.Story(html="<html><body>"+"".join(parts)+"</body></html>", user_css=css)
+    body = '<body class="formal-contract">' if instrument else "<body>"
+    story = fitz.Story(html="<html>"+body+"".join(parts)+"</body></html>", user_css=PDF_CSS)
     a4 = fitz.paper_rect("a4")
-    area = fitz.Rect(40, 54, a4.width-40, a4.height-47)
+    margin = 54 if instrument else 48
+    area = fitz.Rect(margin, 70 if instrument else 76, a4.width-margin, a4.height-60)
     with TemporaryDirectory(prefix="javiera-studio-") as tmp:
         target = Path(tmp)/"draft.pdf"
         writer = fitz.DocumentWriter(str(target))
@@ -467,15 +859,65 @@ def _render_draft(code: str, content: Content, *, fresh_tables: bool) -> bytes:
             actual = _glyphs("".join(page.get_text() for page in pdf))
             if expected != actual:
                 raise _PdfParityError("El PDF perdería contenido. Revisa la tabla y los caracteres especiales.")
-            ink = tuple(int(accent[i:i+2], 16) / 255 for i in (1, 3, 5))
+            ink = (.18, .18, .18)
+            last = pdf[-1]
+            y = max((b[3] for b in last.get_text("blocks")), default=80) + 34
+            if y > a4.height - 99:
+                last = pdf.new_page(width=a4.width, height=a4.height)
+                last.insert_text((margin, 106), "Firmas", fontsize=16, fontname="hebo", color=ink)
+                y = 134
+                for key in ("site.name", "event.date"):
+                    value = content.values.get(key, "").strip()
+                    if value:
+                        stop = last.insert_textbox(fitz.Rect(margin, y, a4.width - margin, y + 36),
+                                                   value, fontsize=10, color=ink)
+                        if stop < 0:
+                            raise ValueError("El dato supera el espacio disponible para identificar la hoja de firmas.")
+                        y += 23
+                y += 58
+            roles = {
+                "sworn_declaration": (("Representante legal", "extra.representative_name"),),
+                "induction": (("Quien imparte", "event.instructor"), ("Persona participante", "worker.name")),
+                "ppe_delivery": (("Quien entrega", "event.epp_delivered_by"), ("Persona receptora", "worker.name")),
+                "pts": (("Responsable técnico", "event.technical_owner"),),
+                "pts_receipt": (("Quien instruye", "event.instructor"), ("Persona receptora", "worker.name")),
+                "internal_rules_receipt": (("Empleadora", "employer.name"), ("Persona receptora", "worker.name")),
+            }.get(code, (("En representación de la empleadora", "extra.representative_name"),
+                         ("Persona trabajadora", "worker.name")))
+            for x, (caption, key) in zip((margin, 326), roles):
+                last.draw_line((x, y), (x + 213, y), color=ink, width=.6)
+                last.insert_text((x, y+14), caption, fontsize=8.6, color=ink)
+                name = content.values.get(key, "").strip()
+                if name and last.insert_textbox(fitz.Rect(x, y+20, x+213, y+52), name, fontsize=8.5, color=ink) < 0:
+                    raise ValueError("La identificación de la persona firmante supera el espacio disponible.")
             for number, page in enumerate(pdf, 1):
-                page.draw_line((40, 23), (a4.width-40, 23), color=ink, width=2)
-                page.insert_text((40, 38), "BORRADOR - NO VALIDADO / NO ACREDITA FIRMA NI ENTREGA", fontsize=8, color=(.6,.15,.15))
-                page.draw_line((40, a4.height-39), (a4.width-40, a4.height-39), color=(.68,.74,.79), width=.6)
-                pagination = f"Página {number} de {len(pdf)}"
-                page.insert_text((a4.width-40-fitz.get_text_length(pagination, fontsize=8), a4.height-24),
-                                 pagination, fontsize=8, color=ink)
+                _page_frame(page, code, folio, number, len(pdf), content, margin)
                 for b in page.get_text("blocks"):
                     if b[0] < -1 or b[1] < -1 or b[2] > a4.width+1 or b[3] > a4.height+1:
                         raise ValueError("Contenido fuera del área imprimible; revisa las tablas o el texto.")
             return pdf.tobytes(garbage=3, deflate=True)
+
+def _page_frame(page, code, folio, number, total, content, margin):
+    gray = (.28, .28, .28)
+    right = page.rect.width - margin
+
+    def align_right(y, text, size):
+        width = fitz.get_text_length(text, fontname="helv", fontsize=size)
+        page.insert_text((right - width, y), text, fontsize=size, color=gray)
+
+    employer = content.values.get("employer.name", "").strip() or "Entidad empleadora"
+    if page.insert_textbox(fitz.Rect(margin, 27, right - 124, 56), employer,
+                           fontname="hebo", fontsize=8.5, color=gray) < 0:
+        raise ValueError("La razón social supera el espacio del encabezado.")
+    if code == "pts":
+        code_and_version = " · ".join(content.values.get(key, "") for key in ("event.pts_code", "event.pts_version"))
+        if code_and_version.strip(" ·"):
+            if page.insert_textbox(fitz.Rect(right-118, 27, right, 56), code_and_version, align=2,
+                                   fontsize=8, color=gray) < 0:
+                raise ValueError("El código o la revisión del PTS supera el espacio del encabezado.")
+    page.draw_line((margin, 59), (right, 59), color=(.72, .72, .72), width=.45)
+    y = page.rect.height - 39
+    label = ("Folio " + folio + " · Pendiente de firma"
+             if folio else "BORRADOR - NO VALIDADO · Pendiente de firma")
+    page.insert_text((margin, y), label, fontsize=8, color=gray)
+    align_right(y, f"Página {number} de {total}", 8)
