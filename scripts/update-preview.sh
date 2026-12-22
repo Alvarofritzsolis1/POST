@@ -177,7 +177,7 @@ check_chiletrabajos_price() (
     set -Eeuo pipefail
     local root=/opt/galant-chiletrabajos node=/usr/bin/node probe source
     if [[ -x "$root/node-v22.24.0" ]]; then node="$root/node-v22.24.0"; fi
-    "${compose[@]}" exec -T api python - <<'PY'
+    "${compose[@]}" exec -T api python - >&2 <<'PY'
 from app.config import settings
 from app.network_chiletrabajos_api import worker
 from types import SimpleNamespace
@@ -194,10 +194,13 @@ PY
     done
     chmod 0755 "$probe" "$probe/tools"
     cd "$probe"
-    echo "CHILETRABAJOS_PRICE_CHECK=$target_ref"
-    timeout 55s runuser -u galant-chiletrabajos -- env -i PATH=/usr/bin:/bin \
+    echo "CHILETRABAJOS_PRICE_CHECK=$target_ref" >&2
+    local output status=0
+    output="$(timeout 55s runuser -u galant-chiletrabajos -- env -i PATH=/usr/bin:/bin \
         CHILETRABAJOS_DATA_DIR=/var/lib/galant-chiletrabajos \
-        "$node" tools/chiletrabajos-server/worker.mjs --check-selected-plan
+        "$node" tools/chiletrabajos-server/worker.mjs --check-selected-plan 2>&1)" || status=$?
+    printf '%s\n' "$output" >&2
+    classify_plan_check "$status" "$output"
 )
 worker_ref="${previous_held_worker:-$previous_ref}"
 worker_invocation=""
@@ -221,17 +224,31 @@ revision = chiletrabajos.worker(SimpleNamespace(org_id=config.chiletrabajos_org_
 if revision.get("build") != worker_commit:
     raise SystemExit("La revisión activa de Chiletrabajos no coincide con la esperada.")
 if require_idle == "true" and revision.get("occupied") is not False:
-    raise SystemExit("Chiletrabajos está ocupado; vuelve a intentar la publicación de Javiera.")
+    raise SystemExit("Chiletrabajos está ocupado; vuelve a intentar la publicación.")
 PYTHON
+}
+# Only a missing browser can defer an already held worker. Unexpected
+# output, timeouts and all price or write failures abort the deployment.
+classify_plan_check() {
+    if [[ "$1" == 0 && "${2##*$'\n'}" == PLAN_SELECTED_CHECK=verified_zero ]]; then
+        echo verified
+    elif [[ "$1" == 1 && "$2" == "PLAN_SELECTED_CHECK=failed STAGE=browser" ]]; then
+        echo browser_unavailable
+    else
+        return 1
+    fi
+}
+preserve_worker() {
+    systemctl is-active --quiet galant-chiletrabajos.service
+    worker_invocation="$(systemctl show --property=InvocationID --value galant-chiletrabajos.service)"
+    [[ "$worker_invocation" =~ ^[0-9a-f]{32}$ && "$worker_invocation" != 00000000000000000000000000000000 ]]
+    verify_held_worker "$previous_ref"
+    export GALANT_HELD_CHILETRABAJOS_COMMIT="$worker_ref"
 }
 if [[ "$scope" == javiera ]]; then
     git show "${target_ref}:scripts/check_javiera_release.py" | python3 - "$previous_ref" "$target_ref"
     if [[ -f /etc/galant/chiletrabajos-worker.env ]]; then
-        systemctl is-active --quiet galant-chiletrabajos.service
-        worker_invocation="$(systemctl show --property=InvocationID --value galant-chiletrabajos.service)"
-        [[ "$worker_invocation" =~ ^[0-9a-f]{32}$ && "$worker_invocation" != 00000000000000000000000000000000 ]]
-        verify_held_worker "$previous_ref"
-        export GALANT_HELD_CHILETRABAJOS_COMMIT="$worker_ref"
+        preserve_worker
     elif systemctl is-active --quiet galant-chiletrabajos.service || [[ -n "$previous_held_worker" ]]; then
         echo "No se puede verificar la configuración activa de Chiletrabajos." >&2
         exit 1
@@ -242,7 +259,17 @@ elif [[ -f /etc/galant/chiletrabajos-worker.env ]] && systemctl is-active --quie
     deployed_portal="$(git rev-parse "${worker_ref}:tools/chilebot-local/portal.js")"
     target_portal="$(git rev-parse "${target_ref}:tools/chilebot-local/portal.js")"
     if [[ "$deployed_portal" != "$target_portal" ]]; then
-        check_chiletrabajos_price
+        plan_result="$(check_chiletrabajos_price)"
+        if [[ "$plan_result" == browser_unavailable ]]; then
+            # Only carry forward an existing pin across unrelated releases.
+            [[ -n "$previous_held_worker" ]]
+            git diff --quiet "$previous_ref" "$target_ref" -- tools/chilebot-local/ \
+                tools/chiletrabajos-server/ apps/backend/app/network_chiletrabajos_api.py
+            preserve_worker
+            echo "::warning::Navegador no disponible. Chiletrabajos conserva su versión verificada. Sincronización pendiente."
+        else
+            [[ "$plan_result" == verified ]]
+        fi
     fi
 fi
 git checkout --detach "$target_ref"
@@ -415,7 +442,7 @@ print(json.dumps({"proxy": "ok", "frontend_assets": len(assets), **health}))
 PY
 # Last transactional step. The private browser has a separate systemd unit.
 # Only refresh a deployment that was already enabled by its administrator.
-if [[ "$scope" == javiera && -n "$worker_invocation" ]]; then
+if [[ -n "$worker_invocation" ]]; then
     verify_held_worker "$target_ref"
     systemctl is-active --quiet galant-chiletrabajos.service
     [[ "$(systemctl show --property=InvocationID --value galant-chiletrabajos.service)" == "$worker_invocation" ]]
