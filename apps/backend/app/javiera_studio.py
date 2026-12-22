@@ -437,12 +437,15 @@ def _render_draft(code: str, content: Content, *, folio: str, fresh_tables: bool
         parts.append(f'<h2>{index:02}   /   '+_safe(heading)+'</h2>')
         if index < 3 and all(len(content.values.get(k,"")) < 128 for k,_ in entries):
             parts.append('<table width="100%" class="pairs">')
+            # MuPDF shrinks short columns to their text. Nonbreaking
+            # spaces give both columns the same minimum width.
+            spacer = "&#160;" * 75
             for offset in range(0, len(entries), 2):
                 parts.append("<tr>")
                 for key, label in entries[offset:offset+2]:
                     value = content.values.get(key, "").strip()
                     printable = _safe(value, 22) if value else '<span class="missing">Pendiente</span>'
-                    parts.append('<td><b>'+_safe(label, 22)+'</b><br/>'+printable+'</td>')
+                    parts.append('<td><b>'+_safe(label, 22)+'</b><br/>'+printable+'<br/><span style="line-height:0.05">'+spacer+'</span></td>')
                 if offset+1 == len(entries):
                     parts.append("<td></td>")
                 parts.append("</tr>")
@@ -458,7 +461,7 @@ def _render_draft(code: str, content: Content, *, folio: str, fresh_tables: bool
     for position, block in enumerate(content.blocks):
         separate = ((fresh_tables or len(block.rows) > 5) and block.kind == "table"
                     or not position and code == "labor_contract"
-                    or code == "irl" and block.section == "Información de emergencia"
+                    or code == "irl" and block.section in {"Productos, sustancias y fichas de seguridad", "Información de emergencia"}
                     and any(len(b.rows) > 5 for b in content.blocks))
         page_break = ' style="page-break-before:always"' if separate else ""
         parts.append(f'<h2 class="block-heading"{page_break}>'+_safe(block.title or "Apartado sin título")+"</h2>")

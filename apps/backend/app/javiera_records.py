@@ -6,6 +6,9 @@ javiera_local_* tables; a documentary person never joins the active workforce.
 from __future__ import annotations
 
 import hashlib
+import time
+from datetime import timezone
+from .javiera_document_quality import LayoutError, verify_irl_print_layout
 import json
 from pathlib import Path
 
@@ -23,7 +26,7 @@ from .models import AuditEvent
 from .db import get_db
 from .javiera_v166_models import (
     JavieraLocalCompany, JavieraLocalPerson, JavieraLocalDossier,
-    JavieraLocalIssue, JavieraLocalBatch,
+    JavieraLocalIssue, JavieraLocalBatch, JavieraQualityCheck,
 )
 from .models import User, utcnow
 from .ops_models import Contractor, ContractorWorksite, Worker, WorkerAssignment, Worksite
@@ -575,6 +578,11 @@ def batch_pdf(ident: str, user: User = Depends(administrator), db: Session = Dep
 @router.get("/issues/{ident}/pdf")
 def issued_pdf(ident: str, user: User = Depends(administrator), db: Session = Depends(get_db)):
     row, path = _file(db, user, ident)
+    if row.code == "irl" and (row.snapshot or {}).get("source") != "native":
+        try:
+            verify_irl_print_layout(path.read_bytes())
+        except LayoutError as error:
+            raise HTTPException(409, "El IRL histórico necesita regenerarse. " + str(error)) from None
     return FileResponse(path, media_type="application/pdf",
                         filename="JAVIERA-" + row.code + ".pdf",
                         content_disposition_type="inline", headers={"Cache-Control": "no-store"})
@@ -633,3 +641,73 @@ def archived_pdf(issue_id: str, user: User = Depends(administrator), db: Session
                         filename="GALANT-JAVIERA-" + item.code + ".pdf",
                         content_disposition_type="inline",
                         headers={"Cache-Control": "no-store"})
+
+def _availability(db, user, record, code, *, print_check=False):
+    from .javiera_studio_models import JavieraStudioDraft
+    from .javiera_emission import validate
+    from .javiera_studio import render_draft
+
+    draft = db.scalar(select(JavieraStudioDraft).where(
+        JavieraStudioDraft.org_id == user.org_id, JavieraStudioDraft.dossier_id == record.id,
+        JavieraStudioDraft.code == code).order_by(JavieraStudioDraft.updated_at.desc(), JavieraStudioDraft.id.desc()))
+    item = {"code": code, "can_issue": False, "can_preview": False}
+    if not draft:
+        item["reason"] = ("Falta documentar la ausencia de trabajadores." if code == "sworn_declaration"
+                          else "Prepara el documento en el expediente.")
+        return item
+    item.update(draft_id=draft.id, revision=draft.revision)
+    try:
+        content = validate(draft, record)
+        if print_check:
+            render_draft(code, content)
+    except HTTPException as exc:
+        item["reason"] = str(exc.detail)
+    except (ValueError, RuntimeError):
+        item["reason"] = "No se pudo imprimir el contenido completo."
+    else:
+        item.update(can_issue=True, can_preview=True, reason="")
+    return item
+
+
+@router.get("/dossiers/{ident}/eligibility")
+def evaluate(ident: str, user: User = Depends(administrator), db: Session = Depends(get_db)):
+    record = _dossier(db, user, ident)
+    return {"documents": [_availability(db, user, record, code) for code in record.selected_codes],
+            "revision": record.revision}
+
+
+@router.post("/dossiers/{ident}/preflight")
+def preflight(ident: str, user: User = Depends(administrator), db: Session = Depends(get_db),
+              expected_revision: int | None = None, code: str | None = None):
+    """Verify the actual PDF for each selected document before enabling actions."""
+    record = _locked_dossier(db, user, ident)
+    _assert_revision(record, expected_revision)
+    if code is not None and code not in record.selected_codes:
+        raise HTTPException(422, "El documento no pertenece a la selección del expediente")
+    docs = []
+    for code in ([code] if code else record.selected_codes):
+        started = time.perf_counter()
+        row = _availability(db, user, record, code, print_check=True)
+        row["elapsed_ms"] = round((time.perf_counter() - started) * 1000, 2)
+        docs.append(row)
+    check = JavieraQualityCheck(org_id=user.org_id, dossier_id=record.id,
+                                dossier_revision=record.revision, documents=docs, checked_by=user.id)
+    db.add(check)
+    db.commit()
+    return {"documents": docs, "revision": record.revision, "check_id": check.id}
+
+
+@router.get("/dossiers/{ident}/quality-history")
+def quality_history(ident: str, limit: int = 20, offset: int = 0,
+                    user: User = Depends(administrator), db: Session = Depends(get_db)):
+    record = _dossier(db, user, ident)
+    if not 1 <= limit <= 100 or offset < 0:
+        raise HTTPException(422, "Paginación inválida")
+    checks = db.scalars(select(JavieraQualityCheck).where(
+        JavieraQualityCheck.org_id == user.org_id, JavieraQualityCheck.dossier_id == record.id
+    ).order_by(JavieraQualityCheck.created_at.desc(), JavieraQualityCheck.id.desc())
+      .limit(limit).offset(offset)).all()
+    return {"checks": [{"id": item.id, "revision": item.dossier_revision,
+                         "created_at": item.created_at.replace(tzinfo=item.created_at.tzinfo or timezone.utc).isoformat(),
+                         "documents": item.documents}
+                        for item in checks]}

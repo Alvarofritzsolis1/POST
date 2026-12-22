@@ -6,6 +6,11 @@ import re
 
 import fitz
 
+
+class LayoutError(ValueError):
+    pass
+
+
 # Match complete tokens, never the tail of another date (e.g. 1/11 in 11/11).
 _DATE = re.compile(
     r"(?<![\d/.-])(?:(?P<y>\d{4})\s*[-/.]\s*(?P<m>\d{1,2})\s*[-/.]\s*(?P<d>\d{1,2})|"
@@ -39,7 +44,6 @@ def printed_dates(text: str) -> set[date]:
 
 def verify_irl_event_date(raw: bytes, expected: str) -> None:
     """Positive check for the reviewed IRL header A9, not a global date match."""
-    from .javiera_excel import LayoutError
     try:
         wanted = date.fromisoformat(expected)
     except (TypeError, ValueError):
@@ -64,7 +68,6 @@ def inspect_pdf(raw: bytes, *, expected_size: tuple[float, float] | None = None)
     Rendering is bounded, does not expose document text or keep page images.
     Small text is a review warning, not proof of clipping or bad formatting.
     """
-    from .javiera_excel import LayoutError
 
     warnings = []
     sizes = []
@@ -146,7 +149,6 @@ def inspect_pdf(raw: bytes, *, expected_size: tuple[float, float] | None = None)
 
 def verify_irl_print_layout(raw: bytes) -> bool:
     """Block unreadable body text and text crossing the IRL header border."""
-    from .javiera_excel import LayoutError
     try:
         document = fitz.open(stream=raw, filetype="pdf")
     except (OSError, RuntimeError, ValueError):
@@ -166,7 +168,7 @@ def verify_irl_print_layout(raw: bytes) -> bool:
                 if len(borders) >= 2:
                     top, header_bottom = borders[:2]
                     if any(top < span["bbox"][1] < header_bottom - 1 and span["bbox"][3] > header_bottom + 1 for span in spans):
-                        raise LayoutError(f"Página {number}: texto superpuesto al borde del encabezado IRL. Revisa la distribución de filas del Excel.")
+                        raise LayoutError(f"Página {number}: texto superpuesto al borde del encabezado IRL. Revisa la distribución de filas.")
             active = []
             for span in sorted(spans, key=lambda item: item["bbox"][1]):
                 box = fitz.Rect(span["bbox"])
@@ -176,7 +178,7 @@ def verify_irl_print_layout(raw: bytes) -> bool:
                     if (span["text"] != text and not box.is_empty and not other.is_empty
                             and not intersection.is_empty
                             and intersection.get_area() >= 0.55 * min(box.get_area(), other.get_area())):
-                        raise LayoutError(f"Página {number}: superposición de texto en el IRL. Revisa las alturas de las filas del Excel.")
+                        raise LayoutError(f"Página {number}: superposición de texto en el IRL. Revisa las alturas de las filas.")
                 active.append((box, span["text"]))
             if any(span["size"] < 6.9 and span["bbox"][1] >= header_bottom and len(span["text"].strip()) >= 8 for span in spans):
                 raise LayoutError(f"Página {number}: texto del IRL inferior a 7 puntos. La escala de impresión requiere corrección antes de emitir.")
