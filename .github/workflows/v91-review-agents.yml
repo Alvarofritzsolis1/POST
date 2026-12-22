@@ -13,7 +13,7 @@ jobs:
     name: Auditor calendario
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
       - run: python3 scripts/qa_v91_agents.py calendar
@@ -21,7 +21,7 @@ jobs:
     name: Auditor UX
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
       - run: python3 scripts/qa_v91_agents.py ux
@@ -29,7 +29,7 @@ jobs:
     name: Auditor permisos
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
       - run: python3 scripts/qa_v91_agents.py security
