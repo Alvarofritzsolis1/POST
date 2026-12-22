@@ -1,8 +1,4 @@
-"""JAVIERA structured draft engine. No workbook, office process or external URL.
-
-This bounded draft path is deliberately independent from definitive issuance:
-a complete form does not establish a legal obligation, approval, delivery or signature.
-"""
+"""Motor A4 compartido por vista previa y emisión directa."""
 from __future__ import annotations
 
 from datetime import date
@@ -19,6 +15,15 @@ import fitz
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .javiera_logic import DOCUMENTS, DOCUMENT_BY_CODE, LAYOUT_REQUIRED, field, normalize_cargo, validate_requirements
+
+NATIVE_TITLES = {
+    "irl": "Información de riesgos laborales",
+    "pts": "Procedimiento de trabajo seguro",
+    "pts_receipt": "Recepción del procedimiento de trabajo seguro",
+    "ppe_delivery": "Entrega de equipos de protección personal",
+    "extension_addendum": "Anexo de prórroga de contrato",
+    "induction": "Inducción de contratistas",
+}
 
 LABELS = {
     "employer.name": "Razón social", "employer.rut": "RUT de empresa",
@@ -45,8 +50,10 @@ LABELS = {
     "extra.regulation_version": "Versión del reglamento", "extra.activity": "Actividad específica del PTS",
 }
 EXTRA = {
+    "irl": ["employer.name", "employer.rut"],
+    "pts_receipt": ["employer.name", "employer.rut"],
     "labor_contract": ["employment_type", "role"],
-    "pts": ["extra.activity"],
+    "pts": ["extra.activity", "employer.name", "employer.rut"],
     "internal_rules_receipt": ["extra.regulation_version"],
     "induction": ["event.induction_topics", "employer.rut", "extra.employer_email"],
 }
@@ -120,8 +127,8 @@ def _date_field(key: str) -> bool:
 
 
 def catalog() -> list[dict]:
-    return [{"code": code, "area": area, "title": title,
-             "required_sections": SECTIONS.get(code, []) if code != "induction" else [],
+    return [{"code": code, "area": area, "title": NATIVE_TITLES.get(code, title),
+             "required_sections": SECTIONS.get(code, []),
              "fields": [{"key": key, "label": LABELS.get(key, key),
                          "type": "date" if _date_field(key)
                          else "month" if key == "extra.declaration_period"
@@ -144,7 +151,7 @@ def seed_content(code: str, data: dict, source_text: str = "", *, activity: str 
         # Preserve exact source as text. Native editor does not execute stored markup.
         for start in range(0, len(source_text), 40_000):
             blocks.append(Block(title="Texto histórico para revisión", text=source_text[start:start+40_000]))
-    return Content(title=DOCUMENT_BY_CODE[code][2], values=values, blocks=blocks)
+    return Content(title=NATIVE_TITLES.get(code, DOCUMENT_BY_CODE[code][2]), values=values, blocks=blocks)
 
 
 def studio_role(role: str | None) -> str:
@@ -275,24 +282,24 @@ def status(code: str, content: Content) -> dict:
             errors.append(error)
     if code == "labor_contract" and data.get("employment_type") not in {"dependiente", ""}:
         errors.append("employment_type: confirmar vínculo dependiente")
-    protected = code == "induction"
-    missing_blocks = [] if protected else [
+    missing_blocks = [
         i for i, b in enumerate(content.blocks)
         if not (b.text.strip() if b.kind == "text" else any(c.strip() for r in b.rows[1:] for c in r))
     ]
     present = {b.section or b.title.strip() for b in content.blocks}
-    missing_sections = [] if protected else [s for s in SECTIONS.get(code, []) if s not in present]
+    missing_sections = [s for s in SECTIONS.get(code, []) if s not in present]
     if missing_sections:
         errors.append("Faltan apartados obligatorios. Agrega " + ", ".join(missing_sections) + ".")
-    elif not protected and not content.blocks:
+    elif not content.blocks:
         errors.append("Agrega el contenido del documento.")
     return {"missing_fields": missing, "errors": errors, "missing_blocks": missing_blocks,
             "missing_sections": missing_sections,
-            "title_missing": not content.title.strip(), "requires_review": True,
-            "can_issue": False}
+            "title_missing": not content.title.strip(), "requires_review": False,
+            "can_issue": bool(content.title.strip()) and not (missing or errors or missing_blocks or missing_sections)}
 
 
 PRINT_DETAILS = {
+    "induction": ("record", "Registro de inducción", ("site.name", "event.date", "event.induction_topics")),
     "labor_contract": ("labor", "Condiciones del contrato", ("employment_type", "contract.start", "contract.end",
         "contract.hours", "contract.salary", "extra.payment_frequency", "extra.bank_account",
         "extra.afp", "extra.health_provider", "event.date")),
@@ -309,15 +316,15 @@ PRINT_DETAILS = {
     "pts_receipt": ("record", "Procedimiento recibido", ("event.pts_version", "event.date")),
 }
 PRINT_COLORS = {
-    "labor": ("#1b3c64", "#edf3fa"),
-    "record": ("#135963", "#eaf4f5"),
-    "matrix": ("#295b47", "#eaf3ec"),
+    "labor": ("#284b80", "#edf3fa"),
+    "record": ("#07667a", "#eaf4f5"),
+    "matrix": ("#076756", "#eaf3ec"),
 }
 
 PDF_CSS = """
-body {font-family:sans-serif;font-size:10pt;color:#25364a;}
-h1 {font-size:23pt;color:ACCENT;margin:2pt 0 9pt;}
-h2 {font-size:12pt;color:ACCENT;margin:13pt 0 4pt;}
+body {font-family:sans-serif;font-size:10pt;line-height:1.26;color:#24384c;}
+h1 {font-size:24pt;line-height:1.1;color:#112d45;margin:2pt 0 9pt;}
+h2 {font-size:12pt;color:ACCENT;margin:11pt 0 4pt;page-break-after:avoid;}
 p {margin:2pt 0 4pt;overflow-wrap:break-word;}
 .area {font-size:9pt;font-weight:bold;color:ACCENT;margin-top:0;}
 .header,.table-guide {font-size:9pt;color:#526475;}
@@ -325,10 +332,13 @@ p {margin:2pt 0 4pt;overflow-wrap:break-word;}
 .block-heading {background:TINT;border-left:2pt solid ACCENT;padding:5pt 8pt;}
 .document-footer {border-top:0.6pt solid #b4c1cd;margin-top:12pt;padding-top:5pt;font-size:9pt;color:#526475;}
 table {border-collapse:collapse;width:100%;margin:4pt 0 8pt;}
-td,th {border:0.5pt solid #b4c1cd;padding:4pt 5pt;vertical-align:top;font-size:9pt;}
+td,th {border:0.4pt solid #cfdae0;padding:5pt 6pt;line-height:1.23;vertical-align:top;font-size:9pt;}
 th {background:TINT;color:ACCENT;}
-.facts th {width:154pt;text-align:left;}
-.matrix th {background:ACCENT;color:#ffffff;text-align:left;}
+.facts th {width:184pt;text-align:left;}
+.pairs td {border:0;border-bottom:0.5pt solid #cddbe3;font-size:10pt;padding:4pt 7pt 6pt;}
+.pairs b {color:ACCENT;font-size:8pt;}
+.subtitle {font-size:10pt;margin:4pt 0 1pt;color:#153e50;font-weight:bold;}
+.matrix th {background:TINT;color:ACCENT;text-align:left;}
 .stripe td {background:#f2f6f8;}
 .missing {color:#982d2d;font-weight:bold;}
 """
@@ -390,24 +400,25 @@ class _PdfParityError(ValueError):
 
 
 def render_draft(code: str, content: Content) -> bytes:
-    """Paged A4 using MuPDF Story, with an explicit draft marker on EVERY page."""
+    return render_document(code, content)
+
+
+def render_document(code: str, content: Content, *, folio: str = "") -> bytes:
     try:
-        return _render_draft(code, content, fresh_tables=False)
+        return _render_draft(code, content, folio=folio, fresh_tables=False)
     except _PdfParityError:
         if not any(block.kind == "table" for block in content.blocks):
             raise
         # Story can silently skip several table rows when a long table starts
         # part-way down a page. Retry ONCE with tables on a fresh page. The
         # exact same parity check still applies; never return a partial PDF.
-        return _render_draft(code, content, fresh_tables=True)
+        return _render_draft(code, content, folio=folio, fresh_tables=True)
 
 
-def _render_draft(code: str, content: Content, *, fresh_tables: bool) -> bytes:
-    if code == "induction":
-        raise ValueError("La inducción requiere su formato original validado.")
+def _render_draft(code: str, content: Content, *, folio: str, fresh_tables: bool) -> bytes:
     if _date_errors(code, content):
         raise ValueError("Corrige las fechas y los períodos antes de imprimir.")
-    area_name = DOCUMENT_BY_CODE[code][1]
+    area_name = "Relaciones laborales" if PRINT_DETAILS[code][0] == "labor" else "Prevención de riesgos"
     family, details_title, details_keys = PRINT_DETAILS[code]
     accent, tint = PRINT_COLORS[family]
     parts = ['<div class="document-header"><p class="area">'+_safe(area_name)+'</p>']
@@ -420,21 +431,42 @@ def _render_draft(code: str, content: Content, *, fresh_tables: bool) -> bytes:
         ("Datos de identificación", list(fields.items())),
         ("Datos adicionales", [(f.key, f.label) for f in content.extra_fields]),
     ]
-    for heading, entries in groups:
+    for index, (heading, entries) in enumerate(groups, 1):
         if not entries:
             continue
-        parts.append('<h2>'+_safe(heading)+'</h2><table class="facts">')
+        parts.append(f'<h2>{index:02}   /   '+_safe(heading)+'</h2>')
+        if index < 3 and all(len(content.values.get(k,"")) < 128 for k,_ in entries):
+            parts.append('<table width="100%" class="pairs">')
+            for offset in range(0, len(entries), 2):
+                parts.append("<tr>")
+                for key, label in entries[offset:offset+2]:
+                    value = content.values.get(key, "").strip()
+                    printable = _safe(value, 22) if value else '<span class="missing">Pendiente</span>'
+                    parts.append('<td><b>'+_safe(label, 22)+'</b><br/>'+printable+'</td>')
+                if offset+1 == len(entries):
+                    parts.append("<td></td>")
+                parts.append("</tr>")
+            parts.append("</table>")
+            continue
+        parts.append('<table class="facts">')
         for key, label in entries:
             value = content.values.get(key, "").strip()
             for fragment in _fragments(value):
-                parts.append("<tr><th>"+_safe(label, 20)+"</th><td>"+
+                parts.append('<tr><th style="width:170pt;text-align:left">'+(_safe(label, 20).replace(" ", "&#160;") if len(label)<=30 else _safe(label, 20))+"</th><td>"+
                              (_safe(fragment, 27) if value else '<span class="missing">Pendiente</span>')+"</td></tr>")
         parts.append("</table>")
-    for block in content.blocks:
-        page_break = ' style="page-break-before:always"' if fresh_tables and block.kind == "table" else ""
+    for position, block in enumerate(content.blocks):
+        separate = ((fresh_tables or len(block.rows) > 5) and block.kind == "table"
+                    or not position and code == "labor_contract"
+                    or code == "irl" and block.section == "Información de emergencia"
+                    and any(len(b.rows) > 5 for b in content.blocks))
+        page_break = ' style="page-break-before:always"' if separate else ""
         parts.append(f'<h2 class="block-heading"{page_break}>'+_safe(block.title or "Apartado sin título")+"</h2>")
         if block.kind == "text":
-            parts.extend("<p>"+_safe(p)+"</p>" for p in block.text.split("\n") if p.strip())
+            for paragraph in block.text.split("\n"):
+                if paragraph.strip():
+                    tag = '<p class="subtitle">' if paragraph.endswith(":") else "<p>"
+                    parts.append(tag + _safe(paragraph) + "</p>")
             if not block.text.strip():
                 parts.append('<p class="missing">Contenido pendiente de revisión.</p>')
         else:
@@ -444,7 +476,7 @@ def _render_draft(code: str, content: Content, *, fresh_tables: bool) -> bytes:
     css = PDF_CSS.replace("ACCENT", accent).replace("TINT", tint)
     story = fitz.Story(html="<html><body>"+"".join(parts)+"</body></html>", user_css=css)
     a4 = fitz.paper_rect("a4")
-    area = fitz.Rect(40, 54, a4.width-40, a4.height-47)
+    area = fitz.Rect(40, 77, a4.width-40, a4.height-60)
     with TemporaryDirectory(prefix="javiera-studio-") as tmp:
         target = Path(tmp)/"draft.pdf"
         writer = fitz.DocumentWriter(str(target))
@@ -468,14 +500,70 @@ def _render_draft(code: str, content: Content, *, fresh_tables: bool) -> bytes:
             if expected != actual:
                 raise _PdfParityError("El PDF perdería contenido. Revisa la tabla y los caracteres especiales.")
             ink = tuple(int(accent[i:i+2], 16) / 255 for i in (1, 3, 5))
+            last = pdf[-1]
+            y = max((b[3] for b in last.get_text("blocks")), default=60) + 60
+            if y > a4.height - 74:
+                last = pdf.new_page(width=a4.width, height=a4.height)
+                last.insert_text((50, 106), "Registro de firmas", fontsize=21, fontname="hebo", color=ink)
+                lines = [content.title, *[content.values.get(k, "") for k in
+                         ("employer.name", "worker.name", "worker.rut", "site.name", "event.date")]]
+                y = 135
+                for value in lines:
+                    if value and fitz.get_text_length(value, fontsize=11) < 490 and value.isprintable():
+                        last.insert_text((50, y), value, fontsize=11, color=ink)
+                        y += 20
+                y += 100
+            y = max(530 if len(pdf)>1 else 610, y)
+            labels = (["Firma del representante legal"] if code == "sworn_declaration"
+                      else ["Firma de la empresa", "Firma de la persona trabajadora"])
+            for x, caption in zip((50, 325), labels):
+                last.draw_line((x, y), (x+215, y), color=ink, width=.7)
+                last.insert_text((x, y+15), caption, fontsize=9, color=ink)
             for number, page in enumerate(pdf, 1):
-                page.draw_line((40, 23), (a4.width-40, 23), color=ink, width=2)
-                page.insert_text((40, 38), "BORRADOR - NO VALIDADO / NO ACREDITA FIRMA NI ENTREGA", fontsize=8, color=(.6,.15,.15))
-                page.draw_line((40, a4.height-39), (a4.width-40, a4.height-39), color=(.68,.74,.79), width=.6)
-                pagination = f"Página {number} de {len(pdf)}"
-                page.insert_text((a4.width-40-fitz.get_text_length(pagination, fontsize=8), a4.height-24),
-                                 pagination, fontsize=8, color=ink)
+                _page_frame(page, code, folio, ink, number, len(pdf), content)
                 for b in page.get_text("blocks"):
                     if b[0] < -1 or b[1] < -1 or b[2] > a4.width+1 or b[3] > a4.height+1:
                         raise ValueError("Contenido fuera del área imprimible; revisa las tablas o el texto.")
             return pdf.tobytes(garbage=3, deflate=True)
+
+def _page_frame(page, code, folio, ink, number, total, content):
+    navy = (.065, .17, .26)
+    muted = (.28, .38, .47)
+    white = (1, 1, 1)
+    right = page.rect.width - 50
+
+    def aligned(y, text, size, color):
+        x = right - fitz.get_text_length(text, fontname="hebo", fontsize=size)
+        page.insert_text((x, y), text, fontname="hebo", fontsize=size, color=color)
+
+    # Three rising strokes form the construction mark in the page header.
+    for i, height in enumerate((8, 14, 20)):
+        x = 50 + 7*i
+        page.draw_rect((x, 46-height, x+5, 46), color=None, fill=ink)
+    page.insert_text((78, 44), "GALANT", fontname="hebo", fontsize=15, color=navy)
+    name = {"labor":"DOCUMENTACIÓN LABORAL", "record":"REGISTRO DE PREVENCIÓN",
+            "matrix":"SEGURIDAD Y SALUD EN EL TRABAJO"}[PRINT_DETAILS[code][0]]
+    aligned(42, name, 8.5, ink)
+    page.draw_line((50, 57), (right, 57), color=(.79, .85, .87), width=.6)
+    page.draw_line((50, 57), (133, 57), color=ink, width=2)
+
+    # A continuation starts with four aligned cell borders. Restrict this
+    # treatment to the standard risk matrix so custom labels stay untouched.
+    columns = ["Actividad o tarea", "Peligro", "Riesgo", "Medida preventiva"]
+    if code == "irl" and [b.rows[0] for b in content.blocks if b.kind == "table" and b.rows] == [columns]:
+        edges = [d["rect"] for d in page.get_drawings()
+                 if 77 <= d["rect"].y0 < 83 and d["rect"].height < 1 and d["rect"].width > 60]
+        if len(edges) == 4 and not any(w[1]<95 and w[4]=="Peligro" for w in page.get_text("words")):
+            page.draw_rect((50,60,right,77),color=None,fill=ink)
+            for edge, title in zip(sorted(edges, key=lambda r:r.x0),columns):
+                page.insert_text((edge.x0+5,72),title,fontsize=8,fontname="hebo",color=white)
+    y = page.rect.height - 47
+    page.draw_line((50, y), (right, y), color=(.76,.82,.85), width=.6)
+    short = {"labor_contract":"Contrato", "transfer_addendum":"Traslado", "extension_addendum":"Prórroga",
+             "sworn_declaration":"Declaración jurada", "ppe_delivery":"Entrega de EPP",
+             "internal_rules_receipt":"Reglamento interno", "induction":"Inducción",
+             "pts_receipt":"Recepción de PTS"}.get(code, code.upper())
+    label = ("JAVIERA   /   " + short + "   /   Folio " + folio if folio
+             else "BORRADOR - NO VALIDADO / NO ACREDITA FIRMA NI ENTREGA")
+    page.insert_text((50,y+17),label,fontsize=7.7,color=muted if folio else (.6,.15,.15))
+    aligned(y+17, f"Página {number} de {total}", 8.5, ink)

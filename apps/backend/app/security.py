@@ -80,19 +80,9 @@ def authorized_user(request: Request, db: Session = Depends(get_db)) -> User:
         # ni expedientes operativos a este perfil.
         reviewer_read = (
             (request.method in {"GET", "HEAD"} and path.startswith("/api/v1/ine/")) or
-            path.startswith("/api/v1/javiera/v17/review/") or
-            (request.method == "GET" and path in {
-                "/api/v1/javiera/admin/reviews/checklists",
-                "/api/v1/javiera/v195/irl-blocks/review-queue",
-            }) or
-            (request.method == "GET" and
-             path.startswith("/api/v1/javiera/admin/reviews/signoff/"))
+            (request.method == "GET" and path == "/api/v1/javiera/studio/catalog")
         )
-        reviewer_write = (
-            request.method == "POST" and
-            path == "/api/v1/javiera/admin/reviews/signoff"
-        )
-        if not (reviewer_read or reviewer_write or
+        if not (reviewer_read or
                 path in {"/api/v1/auth/me", "/api/v1/auth/logout"}):
             raise HTTPException(403, "El revisor solo puede acceder a la revisión documental")
     if user.role == "ine_supervisor" and not (request.url.path.startswith("/api/v1/ine/") or

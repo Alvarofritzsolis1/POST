@@ -10,18 +10,17 @@ from sqlalchemy.exc import IntegrityError
 
 from .db import get_db
 from .javiera_logic import DOCUMENT_BY_CODE, normalize_cargo
-from .javiera_models import JavieraTemplate
+from .javiera_formats import initial, integrate
 from .javiera_studio import (
     Content, catalog, import_reference, reference_warnings, render_draft, required_fields,
     seed_content, status, studio_role,
 )
 from .javiera_studio_models import JavieraStudioDraft, JavieraStudioFormatRevision
-from .javiera_studio_sources import reference_source
 from .javiera_studio_catalog import catalog_reference, reference_row_provenance
 from .javiera_v166_models import JavieraLocalCompany, JavieraLocalDossier, JavieraLocalPerson
 from .models import AuditEvent, User, utcnow
 from .ops_models import Worksite
-from .security import administrator
+from .security import administrator, document_reviewer
 
 router = APIRouter(prefix="/api/v1/javiera/studio", tags=["Javiera centro nativo"])
 
@@ -72,10 +71,15 @@ def source_conflict(provenance, content):
 def serialize(row):
     content = Content.model_validate(row.content)
     result = status(row.code, content)
-    result["errors"].extend(row.provenance.get("reference_warnings", []))
+    result["warnings"] = row.provenance.get("reference_warnings", [])
+    if row.code == "irl" and row.provenance.get("reference"):
+        matrices = [b for b in content.blocks if b.kind == "table" and len(b.rows) >= 2 and len(b.rows[0]) >= 4]
+        if not matrices or any(not cell.strip() for b in matrices for r in b.rows for cell in r):
+            result["errors"].append("Completa la matriz de tareas, peligros, riesgos y controles.")
     conflict = source_conflict(row.provenance, content)
     if conflict:
         result["errors"].append(conflict)
+    result["can_issue"] = result["can_issue"] and not result["errors"]
     return {"id": row.id, "code": row.code, "revision": row.revision, "content": row.content,
             "provenance": row.provenance, "status": result}
 
@@ -117,11 +121,11 @@ def latest_format(db, user, code, role, activity):
 def format_response(code, role, activity, row):
     if row:
         return {"code": code, "role": role, "activity": activity,
-                "revision": row.revision, "content": row.layout, "requires_review": True}
-    default = seed_content(code, {}).model_dump()
+                "revision": row.revision, "content": row.layout, "requires_review": False}
+    default = initial(code, {}).model_dump()
     default["values"] = {}
     return {"code": code, "role": role, "activity": activity,
-            "revision": 0, "content": default, "requires_review": True}
+            "revision": 0, "content": default, "requires_review": False}
 
 
 class FormatUpdate(BaseModel):
@@ -143,8 +147,6 @@ def get_format(code: str, role: str = "", activity: str = "",
 def save_format(code: str, payload: FormatUpdate, user: User = Depends(administrator),
                 db: Session = Depends(get_db)):
     role, activity = scope(code, payload.role, payload.activity)
-    if code == "induction":
-        raise HTTPException(409, "La inducción de contratistas conserva el formato original. Su diseño nativo requiere validación visual.")
     if payload.content.values:
         raise HTTPException(422, "No se permiten datos de trabajadores o empresas en los formatos reutilizables")
     if not payload.content.title.strip() or any(not field.label.strip() for field in payload.content.extra_fields):
@@ -167,7 +169,7 @@ def save_format(code: str, payload: FormatUpdate, user: User = Depends(administr
 
 
 @router.get("/catalog")
-def get_catalog(user: User = Depends(administrator)):
+def get_catalog(user: User = Depends(document_reviewer)):
     return catalog()
 
 
@@ -201,13 +203,12 @@ def create(ident: str, payload: CreateDraft, user: User = Depends(administrator)
         # Preserve existing format keys. Prefer an exact match before using a
         # canonical alias, and an activity-specific format before a generic one.
         alias = studio_role(role)
-        if payload.code != "induction":
-            for candidate_role, candidate_act in dict.fromkeys([
-                (role, act), (alias, act), (role, ""), (alias, ""), ("", "")
-            ]):
-                format_row = latest_format(db, user, payload.code, candidate_role, candidate_act)
-                if format_row:
-                    break
+        for candidate_role, candidate_act in dict.fromkeys([
+            (role, act), (alias, act), (role, ""), (alias, ""), ("", "")
+        ]):
+            format_row = latest_format(db, user, payload.code, candidate_role, candidate_act)
+            if format_row:
+                break
         if format_row:
             # The design replaces the historical body, so do not read or
             # validate that unused body against native content limits.
@@ -217,20 +218,18 @@ def create(ident: str, payload: CreateDraft, user: User = Depends(administrator)
             provenance["format"] = {"revision": format_row.revision, "role": format_row.role_scope,
                                     "activity": format_row.activity_scope}
         else:
-            template = db.scalar(select(JavieraTemplate).where(
-                JavieraTemplate.org_id == user.org_id, JavieraTemplate.code == payload.code,
-                JavieraTemplate.published_version > 0))
-            source = template.body if template else ""
-            content = seed_content(payload.code, data, source or "", activity=payload.activity)
-            provenance["historical_template_revision"] = template.published_version if template else None
+            content = initial(payload.code, data, payload.activity)
         if payload.include_reference and payload.code in {"irl", "pts"}:
-            ref = reference_source(db, user.org_id, payload.code, catalog_reference())
+            ref = catalog_reference()
             extra = import_reference(payload.code, base_role, ref)
             warnings = reference_warnings(payload.code, base_role, ref)
             if not extra and not warnings:
                 warnings = ["No se encontraron referencias para este cargo. Verifica el cargo y prepara otro borrador."]
             provenance["reference_warnings"] = warnings
-            if extra:
+            if extra and not format_row:
+                integrate(content, payload.code, extra)
+                content = Content.model_validate(content.model_dump())
+            elif extra:
                 content = Content.model_validate({**content.model_dump(), "blocks":
                     [b.model_dump() for b in [*content.blocks, *extra]]})
             evidence = reference_row_provenance(payload.code, base_role, ref)
@@ -267,11 +266,6 @@ def save(ident: str, payload: UpdateDraft, user: User = Depends(administrator), 
     allowed = set(required_fields(row.code)) | {field.key for field in payload.content.extra_fields}
     if payload.content.values.keys() - allowed:
         raise HTTPException(422, "Hay datos que no pertenecen a este documento. Recarga el borrador.")
-    if row.code == "induction":
-        before = Content.model_validate(row.content).model_dump(exclude={"values"})
-        after = payload.content.model_dump(exclude={"values"})
-        if before != after:
-            raise HTTPException(409, "La diagramación de inducción está protegida hasta migrar el original fielmente.")
     row.content = payload.content.model_dump()
     row.revision += 1
     row.updated_by, row.updated_at = user.id, utcnow()
@@ -286,8 +280,6 @@ def pdf(ident: str, user: User = Depends(administrator), db: Session = Depends(g
     row = owned(db, JavieraStudioDraft, ident, user)
     if expected_revision is not None and row.revision != expected_revision:
         raise HTTPException(409, "El borrador cambió antes de previsualizar. Recarga la última revisión.")
-    if row.code == "induction":
-        raise HTTPException(409, "La inducción permanece en el generador original hasta validar la fidelidad de impresión.")
     try:
         content = Content.model_validate(row.content)
         conflict = source_conflict(row.provenance, content)

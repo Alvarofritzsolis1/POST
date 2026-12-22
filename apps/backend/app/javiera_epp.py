@@ -1,9 +1,4 @@
-"""Catálogo EPP del Excel maestro de Proyecto Javiera.
-
-La hoja original tiene exactamente ocho filas de cantidad (D12:D19).
-Nunca inferir elementos entregados a partir de fechas, texto libre o ejemplos.
-Este módulo no depende del motor PDF y se reutiliza en el formulario y validación.
-"""
+"""Catálogo de equipos de protección personal y cantidades entregadas."""
 from __future__ import annotations
 
 import re

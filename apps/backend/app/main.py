@@ -66,23 +66,14 @@ from .ai_quality_audit import router as ai_quality_audit_router
 from .ai_real_learning_api import router as ai_real_learning_router
 from .max_power_api import router as max_power_router
 from .max_power_finetune_api import router as max_power_finetune_router
-from .javiera_api import router as javiera_router
-from .javiera_studio_api import router as javiera_studio_router
-from .javiera_studio_original import router as javiera_studio_original_router
-from .javiera_studio_export import router as javiera_studio_export_router
-from .javiera_v166_api import router as javiera_v166_router
-from .javiera_v17_api import router as javiera_v17_router
-from .javiera_v18_api import router as javiera_v18_router
-from .javiera_v19_api import router as javiera_v19_router
-from .javiera_v192_api import router as javiera_v192_router
-from .javiera_v193_api import router as javiera_v193_router
-from .javiera_v194_api import router as javiera_v194_router
-from .javiera_v195_api import router as javiera_v195_router
-from .javiera_review import router as javiera_reviews_router
-from .javiera_layout_api import router as javiera_layouts_router
-from .javiera_workbook_api import router as javiera_workbook_router
+
+from . import javiera_records, javiera_studio_api, javiera_emission
 
 app = FastAPI(title="GALANT POST — Document Intelligence", version=VERSION, docs_url=None, redoc_url=None)
+app.include_router(javiera_records.router)
+app.include_router(javiera_records.archive)
+app.include_router(javiera_studio_api.router)
+app.include_router(javiera_emission.router)
 app.include_router(configuration_router)
 app.include_router(ai_configuration_router)
 app.include_router(ai_feedback_export_router)
@@ -90,21 +81,6 @@ app.include_router(ai_quality_audit_router)
 app.include_router(ai_real_learning_router)
 app.include_router(max_power_router)
 app.include_router(max_power_finetune_router)
-app.include_router(javiera_router)
-app.include_router(javiera_studio_router)
-app.include_router(javiera_studio_export_router)
-app.include_router(javiera_studio_original_router)
-app.include_router(javiera_v166_router)
-app.include_router(javiera_v17_router)
-app.include_router(javiera_v18_router)
-app.include_router(javiera_v19_router)
-app.include_router(javiera_v192_router)
-app.include_router(javiera_v193_router)
-app.include_router(javiera_v194_router)
-app.include_router(javiera_v195_router)
-app.include_router(javiera_reviews_router)
-app.include_router(javiera_layouts_router)
-app.include_router(javiera_workbook_router)
 app.include_router(compliance_router)
 app.include_router(admin_router)
 app.include_router(reconciliation_router)

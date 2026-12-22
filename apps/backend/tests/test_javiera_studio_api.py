@@ -96,10 +96,10 @@ def test_native_format_ignores_unused_historical_body(env):
     assert native.json()["content"]["title"] == "Formato nativo independiente"
     assert native.json()["provenance"]["historical_template_revision"] is None
     fallback = client.post(drafts, headers=headers, json={"code":"pts","activity":"Moldaje"})
-    assert fallback.status_code == 422
+    assert fallback.status_code == 200
 
 
-def test_induction_allows_data_but_never_generic_layout_or_pdf(env):
+def test_induction_supports_native_layout_and_pdf(env):
     client, _ = env
     headers = login(client, "a@example.cl")
     _, _, dossier, _ = setup_dossier(client, headers)
@@ -112,11 +112,11 @@ def test_induction_allows_data_but_never_generic_layout_or_pdf(env):
     content["values"]["event.date"] = "2026-12-20"
     assert client.put(url, headers=headers, json={"expected_revision":1,"content":content}).status_code == 200
     content["header"] = "Formato diferente"
-    assert client.put(url, headers=headers, json={"expected_revision":2,"content":content}).status_code == 409
-    assert client.get(url+"/pdf").status_code == 409
+    assert client.put(url, headers=headers, json={"expected_revision":2,"content":content}).status_code == 200
+    assert client.get(url+"/pdf").status_code == 200
     default = client.get(ROOT+"/formats/induction").json()
     assert client.put(ROOT+"/formats/induction", headers=headers,
-                      json={"expected_revision":0,"content":default["content"]}).status_code == 409
+                      json={"expected_revision":0,"content":default["content"]}).status_code == 200
 
 
 def test_reference_cannot_follow_another_role_or_preview_a_stale_draft(env):

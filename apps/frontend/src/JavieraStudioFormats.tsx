@@ -1,5 +1,5 @@
 import {useEffect,useState} from "react";
-import {ArrowLeft,Save,ShieldCheck} from "lucide-react";
+import {ArrowLeft,Save} from "lucide-react";
 import {request} from "./api";
 import type {Catalog,Content} from "./javiera-studio-types";
 import JavieraStudioLayout from "./JavieraStudioLayout";
@@ -21,7 +21,7 @@ export default function JavieraStudioFormats({catalog,onBack,initialCode}:{catal
   const [message,setMessage]=useState("");
   const dirty=!!(loaded&&layout&&JSON.stringify(loaded.content)!==JSON.stringify(layout));
   const stale=!!opened&&(opened.query.code!==code||opened.query.role!==role||opened.query.activity!==activity);
-  const locked=loaded?.code==="induction";
+
   const invalid=!!activity.trim()&&!role.trim();
   const missingTitle=layout&&!layout.title.trim();
   const missingLabel=layout?.extra_fields?.some(f=>!f.label.trim());
@@ -44,7 +44,7 @@ export default function JavieraStudioFormats({catalog,onBack,initialCode}:{catal
       setOpened({query:filters,format:data});setLayout(data.content);
     }catch(e){setError(e instanceof Error?e.message:String(e))}finally{setBusy(false)}
   };
-  const canSave=dirty&&!busy&&!locked&&!stale&&!invalid&&!missingTitle&&!missingLabel;
+  const canSave=dirty&&!busy&&!stale&&!invalid&&!missingTitle&&!missingLabel;
   const save=async()=>{
     if(!canSave||!loaded||!layout||!opened)return;
     setBusy(true);setError("");setMessage("");
@@ -55,7 +55,7 @@ export default function JavieraStudioFormats({catalog,onBack,initialCode}:{catal
       if(result.code!==loaded.code||result.role!==loaded.role||result.activity!==loaded.activity||result.revision!==loaded.revision+1)
         throw new Error("No se pudo confirmar la revisión guardada. Conservamos tus cambios en pantalla.");
       setOpened({query:opened.query,format:result});setLayout(result.content);
-      setMessage("Revisión guardada. Se usará en los nuevos borradores de este formato.");
+      setMessage("Versión guardada. Se usará en los nuevos borradores de este formato.");
     }catch(e){setError(e instanceof Error?e.message:String(e))}finally{setBusy(false)}
   };
   const current=catalog.find(c=>c.code===loaded?.code);
@@ -96,18 +96,18 @@ export default function JavieraStudioFormats({catalog,onBack,initialCode}:{catal
     {loaded&&layout&&<div className="js-panel js-format-design">
       <div className="js-work-head">
         <div><h2>{current?.title} · {loaded.role||"General"} {loaded.activity&&" · "+loaded.activity}</h2>
-          <small role="status">Revisión {loaded.revision} · {dirty?"Cambios sin guardar":"Diseño pendiente de revisión"}</small>
+          <small role="status">Versión {loaded.revision} · {dirty?"Cambios sin guardar":"Formato disponible"}</small>
         </div>
-        {!locked&&<button className="primary" disabled={!canSave} onClick={()=>void save()}><Save size={16}/> Guardar revisión</button>}
+        <button className="primary" disabled={!canSave} onClick={()=>void save()}><Save size={16}/> Guardar formato</button>
       </div>
-      {locked?<div className="js-note"><ShieldCheck size={18}/> Inducción protegida. Se mantiene el generador original mientras se verifica la impresión.</div>:<>
+      <>
         <div className="js-note">Escribe solo contenido reutilizable. Los nombres, RUT y otros datos personales se completan en cada borrador.</div>
         {(missingTitle||missingLabel)&&<div role="alert" className="js-error">Completa el título y los nombres de todos los datos adicionales.</div>}
         <fieldset className="js-fieldset" disabled={busy||stale}>
           <JavieraStudioLayout key={JSON.stringify([loaded.code,loaded.role,loaded.activity,loaded.revision])}
             requiredSections={current?.required_sections} content={layout} onChange={setLayout} allowFields/>
         </fieldset>
-      </>}
+      </>
     </div>}
   </>
 }

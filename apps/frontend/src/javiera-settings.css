@@ -1,8 +1,0 @@
-.js-studio .javiera-export{margin:auto;width:min(540px,94vw);max-height:90dvh;overflow:auto;border:1px solid var(--j-line);border-radius:16px;background:white;color:var(--j-text);padding:clamp(16px,4vw,28px);box-shadow:0 12px 48px #10253d36}
-.js-studio .javiera-export::backdrop{background:#0a203b91}
-.js-studio .javiera-export[open],.js-studio .javiera-export fieldset{display:grid;gap:14px;text-align:left;min-width:0}
-.js-studio .javiera-export fieldset{padding:0;margin:0;border:none}
-.js-studio .javiera-export p,.js-studio .javiera-export small{line-height:1.55;font-size:14px;white-space:normal}
-.js-studio .javiera-export p:empty{display:none}
-.js-studio .javiera-export select,.js-studio .javiera-export input:not([type=checkbox]){width:100%;min-width:0}
-.js-studio .javiera-export button.primary{min-height:44px}

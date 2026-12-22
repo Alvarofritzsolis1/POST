@@ -6,7 +6,7 @@ export const textBlock=():Block=>({kind:"text",title:"Nuevo apartado",text:"",ro
 export const tableBlock=():Block=>({kind:"table",title:"Nueva tabla",text:"",rows:[["Actividad","Riesgo","Control"],["","",""]]});
 export function pasteTable(text:string):string[][]{
   if(!text.trim())throw new Error("Pega los encabezados y las filas antes de aplicar.");
-  // Excel quotes multiline cells and escapes embedded quotes as doubled quotes.
+  // Tab-separated text supports quoted multiline cells and escapes embedded quotes as doubled quotes.
   const rows:string[][]=[];
   let row:string[]=[], cell="", quoted=false, width=0;
   const endCell=()=>{

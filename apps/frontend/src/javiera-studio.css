@@ -20,6 +20,12 @@
   .js-studio :is(input,textarea,select){font-size:16px}
   .js-studio .js-side-list{max-height:28vh}
 }
-.js-studio .js-original{display:flex;gap:8px;flex-wrap:wrap;align-items:center;background:#f1f6fa;padding:12px;margin:12px 0;border-radius:10px}
-.js-studio .js-original small,.js-studio .js-original [role=alert]{flex:1 0 100%;min-width:0;line-height:1.5}
-.js-studio .js-original button{max-width:100%}
+.js-studio{--j-blue:#126852;--j-navy:#102f3d;background:#f3f6f6}
+.js-studio .js-top{background:#102f3d;color:white}
+.js-studio .js-top small{color:#c1e8dd}
+.js-issue,.js-batch,.js-history,.js-output{border-radius:10px;background:#e1f1eb;color:#105443;padding:12px 16px;margin:12px 0}
+.js-issue{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}
+.js-studio summary{cursor:pointer;font-weight:600}
+.js-studio .js-history a,.js-output{display:block;padding:10px;color:#105443}
+.js-batch label{margin-block:12px}
+.js-history{max-height:38vh;overflow:auto}
