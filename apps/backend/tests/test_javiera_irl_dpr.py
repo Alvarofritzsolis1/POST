@@ -93,3 +93,9 @@ def test_no_compact_issuance_if_a_component_is_missing():
     next(b for b in irl.blocks if b.section == SECTIONS["irl"][3]).text = "Incompleto"
     with pytest.raises(ValueError):
         render_document("irl", irl, folio="QA")
+
+
+def test_deployment_native_pdf_probe():
+    from app.deploy_verify import verify_native_pdf
+
+    verify_native_pdf()
