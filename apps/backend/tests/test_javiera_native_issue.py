@@ -111,7 +111,7 @@ def test_native_ten_documents_and_batch(env, tmp_path, monkeypatch):
         with fitz.open(stream=raw.content, filetype="pdf") as pdf:
             if code == "irl":
                 assert len(pdf) == 14
-                assert "ANTECEDENTES GENERALES" in pdf[6].get_text()
+                assert "ANTECEDENTES GENERALES" in pdf[7].get_text()
                 assert "Grupo" in pdf[7].get_text()
                 assert "NORMAS GENERALES DE SEGURIDAD" in pdf[8].get_text()
                 assert "FIRMA TRABAJADOR" in pdf[13].get_text()

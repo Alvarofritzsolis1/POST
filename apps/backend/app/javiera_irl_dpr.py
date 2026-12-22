@@ -1,13 +1,15 @@
 """DPR-IRL-03 v8.0. Base sin identidades ni datos de un oficio concreto."""
 
+import json
+import re
 from datetime import date
 from pathlib import Path
-import re
 from unicodedata import normalize
 
 import fitz
 
-BASE = Path(__file__).with_name("templates") / "irl_dpr_03_base.pdf"
+BASE = Path(__file__).with_name("templates") / "irl_dpr_03_base.json"
+DATA = json.loads(BASE.read_text(encoding="utf-8"))
 WORK = (
     "(perfil técnico)",
     "Espacio de trabajo",
@@ -29,8 +31,6 @@ PRODUCT = (
     "Información técnica de la etiqueta (DS 57 MINSAL)",
     "Otra información relevante contenida en la HDS",
 )
-Y = (144, 185, 229, 269, 310, 354, 392, 418, 462, 502, 543, 581, 621)
-X = (18, 112, 264, 382, 568)
 COLUMNS = ["Actividad o tarea", "Peligro", "Riesgo", "Medida preventiva"]
 
 
@@ -107,164 +107,451 @@ def _key(text):
     return "".join(normalize("NFKC", text).split())
 
 
-def _write(page, box, text, size=10, bold=False, center=False):
-    """Fit the complete value, check its glyphs and never clip overflow."""
-    rect = fitz.Rect(box)
-    text = text.strip()
-    if not text:
-        return
-    face = fitz.Font("hebo" if bold else "helv")
-    while size >= 7:
-        writer = fitz.TextWriter(page.rect)
-        overflow = writer.fill_textbox(
-            rect,
-            text,
-            font=face,
-            fontsize=size,
-            lineheight=1.17,
-            align=1 if center else 0,
-            warn=None,
-        )
-        if not overflow and writer.text_rect.y1 <= rect.y1 + 2:
-            before = _key(page.get_text())
-            writer.write_text(page)
-            if _key(page.get_text()) != before + _key(text):
+# Letter format. All positions and line measures are expressed in points.
+NAVY = (0.065, 0.157, 0.239)
+INK = (0.113, 0.188, 0.245)
+MUTED = (0.286, 0.364, 0.415)
+TEAL = (0.012, 0.354, 0.358)
+BRASS = (0.65, 0.414, 0.165)
+GOLD = (0.87, 0.705, 0.424)
+PALE = (0.927, 0.962, 0.954)
+LINE = (0.81, 0.85, 0.86)
+WHITE = (1, 1, 1)
+L, R = 46, 566
+FACES = {name: fitz.Font(name) for name in ("helv", "hebo", "tiro", "tibo", "tiit")}
+
+
+def lines(value, width, font, size):
+    result = []
+    for paragraph in value.splitlines():
+        row = ""
+        for word in paragraph.split():
+            new = (row + " " + word).strip()
+            if font.text_length(new, fontsize=size) > width:
+                if row:
+                    result.append(row)
+                row = word
+            else:
+                row = new
+            if font.text_length(row, fontsize=size) > width:
                 raise ValueError(
-                    "Error de integridad del texto en página " + str(page.number + 1)
+                    "Divide la palabra o referencia demasiado larga en el IRL."
                 )
-            return
-        size -= 0.25
-    if "\n" in text:
-        return _write(page, box, " ".join(text.split()), 8.5, bold, center)
+        if row:
+            result.append(row)
+    return result
+
+
+class Sheet:
+    def __init__(self):
+        self.items = []
+        self.bottom = 0
+
+    def rect(self, x, y, w, h, color):
+        self.items.append(("box", (x, y, x + w, y + h), color))
+
+    def rule(self, y, x=L, w=520, color=LINE):
+        self.rect(x, y, w, 0.65, color)
+
+    def text(
+        self,
+        x,
+        y,
+        t,
+        size=10,
+        font="helv",
+        color=INK,
+        width=None,
+        leading=1.29,
+        align="left",
+    ):
+        face = FACES[font]
+        textlines = lines(str(t), width or R - x, face, size)
+        for row in textlines:
+            length = face.text_length(row, fontsize=size)
+            shift = {"left": 0, "right": 1, "center": 0.5}[align] * (
+                (width or R - x) - length
+            )
+            self.items.append(("text", (x + shift, y + size), row, face, size, color))
+            y += size * leading
+        self.bottom = max(self.bottom, y)
+        return y
+
+    def tick(self, x, y):
+        self.rect(x, y, 11, 11, MUTED)
+        self.rect(x + 1, y + 1, 9, 9, WHITE)
+
+    def name(self, y, label):
+        self.rect(L, y + 3, 14, 2, BRASS)
+        return self.text(68, y, label, 8.6, "hebo", TEAL)
+
+    def heading(self, title, caption):
+        self.name(79, caption)
+        return self.text(L, 99, title, 26, "tiro", NAVY) + 14
+
+    def paint(self, doc):
+        page = doc.new_page(width=612, height=792)
+        expected = []
+        writer = None
+        previous = None
+        for item in self.items:
+            if item[0] == "box":
+                page.draw_rect(item[1], color=None, fill=item[2])
+            else:
+                _, point, row, face, size, color = item
+                if writer is None or previous != color:
+                    if writer is not None:
+                        writer.write_text(page, color=previous)
+                    writer = fitz.TextWriter(page.rect)
+                    previous = color
+                writer.append(point, row, font=face, fontsize=size)
+                expected.append(row)
+        if writer is not None:
+            writer.write_text(page, color=previous)
+        if _key(page.get_text()) != _key("".join(expected)):
+            raise ValueError(f"El IRL perdería texto en la página {page.number + 1}.")
+
+
+def _frame(s, num, total, content, folio):
+    dark = num == 1
+    color = WHITE if dark else NAVY
+    accent = GOLD if dark else BRASS
+    # A small architectural monogram, drawn as vector paths for print.
+    for i, h in enumerate((10, 16, 22)):
+        s.rect(L + 7 * i, 48 - h, 4.8, h, accent if i == 2 else color)
+    s.text(74, 26, "GALANT", 15, "hebo", color)
+    s.text(74, 44, "DEPARTAMENTO DE PREVENCIÓN DE RIESGOS", 7.2, "hebo", color)
+    s.text(
+        363,
+        26,
+        "CÓDIGO DPR-IRL-03    /    VERSIÓN 8.0",
+        9,
+        "hebo",
+        color,
+        align="right",
+    )
+    if (
+        len(lines(content.title + "   ·   IRL   ·   D.S. N° 44", 278, FACES["helv"], 8))
+        > 1
+    ):
+        raise ValueError("El título del IRL supera el espacio disponible.")
+    s.text(
+        288,
+        41,
+        content.title + "   ·   IRL   ·   D.S. N° 44",
+        8,
+        "helv",
+        color,
+        align="right",
+    )
+    s.rule(65, color=(0.29, 0.38, 0.45) if dark else LINE)
+    s.rule(744)
+    s.rect(L, 744, 34, 1.7, BRASS)
+    tag = (
+        "Folio " + folio
+        if folio
+        else "BORRADOR - NO VALIDADO / NO ACREDITA FIRMA NI ENTREGA"
+    )
+    s.text(L, 754, tag, 7.5, "helv", MUTED, 350)
+    s.text(435, 753, f"Página: {num}  de  {total}", 8.3, "hebo", NAVY, align="right")
+    if content.header.strip():
+        if len(lines(content.header, 520, FACES["hebo"], 7.2)) > 1:
+            raise ValueError("Encabezado demasiado largo para el IRL.")
+        s.text(
+            L,
+            732,
+            content.header,
+            7.2,
+            "hebo",
+            TEAL if folio else BRASS,
+            520,
+            align="right",
+        )
+    if s.bottom > 778:
+        raise ValueError("Pie del IRL demasiado largo.")
+
+
+def _fit(draw, maximum=11, minimum=8):
+    for q in range(round(maximum * 4), round(minimum * 4) - 1, -1):
+        s = Sheet()
+        y = draw(s, q / 4)
+        if max(y, s.bottom) <= 724:
+            return s
     raise ValueError(
-        f"El contenido no cabe en la página {page.number + 1} del IRL. Ajusta el campo sin eliminar información."
+        "El texto supera el área de impresión del IRL. Comprueba la extensión de los campos."
     )
 
 
+def cover(s, z, v, work):
+    s.rect(0, 0, 612, 246, NAVY)
+    # Fine lines suggest a structural elevation. Nothing is rasterised.
+    for j in range(12):
+        x = 438 + j * 13
+        h = 25 + j * 11
+        s.rect(x, 246 - h, 0.65, h, (0.21, 0.317, 0.397))
+        s.rect(x, 246 - h, 612 - x, 0.65, (0.21, 0.317, 0.397))
+    s.rect(L, 92, 27, 2, GOLD)
+    s.text(83, 87, "DECRETO SUPREMO N° 44", 9, "hebo", GOLD)
+    s.text(
+        L, 112, "Información de riesgos\nlaborales (IRL)", 36, "tiro", WHITE, 424, 1.06
+    )
+    s.text(L, 205, v("role"), 12, "hebo", WHITE, 413, 1.2)
+    s.rect(L, 243, 78, 3, GOLD)
+    s.name(270, "IDENTIFICACIÓN")
+    y = 297
+    for label, value, label2, value2 in (
+        ("Trabajador", v("worker.name"), "RUT", v("worker.rut")),
+        ("Empresa", v("employer.name"), "RUT empresa", v("employer.rut")),
+        ("Cargo", v("role"), "Fecha", v("event.date")),
+    ):
+        ends = []
+        for x, k, t, w in [(L, label, value, 334), (408, label2, value2, 158)]:
+            s.text(x, y, k.upper(), 8, "hebo", MUTED, w)
+            ends.append(s.text(x, y + 13, t, z + 1, "hebo", NAVY, w))
+        y = max(ends) + 9
+        s.rule(y)
+        y += 10
+    y += 10
+    s.name(y, "MARCO NORMATIVO")
+    y = (
+        s.text(
+            L,
+            y + 21,
+            DATA["intro"].rstrip(".") + " " + v("role") + ".",
+            z,
+            "helv",
+            INK,
+            520,
+            1.39,
+        )
+        + 16
+    )
+    if y + 135 > 724:
+        return y + 135
+    s.rect(L, y, 520, 135, PALE)
+    s.rect(L, y, 2.5, 135, TEAL)
+    y = s.text(62, y + 11, DATA["basis"][0], z - 0.5, "hebo", TEAL, 486) + 8
+    return s.text(62, y, DATA["basis"][1], z + 1, "tiit", NAVY, 486, 1.27) + 10
+
+
+def job_page(s, z, v, work, notes, content):
+    y = s.heading(
+        "Puesto y método de trabajo",
+        "01    /    RIESGOS INHERENTES A LA ACTIVIDAD REALIZADA",
+    )
+    y = (
+        s.text(
+            L, y, "Especialidad evaluada de riesgos   /   " + v("role"), z, "hebo", NAVY
+        )
+        + 3
+    )
+    y = s.text(L, y, "Obra   /   " + v("site.name"), z, "helv", MUTED) + 11
+    for label, desc in zip(
+        (
+            "Descripción del cargo",
+            "a) Espacio de trabajo",
+            "b) Condiciones ambientales del puesto",
+            "c) Orden y aseo del puesto",
+            "d) Máquinas y herramientas que se deberán emplear",
+        ),
+        work,
+    ):
+        s.rule(y)
+        y = (
+            max(
+                s.text(L, y + 6, label, z - 0.15, "hebo", TEAL, 151),
+                s.text(213, y + 6, desc, z, "helv", INK, 353),
+            )
+            + 6
+        )
+    extras = [(f.label, v(f.key)) for f in content.extra_fields]
+    if content.footer:
+        extras.append(("", content.footer))
+    for title, value in notes + extras:
+        y += 6
+        if title:
+            y = s.text(L, y, title, z + 0.8, "hebo", TEAL) + 2
+        y = s.text(L, y, value, z, "helv", INK, 520, 1.23)
+    return y
+
+
+def risk_page(s, z, rows, start):
+    y = s.heading("Riesgos y medidas preventivas", "02    /    ACTIVIDADES DEL CARGO")
+    for j, (activity, hazard, harm, measure) in enumerate(rows):
+        s.rule(y)
+        s.text(L, y + 8, f"{start + j + 1:02}", 18, "tiro", BRASS)
+        y = s.text(82, y + 10, activity, z + 2, "hebo", NAVY, 484) + 7
+        ends = []
+        for x, label, body in [
+            (82, "Riesgos detectados", hazard),
+            (331, "Consecuencias potenciales", harm),
+        ]:
+            s.text(x, y, label.upper(), 8, "hebo", MUTED, 235)
+            ends.append(s.text(x, y + 13, body, z, "helv", INK, 235))
+        y = max(ends) + 7
+        label = "Medidas preventivas obligatorias"
+        height = len(lines(measure, 459, FACES["helv"], z)) * z * 1.29 + 29
+        s.rect(82, y, 484, height, PALE)
+        s.rect(82, y, 2, height, TEAL)
+        s.text(94, y + 6, label.upper(), 8, "hebo", TEAL)
+        y = s.text(94, y + 18, measure, z, "helv", INK, 459) + 19
+    return y - 4
+
+
+def products(s, z, hds):
+    y = s.heading(
+        "Productos y sustancias a manipular",
+        "03    /    CARACTERÍSTICAS Y FICHAS DE SEGURIDAD",
+    )
+    for i, (title, value) in enumerate(zip(PRODUCT, hds)):
+        s.rule(y)
+        s.text(L, y + 6, chr(97 + i) + ")", z, "hebo", BRASS)
+        y = (
+            max(
+                s.text(66, y + 6, title, z, "hebo", NAVY, 164),
+                s.text(243, y + 6, value, z, "helv", INK, 323),
+            )
+            + 7
+        )
+    s.rule(y)
+    return y
+
+
+def questions(s):
+    s.heading("Antecedentes generales", "04    /    ANTECEDENTES GENERALES")
+    s.text(
+        L, 144, "Indique en el recuadro la opción que corresponda con una (x).", 10.5
+    )
+    y = 180
+    for i, q in enumerate(DATA["questions"]):
+        if i in (0, 3):
+            if i:
+                y += 18
+            s.text(
+                L,
+                y,
+                ("Accidente" if not i else "Otras consideraciones"),
+                14,
+                "tibo",
+                NAVY,
+            )
+            y += 24
+            for x, label in [
+                (L, "N.º"),
+                (78, "Accidente" if not i else "Consideración"),
+                (251, "Sí"),
+                (288, "No"),
+                (324, "Observaciones / Diagnóstico / Controles / Medicamentos"),
+            ]:
+                s.text(x, y, label, 8.4, "hebo", MUTED)
+            y += 20
+        s.rule(y)
+        s.text(L, y + 11, q[:2], 10, "hebo", BRASS)
+        s.text(78, y + 10, q[2:].lstrip(".- "), 10, "helv", INK, 164)
+        for x in [251, 288]:
+            s.tick(x, y + 13)
+        s.rule(y + 27, 324, 242)
+        y += 64 if i == 0 else 49
+    s.rule(y)
+    if y > 720:
+        raise ValueError("No caben los antecedentes.")
+    return s
+
+
+def rules(s, z, first, last, title):
+    y = s.heading(title, "05    /    NORMAS GENERALES DE SEGURIDAD")
+    if first == 1:
+        y = s.text(L, y, DATA["notice"], z, "tiit", INK, 520, 1.33) + 14
+    for number in range(first, last + 1):
+        heading, *items = DATA["rules"][number - 1]
+        s.rule(y)
+        s.tick(L, y + 13)
+        y = s.text(73, y + 10, f"{number}.- {heading}", z + 0.8, "hebo", NAVY, 493) + 7
+        for item in items:
+            s.rect(75, y + z * 0.55, 3, 3, BRASS)
+            y = s.text(87, y, item, z, "helv", INK, 479, 1.32) + z * 0.42
+        y += 10
+    return y - 6
+
+
+def sign(s, z, v):
+    y = s.heading("Constancia de recepción", "06    /    DECLARACIÓN Y FIRMA")
+    y = s.text(L, y, "Obligaciones preventivas del trabajador", 14, "tibo", NAVY) + 10
+    for duty in DATA["duties"]:
+        s.rect(48, y + 5, 3, 3, BRASS)
+        y = s.text(61, y, duty, z, "helv", INK, 505, 1.35) + 6
+    y += 14
+    s.rule(y)
+    declaration = (
+        "Declaro haber recibido información clara, oportuna y adecuada respecto de los peligros, "
+        "riesgos laborales, consecuencias, medidas preventivas y métodos de trabajo correctos asociados al cargo "
+        + v("role")
+        + ", conforme al D.S. N° 44, Ley N° 16.744 y normativa laboral vigente. Declaro además haber "
+        "comprendido la información entregada y recibir copia de este documento."
+    )
+    y = s.text(L, y + 16, declaration, z + 1.5, "tiit", NAVY, 520, 1.3) + 12
+    y = s.text(L, y, DATA["declaration"], z, "helv", INK) + 10
+    y = max(y + 85, 622)
+    s.rule(y, L, 278, NAVY)
+    s.text(L, y + 9, "FIRMA TRABAJADOR", 8.4, "hebo", TEAL)
+    y = s.text(L, y + 25, v("worker.name"), z + 1, "hebo", NAVY) + 3
+    return s.text(L, y, "RUT: " + v("worker.rut"), z)
+
+
 def render(content, folio):
+    from .javiera_document_quality import verify_irl_print_layout
+
     work, hds, rows, notes = components(content)
-    data = content.values
 
     def field(k):
-        return data.get(k, "").strip() or "Pendiente"
+        value = content.values.get(k, "").strip()
+        if k == "event.date" and value:
+            return date.fromisoformat(value).strftime("%d/%m/%Y")
+        return value or "Pendiente"
 
-    worker = field("worker.name")
-    rut = "RUT: " + field("worker.rut")
-    role = field("role")
-    when = data.get("event.date", "")
-    when = date.fromisoformat(when).strftime("%d/%m/%Y") if when else "Pendiente"
-    with fitz.open(BASE) as source, fitz.open() as pdf:
-
-        def copy(index):
-            pdf.insert_pdf(source, from_page=index, to_page=index, final=0)
-            return pdf[-1]
-
-        p = copy(0)
-        for box, value in [
-            ((19, 230, 272, 250), "Trabajador: " + worker),
-            ((280, 230, 568, 250), rut),
-            ((19, 254, 272, 280), "FECHA: " + when),
-            ((280, 254, 568, 280), "CARGO: " + role),
-            ((19, 283, 568, 297), "EMPRESA: " + field("employer.name")),
-            ((19, 297, 568, 311), "RUT EMPRESA: " + field("employer.rut")),
-            ((25, 314, 566, 332), "Especialidad Evaluada de Riesgos: " + role),
-        ]:
-            _write(p, box, value, 10, True)
-        for y, end, value in zip([469, 581, 641], [521, 616, 681], work[:3]):
-            _write(p, (21, y, 566, end), value)
-        p = copy(1)
-        _write(p, (21, 108, 566, 143), work[3])
-        _write(p, (21, 168, 566, 202), work[4])
-        _write(p, (20, 223, 565, 250), content.title, 13, True)
-        _write(p, (20, 251, 565, 279), "Obra: " + field("site.name"), 10, True)
-        extra = [f.label + ": " + field(f.key) for f in content.extra_fields]
-        # Allocate space to each section by its actual number of lines.
-        # The second page of the original leaves this area available.
-        if extra or content.footer.strip():
-            notes.append(("Datos adicionales", "\n".join([*extra, content.footer])))
-        if len(notes) > 10:
-            raise ValueError(
-                "Demasiados apartados adicionales para la página 2 del IRL."
+    sheets = [
+        _fit(lambda s, z: cover(s, z, field, work)),
+        _fit(lambda s, z: job_page(s, z, field, work, notes, content)),
+    ]
+    count = (len(rows) + 3) // 4
+    start = 0
+    for n in range(count):
+        end = (n + 1) * len(rows) // count
+        sheets.append(
+            _fit(
+                lambda s, z, start=start, end=end: risk_page(
+                    s, z, rows[start:end], start
+                ),
+                11,
+                7.5,
             )
-        y = 280
-        for heading, text in notes:
-            p.draw_rect((19, y, 568, y + 16), color=None, fill=(0.91, 0.95, 0.98))
-            _write(p, (23, y + 1, 565, y + 16), heading, 9, True)
-            y += 19
-            _write(p, (23, y, 565, 735), text, 9)
-            y = max([y] + [b[3] for b in p.get_text("blocks") if b[1] >= y - 3]) + 6
-            if y > 741:
-                raise ValueError(
-                    "El contenido adicional sobrepasa la página 2 del IRL."
-                )
-        for start in range(0, len(rows), 4):
-            group = rows[start : start + 4]
-            index = 5 if len(group) == 1 and start else min(2 + start // 4, 4)
-            p = copy(index)
-            bars = sorted(
-                [
-                    g["rect"]
-                    for g in p.get_drawings()
-                    if g["rect"].width > 500 and g["rect"].height > 20
-                ],
-                key=lambda b: b.y0,
-            )
-            if len(group) < len(bars):
-                p.add_redact_annot(
-                    (16, bars[len(group)].y0 - 1, 575, 744), fill=(1, 1, 1)
-                )
-                p.apply_redactions()
-            for j, row in enumerate(group):
-                end = bars[j + 1].y0 - 2 if j + 1 < len(group) else 735
-                for col, value in enumerate(row):
-                    _write(
-                        p,
-                        (X[col] + 2, bars[j].y1 + 4, X[col + 1] - 2, end),
-                        value,
-                        9,
-                        center=True,
-                    )
-        p = copy(6)
-        for j, value in enumerate(hds):
-            _write(p, (266, Y[j] + 1, 566, Y[j + 1] - 1), value, 8.5)
-        for index in range(7, 14):
-            p = copy(index)
-        _write(
-            p,
-            (19, 452, 568, 524),
-            "Declaro haber recibido información clara, oportuna y adecuada respecto de los peligros, "
-            "riesgos laborales, consecuencias, medidas preventivas y métodos de trabajo correctos asociados al cargo "
-            + role
-            + ", conforme al D.S. N° 44, Ley N° 16.744 y normativa laboral vigente. Declaro además haber "
-            "comprendido la información entregada y recibir copia de este documento.",
-            9,
         )
-        _write(p, (40, 638, 548, 658), worker, 9, True, True)
-        _write(p, (40, 660, 548, 681), rut, 9, True, True)
-        for num, page in enumerate(pdf, 1):
-            _write(
-                page,
-                (390, 104 if num == 1 else 90, 562, 120 if num == 1 else 105),
-                f"Página: {num}",
-                8,
-                center=True,
+        start = end
+    sheets.extend([_fit(lambda s, z: products(s, z, hds)), questions(Sheet())])
+    for first, last, title in [
+        (1, 2, "Accidentes y manejo de cargas"),
+        (3, 5, "Emergencias y protección personal"),
+        (6, 8, "Ergonomía, extintores y señalización"),
+        (9, 10, "Análisis y procedimientos de trabajo"),
+        (11, 13, "Energías, protocolos y sustancias"),
+    ]:
+        sheets.append(
+            _fit(
+                lambda s, z, first=first, last=last, title=title: rules(
+                    s, z, first, last, title
+                ),
+                11.5,
             )
-            tag = (
-                "Folio " + folio
-                if folio
-                else "BORRADOR - NO VALIDADO / NO ACREDITA FIRMA NI ENTREGA"
-            )
-            _write(
-                page,
-                (19, 751, 570, 771),
-                f"JAVIERA   /   IRL   /   {tag}      -      Página {num} de {len(pdf)}",
-                8,
-            )
-            if content.header:
-                _write(page, (19, 22, 570, 49), content.header, 9, True, True)
-        from .javiera_document_quality import verify_irl_print_layout
-
-        pdf.subset_fonts()
-        raw = pdf.tobytes(garbage=4, deflate=True)
-        verify_irl_print_layout(raw)
-        return raw
+        )
+    sheets.append(_fit(lambda s, z: sign(s, z, field)))
+    with fitz.open() as doc:
+        for num, sheet in enumerate(sheets, 1):
+            _frame(sheet, num, len(sheets), content, folio)
+            sheet.paint(doc)
+        doc.set_metadata(
+            {"title": content.title, "subject": "DPR-IRL-03 · Versión 8.0"}
+        )
+        doc.subset_fonts()
+        raw = doc.tobytes(garbage=4, deflate=True)
+    verify_irl_print_layout(raw)
+    return raw

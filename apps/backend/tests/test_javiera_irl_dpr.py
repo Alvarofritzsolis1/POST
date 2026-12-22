@@ -1,11 +1,12 @@
+import json
 import re
 
 import fitz
 import pytest
 
 from app.javiera_formats import initial, integrate
-from app.javiera_irl_dpr import BASE, components
-from app.javiera_studio import import_reference, render_document, render_draft, SECTIONS
+from app.javiera_irl_dpr import BASE, _key, components
+from app.javiera_studio import SECTIONS, import_reference, render_document, render_draft
 from app.javiera_studio_catalog import catalog_reference
 
 
@@ -23,16 +24,12 @@ def form(role):
 
 
 def test_private_values_are_not_in_the_master():
-    with fitz.open(BASE) as pdf:
-        assert len(pdf) == 14
-        assert not pdf.metadata.get("author")
-        for page in pdf:
-            assert not re.search(
-                r"\d{1,2}\.\d{3}\.\d{3}-[0-9K]|\d{2}/\d{2}/\d{4}", page.get_text()
-            )
-            assert not page.get_images() and not list(page.annots() or [])
-        assert not pdf[0].get_text(clip=(17, 225, 570, 333)).strip()
-        assert not pdf[-1].get_text(clip=(17, 635, 570, 685)).strip()
+    source = BASE.read_text(encoding="utf-8")
+    data = json.loads(source)
+    assert not re.search(r"\d{1,2}\.\d{3}\.\d{3}-[0-9K]|\d{2}/\d{2}/\d{4}", source)
+    assert len(data["rules"]) == 13
+    assert [int(q[:2]) for q in data["questions"]] == list(range(8, 16))
+    assert not BASE.with_suffix(".pdf").exists()
 
 
 def test_dpr_sections_and_dynamic_text_survive():
@@ -48,19 +45,27 @@ def test_dpr_sections_and_dynamic_text_survive():
             assert len(pages) == 14
             for i, page in enumerate(pages, 1):
                 assert (
-                    "DPR-IRL-03" in page and marker in page and f"Página: {i}\n" in page
+                    "DPR-IRL-03" in page and marker in page and f"Página: {i} " in page
                 )
             assert "15/11/2026" in pages[0]
             assert "articulo Nº 15" in pages[0]
             assert "Obra de prueba" in pages[1]
             for i, row in enumerate(rows):
                 for value in row:
-                    assert "".join(value.split()) in "".join(pages[2 + i // 4].split())
+                    assert _key(value) in _key(pages[2 + min(i // 3, 3)])
+            data = json.loads(BASE.read_text(encoding="utf-8"))
+            for value in work:
+                assert _key(value) in _key(pages[1])
+            for group in data["rules"]:
+                for value in group:
+                    assert _key(value) in _key("".join(pages[8:13]))
+            for value in [*data["duties"], data["declaration"]]:
+                assert _key(value) in _key(pages[-1])
             for value in hds:
                 assert "".join(value.split()) in "".join(pages[6].split())
             for num in range(8, 16):
-                assert f"{num:02}" in pages[7] + pages[8]
-            rules = "".join(pages[8:]).split("NORMAS GENERALES DE SEGURIDAD")[1]
+                assert f"{num:02}" in pages[7]
+            rules = "".join(pages[8:]).split("NORMAS GENERALES DE SEGURIDAD", 1)[1]
             assert set(re.findall(r"(?m)^(\d+)\.-", rules)) == {
                 str(i) for i in range(1, 14)
             }
