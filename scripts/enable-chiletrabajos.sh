@@ -15,8 +15,7 @@ SOURCE_COMMIT=$(git rev-parse HEAD)
 export SOURCE_COMMIT
 [[ "$SOURCE_COMMIT" == "${1:-$SOURCE_COMMIT}" ]]
 git diff --quiet HEAD -- scripts/enable-chiletrabajos.sh tools docker-compose*.yml
-dc=(docker compose --env-file .env.preview --env-file .env.javiera20
-    -f docker-compose.preview.yml -f docker-compose.javiera20.yml)
+dc=(docker compose --env-file .env.preview -f docker-compose.preview.yml)
 api_id=$("${dc[@]}" ps -q api)
 test -n "$api_id"
 test "$SOURCE_COMMIT" = "$("${dc[@]}" exec -T api python -c 'from app.version import SOURCE_COMMIT; print(SOURCE_COMMIT)')"

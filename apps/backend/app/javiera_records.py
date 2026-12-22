@@ -633,4 +633,3 @@ def archived_pdf(issue_id: str, user: User = Depends(administrator), db: Session
                         filename="GALANT-JAVIERA-" + item.code + ".pdf",
                         content_disposition_type="inline",
                         headers={"Cache-Control": "no-store"})
-

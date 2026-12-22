@@ -310,13 +310,12 @@ jobs:
         run: |
           printf 'APP_SECRET=%s\nPOSTGRES_PASSWORD=%s\n' "$APP_SECRET" "$POSTGRES_PASSWORD" > .env.preview
           docker compose --env-file .env.preview -f docker-compose.preview.yml config --quiet
-          python3 scripts/prepare-javiera20-env.py "$RUNNER_TEMP/.env.javiera20"
-          docker compose --env-file .env.preview --env-file "$RUNNER_TEMP/.env.javiera20" \
-            -f docker-compose.preview.yml -f docker-compose.javiera20.yml config --quiet
           python3 - <<'PY'
           import json,subprocess
           cmd=["docker","compose","--env-file",".env.preview","-f","docker-compose.preview.yml","config","--format","json"]
           c=json.loads(subprocess.check_output(cmd,text=True))
+          assert "javiera-calc" not in c["services"]
+          assert "JAVIERA_CALC_URL" not in c["services"]["api"].get("environment", {})
           assert c["name"] == "galant-post-preview"
           assert set(c["services"]) == {"db","api","worker","facebook-publisher","frontend","proxy","max-power-controller","galancito-training-ollama"}
           # CPU supervisor is profile-scoped: never expose private trainer files in QA.
