@@ -7,14 +7,32 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     fonts-liberation fonts-crosextra-carlito fonts-crosextra-caladea && rm -rf /var/lib/apt/lists/*
 WORKDIR /srv
 COPY apps/backend/requirements.txt ./requirements.txt
-RUN --mount=type=secret,id=proxy_ca,required=false \
+# Remove unused ImageMath from Pillow 13.0.0 before committing this layer.
+RUN --mount=type=secret,id=proxy_ca,required=false <<'INSTALL'
+set -eu
     if [ -s /run/secrets/proxy_ca ]; then \
       PIP_CERT=/run/secrets/proxy_ca pip install --no-cache-dir -r requirements.txt; \
     else pip install --no-cache-dir -r requirements.txt; fi
+python - <<'PY'
+from importlib.util import find_spec
+from pathlib import Path
+import PIL
+
+if PIL.__version__ == "13.0.0":
+    extension = find_spec("PIL._imagingmath")
+    if extension is None or not extension.origin:
+        raise SystemExit("Unexpected Pillow build")
+    Path(extension.origin).unlink()
+    if find_spec("PIL._imagingmath") is not None:
+        raise SystemExit("ImageMath extension still installed")
+PY
+INSTALL
 COPY apps/backend/app ./app
 ARG SOURCE_COMMIT=unknown
 ARG GALANT_HELD_CHILETRABAJOS_COMMIT=""
-RUN python - <<'PYTHON'
+RUN <<'SETUP'
+set -eu
+python - <<'PYTHON'
 import os
 from pathlib import Path
 import re
@@ -29,14 +47,15 @@ Path("app/build_revision.py").write_text(
     encoding="utf-8",
 )
 PYTHON
-LABEL org.galant.held-chiletrabajos-commit="${GALANT_HELD_CHILETRABAJOS_COMMIT}"
 # git checkout de despliegue utiliza umask 077: el contexto puede contener
 # archivos 0600 y directorios 0700. COPY preserva esos permisos.
 # Dejar el código legible (no escribible) para UID 10001 sin relajar permisos
 # de secretos ni modificar el checkout o volúmenes del VPS.
-RUN chmod -R a+rX /srv/app
-RUN useradd --uid 10001 --create-home --shell /usr/sbin/nologin galant
-RUN mkdir -p /2b-control && chown 10001:10001 /2b-control
+chmod -R a+rX /srv/app
+useradd --uid 10001 --create-home --shell /usr/sbin/nologin galant
+mkdir -p /2b-control && chown 10001:10001 /2b-control
+SETUP
+LABEL org.galant.held-chiletrabajos-commit="${GALANT_HELD_CHILETRABAJOS_COMMIT}"
 USER galant
 EXPOSE 8000
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
