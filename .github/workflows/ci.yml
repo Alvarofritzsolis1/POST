@@ -288,7 +288,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - run: bash -n scripts/install-preview.sh scripts/diagnose.sh scripts/backup-preview.sh scripts/verify-restore-preview.sh scripts/update-preview.sh scripts/start-qa-preview.sh scripts/wait-for-final-postgres.sh
-      - run: python3 -m py_compile scripts/soak_24h.py scripts/qa_stack_smoke.py scripts/qa_operational_smoke.py scripts/qa_network_browser.py scripts/qa_v1010_browser.py scripts/qa_ux_2026_browser.py scripts/qa_galant_premium_motion_browser.py scripts/qa_v1501_focus_browser.py scripts/qa_v1502_scroll_browser.py scripts/qa_v1504_creator_browser.py scripts/qa_javiera_v16_browser.py scripts/qa_javiera_v165_workflow_browser.py scripts/qa_javiera_ux_bot.py scripts/qa_javiera_v196_simple_browser.py scripts/qa_javiera_v201_browser.py scripts/qa_javiera_documentary_irl_browser.py scripts/qa_configuration_browser.py scripts/qa_max_power_button_browser.py
+      - run: python3 -m py_compile scripts/soak_24h.py scripts/qa_stack_smoke.py scripts/qa_operational_smoke.py scripts/qa_network_browser.py scripts/qa_v1010_browser.py scripts/qa_ux_2026_browser.py scripts/qa_galant_premium_motion_browser.py scripts/qa_v1501_focus_browser.py scripts/qa_v1502_scroll_browser.py scripts/qa_v1504_creator_browser.py scripts/qa_javiera_native_browser.py scripts/qa_javiera_studio_browser.py scripts/qa_javiera_ux_bot.py scripts/qa_javiera_v196_simple_browser.py scripts/qa_javiera_v201_browser.py scripts/qa_javiera_documentary_irl_browser.py scripts/qa_configuration_browser.py scripts/qa_max_power_button_browser.py
       - name: Validate manual/automatic VPS deployment security contracts
         run: python3 scripts/qa_manual_deploy_contract.py
       - name: Validate the independent Javiera release scope
@@ -660,42 +660,14 @@ jobs:
           name: galant-javiera-studio-browser
           path: ${{ runner.temp }}/javiera-studio
           if-no-files-found: warn
-      - name: QA JAVIERA v16.5 - ficha, PDF, reemisión y aislamiento (Chromium)
+      - name: QA JAVIERA nativo — dos sesiones, revisión, PDF, IRL, teclado y móvil
         env:
           GALANT_JAVIERA_QA_EMAIL: qa-admin@example.test
           GALANT_JAVIERA_QA_REVIEWER_EMAIL: qa-reviewer@example.test
         run: |
           set -Eeuo pipefail
           export GALANT_JAVIERA_QA_PASSWORD="$QA_SMOKE_PASSWORD"
-          python3 scripts/qa_javiera_v16_browser.py --url http://127.0.0.1:18612 --output "$RUNNER_TEMP/javiera-v16-browser"
-      - name: Verificar worker PDF.js servido por Nginx
-        run: |
-          set -Eeuo pipefail
-          frontend_id="$(docker compose -p galant-post-qa --env-file .env.qa -f docker-compose.preview.yml -f docker-compose.qa.yml ps -q frontend)"
-          worker_path="$(docker exec "$frontend_id" find /usr/share/nginx/html/assets -name 'pdf.worker*.mjs' | head -1)"
-          [[ -n "$worker_path" ]]
-          worker_name="$(basename "$worker_path")"
-          curl -fsSI "http://127.0.0.1:18612/assets/$worker_name" | tr -d '\r' | grep -i '^content-type: application/javascript'
-      - name: QA JAVIERA documental — aislamiento operativo, TECHUMBRE, selección y móvil
-        env:
-          GALANT_JAVIERA_QA_EMAIL: qa-admin@example.test
-        run: |
-          set -Eeuo pipefail
-          export GALANT_JAVIERA_QA_PASSWORD="$QA_SMOKE_PASSWORD"
-          python3 scripts/qa_javiera_documentary_irl_browser.py --url http://127.0.0.1:18612 --output "$RUNNER_TEMP/javiera-v196-simple"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: always()
-        with:
-          name: galant-javiera-v196-simple
-          path: ${{ runner.temp }}/javiera-v196-simple
-          if-no-files-found: warn
-      - name: Bot UX JAVIERA - navegación, accesibilidad, IRL y móviles
-        env:
-          GALANT_JAVIERA_QA_EMAIL: qa-admin@example.test
-        run: |
-          set -Eeuo pipefail
-          export GALANT_JAVIERA_QA_PASSWORD="$QA_SMOKE_PASSWORD"
-          python3 scripts/qa_javiera_ux_bot.py --url http://127.0.0.1:18612 --output "$RUNNER_TEMP/javiera-ux-bot"
+          python3 scripts/qa_javiera_native_browser.py --url http://127.0.0.1:18612 --output "$RUNNER_TEMP/javiera-native"
       - name: QA Configuración unificada — navegación, documentos y permisos (Chromium)
         env:
           GALANT_QA_EMAIL: qa-admin@example.test
@@ -713,14 +685,8 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: galant-javiera-ux-bot
-          path: ${{ runner.temp }}/javiera-ux-bot
-          if-no-files-found: warn
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: always()
-        with:
-          name: galant-javiera-v16-browser
-          path: ${{ runner.temp }}/javiera-v16-browser
+          name: galant-javiera-native
+          path: ${{ runner.temp }}/javiera-native
           if-no-files-found: warn
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()

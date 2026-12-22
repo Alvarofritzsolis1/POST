@@ -5,7 +5,8 @@ import fitz
 
 from app import javiera_studio_original as original
 from app.javiera_v166_models import JavieraLocalDossier
-from test_control_api import env, login
+from javiera_compat import env
+from test_control_api import login
 from test_javiera_v166 import setup_dossier
 
 ROOT = "/api/v1/javiera/studio"
@@ -21,8 +22,12 @@ def _draft(client, headers):
     draft["content"]["values"].update({
         "worker.name": "Persona del borrador", "event.date": "2026-11-08",
         "extra.employer_city": "Coronel", "extra.site_address": "Calle Uno",
+        "extra.representative_name": "Representante de prueba",
         "contract.transfer_date": "2026-11-17",
     })
+    conflict = client.put(url, headers=headers, json={"expected_revision": 1, "content": draft["content"]})
+    assert conflict.status_code == 409
+    draft["content"]["values"]["worker.name"] = "Persona Documental Sintética"
     saved = client.put(url, headers=headers, json={"expected_revision": 1, "content": draft["content"]})
     assert saved.status_code == 200, saved.text
     return dossier, url + "/original-pdf"
@@ -47,7 +52,8 @@ def test_original_requires_revision_publication_and_organization(env):
     assert client.post(url, headers=denied, json=payload).status_code == 403
 
 
-def test_original_preview_projection_hash_and_redaction(env, monkeypatch):
+def test_original_preview_projection_hash_and_redaction(env, monkeypatch, tmp_path):
+    monkeypatch.setattr(original, "root_for", lambda org: tmp_path)
     client, _ = env
     headers = login(client, "a@example.cl")
     dossier, url = _draft(client, headers)
@@ -71,7 +77,7 @@ def test_original_preview_projection_hash_and_redaction(env, monkeypatch):
         assert raw == b"published" and code == "transfer_addendum"
         assert kwargs == {"preview": True, "reference": b"source", "dossier_id": dossier["id"],
                           "template_revision": 9}
-        assert data["worker"]["name"] == "Persona del borrador"
+        assert data["worker"]["name"] == "Persona Documental Sintética"
         assert data["contract"]["transfer_date"] == "2026-11-09"
         assert "blocks" not in data
         return binary, report

@@ -13,7 +13,8 @@ from app.javiera_excel import Q, sheet_files, LayoutError
 from app.javiera_workbook import clean_master, edit_workbook, inventory, pack, repair_master
 from app.xlsx_package import compatible_package, root_namespaces
 from app.javiera_models import JavieraDossier, JavieraIssue
-from test_control_api import env, login
+from javiera_compat import env
+from test_control_api import login
 from test_javiera_full_workflow import _dossier
 from test_javiera_workbook import master, prepare
 

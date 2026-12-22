@@ -10,7 +10,8 @@ from app.javiera_models import JavieraTemplate, JavieraRevision
 from app.models import User
 from app.ops_models import Worker, Contractor, WorkerAssignment
 from test_javiera_v19 import _local_dossier, data, BASE, ROOT
-from test_control_api import env, login
+from javiera_compat import env
+from test_control_api import login
 
 
 def test_html_document_editor_accepts_text_tables_and_safe_tokens():

@@ -3,7 +3,8 @@ from app.javiera_irl_corrective_drafts import (
     corrective_draft_for_role, merged_draft_sections, REQUIRED_SDS_FIELDS,
 )
 from app.javiera_v194_api import catalog, related_for_role, reference_detail
-from test_control_api import env, login
+from javiera_compat import env
+from test_control_api import login
 
 
 def test_carpintero_row40_proposal_is_fully_populated_without_editing_source():

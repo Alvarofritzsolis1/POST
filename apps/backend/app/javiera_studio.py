@@ -109,7 +109,7 @@ EXTRA = {
     "internal_rules_receipt": ("extra.regulation_type", "extra.regulation_version",
                                "extra.regulation_effective_date", "extra.regulation_reference"),
     "ppe_delivery": ("event.epp_delivered_by", "event.epp_specs", "event.epp_reason"),
-    "induction": ("event.induction_topics", "event.induction_company", "event.induction_duration",
+    "induction": ("extra.employer_email", "event.induction_topics", "event.induction_company", "event.induction_duration",
                   "event.instructor", "event.work_front", "event.emergency_plan", "extra.principal_rut"),
     "sworn_declaration": ("event.declaration_evidence", "extra.principal_rut"),
 }

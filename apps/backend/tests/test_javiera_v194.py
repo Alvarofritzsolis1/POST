@@ -12,7 +12,8 @@ from app.javiera_api import _check_preventive_matrix_before_approval
 from app.javiera_v194_api import (
     catalog, related_catalog, reference_matrices_for_kind, related_for_role,
 )
-from test_control_api import env, login
+from javiera_compat import env
+from test_control_api import login
 
 EXPECTED = {"IRL": 25, "PTS": 26, "PERFILES": 26, "PUESTOS": 27, "SUSTANCIAS": 27}
 COLUMNS = {"IRL": 4, "PTS": 17, "PERFILES": 1, "PUESTOS": 4, "SUSTANCIAS": 12}

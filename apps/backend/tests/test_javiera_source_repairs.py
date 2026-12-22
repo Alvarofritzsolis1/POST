@@ -10,7 +10,7 @@ from app.javiera_repair_catalog import proposed_repairs
 from app.javiera_workbook import (
     edit_workbook, inventory, roles, pack, xml,
 )
-from test_control_api import env
+from javiera_compat import env
 from test_javiera_workbook import master, prepare
 import test_javiera_workbook
 

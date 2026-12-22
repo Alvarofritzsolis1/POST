@@ -6,7 +6,8 @@ from sqlalchemy import select
 
 from app.config import settings
 from app.javiera_models import JavieraExcelLayout
-from test_control_api import env, login
+from javiera_compat import env
+from test_control_api import login
 from test_javiera_excel_layout import sample_xlsx
 
 ROOT = "/api/v1/javiera/v18"

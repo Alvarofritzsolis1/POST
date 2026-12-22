@@ -6,7 +6,8 @@ from app.models import User
 from app.network_schemas import AccountInput
 from app.ops_models import Contractor, Worker, WorkerAssignment
 from app.security import hash_password
-from test_control_api import env, login
+from javiera_compat import env
+from test_control_api import login
 from test_javiera_excel_layout import sample_xlsx
 
 BASE="/api/v1/javiera/v17"
@@ -58,7 +59,7 @@ def test_guided_ten_sheet_import_is_private_idempotent_and_documentary_only(env,
     assert foreign.json()["imported"]==0
 
 
-def test_document_reviewer_can_sign_and_publish_but_has_no_operational_access(env, tmp_path, monkeypatch):
+def test_reviewer_is_read_only_and_designated_admin_can_sign_legacy_layout(env, tmp_path, monkeypatch):
     client,sessions=env
     monkeypatch.setenv("DOCUMENT_DIR",str(tmp_path))
     settings.cache_clear()
@@ -81,6 +82,11 @@ def test_document_reviewer_can_sign_and_publish_but_has_no_operational_access(en
     assert client.get("/api/v1/ops/sites").status_code==403
     assert client.get(BASE+"/library").status_code==403
     assert client.get("/api/v1/javiera/v166/history").status_code==403
+    assert client.get(BASE+"/review/queue").status_code==403
+    assert client.get("/api/v1/javiera/studio/catalog").status_code==200
+    with sessions.begin() as db:
+        db.get(User, reviewer_id).role = "admin"
+    reviewer_header = login(client, "reviewer17@example.cl")
     queue=client.get(BASE+"/review/queue")
     assert queue.status_code==200,queue.text
     q=queue.json()

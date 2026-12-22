@@ -2,7 +2,8 @@
 from app.javiera_excel import DOC_SHEETS
 from app.javiera_workbook import audit_preventive_master
 from app.javiera_workbook_api import raw_for, active_workbook
-from test_control_api import env, login
+from javiera_compat import env
+from test_control_api import login
 from test_javiera_workbook import prepare
 from test_javiera_all_roles_contract import all_roles_master
 import test_javiera_workbook as workbook_test_data
