@@ -507,7 +507,7 @@ def test_account_permissions_are_independent_and_preserve_scope(network):
 
 @pytest.mark.parametrize(("role", "read_url", "blocked_url", "method"), [
     ("administrative", "/network/profile", "/attendance-v81/weeks", "PUT"),
-    ("doc_reviewer", "/javiera/v17/review/queue", "/javiera/admin/reviews/signoff", "POST"),
+    ("doc_reviewer", "/javiera/studio/catalog", "/ine/config", "GET"),
     ("ine_supervisor", "/ine/config", "/ine/rows", "POST"),
 ])
 def test_customized_operational_roles_keep_read_access(network, role, read_url, blocked_url, method):
@@ -524,6 +524,14 @@ def test_customized_operational_roles_keep_read_access(network, role, read_url, 
     }).status_code == 200
     client = n["login"](email)
     assert client.get("/api/v1" + read_url).status_code == 200
+    if role == "doc_reviewer":
+        # The native editor limits reviewers to catalog reads, independently of INE permissions.
+        edit = client.put("/api/v1/javiera/studio/formats/pts", json={},
+                          headers={"X-CSRF-Token": client.cookies["galant_post_csrf"]})
+        assert edit.status_code == 403, edit.text
+        assert edit.json()["detail"] == "El revisor solo puede acceder a la revisión documental"
+        assert client.get("/api/v1/javiera/v17/review/queue").status_code == 404
+        assert client.post("/api/v1/javiera/admin/reviews/signoff", json={}).status_code == 404
     denied = client.request(method, "/api/v1" + blocked_url, json={},
                             headers={"X-CSRF-Token": client.cookies["galant_post_csrf"]})
     assert denied.status_code == 403, denied.text
