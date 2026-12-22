@@ -210,6 +210,8 @@ def test_native_ten_documents_and_batch(env, tmp_path, monkeypatch):
         with fitz.open(stream=raw.content, filetype="pdf") as pdf:
             all_text = normalize("NFKC", "".join(page.get_text() for page in pdf))
             assert "GALANT" not in all_text and "Empresa de ejemplo" in all_text
+            if code == "induction":
+                assert "ejemplo@example.org" in all_text
             if code == "labor_contract":
                 assert "Primera. Servicios y lugar de trabajo" in all_text
                 assert "Lunes a jueves de 08:00 a 17:30" in all_text
