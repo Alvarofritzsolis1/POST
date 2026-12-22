@@ -5,7 +5,7 @@ import fitz
 import pytest
 
 from app.javiera_formats import initial, integrate
-from app.javiera_irl_dpr import BASE, _key, components
+from app.javiera_irl_dpr import BASE, PRODUCT, _key, components
 from app.javiera_studio import SECTIONS, import_reference, render_document, render_draft
 from app.javiera_studio_catalog import catalog_reference
 
@@ -20,6 +20,8 @@ def form(role):
     }
     irl = initial("irl", data)
     integrate(irl, "irl", import_reference("irl", role, catalog_reference()))
+    product = next(block for block in irl.blocks if block.section == SECTIONS["irl"][3])
+    product.text = "\n".join(f"{label}:\nDato de prueba" for label in PRODUCT)
     return irl
 
 
@@ -28,7 +30,7 @@ def test_private_values_are_not_in_the_master():
     data = json.loads(source)
     assert not re.search(r"\d{1,2}\.\d{3}\.\d{3}-[0-9K]|\d{2}/\d{2}/\d{4}", source)
     assert len(data["rules"]) == 13
-    assert [int(q[:2]) for q in data["questions"]] == list(range(8, 16))
+    assert "Grupo Sanguíneo" not in source
     assert not BASE.with_suffix(".pdf").exists()
 
 
@@ -48,7 +50,7 @@ def test_dpr_sections_and_dynamic_text_survive():
                     "DPR-IRL-03" in page and marker in page and f"Página: {i} " in page
                 )
             assert "15/11/2026" in pages[0]
-            assert "articulo Nº 15" in pages[0]
+            assert "Artículo 15" in pages[0]
             assert "Obra de prueba" in pages[1]
             for i, row in enumerate(rows):
                 for value in row:
@@ -63,8 +65,7 @@ def test_dpr_sections_and_dynamic_text_survive():
                 assert _key(value) in _key(pages[-1])
             for value in hds:
                 assert "".join(value.split()) in "".join(pages[6].split())
-            for num in range(8, 16):
-                assert f"{num:02}" in pages[7]
+            assert "Antecedentes de la faena" in pages[7]
             rules = "".join(pages[8:]).split("NORMAS GENERALES DE SEGURIDAD", 1)[1]
             assert set(re.findall(r"(?m)^(\d+)\.-", rules)) == {
                 str(i) for i in range(1, 14)

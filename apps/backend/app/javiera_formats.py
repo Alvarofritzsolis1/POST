@@ -3,20 +3,51 @@ from .javiera_studio import Block, SECTIONS, seed_content
 
 TEXT = {
     "labor_contract": [
-        ("Servicios y lugar de trabajo", "La persona trabajadora prestará servicios en el cargo y la obra individualizados, bajo la dirección del empleador y dentro de las funciones convenidas."),
-        ("Jornada y remuneración", "La jornada semanal y la remuneración pactadas se indican en las condiciones del contrato. El empleador pagará con la periodicidad indicada y practicará los descuentos legales que correspondan."),
-        ("Vigencia y ejemplares", "La relación regirá entre las fechas indicadas. Al suscribir este instrumento, cada parte recibirá un ejemplar del mismo tenor.")],
-    "transfer_addendum": [("Acuerdo de traslado", "A contar de la fecha de traslado indicada, las partes acuerdan que los servicios se prestarán en la obra y dirección individualizadas, en el cargo señalado. Las demás cláusulas del contrato se mantienen vigentes.")],
-    "extension_addendum": [("Prórroga del contrato", "Las partes acuerdan extender el plazo del contrato hasta la nueva fecha de término indicada. Se mantienen las demás estipulaciones, sin perjuicio de los derechos que correspondan por ley.")],
-    "sworn_declaration": [("Declaración del representante", "En representación de la empresa individualizada, declaro bajo juramento la veracidad de los hechos descritos en el motivo de esta declaración, para la obra, mandante y período señalados.")],
-    "internal_rules_receipt": [("Constancia de recepción", "Con mi firma dejo constancia de la recepción de un ejemplar de la versión indicada del Reglamento Interno de Orden, Higiene y Seguridad de la empresa.")],
-    "ppe_delivery": [(SECTIONS["ppe_delivery"][0], "Antes de utilizar cada equipo, compruebe su estado, ajuste y compatibilidad con la tarea. Siga las instrucciones de uso, limpieza y almacenamiento del fabricante. Informe daños y solicite reposición antes de exponerse al riesgo. La firma registra la recepción de los elementos y cantidades detallados.")],
-    "pts_receipt": [("Recepción del procedimiento", "Con mi firma dejo constancia de la recepción de la versión indicada del procedimiento de trabajo seguro. Antes de iniciar la tarea, consultaré las dudas sobre sus etapas, riesgos y controles con la supervisión.")],
-    "induction": [(SECTIONS["induction"][0], "El registro identifica a la empresa contratista, la obra y la persona participante. La firma de asistencia se refiere exclusivamente a los temas y a la fecha indicados en este documento.")],
+        ("Servicios y lugar de trabajo",
+         "La persona trabajadora se obliga a prestar los servicios individualizados, en la obra y dirección pactadas, bajo la dirección de su entidad empleadora."),
+        ("Jornada y remuneración",
+         "La jornada, su distribución y la forma y periodicidad de pago se establecen en las condiciones del contrato. La empleadora practicará los descuentos legales que correspondan."),
+        ("Vigencia y ejemplares",
+         "La vigencia se determina por la modalidad pactada. Cada parte recibe un ejemplar firmado. La empleadora registra el contrato en la Dirección del Trabajo dentro del plazo legal."),
+    ],
+    "transfer_addendum": [
+        ("Acuerdo de traslado",
+         "Las partes acuerdan modificar el lugar de prestación de servicios del contrato individualizado, desde el origen indicado a la obra y dirección de destino, en la fecha indicada. Las demás estipulaciones continúan vigentes."),
+        ("Información preventiva del destino",
+         "Antes de iniciar labores en el destino, la empleadora verifica los riesgos del nuevo frente, informa las medidas aplicables y coordina las interferencias con las demás empresas."),
+    ],
+    "extension_addendum": [
+        ("Prórroga del contrato",
+         "Las partes acuerdan por escrito la primera renovación del contrato a plazo fijo individualizado, hasta la nueva fecha indicada. Las demás estipulaciones continúan vigentes."),
+        ("Revisión de la vigencia",
+         "La empleadora verifica el historial del vínculo, su duración legal y si hubo continuidad de servicios después del vencimiento. La segunda renovación o la continuidad con conocimiento de la empleadora produce los efectos del artículo 159 N.º 4 del Código del Trabajo."),
+    ],
+    "sworn_declaration": [
+        ("Declaración del representante",
+         "En representación de la empresa individualizada, y según los registros de respaldo identificados, declaro bajo juramento que durante el mes indicado la empresa no tuvo personal prestando servicios en la obra identificada."),
+    ],
+    "internal_rules_receipt": [
+        ("Constancia de recepción",
+         "Con mi firma dejo constancia de que recibí gratuitamente un ejemplar del reglamento vigente individualizado en este documento."),
+    ],
+    "ppe_delivery": [
+        (SECTIONS["ppe_delivery"][0],
+         "El registro identifica los elementos efectivamente entregados sin costo y sus cantidades. La empleadora determina su adecuación al riesgo residual y organiza la capacitación, mantenimiento y reposición. Si un equipo está dañado o es inadecuado, informa a la supervisión antes de exponerte al riesgo."),
+    ],
+    "pts_receipt": [
+        ("Recepción del procedimiento",
+         "La firma registra la recepción del PTS individualizado. Registra aparte la instrucción práctica y la verificación de competencias cuando correspondan a la tarea."),
+    ],
+    "induction": [
+        (SECTIONS["induction"][0],
+         "La firma registra la participación en los temas de la inducción indicada. Incluye las interferencias con otros frentes, restricciones de acceso y mecanismos de coordinación aplicables. La empleadora mantiene su deber de informar los riesgos del puesto y capacitar a su personal."),
+    ],
 }
-EMERGENCY = ("Ante un peligro grave, detenga la tarea y aléjese del área de riesgo. Avise a la supervisión, "
-             "active el protocolo de emergencia de la obra y siga las rutas señalizadas hacia la zona segura. "
-             "No reanude el trabajo hasta que se hayan controlado los riesgos.")
+EMERGENCY = (
+    "Ante un riesgo grave e inminente, interrumpe las labores, aléjate si es necesario y avisa de inmediato a la supervisión. "
+    "Sigue la alarma, ruta y punto de encuentro del plan identificado para este frente. "
+    "La reanudación exige condiciones seguras y, en accidentes graves o fatales, la verificación de la autoridad competente."
+)
 
 
 def initial(code, data, activity=""):
@@ -41,8 +72,8 @@ def integrate(content, code, extra):
         for block in extra:
             if block.kind == "table":
                 tables.append(block)
-            else:
-                groups[3 if block.title.startswith("SUSTANCIAS") else 0].append(block)
+            elif not block.title.startswith("SUSTANCIAS"):
+                groups[0].append(block)
         by_name = {b.section or b.title:b for b in content.blocks}
         if not all(label in by_name for label in SECTIONS["irl"]):
             raise ValueError("Faltan apartados del IRL")

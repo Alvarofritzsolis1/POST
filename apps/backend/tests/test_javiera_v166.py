@@ -66,7 +66,8 @@ def prepare_transfer(client, headers, doc, address):
     draft = client.post(path+"/drafts", headers=headers, json={"code":"transfer_addendum"}).json()
     content = draft["content"]
     content["values"].update({"extra.site_address":address,"extra.employer_city":"Santiago",
-                              "event.date":"2026-11-09"})
+                              "event.date":"2026-11-09", "contract.original_ref": "Contrato de prueba",
+                              "contract.origin": "Obra anterior", "extra.representative_name": "Ana Ejemplo"})
     saved = client.put(STUDIO+"/drafts/"+draft["id"], headers=headers,
                        json={"expected_revision":1,"content":content}).json()
     assert saved["status"]["can_issue"], saved["status"]

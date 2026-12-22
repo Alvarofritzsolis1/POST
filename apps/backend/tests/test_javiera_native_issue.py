@@ -1,6 +1,8 @@
 import fitz
 
 from app.config import settings
+from app.javiera_irl_dpr import PRODUCT
+from app.javiera_studio import SECTIONS
 from test_control_api import env, login
 from test_javiera_v166 import setup_dossier
 from test_platform import rut
@@ -14,6 +16,7 @@ def test_native_ten_documents_and_batch(env, tmp_path, monkeypatch):
     headers = login(client, "a@example.cl")
     firm, _, dossier, payload = setup_dossier(client, headers, "Empresa de ejemplo")
     payload["shared"]["role"] = "ESTRUCTURERO METÁLICO"
+    payload["shared"]["extra"] = {"principal_company": "Mandante de ejemplo", "principal_rut": rut(10000114)}
     payload.update(dossier_id=dossier["id"], expected_revision=dossier["revision"])
     dossier = client.post(
         "/api/v1/javiera/v166/dossiers", headers=headers, json=payload
@@ -66,13 +69,28 @@ def test_native_ten_documents_and_batch(env, tmp_path, monkeypatch):
         examples = {
             "extra.representative_rut": rut(10000113),
             "extra.representative_name": "Ana Ejemplo",
-            "extra.declaration_period": "2026-11",
+            "extra.declaration_period": "2026-10",
+            "extra.principal_company": "Mandante de ejemplo",
+            "extra.principal_rut": rut(10000114),
+            "extra.regulation_type": "RIHS",
+            "extra.regulation_effective_date": "2026-10-01",
+            "contract.kind": "plazo_fijo",
+            "contract.renewal_count": "1",
+            "event.pts_code": "PTS-MON-04",
+            "event.pts_version": "2",
+            "event.effective_start_date": "2026-11-10",
+            "event.instructor": "Ana Ejemplo, supervisora",
+            "event.work_front": "Frente de montaje simulado",
+            "event.risk_matrix": "MIPER de ejemplo, rev. 3",
+            "event.preventive_program": "Programa preventivo de ejemplo, rev. 1",
+            "event.emergency_plan": "Plan simulado · alarma radial · ruta A · punto de encuentro norte",
+            "event.hds_reference": "Casos simulados con HDS de muestra, rev. 3",
+            "event.epp_specs": "Casco y lentes de ejemplo, certificados de muestra",
             "contract.end": "2026-12-31",
             "contract.new_end": "2027-03-31",
             "extra.worker_birthdate": "1990-04-03",
-            "event.epp_items": "Casco de Seguridad; Lentes de Seguridad",
+            "event.epp_items": "1 Casco de Seguridad; 2 Lentes de Seguridad",
             "event.induction_topics": "Acceso, evacuación y uso de EPP",
-            "event.pts_version": "PTS 04",
             "extra.employer_email": "ejemplo@example.org",
             "extra.employer_phone": "+56 9 0000 0000",
             "extra.worker_nationality": "Chilena",
@@ -83,14 +101,40 @@ def test_native_ten_documents_and_batch(env, tmp_path, monkeypatch):
         }
         for field in item["fields"]:
             key = field["key"]
-            if not content["values"].get(key):
+            if field["required"] and not content["values"].get(key):
                 content["values"][key] = examples.get(
                     key, "2026-11-09" if field["type"] == "date" else "Ejemplo"
                 )
+        if code == "labor_contract":
+            content["values"]["contract.end"] = examples["contract.end"]
+        if code == "irl":
+            substances = next(block for block in content["blocks"] if block["section"] == SECTIONS["irl"][3])
+            assert "H280" not in substances["text"]
+            substances["text"] = "\n".join(f"{label}:\nDato de muestra verificado" for label in PRODUCT)
+            content["values"]["event.effective_start_date"] = "2026-11-08"
+            early = client.put(
+                ROOT + "/drafts/" + doc["id"], headers=headers,
+                json={"expected_revision": 1, "content": content},
+            ).json()
+            assert not early["status"]["can_issue"]
+            assert any("antes de iniciar" in item for item in early["status"]["errors"])
+            selection["revision"] = early["revision"]
+            content["values"]["event.effective_start_date"] = examples["event.effective_start_date"]
+        if code == "pts_receipt":
+            options = client.get(path + "/issued-pts", headers=headers).json()
+            assert options == [{"folio": pts_folio, "label": "PTS-MON-04 · rev. 2 · Montaje de estructuras"}]
+            content["values"]["event.pts_folio"] = "folio-de-otro-documento"
+            missing_pts = client.put(
+                ROOT + "/drafts/" + doc["id"], headers=headers,
+                json={"expected_revision": 1, "content": content},
+            )
+            assert missing_pts.status_code == 422
+            content["values"]["event.pts_folio"] = pts_folio
+            content["values"]["event.pts_version"] = "dato manual ajeno al PTS"
         changed = client.put(
             ROOT + "/drafts/" + doc["id"],
             headers=headers,
-            json={"content": content, "expected_revision": 1},
+            json={"content": content, "expected_revision": selection["revision"]},
         )
         assert changed.status_code == 200, changed.text
         assert changed.json()["status"]["can_issue"], (code, changed.json()["status"])
@@ -100,19 +144,30 @@ def test_native_ten_documents_and_batch(env, tmp_path, monkeypatch):
             ).status_code
             == 409
         )
-        selection["revision"] = 2
+        selection["revision"] = changed.json()["revision"]
         res = client.post(
             path + "/issue", headers=headers, json={"documents": [selection]}
         )
         assert res.status_code == 200, (code, res.text)
         url = res.json()["url"]
+        if code == "pts":
+            pts_folio = res.json()["documents"][0]["id"]
+        if code == "sworn_declaration":
+            declaration = (doc["id"], changed.json()["content"], selection["revision"], path)
         raw = client.get(url)
         assert raw.status_code == 200
         with fitz.open(stream=raw.content, filetype="pdf") as pdf:
+            all_text = "".join(page.get_text() for page in pdf)
+            assert "GALANT" not in all_text and "Empresa de ejemplo" in all_text
+            if code == "pts_receipt":
+                assert pts_folio in all_text and "dato manual ajeno" not in all_text
+            if code == "ppe_delivery":
+                assert "1 × Casco de Seguridad" in all_text and "2 × Lentes de Seguridad" in all_text
             if code == "irl":
                 assert len(pdf) == 14
-                assert "ANTECEDENTES GENERALES" in pdf[7].get_text()
-                assert "Grupo" in pdf[7].get_text()
+                assert "ANTECEDENTES DE LA FAENA" in pdf[7].get_text().upper()
+                assert "Grupo Sanguíneo" not in all_text
+                assert "Inspección del Trabajo y a la SEREMI" in all_text.replace("\n", " ")
                 assert "NORMAS GENERALES DE SEGURIDAD" in pdf[8].get_text()
                 assert "FIRMA TRABAJADOR" in pdf[13].get_text()
             for page in pdf:
@@ -131,16 +186,17 @@ def test_native_ten_documents_and_batch(env, tmp_path, monkeypatch):
         )
         if code == "irl":
             preview = client.get(
-                ROOT + "/drafts/" + doc["id"] + "/pdf?expected_revision=2"
+                ROOT + "/drafts/" + doc["id"] + f"/pdf?expected_revision={selection['revision']}"
             )
             with fitz.open(stream=preview.content, filetype="pdf") as proof:
                 assert len(proof) == 14
                 assert all("DPR-IRL-03" in page.get_text() for page in proof)
-            irl_id, irl_content, irl_url, irl_bytes = (
+            irl_id, irl_content, irl_url, irl_bytes, irl_revision = (
                 doc["id"],
                 content,
                 url,
                 raw.content,
+                selection["revision"],
             )
     path = ROOT + "/dossiers/" + dossier["id"] + "/issue"
     response = client.post(path, headers=headers, json={"documents": batch})
@@ -149,18 +205,32 @@ def test_native_ten_documents_and_batch(env, tmp_path, monkeypatch):
     with fitz.open(stream=client.get(url).content, filetype="pdf") as pdf:
         assert len(pdf) == pages
     assert len(list(tmp_path.rglob("*.pdf"))) == 11
+    declaration_id, declaration_content, declaration_revision, declaration_path = declaration
+    declaration_content["values"]["extra.declaration_period"] = "2026-11"
+    declaration_content["values"]["event.date"] = "2026-11-09"
+    res = client.put(ROOT + "/drafts/" + declaration_id, headers=headers,
+                     json={"content": declaration_content, "expected_revision": declaration_revision}).json()
+    assert not res["status"]["can_issue"]
+    declaration_content["values"]["event.date"] = "2026-12-01"
+    res = client.put(ROOT + "/drafts/" + declaration_id, headers=headers,
+                     json={"content": declaration_content, "expected_revision": res["revision"]}).json()
+    assert res["status"]["can_issue"]
+    conflict = client.post(declaration_path + "/issue", headers=headers,
+                           json={"documents": [{"id": declaration_id, "revision": res["revision"]}]})
+    assert conflict.status_code == 409 and "período" in conflict.text
+
     matrix = next(b for b in irl_content["blocks"] if b["kind"] == "table")
     matrix["rows"].pop()
     edited = client.put(
         ROOT + "/drafts/" + irl_id,
         headers=headers,
-        json={"content": irl_content, "expected_revision": 2},
+        json={"content": irl_content, "expected_revision": irl_revision},
     ).json()
     assert not edited["status"]["can_issue"]
     assert client.get(ROOT + "/drafts/" + irl_id + "/pdf").status_code == 422
     assert (
         client.post(
-            path, headers=headers, json={"documents": [{"id": irl_id, "revision": 3}]}
+            path, headers=headers, json={"documents": [{"id": irl_id, "revision": irl_revision+1}]}
         ).status_code
         == 422
     )

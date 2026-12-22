@@ -301,6 +301,16 @@ def main():
             field(page, "event.date").fill("2026-12-20")
             field(page, "extra.representative_name").fill("Representante QA")
             field(page, "extra.representative_rut").fill(rep_rut)
+            for key, value in {
+                "event.pts_code": "PTS-QA",
+                "event.pts_version": "1",
+                "event.technical_owner": "Responsable técnico de prueba",
+                "event.work_front": "Frente de prueba",
+                "event.risk_matrix": "MIPER sintética rev. 2",
+                "event.control_references": "Permisos, planos y controles sintéticos",
+                "event.emergency_plan": "Plan QA · Ruta A · Zona segura B",
+            }.items():
+                field(page, key).fill(value)
             corte = saved(page, corte["id"])
             assert corte["revision"] == 2
             assert not corte["status"]["missing_fields"], corte["status"]
@@ -325,14 +335,19 @@ def main():
 
             # A malformed nonempty value is not a complete/green state, even
             # before saving; save can retain a draft but never declare validation.
-            field(page, "worker.rut").fill("RUT-INVALIDO")
+            expect(field(page, "worker.rut")).to_have_attribute("readonly", "")
+            changed = deepcopy(corte["content"])
+            changed["values"]["worker.rut"] = "RUT-INVALIDO"
+            call(context, base, STUDIO + "/drafts/" + corte["id"], "PUT",
+                 {"expected_revision": corte["revision"], "content": changed}, status=409)
+            field(page, "extra.principal_rut").fill("RUT-INVALIDO")
             expect(control.locator(".js-count.green")).to_have_count(0)
             corte = saved(page, corte["id"])
-            assert any(e.startswith("worker.rut:") for e in corte["status"]["errors"]), corte["status"]
-            expect(field(page, "worker.rut")).to_have_attribute("aria-invalid", "true")
+            assert any(e.startswith("extra.principal_rut:") for e in corte["status"]["errors"]), corte["status"]
+            expect(field(page, "extra.principal_rut")).to_have_attribute("aria-invalid", "true")
             expect(page.locator(".js-fields").get_by_text(re.compile("RUT inválido"))).to_be_visible()
             expect(control.locator(".js-count.green")).to_have_count(0)
-            field(page, "worker.rut").fill(b["rut"])
+            field(page, "extra.principal_rut").fill("")
             corte = saved(page, corte["id"])
             assert not corte["status"]["errors"]
             checks["invalid_nonempty_value_never_false_green"] = "PASS"

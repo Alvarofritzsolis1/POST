@@ -1,120 +1,67 @@
 {
-  "intro": "De acuerdo con lo establecido en la Ley N° 16.744 sobre accidentes del trabajo y enfermedades profesionales, el artículo 184 del Código del Trabajo y el Decreto Supremo N° 44 del Ministerio del Trabajo y Previsión Social, que aprueba el Reglamento sobre Gestión Preventiva de los Riesgos Laborales para un entorno de trabajo seguro y saludable, la entidad empleadora informa en forma oportuna y adecuada a la persona trabajadora sobre los peligros, riesgos, consecuencias, medidas preventivas y métodos de trabajo correctos asociados al cargo",
+  "intro": "Registro para documentar la información sobre los riesgos, medidas preventivas y métodos de trabajo del cargo",
   "basis": [
-    "El Decreto Supremo Nº 44, en su párrafo 4, articulo Nº 15, dispone que:",
-    "“La entidad empleadora deberá garantizar que cada persona trabajadora, previo al inicio de las labores, reciba de forma oportuna y adecuada información acerca de los riesgos que entrañan sus labores, de las medidas preventivas y los métodos o procedimientos de trabajo correctos, determinados conforme a la matriz de riesgos y el programa de trabajo preventivo’’."
+    "Artículo 15 del Decreto Supremo N.º 44",
+    "La empleadora debe garantizar que la persona reciba información oportuna y adecuada antes del inicio de sus labores, conforme a los riesgos del puesto, la matriz y el programa preventivo. Se debe informar nuevamente cuando se incorpore a un proceso nuevo o cambien las tecnologías, los materiales o las sustancias utilizadas."
   ],
-  "questions": [
-    "08 Fractura / Esguince / TEC (Traumatismo Encéfalo Craneal)",
-    "09 Tratamientos Médicos",
-    "10 Grupo Sanguíneo",
-    "11.- Alergia",
-    "12.- Prótesis",
-    "13.- Órtesis (apoyo externo al cuerpo)",
-    "14.- Discapacidad",
-    "15.- Otras"
-  ],
-  "notice": "A través de esta acta declaro haber sido informado acerca de todos los riesgos que entrañan las labores que desarrollaré en mi trabajo, así como las medidas preventivas que debo adoptar y también los métodos correctos de trabajo que debo seguir en el orden interpuesto.",
+  "notice": "Usa estas instrucciones junto con los procedimientos, controles y plan de emergencia del frente identificado.",
   "rules": [
     [
-      "Ley de Accidentes del Trabajo y Enfermedades Profesionales. Ley 16.744 y su contenido.",
-      "Definición legal de Accidente del Trabajo, Enfermedad Profesional y Accidente del Trayecto.",
-      "Beneficios médicos, entre los que se destacan los honorarios médicos, días cama, insumos médicos, uso de instalaciones clínicas, rehabilitación y todos aquellos medios que lleven al trabajador a su cura total.",
-      "Beneficios subsidiarios que se cancelarán al trabajador, toda vez que se haya acreditado la incapacidad laboral. Entre los subsidios que se destacan están el subsidio de incapacidad laboral, indemnización por accidente y enfermedad laboral, pensión por invalidez laboral y pensión por sobrevivencia entre otros.",
-      "Pasos a seguir en caso de accidente del trabajo y enfermedad profesional.",
-      "Pasos a seguir frente a un accidente del trayecto.",
-      "Medios probatorios para demostrar un accidente del trayecto: Parte médico, parte policial, declaración de testigos oculares, declaración del propio afectado y la Denuncia Individual de Accidente del Trabajo (DIAT)."
+      "Seguro de accidentes del trabajo y enfermedades profesionales",
+      "Informa de inmediato a la supervisión si ocurre un accidente o si existe sospecha de enfermedad profesional. La empleadora tramita la DIAT o DIEP con su organismo administrador según corresponda.",
+      "Identifica el centro asistencial del organismo administrador y el procedimiento de atención aplicable a la obra."
     ],
     [
-      "Riesgos del Manejo manual de materiales y sus medidas preventivas (Ley 20.001, Código del trabajo, Art. 211H.) (Ley 20.949 reduce el peso máximo de carga humana) (Decreto Supremo 63)",
-      "Hombres mayores de 18 años podrán manipular carga no superior a 25 Kg.",
-      "Hombres menores de 18 años y mujeres no podrán manipular carga superior a 20 Kg.",
-      "Mujeres embarazadas no pueden manipular carga.",
-      "Técnica correcta para levantar, trasladar, depositar y arrastrar cargas."
+      "Manejo manual de cargas",
+      "Prioriza ayudas mecánicas. Si la manipulación es inevitable y estas no se pueden usar, 25 kg es el máximo general, sujeto a reducción por factores agravantes.",
+      "El máximo sin ayuda mecánica es de 20 kg para menores de 18 años y mujeres, con las medidas de seguridad que correspondan. La carga y descarga manual está prohibida para la trabajadora embarazada."
     ],
     [
-      "Control de Emergencias, Incendios, Uso de Extintores, Primeros Auxilios, Atención de Lesionados.",
-      "Integrantes del Comité o Brigada de Emergencias de la empresa.",
-      "Responsabilidades, atribuciones y funciones de cada integrante.",
-      "Alarmas y alertas oficiales de la empresa en situación de emergencias.",
-      "Sistemas de comunicación y equipamiento de emergencias que tiene la empresa para afrontar emergencias."
+      "Emergencias, catástrofes y desastres",
+      "Sigue el plan de la obra. Identifica alarma, rutas, punto de encuentro y responsables del frente. Avisa si una ruta se encuentra obstruida o los medios de respuesta no están disponibles."
     ],
     [
-      "Res. Exenta 156 SUSESO (Procedimiento en Caso de Accidentes Graves y Fatales).",
-      "Se entenderá por:",
-      "Accidente Fatal: Accidente con resultado muerte inmediata o durante el traslado.",
-      "Accidente Grave: Cualquier accidente que ocurra con caídas de más de 1.8 mts. de altura, que obligue a realizar maniobras de reanimación, que provoque en forma inmediata la pérdida de cualquier parte del cuerpo o que involucre un número tal de trabajadores que impida el funcionamiento normal de la faena afectada.",
-      "En ambos casos se deberá paralizar la faena afectada, delimitando el área con conos o cinta de peligro.",
-      "La administración de la empresa contactará según corresponda a: Seremi de Salud, Inspección del Trabajo, Organismo Administrador del Seguro de Accidentes del Trabajo, Superintendencia de Electricidad y Combustibles, Carabineros o Policía de Investigaciones."
+      "Accidentes graves o fatales · Ley 16.744, art. 76 y Compendio SUSESO",
+      "La empleadora suspende de inmediato la faena afectada y evacua cuando corresponda. Notifica de inmediato a la Inspección del Trabajo y a la SEREMI de Salud. Remite además la DIAT al organismo administrador.",
+      "Aplica los criterios vigentes de SUSESO, incluidos los supuestos de reanimación, rescate, caída de más de 1,8 m, pérdida inmediata de una parte del cuerpo, condiciones hiperbáricas o afectación del funcionamiento normal según el número de personas involucradas.",
+      "La faena afectada solo puede reanudarse una vez que el organismo fiscalizador compruebe que se subsanaron las deficiencias."
     ],
     [
-      "Elementos de Protección Personal (EPP), tipos requeridos, manejo correcto y obligatoriedad de uso.",
-      "Los EPP serán entregados libre de costos, certificados según D.S. 18 y con antiflama.",
-      "El trabajador se compromete a cuidarlos y en caso que se estropeen, devolverá el EPP roto en cambio del nuevo.",
-      "El trabajador debe usar los EPP durante todo el tiempo que se encuentre expuesto al riesgo.",
-      "Se deja expresa constancia que se explicó al trabajador de manera teórica y práctica, la manera en cómo se deben poner, utilizar y mantener los EPP de manera correcta."
+      "Elementos de protección personal",
+      "La empleadora entrega sin costo los EPP adecuados al riesgo residual, con certificación vigente o registro ISP según corresponda. Verifica ajuste, estado y compatibilidad antes de usar.",
+      "Registra separadamente entrega, recambio, capacitación y refuerzo según el artículo 13 del DS 44."
     ],
     [
-      "Posición ergonómica en las estaciones de trabajo:",
-      "Posición correcta de la espalda, apoyada en el respaldo de la silla.",
-      "Los codos en posición de descanso en los apoya codos de la silla, que deben ser regulables.",
-      "Las piernas en posición de descanso en el suelo o un descanso para pies, con una angulación de las piernas no menos de 90°.",
-      "La angulación entre espalda y piernas debe estar entre 90° a 100°.",
-      "No deben existir objetos debajo de la mesa de trabajo que obstruya la correcta posición de las piernas."
+      "Ergonomía de la tarea",
+      "Revisa las exigencias reales de fuerza, posturas, repetición y duración. Implementa las ayudas, ajustes y medidas definidos en la evaluación del puesto."
     ],
     [
-      "Capacitación teórica sobre el uso y manejo de extintores, temas tratados:",
-      "Componentes del fuego.",
-      "Clases de fuego.",
-      "Equipos de extinción de incendio.",
-      "Uso extintor polvo químico seco (PQS).",
-      "Uso extintor dióxido de carbono (CO2)."
+      "Prevención de incendios y extintores",
+      "Conoce la alarma y los medios disponibles. La instrucción y el entrenamiento en extintores se registran en la actividad correspondiente conforme al DS 594."
     ],
     [
-      "Señalizaciones de Seguridad: Normativamente todas las señalizaciones de seguridad se encuentran debidamente normadas en cuanto a tipo, color e instrucción que se quiera entregar, de manera que se detalla a continuación el mensaje asociado al color:",
-      "ROJO = PELIGRO: Los letreros de color rojo se usan cuando existe un peligro o riesgo inmediato al que se está expuesto en el área de trabajo. Así también, son utilizados para informar al lector la ubicación de los equipos de protección contra incendios.",
-      "AMARILLO = PRECAUCIÓN: Los letreros de color amarillo se usan para prevenir contra los riesgos potenciales o en contra de acciones subestándar del personal.",
-      "VERDE = RECOMENDACIÓN: Los letreros de color verde se usan cuando se necesita impartir conocimientos generales y sugerencias relacionadas con medidas de seguridad. Así también, color verde especifica los circuitos de evacuación del edificio hasta la Zona de Seguridad.",
-      "Todos los trabajadores de la empresa deben respetar las Señalizaciones de Seguridad de manera obligatoria."
+      "Señalización y segregación",
+      "Respeta la señalización de seguridad, el perímetro de exclusión y las rutas de tránsito y evacuación de la obra."
     ],
     [
-      "Análisis de Riesgos en el Trabajo: Todas las tareas “no habituales de alta y mediana criticidad” realizadas por trabajadores de la empresa o de empresas proveedoras y contratistas, deben ser realizadas con el sistema de “Análisis Seguro de Trabajo” (AST o ART) con carácter de obligatorio:",
-      "Las tareas no habituales que serán consideradas como mediana y alta criticidad serán: Trabajos en altura, trabajos en espacios confinados, trabajos con equipos de levante, trabajos con equipos energizados, trabajos en excavaciones superiores a 1,5 mts., trabajos en caliente, trabajos con equipos radiactivos, trabajos con manipulación de sustancias peligrosas.",
-      "Se explica al trabajador la manera correcta de llenar el formulario AST o ART según corresponda.",
-      "El AST o ART, tendrá una duración diaria, debiendo llenarse, autorizarse, capacitarse y firmarse antes de comenzar la tarea.",
-      "El líder de la cuadrilla lo llenará, el supervisor o jefe del área lo autorizará los trabajadores que ejecutarán la tarea recibirán la capacitación y lo firmarán."
+      "Análisis de riesgos antes de ejecutar",
+      "Verifica cambios e interferencias al preparar el trabajo. Aplica los análisis, permisos y criterios de detención que determine la obra para esa tarea."
     ],
     [
-      "Procedimientos Seguros de Trabajo: Todas las tareas “habituales de alta y mediana criticidad” realizadas por trabajadores de la empresa o de empresas proveedoras y contratistas, deben ser realizadas con el sistema de “Procedimientos Seguros de Trabajo” (PST) con carácter de obligatorio:",
-      "Las tareas habituales que serán consideradas como mediana y alta criticidad serán: Trabajos en altura, trabajos en espacios confinados, trabajos con equipos de levante, trabajos con equipos energizados, trabajos en excavaciones superiores a 1,5 mts., trabajos en caliente, trabajos con equipos radiactivos, trabajos con manipulación de sustancias peligrosas, mantenciones preventivas y reactivas, operación de maquinarias, equipos y herramientas eléctricas en general y todas aquellas labores que a juicio de la empresa sean catalogadas como críticas."
+      "Procedimientos de trabajo seguro",
+      "Utiliza el PTS aplicable a la tarea y sus versiones vigentes. En máquinas y herramientas motrices con riesgo de corte, atrapamiento, lesión o amputación, aplica también los controles de operación, mantención y protecciones previstos en el artículo 10 del DS 44."
     ],
     [
-      "Sistema de Bloqueo y Etiquetado para energías con riesgos potenciales:",
-      "Qué es bloqueo y etiquetado.",
-      "Cuáles son las energías que formarán parte de este sistema de bloqueo y etiquetado.",
-      "Cuando, cómo, y quien debe hacer el bloqueo y etiquetado.",
-      "Algoritmo básico de bloqueo y etiquetado en 7 pasos.",
-      "Control, seguimiento y actualización del sistema de bloqueo y etiquetado."
+      "Control de energías peligrosas",
+      "Cuando la evaluación lo determine, aplica el procedimiento de aislamiento y verificación establecido para el equipo y el frente, con personal autorizado."
     ],
     [
-      "Protocolos del Ministerio de Salud:",
-      "Protocolo de Exposición Ocupacional a Ruido. (PREXOR)",
-      "Plan de erradicación de la sílice. (PLANESI)",
-      "Protocolo de Riesgos de Trastornos Musculo-esqueléticos. (TMERT)",
-      "Protocolo de Vigilancia de Riesgos Psicosociales en el Trabajo.",
-      "Protocolo de Manejo Manual de Cargas. (MMC)",
-      "Programa de Seguridad en Máquinas, Equipos y Herramientas Motrices (PROSEMEH)"
+      "Vigilancia ocupacional",
+      "Aplica los protocolos de vigilancia que correspondan a los agentes y factores de riesgo efectivamente evaluados. Mantén reserva de los datos de salud."
     ],
     [
-      "Sustancias Químicas Peligrosas a utilizar en las áreas de trabajo:",
-      "Hoja de Datos de Seguridad en base al DS 57/MINSAL.",
-      "Elementos de protección personal a usar.",
-      "Primeros Auxilios.",
-      "Control de Derrames.",
-      "Límites de tolerancia biológica de la sustancia en base al D.S. 594.",
-      "Evaluaciones higiénico-industriales en el área de trabajo.",
-      "Control de emergencias específicas para la sustancia.",
-      "Composición química de la sustancia."
+      "Productos y sustancias",
+      "Identifica los productos reales y consulta la hoja de datos de seguridad y el etiquetado vigentes. Verifica las medidas de almacenamiento, primeros auxilios y control de exposición de cada producto."
     ]
   ],
   "duties": [
@@ -125,5 +72,5 @@
     " Mantener orden y aseo del frente de trabajo, especialmente escombros, clavos, cables, baldes, herramientas y materiales sueltos. ",
     " Participar en inducciones, charlas, capacitaciones, simulacros y actividades preventivas definidas por la empresa."
   ],
-  "declaration": "Declaración: El trabajador declara haber recibido información oportuna, completa y específica respecto de los riesgos inherentes de su labor, acatando las medidas dispuestas por el empleador en cumplimiento con el D.S. N° 44 del Ministerio del Trabajo."
+  "declaration": "La firma da constancia de la información registrada y de su recepción en la fecha indicada."
 }

@@ -161,7 +161,7 @@ def verify_irl_print_layout(raw: bytes) -> bool:
                      for line in block.get("lines", []) for span in line.get("spans", []) if span["text"].strip()]
             header_bottom = 0.0
             text = " ".join(page.get_text().split())
-            if "DEPARTAMENTO DE" in text and "DPR-IRL" in text:
+            if "DPR-IRL" in text:
                 borders = sorted({round(item["rect"].y0, 1) for item in page.get_drawings()
                                   if item["type"] == "s" and item["rect"].width > page.rect.width * 0.75
                                   and item["rect"].height < 1 and 10 < item["rect"].y0 < 120})

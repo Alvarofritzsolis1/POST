@@ -9,8 +9,8 @@ import JavieraStudioFormats from "./JavieraStudioFormats";
 import JavieraStudioNewDossier from "./JavieraStudioNewDossier";
 import type {Catalog,Content} from "./javiera-studio-types";
 
-type Draft = {id:string;code:string;revision:number;content:Content;provenance:{format?:{role:string;activity:string;revision:number}|null;historical_template_revision:number|null;reference:null|{imported_sections:number;status:string;role:string}};status:{can_issue:boolean;warnings?:string[];missing_sections?:string[];missing_fields:string[];errors:string[];missing_blocks:number[]}};
-type Dossier = {id:string;company_name:string;person_name:string|null;site_name:string;shared?:{role?:string}};
+type Draft = {id:string;code:string;revision:number;content:Content;provenance:{format?:{role:string;activity:string;revision:number}|null;historical_template_revision:number|null;reference:null|{imported_sections:number;status:string;role:string}};status:{can_issue:boolean;locked_fields?:string[];warnings?:string[];missing_sections?:string[];missing_fields:string[];errors:string[];missing_blocks:number[]}};
+type Dossier = {id:string;company_name:string;person_name:string|null;site_name:string;relationship?:string;shared?:{role?:string}};
 const root="/javiera/studio";
 const json=(method:string,data:unknown):RequestInit=>({method,body:JSON.stringify(data)});
 const errorText=(e:unknown)=>e instanceof Error?e.message:String(e);
@@ -40,6 +40,7 @@ export default function JavieraStudio({onBack,initialView="select",initialCode}:
   const [catalog,setCatalog]=useState<Catalog[]>([]);
   const [dossiers,setDossiers]=useState<Dossier[]>([]);
   const [dossier,setDossier]=useState("");
+  const [issuedPts,setIssuedPts]=useState<{folio:string;label:string}[]>([]);
   const [selected,setSelected]=useState<string[]>([]);
   const [drafts,setDrafts]=useState<Draft[]>([]);
   const [current,setCurrent]=useState<Draft|null>(null);
@@ -79,16 +80,22 @@ export default function JavieraStudio({onBack,initialView="select",initialCode}:
   },[dirty,fieldPaste]);
   useEffect(()=>{if(focusField&&mode==="data"){document.getElementById("studio-"+focusField)?.focus();setFocusField("")}},[focusField,mode,onlyMissing]);
   const config=catalog.find(c=>c.code===current?.code);
-  const fields=[...(config?.fields||[]),...(content?.extra_fields||[])];
-  const locked=(key:string)=>key==="role"?!!(current?.provenance.reference?.role||current?.provenance.format?.role):
-    key==="extra.activity"&&!!current?.provenance.format?.activity;
+  const fields=[...(config?.fields||[]),...(content?.extra_fields||[])].filter(
+    f=>!f.key.startsWith("extra.direct_contractor")||activeDossier?.relationship==="subcontractor"||!!content?.values[f.key]);
+  const required=(field:{key:string;required?:boolean})=>field.required!==false||
+    (current?.code==="labor_contract"&&((field.key==="contract.end"&&content?.values["contract.kind"]==="plazo_fijo")||
+    (field.key==="contract.work_scope_end"&&content?.values["contract.kind"]==="obra_faena")))||
+    (activeDossier?.relationship==="subcontractor"&&/^extra\.(principal_|direct_contractor)/.test(field.key));
+  const locked=(key:string)=>!!current?.status.locked_fields?.includes(key)||(key==="role"?
+    !!(current?.provenance.reference?.role||current?.provenance.format?.role):
+    key==="extra.activity"&&!!current?.provenance.format?.activity);
   const errorsFor=(key:string,type:string)=>{
     const value=content?.values[key]||"";
     if(invalidDate(type,value))return [type==="date"?"Fecha inválida. Usa AAAA-MM-DD.":"Mes inválido. Usa AAAA-MM."];
     if(value!==(current?.content.values[key]||""))return [];
     return (current?.status.errors||[]).filter(e=>e.startsWith(key+":")).map(e=>e.slice(key.length+1).trim());
   };
-  const missing=fields.filter(f=>(f.required!==false&&blank(content?.values[f.key]))||errorsFor(f.key,f.type).length>0);
+  const missing=fields.filter(f=>(required(f)&&blank(content?.values[f.key]))||errorsFor(f.key,f.type).length>0);
   const generalErrors=(current?.status.errors||[]).filter(e=>!fields.some(f=>e.startsWith(f.key+":")));
   const editable=!!current;
   const missingSections=editable?(config?.required_sections||current?.status.missing_sections||[]).filter(
@@ -206,6 +213,15 @@ export default function JavieraStudio({onBack,initialView="select",initialCode}:
     finally{setBusy(false)}
   };
   useEffect(()=>{setBatch([]);setIssued("")},[dossier]);
+  useEffect(()=>{
+    setIssuedPts([]);
+    if(!dossier||current?.code!=="pts_receipt")return;
+    let active=true;
+    request<{folio:string;label:string}[]>(root+"/dossiers/"+encodeURIComponent(dossier)+"/issued-pts")
+      .then(rows=>{if(active)setIssuedPts(rows)})
+      .catch(e=>{if(active)setError(errorText(e))});
+    return()=>{active=false};
+  },[dossier,current?.code,issued]);
   return <div className="js-studio">
     <header className="js-top">{step!=="formats"&&!newDossier&&<button type="button" disabled={busy} onClick={()=>{if(leave())onBack()}}><ArrowLeft size={16}/> Volver</button>}<div><strong>JAVIERA · Documentos</strong><small>Emisión individual y por lote</small></div></header>
     <div className="js-page">
@@ -234,7 +250,7 @@ export default function JavieraStudio({onBack,initialView="select",initialCode}:
             <button className="primary" disabled={busy||dirty||!!fieldPaste||chosen.length<2||chosen.some(d=>!d.status.can_issue)}
               onClick={()=>void emit(chosen)}>Emitir paquete ({chosen.length})</button>
           </details>}
-          <h3>Crear documento</h3>{selected.includes("irl")&&<p className="js-note">IRL · DPR-IRL-03 v8.0 · Carta. Incluye la matriz del cargo, antecedentes, normas de seguridad y firma.</p>}{selected.includes("pts")&&<label className="js-checkbox"><input type="checkbox" disabled={busy} checked={reference} onChange={e=>setReference(e.target.checked)}/> Recuperar referencia del cargo para PTS</label>}{selected.map(code=><div className="js-create" key={code}>{code==="pts"&&<label className="js-form-label">Actividad del PTS<input maxLength={180} disabled={busy} value={activity} onChange={e=>setActivity(e.target.value)} placeholder="Ej. Montaje de moldajes"/></label>}<button disabled={busy||(code==="pts"&&!activity.trim())} onClick={()=>void create(code)}><Plus size={15}/> {catalog.find(x=>x.code===code)?.title||code}</button></div>)}
+          <h3>Crear documento</h3>{selected.includes("irl")&&<p className="js-note">IRL · DPR-IRL-03 v9.0 · Carta. Verifica la matriz y completa los datos del frente y de las sustancias.</p>}{selected.includes("pts")&&<label className="js-checkbox"><input type="checkbox" disabled={busy} checked={reference} onChange={e=>setReference(e.target.checked)}/> Recuperar referencia del cargo para PTS</label>}{selected.map(code=><div className="js-create" key={code}>{code==="pts"&&<label className="js-form-label">Actividad del PTS<input maxLength={180} disabled={busy} value={activity} onChange={e=>setActivity(e.target.value)} placeholder="Ej. Montaje de moldajes"/></label>}<button disabled={busy||(code==="pts"&&!activity.trim())} onClick={()=>void create(code)}><Plus size={15}/> {catalog.find(x=>x.code===code)?.title||code}</button></div>)}
           <button className="primary" disabled={busy} onClick={()=>void prepareSelected()} style={{width:"100%"}}>Preparar seleccionados</button>
           <button className="js-back" disabled={busy} onClick={()=>{if(leave()){setStep("select");setDossier("");setSearch("");setCurrent(null);setContent(null);setFieldPaste(null);setMessage("");setError("")}}}>Cambiar selección</button>
         </aside>
@@ -247,7 +263,13 @@ export default function JavieraStudio({onBack,initialView="select",initialCode}:
                 onClick={()=>void emit([current])}>Emitir y descargar PDF</button>
             </div>
             <fieldset className="js-fieldset" disabled={busy&&!savingBackground}><div className="js-tabs"><button aria-pressed={mode==="data"} className={mode==="data"?"active":""} onClick={()=>setMode("data")}>Datos {missing.length>0&&<span>{missing.length}</span>}</button><button aria-pressed={mode==="design"} className={mode==="design"?"active":""} disabled={!!fieldPaste} onClick={()=>setMode("design")}><Settings2 size={16}/> Editar documento</button></div>
-            {mode==="data"?<><h3>Completa los campos de este documento</h3><p className="js-muted">Los datos recuperados se pueden corregir en el borrador. No cambian la ficha operativa ni las emisiones anteriores.</p><div className="js-inline"><label className="js-checkbox"><input type="checkbox" checked={onlyMissing} onChange={e=>{setPendingFilter(missing.map(f=>f.key));setOnlyMissing(e.target.checked)}}/> Mostrar pendientes actuales</label><button disabled={fieldPaste!==null} onClick={()=>setFieldPaste("")}>Pegar datos en bloque</button></div>{fieldPaste!==null&&<div className="js-paste"><strong>Pegar nombre de campo y valor</strong><p>Usa dos columnas separadas por tabulación, una fila por campo. Puedes utilizar el nombre mostrado o su clave. Los campos no reconocidos se rechazan.</p><textarea aria-label="Campos y valores" rows={5} value={fieldPaste} onChange={e=>setFieldPaste(e.target.value)}/><div className="js-actions"><button onClick={()=>setFieldPaste(null)}>Cancelar</button><button className="primary" onClick={()=>{const rows=fieldPaste.trim().split(/\r?\n/).filter(Boolean).map(x=>x.split("\t"));const values:Record<string,string>={};const unknown:string[]=[];for(const [key,...parts] of rows){const f=fields.find(f=>f.key===key.trim()||f.label.toLocaleLowerCase()===key.trim().toLocaleLowerCase());if(!f||locked(f.key)||parts.length!==1||f.key in values)unknown.push(key);else values[f.key]=parts.join("\t")}if(unknown.length){setError("Revisa las filas desconocidas, duplicadas, protegidas o con más de dos columnas. "+unknown.join(", "));return}if(Object.keys(values).length&&window.confirm("¿Actualizar "+Object.keys(values).length+" campos de este borrador?")){change(old=>({...old,values:{...old.values,...values}}));setFieldPaste(null);setError("")}}}>Aplicar datos</button></div></div>}<div className="js-fields">{fields.filter(f=>!onlyMissing||pendingFilter.includes(f.key)).map(f=>{const v=content.values[f.key]||"";const bad=f.required!==false&&blank(v);const errors=errorsFor(f.key,f.type);const changeValue=(value:string)=>{if(!locked(f.key))change(old=>({...old,values:{...old.values,[f.key]:value}}))};return <label key={f.key} className={"js-form-label "+(bad||errors.length?"invalid":"")}>{f.label}{bad&&<small>Falta completar</small>}{f.type==="textarea"?<textarea id={"studio-"+f.key} value={v} onChange={e=>changeValue(e.target.value)}/>:f.type==="select"?<select id={"studio-"+f.key} value={v} onChange={e=>changeValue(e.target.value)}><option value="">Seleccionar</option><option value="dependiente">Dependiente</option><option value="independiente">Independiente</option>{v&&!["dependiente","independiente"].includes(v)&&<option value={v}>{v}</option>}</select>:<input id={"studio-"+f.key} aria-invalid={bad||!!errors.length} aria-required={f.required!==false} readOnly={locked(f.key)} type={["date","month"].includes(f.type)&&!invalidDate(f.type,v)?f.type:"text"} value={v} onChange={e=>changeValue(e.target.value)}/>} {locked(f.key)&&<small>{f.key==="role"?"Cargo vinculado al contenido. Para cambiarlo, crea un borrador desde un expediente con el nuevo cargo.":"Actividad vinculada al formato. Crea otro PTS para una actividad distinta."}</small>}{errors.map(e=><small key={e}>{e}</small>)}</label>})}</div><div className="js-actions"><button className="primary" disabled={!!fieldPaste} onClick={()=>setMode("design")}>Editar contenido →</button></div></>:<>
+            {mode==="data"?<><h3>Completa los campos de este documento</h3><p className="js-muted">La empresa, la obra y la persona proceden del expediente. Completa aquí los datos del documento.</p><div className="js-inline"><label className="js-checkbox"><input type="checkbox" checked={onlyMissing} onChange={e=>{setPendingFilter(missing.map(f=>f.key));setOnlyMissing(e.target.checked)}}/> Mostrar pendientes actuales</label><button disabled={fieldPaste!==null} onClick={()=>setFieldPaste("")}>Pegar datos en bloque</button></div>{fieldPaste!==null&&<div className="js-paste"><strong>Pegar nombre de campo y valor</strong><p>Usa dos columnas separadas por tabulación, una fila por campo. Puedes utilizar el nombre mostrado o su clave. Los campos no reconocidos se rechazan.</p><textarea aria-label="Campos y valores" rows={5} value={fieldPaste} onChange={e=>setFieldPaste(e.target.value)}/><div className="js-actions"><button onClick={()=>setFieldPaste(null)}>Cancelar</button><button className="primary" onClick={()=>{const rows=fieldPaste.trim().split(/\r?\n/).filter(Boolean).map(x=>x.split("\t"));const values:Record<string,string>={};const unknown:string[]=[];for(const [key,...parts] of rows){const f=fields.find(f=>f.key===key.trim()||f.label.toLocaleLowerCase()===key.trim().toLocaleLowerCase());if(!f||locked(f.key)||parts.length!==1||f.key in values)unknown.push(key);else values[f.key]=parts.join("\t")}if(unknown.length){setError("Revisa las filas desconocidas, duplicadas, protegidas o con más de dos columnas. "+unknown.join(", "));return}if(Object.keys(values).length&&window.confirm("¿Actualizar "+Object.keys(values).length+" campos de este borrador?")){change(old=>({...old,values:{...old.values,...values}}));setFieldPaste(null);setError("")}}}>Aplicar datos</button></div></div>}<div className="js-fields">{fields.filter(f=>!onlyMissing||pendingFilter.includes(f.key)).map(f=>{const v=content.values[f.key]||"";const bad=required(f)&&blank(v);const errors=errorsFor(f.key,f.type);const changeValue=(value:string)=>{if(!locked(f.key))change(old=>({...old,values:{...old.values,[f.key]:value}}))};return <label key={f.key} className={"js-form-label "+(bad||errors.length?"invalid":"")}>{f.label}{bad&&<small>Falta completar</small>}{f.key==="event.pts_folio"?<select id={"studio-"+f.key} value={v} onChange={e=>changeValue(e.target.value)}>
+                <option value="">{issuedPts.length?"Seleccionar PTS emitido":"Emite primero el PTS de este expediente"}</option>
+                {v&&!issuedPts.some(pts=>pts.folio===v)&&<option value={v}>{v}</option>}
+                {issuedPts.map(pts=><option key={pts.folio} value={pts.folio}>{pts.label}</option>)}
+              </select>:f.type==="textarea"?<textarea id={"studio-"+f.key} value={v} onChange={e=>changeValue(e.target.value)}/>:f.type==="select"?<select id={"studio-"+f.key} value={v} onChange={e=>changeValue(e.target.value)}>
+                <option value="">Seleccionar</option>{Object.entries("options" in f?(f.options||{}):{}).map(([key,label])=><option key={key} value={key}>{label}</option>)}
+              </select>:<input id={"studio-"+f.key} aria-invalid={bad||!!errors.length} aria-required={required(f)} readOnly={locked(f.key)} type={["date","month"].includes(f.type)&&!invalidDate(f.type,v)?f.type:"text"} value={v} onChange={e=>changeValue(e.target.value)}/>} {locked(f.key)&&<small>{f.key==="role"?"Cargo vinculado al contenido.":f.key==="extra.activity"?"Actividad vinculada al formato.":"Dato del expediente."}</small>}{errors.map(e=><small key={e}>{e}</small>)}</label>})}</div><div className="js-actions"><button className="primary" disabled={!!fieldPaste} onClick={()=>setMode("design")}>Editar contenido →</button></div></>:<>
             <JavieraStudioLayout key={current.id} content={content} onChange={next=>{setMessage("");setContent(next)}} requiredSections={config?.required_sections} allowFields/></>}</fieldset>
           </>}
         </main>

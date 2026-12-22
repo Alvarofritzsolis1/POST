@@ -44,6 +44,16 @@ export default function JavieraStudioFormats({catalog,onBack,initialCode}:{catal
       setOpened({query:filters,format:data});setLayout(data.content);
     }catch(e){setError(e instanceof Error?e.message:String(e))}finally{setBusy(false)}
   };
+  const readBase=async()=>{
+    if(!loaded||busy||stale||!leave())return;
+    setBusy(true);setError("");setMessage("");
+    try{
+      const qs=new URLSearchParams({role:loaded.role,activity:loaded.activity,base:"true"});
+      const base=await request<Format>(endpoint+encodeURIComponent(loaded.code)+"?"+qs);
+      if(base.revision!==loaded.revision)throw new Error("El formato cambió. Vuelve a abrir el diseño.");
+      setLayout(base.content);
+    }catch(e){setError(e instanceof Error?e.message:String(e))}finally{setBusy(false)}
+  };
   const canSave=dirty&&!busy&&!stale&&!invalid&&!missingTitle&&!missingLabel;
   const save=async()=>{
     if(!canSave||!loaded||!layout||!opened)return;
@@ -98,7 +108,10 @@ export default function JavieraStudioFormats({catalog,onBack,initialCode}:{catal
         <div><h2>{current?.title} · {loaded.role||"General"} {loaded.activity&&" · "+loaded.activity}</h2>
           <small role="status">Versión {loaded.revision} · {dirty?"Cambios sin guardar":"Formato disponible"}</small>
         </div>
-        <button className="primary" disabled={!canSave} onClick={()=>void save()}><Save size={16}/> Guardar formato</button>
+        <div className="js-inline">
+          {loaded.revision>0&&<button disabled={busy||stale} onClick={()=>void readBase()}>Cargar plantilla actual</button>}
+          <button className="primary" disabled={!canSave} onClick={()=>void save()}><Save size={16}/> Guardar formato</button>
+        </div>
       </div>
       <>
         <div className="js-note">Escribe solo contenido reutilizable. Los nombres, RUT y otros datos personales se completan en cada borrador.</div>

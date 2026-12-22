@@ -1,6 +1,8 @@
 """Guided native drafts. Existing files and operational identities are not modified."""
 from __future__ import annotations
 
+import re
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
@@ -9,15 +11,15 @@ from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
 from .db import get_db
-from .javiera_logic import DOCUMENT_BY_CODE, normalize_cargo
+from .javiera_logic import DOCUMENT_BY_CODE, field, normalize_cargo
 from .javiera_formats import initial, integrate
 from .javiera_studio import (
-    Content, catalog, import_reference, reference_warnings, render_draft, required_fields,
+    Content, PTS_RECEIPT_DERIVED, catalog, document_fields, import_reference, reference_warnings, render_draft,
     seed_content, status, studio_role,
 )
 from .javiera_studio_models import JavieraStudioDraft, JavieraStudioFormatRevision
 from .javiera_studio_catalog import catalog_reference, reference_row_provenance
-from .javiera_v166_models import JavieraLocalCompany, JavieraLocalDossier, JavieraLocalPerson
+from .javiera_v166_models import JavieraLocalCompany, JavieraLocalDossier, JavieraLocalIssue, JavieraLocalPerson
 from .models import AuditEvent, User, utcnow
 from .ops_models import Worksite
 from .security import administrator, document_reviewer
@@ -49,9 +51,71 @@ def snapshot(db, user, dossier, code):
     data["site"] = {"name": site.name}
     data["extra"] = {**(company.details or {}), **(person.details or {} if person else {}),
                      **(data.get("extra") if isinstance(data.get("extra"), dict) else {})}
-    if dossier.parent_name:
-        data["extra"]["principal_company"] = dossier.parent_name
+    if dossier.relationship == "subcontractor":
+        data["extra"]["direct_contractor"] = dossier.parent_name or ""
+    else:
+        data["extra"].pop("direct_contractor", None)
+        data["extra"].pop("direct_contractor_rut", None)
     return data
+
+
+PERSON_IDENTITY = ("employer.name", "employer.rut", "site.name", "worker.name", "worker.rut")
+IDENTITY_FIELDS = (*PERSON_IDENTITY, "extra.direct_contractor")
+
+
+def party_errors(content, relationship):
+    values = content.values
+    errors = []
+    if relationship == "subcontractor":
+        for key in ("extra.principal_company", "extra.principal_rut", "extra.direct_contractor",
+                    "extra.direct_contractor_rut"):
+            if not values.get(key, "").strip():
+                errors.append(key + ": identifica esta empresa en la cadena de subcontratación")
+        ruts = [
+            re.sub(r"[^0-9K]", "", values[key].upper()) for key in
+            ("employer.rut", "extra.principal_rut", "extra.direct_contractor_rut") if values.get(key)
+        ]
+        if len(set(ruts)) != len(ruts):
+            errors.append("Usa el RUT correspondiente a cada una de las tres empresas de la subcontratación.")
+    elif relationship == "contractor" and any(values.get(key, "").strip() for key in
+                                              ("extra.direct_contractor", "extra.direct_contractor_rut")):
+        errors.append("La ficha es de contratación directa por el mandante. Revisa los datos del contratista intermedio.")
+    return errors
+
+
+def check_identity(code, content, data):
+    for key in IDENTITY_FIELDS:
+        actual = field(data, key)
+        if actual and key in document_fields(code) and field_from_values(content, key) != str(actual).strip():
+            raise HTTPException(409, "La empresa, obra o persona no coincide con el expediente. Crea un borrador con sus datos vigentes.")
+
+
+def field_from_values(content, key):
+    value = content.values.get(key, "").strip()
+    if key.endswith(".rut"):
+        return field({key.split(".")[0]: {"rut": value}}, key) or ""
+    return value
+
+
+def pts_receipt_values(db, org_id, dossier_id, content):
+    folio = content.values.get("event.pts_folio", "").strip()
+    issue = db.scalar(select(JavieraLocalIssue).where(
+        JavieraLocalIssue.id == folio, JavieraLocalIssue.org_id == org_id,
+        JavieraLocalIssue.dossier_id == dossier_id, JavieraLocalIssue.code == "pts"
+    ))
+    source = (issue.snapshot.get("content") or {}) if issue else {}
+    values = source.get("values") or {}
+    if (
+        not values.get("event.pts_code") or not values.get("event.pts_version")
+        or not source.get("title") or not values.get("event.date")
+        or studio_role(values.get("role", "")) != studio_role(content.values.get("role", ""))
+        or any(values.get(key, "") != content.values.get(key, "") for key in PERSON_IDENTITY)
+    ):
+        raise HTTPException(422, "Selecciona un PTS con código y revisión emitido para la misma persona, obra y cargo.")
+    receipt_date = content.values.get("event.date", "")
+    if receipt_date and receipt_date < values["event.date"]:
+        raise HTTPException(422, "La recepción no puede ser anterior a la fecha del PTS.")
+    return dict(zip(PTS_RECEIPT_DERIVED, (values["event.pts_code"], values["event.pts_version"], source["title"])))
 
 
 def source_conflict(provenance, content):
@@ -72,6 +136,12 @@ def serialize(row):
     content = Content.model_validate(row.content)
     result = status(row.code, content)
     result["warnings"] = row.provenance.get("reference_warnings", [])
+    if row.code == "pts_receipt" and content.values.get("event.pts_folio") and not all(
+        content.values.get(key) for key in PTS_RECEIPT_DERIVED
+    ):
+        result["errors"].append("event.pts_folio: guarda un vínculo verificable al PTS emitido")
+    result["locked_fields"] = row.provenance.get("locked_fields", [])
+    result["errors"].extend(party_errors(content, row.provenance.get("relationship")))
     if row.code == "irl":
         from .javiera_irl_dpr import components
         try:
@@ -143,10 +213,14 @@ class FormatUpdate(BaseModel):
 
 
 @router.get("/formats/{code}")
-def get_format(code: str, role: str = "", activity: str = "",
+def get_format(code: str, role: str = "", activity: str = "", base: bool = False,
                user: User = Depends(administrator), db: Session = Depends(get_db)):
     role, activity = scope(code, role, activity)
-    return format_response(code, role, activity, latest_format(db, user, code, role, activity))
+    row = latest_format(db, user, code, role, activity)
+    result = format_response(code, role, activity, None if base else row)
+    if base and row:
+        result["revision"] = row.revision
+    return result
 
 
 @router.put("/formats/{code}")
@@ -179,6 +253,25 @@ def get_catalog(user: User = Depends(document_reviewer)):
     return catalog()
 
 
+@router.get("/dossiers/{ident}/issued-pts")
+def issued_pts(ident: str, user: User = Depends(administrator), db: Session = Depends(get_db)):
+    owned(db, JavieraLocalDossier, ident, user)
+    issues = db.scalars(select(JavieraLocalIssue).where(
+        JavieraLocalIssue.org_id == user.org_id, JavieraLocalIssue.dossier_id == ident,
+        JavieraLocalIssue.code == "pts",
+    ).order_by(JavieraLocalIssue.issued_at.desc(), JavieraLocalIssue.id.desc()))
+    result = []
+    for issue in issues:
+        content = issue.snapshot.get("content") or {}
+        values = content.get("values") or {}
+        if values.get("event.pts_code") and values.get("event.pts_version"):
+            result.append({"folio": issue.id, "label": " · ".join([
+                values["event.pts_code"], "rev. " + values["event.pts_version"],
+                values.get("extra.activity") or content.get("title", "PTS"),
+            ])})
+    return result
+
+
 @router.get("/dossiers/{ident}/drafts")
 def get_drafts(ident: str, user: User = Depends(administrator), db: Session = Depends(get_db),
                offset: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=100)):
@@ -201,8 +294,11 @@ def create(ident: str, payload: CreateDraft, user: User = Depends(administrator)
         raise HTTPException(422, "Selecciona un expediente individual para este documento")
     data = snapshot(db, user, dossier, payload.code)
     try:
-        provenance = {"dossier_revision": dossier.revision, "format": None, "historical_template_revision":
-                      None, "reference": None}
+        provenance = {
+            "dossier_revision": dossier.revision, "format": None, "historical_template_revision": None,
+            "reference": None, "relationship": dossier.relationship,
+            "locked_fields": [key for key in IDENTITY_FIELDS if field(data, key)],
+        }
         base_role = str(data.get("role") or "")
         role, act = scope(payload.code, base_role, payload.activity if normalize_cargo(base_role) else "")
         format_row = None
@@ -269,9 +365,17 @@ def save(ident: str, payload: UpdateDraft, user: User = Depends(administrator), 
         raise HTTPException(409, conflict)
     if any(not field.label.strip() for field in payload.content.extra_fields):
         raise HTTPException(422, "Completa los nombres de los datos adicionales.")
-    allowed = set(required_fields(row.code)) | {field.key for field in payload.content.extra_fields}
+    dossier = owned(db, JavieraLocalDossier, row.dossier_id, user)
+    data = snapshot(db, user, dossier, row.code)
+    check_identity(row.code, payload.content, data)
+    allowed = set(document_fields(row.code)) | {field.key for field in payload.content.extra_fields}
     if payload.content.values.keys() - allowed:
         raise HTTPException(422, "Hay datos que no pertenecen a este documento. Recarga el borrador.")
+    if row.code == "pts_receipt":
+        for key in PTS_RECEIPT_DERIVED:
+            payload.content.values.pop(key, None)
+        if payload.content.values.get("event.pts_folio", "").strip():
+            payload.content.values.update(pts_receipt_values(db, user.org_id, dossier.id, payload.content))
     row.content = payload.content.model_dump()
     row.revision += 1
     row.updated_by, row.updated_at = user.id, utcnow()

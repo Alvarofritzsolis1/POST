@@ -657,7 +657,7 @@ def _availability(db, user, record, code, *, print_check=False):
         return item
     item.update(draft_id=draft.id, revision=draft.revision)
     try:
-        content = validate(draft, record)
+        content = validate(db, user, draft, record)
         if print_check:
             render_draft(code, content)
     except HTTPException as exc:

@@ -26,6 +26,11 @@ def test_native_drafts_and_formats_are_isolated_and_revisioned(env):
     assert saved.json()["revision"] == 1
     assert client.put(path, headers=headers, json=change).status_code == 409
 
+    base = client.get(path + "?role=Carpintero&activity=corte&base=true").json()
+    assert base["revision"] == 1
+    assert base["content"]["title"] == "Procedimiento de trabajo seguro"
+    assert client.get(path + "?role=Carpintero&activity=corte").json()["content"]["title"] == design["content"]["title"]
+
     drafts = ROOT + "/dossiers/" + dossier["id"] + "/drafts"
     first = client.post(drafts, headers=headers, json={"code":"pts","activity":"Corte"})
     assert first.status_code == 200, first.text
@@ -39,14 +44,14 @@ def test_native_drafts_and_formats_are_isolated_and_revisioned(env):
     assert b["content"]["title"] != a["content"]["title"]
 
     url = ROOT+"/drafts/"+a["id"]
-    for key, value in [("role", "Soldador"), ("extra.activity", "Izaje")]:
+    for key, value in [("role", "Soldador"), ("extra.activity", "Izaje"),
+                       ("worker.name", "Otra persona"), ("employer.name", "Otra empleadora")]:
         incompatible = deepcopy(a["content"])
         incompatible["values"][key] = value
         result = client.put(url, headers=headers, json={"content": incompatible, "expected_revision": 1})
         assert result.status_code == 409, result.text
     edited = deepcopy(a["content"])
     edited["values"]["custom.herramienta"] = "Valor de prueba"
-    edited["values"]["worker.name"] = "Nombre editado en borrador"
     payload = {"content":edited,"expected_revision":a["revision"]}
     changed = client.put(url, headers=headers, json=payload)
     assert changed.status_code == 200, changed.text
@@ -181,3 +186,30 @@ def test_page_boundaries_and_fixed_epp_messages(env):
     assert len(set(ids)) == 101 and ids == sorted(ids, reverse=True)
     assert client.get(path + "?offset=-1").status_code == 422
     assert client.get(path + "?limit=101").status_code == 422
+
+
+def test_subcontractor_preserves_mandante_and_direct_contractor(env):
+    from test_platform import rut
+
+    client, _ = env
+    headers = login(client, "a@example.cl")
+    firm, _, _, payload = setup_dossier(client, headers)
+    result = client.post("/api/v1/javiera/v166/dossiers", headers=headers, json={
+        "site_id": payload["site_id"], "company_id": firm["id"],
+        "relationship": "subcontractor", "parent_name": "Contratista intermedia",
+        "selected_codes": ["sworn_declaration"],
+        "shared": {"extra": {"principal_company": "Dueña de obra de prueba",
+                              "principal_rut": rut(10000114), "direct_contractor_rut": rut(10000115)}},
+    })
+    assert result.status_code == 200, result.text
+    path = ROOT + "/dossiers/" + result.json()["id"]
+    draft = client.post(path + "/drafts", headers=headers, json={"code": "sworn_declaration"}).json()
+    values = draft["content"]["values"]
+    assert values["employer.name"] == firm["name"]
+    assert values["extra.principal_company"] == "Dueña de obra de prueba"
+    assert values["extra.direct_contractor"] == "Contratista intermedia"
+    values["extra.direct_contractor_rut"] = values["extra.principal_rut"]
+    result = client.put(ROOT + "/drafts/" + draft["id"], headers=headers,
+                        json={"expected_revision": 1, "content": draft["content"]})
+    assert result.status_code == 200, result.text
+    assert any("tres empresas" in error for error in result.json()["status"]["errors"])

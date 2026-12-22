@@ -1,4 +1,4 @@
-"""DPR-IRL-03 v8.0. Base sin identidades ni datos de un oficio concreto."""
+"""DPR-IRL-03 v9.0. Base sin identidades ni datos de un oficio concreto."""
 
 import json
 import re
@@ -100,7 +100,12 @@ def components(content):
                 "Usa las cuatro columnas de la matriz IRL para las tablas."
             )
         notes.append((b.title, b.text))
-    return _split(job.text, WORK), _split(hds.text, PRODUCT), rows, notes
+    absent, separator, reason = hds.text.strip().partition(":")
+    if separator and absent.casefold() == "sin productos ni sustancias aplicables" and reason.strip():
+        substances = [reason.strip()] + ["No aplica"] * (len(PRODUCT) - 1)
+    else:
+        substances = _split(hds.text, PRODUCT)
+    return _split(job.text, WORK), substances, rows, notes
 
 
 def _key(text):
@@ -219,12 +224,14 @@ def _frame(s, num, total, content, folio):
     # A small architectural monogram, drawn as vector paths for print.
     for i, h in enumerate((10, 16, 22)):
         s.rect(L + 7 * i, 48 - h, 4.8, h, accent if i == 2 else color)
-    s.text(74, 26, "GALANT", 15, "hebo", color)
-    s.text(74, 44, "DEPARTAMENTO DE PREVENCIÓN DE RIESGOS", 7.2, "hebo", color)
+    employer = content.values.get("employer.name", "").strip() or "Entidad empleadora"
+    if len(lines(employer, 247, FACES["hebo"], 9)) > 3:
+        raise ValueError("La razón social supera el espacio del encabezado IRL.")
+    s.text(74, 24, employer, 9, "hebo", color, 247)
     s.text(
         363,
         26,
-        "CÓDIGO DPR-IRL-03    /    VERSIÓN 8.0",
+        "CÓDIGO DPR-IRL-03    /    VERSIÓN 9.0",
         9,
         "hebo",
         color,
@@ -248,7 +255,7 @@ def _frame(s, num, total, content, folio):
     s.rule(744)
     s.rect(L, 744, 34, 1.7, BRASS)
     tag = (
-        "Folio " + folio
+        "Folio " + folio + "  ·  Pendiente de firma"
         if folio
         else "BORRADOR - NO VALIDADO / NO ACREDITA FIRMA NI ENTREGA"
     )
@@ -301,8 +308,8 @@ def cover(s, z, v, work):
     y = 297
     for label, value, label2, value2 in (
         ("Trabajador", v("worker.name"), "RUT", v("worker.rut")),
-        ("Empresa", v("employer.name"), "RUT empresa", v("employer.rut")),
-        ("Cargo", v("role"), "Fecha", v("event.date")),
+        ("Entidad empleadora", v("employer.name"), "RUT empleadora", v("employer.rut")),
+        ("Cargo", v("role"), "Fecha de información", v("event.date")),
     ):
         ends = []
         for x, k, t, w in [(L, label, value, 334), (408, label2, value2, 158)]:
@@ -417,45 +424,29 @@ def products(s, z, hds):
     return y
 
 
-def questions(s):
-    s.heading("Antecedentes generales", "04    /    ANTECEDENTES GENERALES")
-    s.text(
-        L, 144, "Indique en el recuadro la opción que corresponda con una (x).", 10.5
-    )
-    y = 180
-    for i, q in enumerate(DATA["questions"]):
-        if i in (0, 3):
-            if i:
-                y += 18
-            s.text(
-                L,
-                y,
-                ("Accidente" if not i else "Otras consideraciones"),
-                14,
-                "tibo",
-                NAVY,
-            )
-            y += 24
-            for x, label in [
-                (L, "N.º"),
-                (78, "Accidente" if not i else "Consideración"),
-                (251, "Sí"),
-                (288, "No"),
-                (324, "Observaciones / Diagnóstico / Controles / Medicamentos"),
-            ]:
-                s.text(x, y, label, 8.4, "hebo", MUTED)
-            y += 20
+def evidence(s, z, content, v):
+    y = s.heading("Antecedentes de la faena", "04    /    INFORMACIÓN Y COORDINACIÓN")
+    fields = [
+        ("Inicio efectivo de las labores", "event.effective_start_date"),
+        ("Frente de trabajo", "event.work_front"),
+        ("MIPER de la faena", "event.risk_matrix"),
+        ("Programa preventivo", "event.preventive_program"),
+        ("Plan, alarma, ruta, punto de encuentro y contacto", "event.emergency_plan"),
+        ("Productos y fichas de seguridad verificadas", "event.hds_reference"),
+    ]
+    for label, key in [
+        ("Empresa principal", "extra.principal_company"),
+        ("RUT empresa principal", "extra.principal_rut"),
+        ("Contratista que encarga la subcontrata", "extra.direct_contractor"),
+        ("RUT contratista que encarga la subcontrata", "extra.direct_contractor_rut"),
+    ]:
+        if content.values.get(key, "").strip():
+            fields.append((label, key))
+    for label, key in fields:
         s.rule(y)
-        s.text(L, y + 11, q[:2], 10, "hebo", BRASS)
-        s.text(78, y + 10, q[2:].lstrip(".- "), 10, "helv", INK, 164)
-        for x in [251, 288]:
-            s.tick(x, y + 13)
-        s.rule(y + 27, 324, 242)
-        y += 64 if i == 0 else 49
-    s.rule(y)
-    if y > 720:
-        raise ValueError("No caben los antecedentes.")
-    return s
+        y = s.text(L, y + 7, label, z, "hebo", TEAL, 520) + 3
+        y = s.text(L, y, v(key), z, "helv", INK, 520, 1.25) + 9
+    return y
 
 
 def rules(s, z, first, last, title):
@@ -482,20 +473,17 @@ def sign(s, z, v):
         y = s.text(61, y, duty, z, "helv", INK, 505, 1.35) + 6
     y += 14
     s.rule(y)
-    declaration = (
-        "Declaro haber recibido información clara, oportuna y adecuada respecto de los peligros, "
-        "riesgos laborales, consecuencias, medidas preventivas y métodos de trabajo correctos asociados al cargo "
-        + v("role")
-        + ", conforme al D.S. N° 44, Ley N° 16.744 y normativa laboral vigente. Declaro además haber "
-        "comprendido la información entregada y recibir copia de este documento."
-    )
-    y = s.text(L, y + 16, declaration, z + 1.5, "tiit", NAVY, 520, 1.3) + 12
-    y = s.text(L, y, DATA["declaration"], z, "helv", INK) + 10
-    y = max(y + 85, 622)
-    s.rule(y, L, 278, NAVY)
-    s.text(L, y + 9, "FIRMA TRABAJADOR", 8.4, "hebo", TEAL)
-    y = s.text(L, y + 25, v("worker.name"), z + 1, "hebo", NAVY) + 3
-    return s.text(L, y, "RUT: " + v("worker.rut"), z)
+    y = s.text(L, y + 16, DATA["declaration"], z, "helv", INK) + 13
+    y = s.text(L, y, "Cargo informado: " + v("role"), z, "hebo", NAVY) + 10
+    y = max(y + 65, 586)
+    for x, caption, name in [
+        (L, "FIRMA TRABAJADOR", v("worker.name")),
+        (315, "FIRMA DE QUIEN INFORMA", v("event.instructor")),
+    ]:
+        s.rule(y, x, 248, NAVY)
+        s.text(x, y + 9, caption, 8.4, "hebo", TEAL)
+        s.text(x, y + 25, name, z + 1, "hebo", NAVY, 248)
+    return max(s.bottom, y + 25)
 
 
 def render(content, folio):
@@ -505,7 +493,7 @@ def render(content, folio):
 
     def field(k):
         value = content.values.get(k, "").strip()
-        if k == "event.date" and value:
+        if k in {"event.date", "event.effective_start_date"} and value:
             return date.fromisoformat(value).strftime("%d/%m/%Y")
         return value or "Pendiente"
 
@@ -527,7 +515,10 @@ def render(content, folio):
             )
         )
         start = end
-    sheets.extend([_fit(lambda s, z: products(s, z, hds)), questions(Sheet())])
+    sheets.extend([
+        _fit(lambda s, z: products(s, z, hds)),
+        _fit(lambda s, z: evidence(s, z, content, field)),
+    ])
     for first, last, title in [
         (1, 2, "Accidentes y manejo de cargas"),
         (3, 5, "Emergencias y protección personal"),
@@ -549,7 +540,7 @@ def render(content, folio):
             _frame(sheet, num, len(sheets), content, folio)
             sheet.paint(doc)
         doc.set_metadata(
-            {"title": content.title, "subject": "DPR-IRL-03 · Versión 8.0"}
+            {"title": content.title, "subject": "DPR-IRL-03 · Versión 9.0"}
         )
         doc.subset_fonts()
         raw = doc.tobytes(garbage=4, deflate=True)
