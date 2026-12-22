@@ -129,7 +129,7 @@ def issue(ident: str, order: Order, user: User = Depends(administrator), db: Ses
                     raise HTTPException(409, "El documento cambió. Actualiza antes de emitir.")
                 content = validate(db, user, row, dossier)
                 # Preserve prior PDF snapshots. The updated renderer gets a distinct folio.
-                edition = "/formatos-faena-1"
+                edition = "/formatos-faena-2"
                 uid = str(uuid5(NAMESPACE_URL, f"javiera/{user.org_id}/{key}/{revision}{edition}"))
                 previous = db.get(JavieraLocalIssue, uid)
                 if previous:

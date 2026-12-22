@@ -103,7 +103,8 @@ export default function JavieraStudio({onBack,initialView="select",initialCode}:
   ):[];
   const missingBlocks=editable?content?.blocks.filter((b,i)=>(!dirty&&current?.status.missing_blocks.includes(i))||
     (b.kind==="text"?blank(b.text):!b.rows.slice(1).some(r=>r.some(c=>!blank(c)))))||[]:[];
-  const noBlocks=editable&&!content?.blocks.length&&!missingSections.length;
+  const structuredInstrument=["labor_contract","transfer_addendum","extension_addendum","sworn_declaration"].includes(current?.code||"");
+  const noBlocks=editable&&!structuredInstrument&&!content?.blocks.length&&!missingSections.length;
   const invalid=!!(missing.length||missingBlocks.length||missingSections.length||noBlocks||blank(content?.title)||
     generalErrors.length||(!dirty&&current?.status.missing_fields.length));
   const inspect=(key:string)=>{setOnlyMissing(false);setFocusField(key);setMode("data")};
@@ -250,7 +251,7 @@ export default function JavieraStudio({onBack,initialView="select",initialCode}:
             <button className="primary" disabled={busy||dirty||!!fieldPaste||chosen.length<2||chosen.some(d=>!d.status.can_issue)}
               onClick={()=>void emit(chosen)}>Emitir paquete ({chosen.length})</button>
           </details>}
-          <h3>Crear documento</h3>{selected.includes("irl")&&<p className="js-note">IRL · DPR-IRL-03 v9.0 · Carta. Verifica la matriz y completa los datos del frente y de las sustancias.</p>}{selected.includes("pts")&&<label className="js-checkbox"><input type="checkbox" disabled={busy} checked={reference} onChange={e=>setReference(e.target.checked)}/> Recuperar referencia del cargo para PTS</label>}{selected.map(code=><div className="js-create" key={code}>{code==="pts"&&<label className="js-form-label">Actividad del PTS<input maxLength={180} disabled={busy} value={activity} onChange={e=>setActivity(e.target.value)} placeholder="Ej. Montaje de moldajes"/></label>}<button disabled={busy||(code==="pts"&&!activity.trim())} onClick={()=>void create(code)}><Plus size={15}/> {catalog.find(x=>x.code===code)?.title||code}</button></div>)}
+          <h3>Crear documento</h3>{selected.includes("irl")&&<p className="js-note">IRL · DPR-IRL-03 v9.1 · Carta. Verifica la matriz y completa los datos del frente y de las sustancias.</p>}{selected.includes("pts")&&<label className="js-checkbox"><input type="checkbox" disabled={busy} checked={reference} onChange={e=>setReference(e.target.checked)}/> Recuperar referencia del cargo para PTS</label>}{selected.map(code=><div className="js-create" key={code}>{code==="pts"&&<label className="js-form-label">Actividad del PTS<input maxLength={180} disabled={busy} value={activity} onChange={e=>setActivity(e.target.value)} placeholder="Ej. Montaje de moldajes"/></label>}<button disabled={busy||(code==="pts"&&!activity.trim())} onClick={()=>void create(code)}><Plus size={15}/> {catalog.find(x=>x.code===code)?.title||code}</button></div>)}
           <button className="primary" disabled={busy} onClick={()=>void prepareSelected()} style={{width:"100%"}}>Preparar seleccionados</button>
           <button className="js-back" disabled={busy} onClick={()=>{if(leave()){setStep("select");setDossier("");setSearch("");setCurrent(null);setContent(null);setFieldPaste(null);setMessage("");setError("")}}}>Cambiar selección</button>
         </aside>
@@ -270,6 +271,7 @@ export default function JavieraStudio({onBack,initialView="select",initialCode}:
               </select>:f.type==="textarea"?<textarea id={"studio-"+f.key} value={v} onChange={e=>changeValue(e.target.value)}/>:f.type==="select"?<select id={"studio-"+f.key} value={v} onChange={e=>changeValue(e.target.value)}>
                 <option value="">Seleccionar</option>{Object.entries("options" in f?(f.options||{}):{}).map(([key,label])=><option key={key} value={key}>{label}</option>)}
               </select>:<input id={"studio-"+f.key} aria-invalid={bad||!!errors.length} aria-required={required(f)} readOnly={locked(f.key)} type={["date","month"].includes(f.type)&&!invalidDate(f.type,v)?f.type:"text"} value={v} onChange={e=>changeValue(e.target.value)}/>} {locked(f.key)&&<small>{f.key==="role"?"Cargo vinculado al contenido.":f.key==="extra.activity"?"Actividad vinculada al formato.":"Dato del expediente."}</small>}{errors.map(e=><small key={e}>{e}</small>)}</label>})}</div><div className="js-actions"><button className="primary" disabled={!!fieldPaste} onClick={()=>setMode("design")}>Editar contenido →</button></div></>:<>
+            {structuredInstrument&&<p className="js-note">Las cláusulas base se completan con los datos del expediente. Añade aquí los pactos o apartados particulares.</p>}
             <JavieraStudioLayout key={current.id} content={content} onChange={next=>{setMessage("");setContent(next)}} requiredSections={config?.required_sections} allowFields/></>}</fieldset>
           </>}
         </main>

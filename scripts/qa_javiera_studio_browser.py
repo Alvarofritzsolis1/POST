@@ -309,6 +309,8 @@ def main():
                 "event.risk_matrix": "MIPER sintética rev. 2",
                 "event.control_references": "Permisos, planos y controles sintéticos",
                 "event.emergency_plan": "Plan QA · Ruta A · Zona segura B",
+                "event.stop_conditions": "Detener si cambia el frente. La jefatura verifica la reanudación.",
+                "event.work_closeout": "La supervisión registra el cierre del frente.",
             }.items():
                 field(page, key).fill(value)
             corte = saved(page, corte["id"])

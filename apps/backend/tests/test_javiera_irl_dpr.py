@@ -44,7 +44,7 @@ def test_dpr_sections_and_dynamic_text_survive():
     ]:
         with fitz.open(stream=raw, filetype="pdf") as pdf:
             pages = [p.get_text() for p in pdf]
-            assert len(pages) == 14
+            assert len(pages) == 12
             for i, page in enumerate(pages, 1):
                 assert (
                     "DPR-IRL-03" in page and marker in page and f"Página: {i} " in page
@@ -60,7 +60,7 @@ def test_dpr_sections_and_dynamic_text_survive():
                 assert _key(value) in _key(pages[1])
             for group in data["rules"]:
                 for value in group:
-                    assert _key(value) in _key("".join(pages[8:13]))
+                    assert _key(value) in _key("".join(pages[8:11]))
             for value in [*data["duties"], data["declaration"]]:
                 assert _key(value) in _key(pages[-1])
             for value in hds:
@@ -83,9 +83,9 @@ def test_extra_rows_expand_the_form_and_do_not_displace_signature():
     with fitz.open(
         stream=render_document("irl", irl, folio="QA"), filetype="pdf"
     ) as pdf:
-        assert len(pdf) == 17
+        assert len(pdf) == 15
         assert "FIRMA TRABAJADOR" in pdf[-1].get_text()
-        assert "Página: 17" in pdf[-1].get_text()
+        assert "Página: 15" in pdf[-1].get_text()
 
 
 def test_no_compact_issuance_if_a_component_is_missing():

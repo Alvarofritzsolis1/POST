@@ -1,31 +1,7 @@
 """Contenido inicial editable. Los datos de la obra provienen del expediente."""
-from .javiera_studio import Block, SECTIONS, seed_content
+from .javiera_studio import Block, INSTRUMENTS, SECTIONS, seed_content
 
 TEXT = {
-    "labor_contract": [
-        ("Servicios y lugar de trabajo",
-         "La persona trabajadora se obliga a prestar los servicios individualizados, en la obra y dirección pactadas, bajo la dirección de su entidad empleadora."),
-        ("Jornada y remuneración",
-         "La jornada, su distribución y la forma y periodicidad de pago se establecen en las condiciones del contrato. La empleadora practicará los descuentos legales que correspondan."),
-        ("Vigencia y ejemplares",
-         "La vigencia se determina por la modalidad pactada. Cada parte recibe un ejemplar firmado. La empleadora registra el contrato en la Dirección del Trabajo dentro del plazo legal."),
-    ],
-    "transfer_addendum": [
-        ("Acuerdo de traslado",
-         "Las partes acuerdan modificar el lugar de prestación de servicios del contrato individualizado, desde el origen indicado a la obra y dirección de destino, en la fecha indicada. Las demás estipulaciones continúan vigentes."),
-        ("Información preventiva del destino",
-         "Antes de iniciar labores en el destino, la empleadora verifica los riesgos del nuevo frente, informa las medidas aplicables y coordina las interferencias con las demás empresas."),
-    ],
-    "extension_addendum": [
-        ("Prórroga del contrato",
-         "Las partes acuerdan por escrito la primera renovación del contrato a plazo fijo individualizado, hasta la nueva fecha indicada. Las demás estipulaciones continúan vigentes."),
-        ("Revisión de la vigencia",
-         "La empleadora verifica el historial del vínculo, su duración legal y si hubo continuidad de servicios después del vencimiento. La segunda renovación o la continuidad con conocimiento de la empleadora produce los efectos del artículo 159 N.º 4 del Código del Trabajo."),
-    ],
-    "sworn_declaration": [
-        ("Declaración del representante",
-         "En representación de la empresa individualizada, y según los registros de respaldo identificados, declaro bajo juramento que durante el mes indicado la empresa no tuvo personal prestando servicios en la obra identificada."),
-    ],
     "internal_rules_receipt": [
         ("Constancia de recepción",
          "Con mi firma dejo constancia de que recibí gratuitamente un ejemplar del reglamento vigente individualizado en este documento."),
@@ -52,7 +28,9 @@ EMERGENCY = (
 
 def initial(code, data, activity=""):
     content = seed_content(code, data, activity=activity)
-    if code in TEXT:
+    if code in INSTRUMENTS:
+        content.blocks = []
+    elif code in TEXT:
         content.blocks = [Block(section=title, title=title, text=text) for title, text in TEXT[code]]
     else:
         content.blocks[-1].text = EMERGENCY
@@ -90,9 +68,24 @@ def integrate(content, code, extra):
                 for row in table.rows[1:]:
                     row[0] = row[0].partition(" · ")[2] or row[0]
     else:
-        groups = [extra[:1], extra[1:2], extra[2:8], extra[8:]]
+        from .javiera_logic import normalize_cargo
+
+        groups = [[], [], [], []]
+        by_subject = {
+            "OBJETIVO": 0, "DESCRIPCION DE LA ACTIVIDAD": 0,
+            "LUGARES DE TRABAJO": 0, "SUBESPECIALIDADES": 0,
+            "CUMPLIMIENTO": 1, "HERRAMIENTAS Y EQUIPO": 1, "EQUIPO DE PROTECCION PERSONAL": 1,
+            "TAREA QUE REALIZA": 2,
+        }
+        for block in extra:
+            label = block.title.split(" · ", 1)[-1]
+            groups[by_subject.get(normalize_cargo(label), 3)].append(block)
+        standard = [
+            next(block for block in content.blocks if (block.section or block.title) == label)
+            for label in SECTIONS["pts"][:4]
+        ]
         tables = []
-    for block, group in zip(standard if code == "irl" else content.blocks, groups):
+    for block, group in zip(standard, groups):
         if group and not block.text.strip():
             block.text = "\n\n".join(b.title.split(" · ", 1)[-1].strip().capitalize() + ":\n" + b.text for b in group)
     if code == "irl":

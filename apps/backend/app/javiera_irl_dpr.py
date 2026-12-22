@@ -1,4 +1,4 @@
-"""DPR-IRL-03 v9.0. Base sin identidades ni datos de un oficio concreto."""
+"""DPR-IRL-03 v9.1. Base sin identidades ni datos de un oficio concreto."""
 
 import json
 import re
@@ -113,14 +113,13 @@ def _key(text):
 
 
 # Letter format. All positions and line measures are expressed in points.
-NAVY = (0.065, 0.157, 0.239)
-INK = (0.113, 0.188, 0.245)
-MUTED = (0.286, 0.364, 0.415)
-TEAL = (0.012, 0.354, 0.358)
-BRASS = (0.65, 0.414, 0.165)
-GOLD = (0.87, 0.705, 0.424)
-PALE = (0.927, 0.962, 0.954)
-LINE = (0.81, 0.85, 0.86)
+NAVY = (0.10, 0.13, 0.15)
+INK = (0.15, 0.17, 0.18)
+MUTED = (0.32, 0.34, 0.35)
+TEAL = (0.13, 0.24, 0.25)
+BRASS = (0.30, 0.35, 0.37)
+PALE = (0.95, 0.96, 0.96)
+LINE = (0.73, 0.75, 0.76)
 WHITE = (1, 1, 1)
 L, R = 46, 566
 FACES = {name: fitz.Font(name) for name in ("helv", "hebo", "tiro", "tibo", "tiit")}
@@ -218,23 +217,17 @@ class Sheet:
 
 
 def _frame(s, num, total, content, folio):
-    dark = num == 1
-    color = WHITE if dark else NAVY
-    accent = GOLD if dark else BRASS
-    # A small architectural monogram, drawn as vector paths for print.
-    for i, h in enumerate((10, 16, 22)):
-        s.rect(L + 7 * i, 48 - h, 4.8, h, accent if i == 2 else color)
     employer = content.values.get("employer.name", "").strip() or "Entidad empleadora"
     if len(lines(employer, 247, FACES["hebo"], 9)) > 3:
         raise ValueError("La razón social supera el espacio del encabezado IRL.")
-    s.text(74, 24, employer, 9, "hebo", color, 247)
+    s.text(L, 24, employer, 9, "hebo", NAVY, 247)
     s.text(
         363,
         26,
-        "CÓDIGO DPR-IRL-03    /    VERSIÓN 9.0",
+        "CÓDIGO DPR-IRL-03    /    VERSIÓN 9.1",
         9,
         "hebo",
-        color,
+        NAVY,
         align="right",
     )
     if (
@@ -248,12 +241,11 @@ def _frame(s, num, total, content, folio):
         content.title + "   ·   IRL   ·   D.S. N° 44",
         8,
         "helv",
-        color,
+        NAVY,
         align="right",
     )
-    s.rule(65, color=(0.29, 0.38, 0.45) if dark else LINE)
+    s.rule(65)
     s.rule(744)
-    s.rect(L, 744, 34, 1.7, BRASS)
     tag = (
         "Folio " + folio + "  ·  Pendiente de firma"
         if folio
@@ -290,22 +282,12 @@ def _fit(draw, maximum=11, minimum=8):
 
 
 def cover(s, z, v, work):
-    s.rect(0, 0, 612, 246, NAVY)
-    # Fine lines suggest a structural elevation. Nothing is rasterised.
-    for j in range(12):
-        x = 438 + j * 13
-        h = 25 + j * 11
-        s.rect(x, 246 - h, 0.65, h, (0.21, 0.317, 0.397))
-        s.rect(x, 246 - h, 612 - x, 0.65, (0.21, 0.317, 0.397))
-    s.rect(L, 92, 27, 2, GOLD)
-    s.text(83, 87, "DECRETO SUPREMO N° 44", 9, "hebo", GOLD)
-    s.text(
-        L, 112, "Información de riesgos\nlaborales (IRL)", 36, "tiro", WHITE, 424, 1.06
-    )
-    s.text(L, 205, v("role"), 12, "hebo", WHITE, 413, 1.2)
-    s.rect(L, 243, 78, 3, GOLD)
-    s.name(270, "IDENTIFICACIÓN")
-    y = 297
+    s.text(L, 110, "Información de riesgos laborales", 28, "tibo", NAVY, 520)
+    s.text(L, 152, v("role"), 13, "hebo", MUTED, 520)
+    s.text(L, 178, "DECRETO SUPREMO N° 44", 8.5, "hebo", TEAL)
+    s.rule(205)
+    s.name(222, "IDENTIFICACIÓN")
+    y = 250
     for label, value, label2, value2 in (
         ("Trabajador", v("worker.name"), "RUT", v("worker.rut")),
         ("Entidad empleadora", v("employer.name"), "RUT empleadora", v("employer.rut")),
@@ -520,11 +502,9 @@ def render(content, folio):
         _fit(lambda s, z: evidence(s, z, content, field)),
     ])
     for first, last, title in [
-        (1, 2, "Accidentes y manejo de cargas"),
-        (3, 5, "Emergencias y protección personal"),
-        (6, 8, "Ergonomía, extintores y señalización"),
-        (9, 10, "Análisis y procedimientos de trabajo"),
-        (11, 13, "Energías, protocolos y sustancias"),
+        (1, 5, "Accidentes, emergencias y protección personal"),
+        (6, 10, "Controles y procedimientos de trabajo"),
+        (11, 13, "Energías, exposición y sustancias"),
     ]:
         sheets.append(
             _fit(
@@ -540,7 +520,7 @@ def render(content, folio):
             _frame(sheet, num, len(sheets), content, folio)
             sheet.paint(doc)
         doc.set_metadata(
-            {"title": content.title, "subject": "DPR-IRL-03 · Versión 9.0"}
+            {"title": content.title, "subject": "DPR-IRL-03 · Versión 9.1"}
         )
         doc.subset_fonts()
         raw = doc.tobytes(garbage=4, deflate=True)

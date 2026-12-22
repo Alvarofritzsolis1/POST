@@ -1,3 +1,5 @@
+from unicodedata import normalize
+
 import fitz
 
 from app.config import settings
@@ -75,8 +77,31 @@ def test_native_ten_documents_and_batch(env, tmp_path, monkeypatch):
             "extra.regulation_type": "RIHS",
             "extra.regulation_effective_date": "2026-10-01",
             "contract.kind": "plazo_fijo",
+            "contract.service": "Montar perfiles metálicos y ejecutar las uniones de acuerdo con los planos del proyecto.",
+            "contract.schedule": "Lunes a jueves de 08:00 a 17:30 y viernes de 08:00 a 14:30. Colación de 12:30 a 13:00, fuera de jornada.",
+            "contract.payment_method": "transferencia a la cuenta indicada por la persona trabajadora",
+            "extra.contract_city": "Concepción",
+            "extra.employer_address": "Avenida Ficticia 145",
+            "extra.employer_commune": "Concepción",
+            "extra.employer_city": "Concepción",
+            "extra.worker_address": "Pasaje Ficticio 28",
+            "extra.worker_commune": "San Pedro de la Paz",
             "contract.renewal_count": "1",
             "event.pts_code": "PTS-MON-04",
+            "event.technical_owner": "Ana Ejemplo, jefa de terreno",
+            "event.control_references": "Plano M-04 rev. 2. Verificar segregación, estabilidad temporal y permiso de izaje con la supervisión antes de autorizar el frente.",
+            "event.stop_conditions": "Detener si falla la segregación o la estabilidad temporal. La jefa de terreno verifica los controles antes de autorizar la reanudación.",
+            "event.work_closeout": "La supervisión verifica el apriete y la estabilidad contra el plano y registra la liberación del frente en el acta de montaje.",
+            "event.epp_delivered_by": "Luis Muñoz, encargado de bodega",
+            "event.epp_reason": "Entrega inicial",
+            "event.induction_company": "Mandante de ejemplo",
+            "event.induction_duration": "45 minutos",
+            "event.declaration_evidence": "Bitácora de accesos de octubre de 2026, revisada con corte al 31/10/2026.",
+            "contract.original_ref": "Contrato CT-026, suscrito el 08/11/2026",
+            "contract.origin": "Taller de prearmado, Av. Valle Claro 145, Concepción",
+            "extra.representative_nationality": "Chilena",
+            "extra.regulation_version": "RIHS rev. 3",
+            "extra.regulation_reference": "RIHS-2026-03, ejemplar impreso",
             "event.pts_version": "2",
             "event.effective_start_date": "2026-11-10",
             "event.instructor": "Ana Ejemplo, supervisora",
@@ -85,17 +110,17 @@ def test_native_ten_documents_and_batch(env, tmp_path, monkeypatch):
             "event.preventive_program": "Programa preventivo de ejemplo, rev. 1",
             "event.emergency_plan": "Plan simulado · alarma radial · ruta A · punto de encuentro norte",
             "event.hds_reference": "Casos simulados con HDS de muestra, rev. 3",
-            "event.epp_specs": "Casco y lentes de ejemplo, certificados de muestra",
+            "event.epp_specs": "Casco modelo CL-110 y lentes modelo CL-240. Referencias de certificación simuladas QA-110 y QA-240.",
             "contract.end": "2026-12-31",
             "contract.new_end": "2027-03-31",
             "extra.worker_birthdate": "1990-04-03",
             "event.epp_items": "1 Casco de Seguridad; 2 Lentes de Seguridad",
-            "event.induction_topics": "Acceso, evacuación y uso de EPP",
+            "event.induction_topics": "Acceso por portería norte. Segregación de la zona de izaje. Alarma radial y evacuación por ruta A hasta el punto de encuentro norte.",
             "extra.employer_email": "ejemplo@example.org",
             "extra.employer_phone": "+56 9 0000 0000",
             "extra.worker_nationality": "Chilena",
             "extra.payment_frequency": "Mensual",
-            "extra.site_address": "Avenida Ejemplo 123",
+            "extra.site_address": "Av. Valle Claro 145, Concepción",
             "extra.specialty": "Montaje",
             "contract.declaration_reason": "Sin trabajadores en la obra durante el período señalado",
         }
@@ -107,10 +132,35 @@ def test_native_ten_documents_and_batch(env, tmp_path, monkeypatch):
                 )
         if code == "labor_contract":
             content["values"]["contract.end"] = examples["contract.end"]
+            content["values"]["contract.schedule"] = "Ejemplo"
+            bad = client.put(
+                ROOT + "/drafts/" + doc["id"], headers=headers,
+                json={"expected_revision": 1, "content": content},
+            ).json()
+            assert not bad["status"]["can_issue"]
+            assert any(error.startswith("contract.schedule:") for error in bad["status"]["errors"])
+            selection["revision"] = bad["revision"]
+            content["values"]["contract.schedule"] = examples["contract.schedule"]
         if code == "irl":
             substances = next(block for block in content["blocks"] if block["section"] == SECTIONS["irl"][3])
             assert "H280" not in substances["text"]
-            substances["text"] = "\n".join(f"{label}:\nDato de muestra verificado" for label in PRODUCT)
+            hds_example = (
+                "Marcador industrial base agua QA-M14",
+                "Rotulador de trazado base acuosa",
+                "Mezcla acuosa pigmentada. Composición según la HDS del producto.",
+                "Líquido pigmentado en envase con aplicador.",
+                "Leve, según identificación del proveedor.",
+                "Marcado temporal de piezas, con el envase cerrado al terminar.",
+                "Consultar el apartado 8 de la HDS y la evaluación de exposición de la obra.",
+                "Conservar en el envase original, cerrado y con identificación legible.",
+                "Aplicar la selección de protección indicada en la evaluación del puesto y en la HDS.",
+                "Seguir el apartado 4 de la HDS e informar a la supervisión.",
+                "Verificar la etiqueta del proveedor antes de incorporar el producto al frente.",
+                "HDS ficticia QA-M14, rev. 3. Los insumos de soldadura se identifican antes de habilitar trabajos en caliente.",
+            )
+            substances["text"] = "\n".join(
+                f"{label}:\n{value}" for label, value in zip(PRODUCT, hds_example, strict=True)
+            )
             content["values"]["event.effective_start_date"] = "2026-11-08"
             early = client.put(
                 ROOT + "/drafts/" + doc["id"], headers=headers,
@@ -157,19 +207,36 @@ def test_native_ten_documents_and_batch(env, tmp_path, monkeypatch):
         raw = client.get(url)
         assert raw.status_code == 200
         with fitz.open(stream=raw.content, filetype="pdf") as pdf:
-            all_text = "".join(page.get_text() for page in pdf)
+            all_text = normalize("NFKC", "".join(page.get_text() for page in pdf))
             assert "GALANT" not in all_text and "Empresa de ejemplo" in all_text
+            if code == "labor_contract":
+                assert "Primera. Servicios y lugar de trabajo" in all_text
+                assert "Lunes a jueves de 08:00 a 17:30" in all_text
+                assert "$900.000 CLP" in all_text
+                assert "Concepción" in all_text
+                assert "Mandante de ejemplo" not in all_text
+                assert "En representación de la empleadora" in all_text
+                assert "Quinta. Asistencia, descansos y horas extraordinarias" in all_text
+                assert "Sexta. Seguridad y salud en el trabajo" in all_text
+                assert "Condiciones del contrato" not in all_text
             if code == "pts_receipt":
                 assert pts_folio in all_text and "dato manual ajeno" not in all_text
             if code == "ppe_delivery":
-                assert "1 × Casco de Seguridad" in all_text and "2 × Lentes de Seguridad" in all_text
+                assert "Equipo de protección personal" in all_text
+                assert pdf[0].search_for("Casco de Seguridad") and pdf[0].search_for("Lentes de Seguridad")
+                for item, quantity in (("Casco de Seguridad", "1"), ("Lentes de Seguridad", "2")):
+                    label = pdf[0].search_for(item)[0]
+                    assert any(word[4] == quantity and word[0] > label.x1 and abs(word[1] - label.y0) < 2
+                               for word in pdf[0].get_text("words"))
+            if code == "pts":
+                assert "Detención y reanudación" in all_text and "Verificación al cierre" in all_text
             if code == "irl":
-                assert len(pdf) == 14
+                assert len(pdf) == 12
                 assert "ANTECEDENTES DE LA FAENA" in pdf[7].get_text().upper()
                 assert "Grupo Sanguíneo" not in all_text
                 assert "Inspección del Trabajo y a la SEREMI" in all_text.replace("\n", " ")
                 assert "NORMAS GENERALES DE SEGURIDAD" in pdf[8].get_text()
-                assert "FIRMA TRABAJADOR" in pdf[13].get_text()
+                assert "FIRMA TRABAJADOR" in pdf[-1].get_text()
             for page in pdf:
                 text = page.get_text()
                 assert "BORRADOR" not in text and "Folio" in text
@@ -189,7 +256,7 @@ def test_native_ten_documents_and_batch(env, tmp_path, monkeypatch):
                 ROOT + "/drafts/" + doc["id"] + f"/pdf?expected_revision={selection['revision']}"
             )
             with fitz.open(stream=preview.content, filetype="pdf") as proof:
-                assert len(proof) == 14
+                assert len(proof) == 12
                 assert all("DPR-IRL-03" in page.get_text() for page in proof)
             irl_id, irl_content, irl_url, irl_bytes, irl_revision = (
                 doc["id"],
