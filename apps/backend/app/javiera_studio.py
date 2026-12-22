@@ -88,6 +88,7 @@ LABELS.update({
     "extra.contract_city": "Lugar de celebración del contrato",
     "extra.worker_email": "Correo de la persona trabajadora, si dispone",
     "contract.additional_terms": "Otros pactos o beneficios, si fueron acordados",
+    "event.pts_scope": "Alcance en esta faena (tareas incluidas, excluidas y límites)",
     "event.stop_conditions": "Condiciones de detención y quién autoriza la reanudación",
     "event.work_closeout": "Verificaciones y responsable al cierre de la tarea",
     "event.declaration_evidence": "Registros de asistencia o acceso revisados (identificación y fecha de corte)",
@@ -99,7 +100,7 @@ EXTRA = {
             "event.preventive_program", "event.work_front", "event.emergency_plan", "event.hds_reference"),
     "pts": ("extra.activity", "event.pts_code", "event.pts_version", "event.technical_owner",
             "event.work_front", "event.risk_matrix", "event.control_references", "event.emergency_plan",
-            "event.stop_conditions", "event.work_closeout"),
+            "event.pts_scope", "event.stop_conditions", "event.work_closeout"),
     "pts_receipt": ("event.pts_folio", "event.instructor"),
     "labor_contract": ("employment_type", "role", "contract.kind", "contract.service", "contract.schedule",
                        "contract.payment_method", "extra.site_address", "extra.contract_city"),
@@ -128,7 +129,7 @@ CHOICES = {
 }
 LONG_FIELDS = {"event.epp_items", "event.induction_topics", "event.emergency_plan", "event.control_references",
                "event.epp_specs", "event.hds_reference", "contract.service", "contract.work_scope_end", "contract.schedule",
-               "contract.additional_terms", "event.stop_conditions", "event.work_closeout",
+               "contract.additional_terms", "event.pts_scope", "event.stop_conditions", "event.work_closeout",
                "event.declaration_evidence"}
 # These are migration candidates, not an assertion that every field is legally mandatory.
 SECTIONS = {
@@ -458,6 +459,7 @@ RECORD_GROUPS = {
     "pts": (
         ("Control del procedimiento", ("event.pts_code", "event.pts_version", "event.date", "event.technical_owner",
                                        "extra.activity", "role", "site.name", "event.work_front", "event.risk_matrix", "employer.rut")),
+        ("Alcance específico", ("event.pts_scope",)),
         ("Verificaciones previas de la faena", ("event.control_references",)),
     ),
     "irl": (
@@ -503,6 +505,8 @@ th {background:#ededed;}
 .compact td {border:0;border-bottom:.45pt solid #b0b0b0;padding:3pt 4pt;}
 p.step {margin:0 0 1pt;}
 .operational td {border:0;border-top:.45pt solid #aaa;padding:5pt;}
+.pts-stage th {text-align:left;font-weight:bold;border:0;border-bottom:.55pt solid #aaa;}
+.pts-stage td {border:0;padding:4pt 6pt 5pt;}
 .subtitle {font-size:10pt;margin:4pt 0 1pt;color:#222;font-weight:bold;}
 .missing {color:#842929;font-weight:bold;}
 """
@@ -783,8 +787,20 @@ def _render_draft(code: str, content: Content, *, folio: str, fresh_tables: bool
                 val = _safe(fragment, 27) if value else '<span class="missing">Por completar</span>'
                 parts.append('<tr><th>' + _safe(extra.label, 20) + '</th><td>' + val + '</td></tr>')
         parts.append('</table>')
+    has_pts_stages = code == "pts" and any(block.section.startswith("pts-etapa-") for block in content.blocks)
+    pts_page_sections = {SECTIONS["pts"][3], SECTIONS["pts"][4], "pts-respuesta-referencia"}
     for block in content.blocks:
+        if (code == "pts" and block.section.startswith("pts-etapa-") and block.kind == "text"
+                and 0 < len(block.text) <= 1350):
+            lines = []
+            for line in block.text.splitlines():
+                label, colon, body_text = line.partition(": ")
+                lines.append("<b>" + _safe(label) + ".</b> " + _safe(body_text) if colon else _safe(line))
+            parts.append('<table class="pts-stage"><tr><td><b>' + _safe(block.title) + "</b><br/>"
+                         + "<br/>".join(lines) + "</td></tr></table>")
+            continue
         separate = ((fresh_tables or len(block.rows) > 5) and block.kind == "table"
+                    or has_pts_stages and block.section in pts_page_sections
                     or code == "irl" and block.section in {"Productos, sustancias y fichas de seguridad", "Información de emergencia"}
                     and any(len(b.rows) > 5 for b in content.blocks))
         page_break = ' style="page-break-before:always"' if separate else ""

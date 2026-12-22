@@ -269,7 +269,7 @@ def main():
 
             # This uniquely scoped synthetic role has no private preventive matrix.
             # Opt out rather than inheriting unrelated references or warnings.
-            studio(page).get_by_label("Recuperar referencia del cargo para PTS", exact=True).uncheck()
+            studio(page).get_by_label("Cargar pauta técnica del cargo para PTS", exact=True).uncheck()
             activity_input = studio(page).get_by_label("Actividad del PTS", exact=True)
             pts_create = page.locator(".js-create").get_by_role("button", name="Procedimiento de trabajo seguro", exact=True)
             expect(pts_create).to_be_disabled()
@@ -309,6 +309,7 @@ def main():
                 "event.risk_matrix": "MIPER sintética rev. 2",
                 "event.control_references": "Permisos, planos y controles sintéticos",
                 "event.emergency_plan": "Plan QA · Ruta A · Zona segura B",
+                "event.pts_scope": "Solo corte de madera en el banco del taller. Excluye montaje y trabajo en altura.",
                 "event.stop_conditions": "Detener si cambia el frente. La jefatura verifica la reanudación.",
                 "event.work_closeout": "La supervisión registra el cierre del frente.",
             }.items():

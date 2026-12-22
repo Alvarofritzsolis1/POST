@@ -90,6 +90,7 @@ def test_native_ten_documents_and_batch(env, tmp_path, monkeypatch):
             "event.pts_code": "PTS-MON-04",
             "event.technical_owner": "Ana Ejemplo, jefa de terreno",
             "event.control_references": "Plano M-04 rev. 2. Verificar segregación, estabilidad temporal y permiso de izaje con la supervisión antes de autorizar el frente.",
+            "event.pts_scope": "Presentación y fijación de perfiles en el frente de montaje. Excluye soldadura en obra y trabajo fuera del área segregada.",
             "event.stop_conditions": "Detener si falla la segregación o la estabilidad temporal. La jefa de terreno verifica los controles antes de autorizar la reanudación.",
             "event.work_closeout": "La supervisión verifica el apriete y la estabilidad contra el plano y registra la liberación del frente en el acta de montaje.",
             "event.epp_delivered_by": "Luis Muñoz, encargado de bodega",

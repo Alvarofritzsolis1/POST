@@ -1,0 +1,803 @@
+{
+  "ALBANIL": {
+    "scope": "Replanteo, levante de albañilería, cortes y terminación de paños. Las intervenciones estructurales se ejecutan únicamente con proyecto y supervisión competente.",
+    "prerequisites": "Confirmar secuencia y arriostramiento del paño, rutas de acopio, plataforma autorizada y modo de control de polvo. Revisar la HDS del mortero y los puntos de lavado.",
+    "stages": [
+      [
+        "Trazado y acopio",
+        "Tropiezos, caída de material y sobrecarga por traslado de bloques.",
+        "Segregar el acopio de las circulaciones, distribuir carga sobre superficies aprobadas y usar ayudas de transporte.",
+        "Cuadrilla comprueba piso despejado y supervisor acepta la disposición del material."
+      ],
+      [
+        "Preparación de mortero y cortes",
+        "Polvo respirable, proyecciones, contacto con cemento húmedo y contacto con discos.",
+        "Seleccionar corte en húmedo o extracción compatible según la evaluación, con guarda operativa. Mantener la mezcla en un puesto delimitado con lavado disponible.",
+        "Registrar método de control de polvo y comprobar la guarda y el acceso al lavado."
+      ],
+      [
+        "Levante del paño",
+        "Vuelco de albañilería fresca, caída a distinto nivel y caída de herramientas.",
+        "Aplicar secuencia y estabilidad temporal del proyecto. Usar plataforma con protecciones colectivas y mantener despejada la zona inferior.",
+        "Supervisión revisa estabilidad, protección perimetral y segregación al cambiar de nivel."
+      ],
+      [
+        "Entrega y limpieza",
+        "Debilitamiento por retiro prematuro de apoyos y exposición a polvo residual.",
+        "Conservar arriostramientos hasta la liberación técnica. Retirar residuos con método que evite levantar polvo.",
+        "Registrar estado del paño y las restricciones que se entregan a la cuadrilla siguiente."
+      ]
+    ],
+    "stop": "Detener frente a pérdida de estabilidad, plataforma intervenida o control de polvo inoperante. Ante derrumbe, aislar el área y activar el plan de la obra.",
+    "resources": "Banco de corte estable, equipo con captación o corte húmedo, plataforma protegida y punto de lavado. Verificar protección ocular y de la piel frente al cemento, y selección respiratoria según el polvo residual."
+  },
+  "GASFITER": {
+    "scope": "Canalizaciones de agua y desagüe, tendido, uniones y entrega. Las instalaciones de gas requieren la autorización y el procedimiento que correspondan al trabajo.",
+    "prerequisites": "Identificar servicios activos con planos e inspección, puntos de aislamiento, tipo de unión y plano de prueba aplicable. Coordinar penetraciones y accesos con la principal.",
+    "stages": [
+      [
+        "Replanteo y perforaciones",
+        "Contacto con instalaciones existentes, polvo y proyección de fragmentos.",
+        "Confirmar redes de ambos lados de la perforación. Excluir a terceros y aplicar control de polvo y resguardos.",
+        "Registrar la posición de servicios y la autorización de la perforación."
+      ],
+      [
+        "Preparación y unión de tuberías",
+        "Cortes, quemaduras y vapores según el método de unión.",
+        "Sujetar las piezas en un banco estable, verificar herramientas y ventilación. Ejecutar trabajos en caliente solo con permiso y controles del frente.",
+        "Revisar método, instrucciones del fabricante y protección de combustibles adyacentes."
+      ],
+      [
+        "Tendido y soportación",
+        "Caídas al acceder a tramos altos, sobreesfuerzo y desprendimiento de tuberías.",
+        "Usar acceso seguro y ayudas de manipulación. Mantener soporte provisional hasta verificar fijaciones y pendientes de proyecto.",
+        "Supervisión revisa anclajes, soportes y separación de otros servicios."
+      ],
+      [
+        "Prueba y reposición del servicio",
+        "Liberación de presión, rotura de componentes o fuga.",
+        "Delimitar la prueba, aplicar el método aprobado sin superar condiciones de diseño y despresurizar antes de intervenir. Restituir solo con autorización.",
+        "Identificar tramo, responsable y resultado en acta de prueba."
+      ]
+    ],
+    "stop": "Detener ante red sin identificar, aislamiento dudoso, fuga o presión inesperada. Aislar, bloquear el acceso y activar el protocolo según el servicio involucrado.",
+    "resources": "Banco con mordaza, herramientas compatibles con la tubería, medios de aislamiento y equipos de prueba inspeccionados. Seleccionar protección ocular, de manos y térmica según corte, fluido y unión real."
+  },
+  "PINTOR": {
+    "scope": "Preparación de superficies y aplicación de recubrimientos interiores o exteriores previstos para el frente.",
+    "prerequisites": "Comprobar HDS de cada producto, ventilación y compatibilidad con otras partidas. Identificar recubrimientos antiguos no caracterizados antes de lijarlos y validar acceso en altura.",
+    "stages": [
+      [
+        "Preparación del recinto",
+        "Exposición de terceros, caída y generación de polvo durante la preparación.",
+        "Delimitar área, inmovilizar accesos o plataformas y seleccionar preparación con extracción o control en origen.",
+        "Verificar ventilación, integridad del acceso y ausencia de ocupantes expuestos."
+      ],
+      [
+        "Mezcla y trasvasije",
+        "Contacto dérmico, inhalación y fuego con productos inflamables.",
+        "Mantener recipiente identificado, usar diluyente indicado y separar fuentes de ignición según HDS y evaluación del recinto.",
+        "Registrar producto, revisión de HDS y método de contención de derrames."
+      ],
+      [
+        "Aplicación y secado",
+        "Neblinas, vapores, sobreesfuerzo y caídas.",
+        "Seleccionar técnica y protección según producto y exposición, mantener ventilación y proteger a ocupantes hasta la liberación.",
+        "Supervisar condiciones durante la aplicación y señalizar el período de restricción."
+      ],
+      [
+        "Limpieza y entrega",
+        "Mezclas incompatibles, derrames y exposición residual.",
+        "Cerrar envases, segregar residuos según producto y mantener ventilación hasta cumplir condiciones del plan.",
+        "Comprobar ausencia de derrames y registrar condiciones para reabrir el recinto."
+      ]
+    ],
+    "stop": "Detener si falla la ventilación, se altera el acceso o aparece un producto sin HDS. Ante síntomas o derrame, suspender exposición y activar el plan.",
+    "resources": "Medios de extracción o ventilación, recipientes identificados, contención de derrames y acceso protegido. Verificar guantes y protección ocular compatibles con la HDS. Si se requiere respirador, seleccionarlo por contaminante y exposición."
+  },
+  "CARPINTERO": {
+    "scope": "Dimensionado, mecanizado y montaje de madera y tableros para carpintería de obra. La carpintería de terminaciones tiene su propio PTS.",
+    "prerequisites": "Confirmar banco estable, disco compatible, guarda, guía y captación de polvo. Separar zona de corte y tránsito. Acordar consignación frente a atascos o ajustes.",
+    "stages": [
+      [
+        "Recepción y marcado",
+        "Caída de tableros, cortes y sobrecarga por carga volumétrica.",
+        "Estabilizar acopio, planificar recorrido y usar carros o manipulación asistida.",
+        "Verificar apoyos y que la circulación se mantenga libre."
+      ],
+      [
+        "Corte y mecanizado",
+        "Corte o amputación por contacto con disco, retroceso y polvo de madera.",
+        "Mantener resguardos y guías. Asegurar la pieza según el equipo, utilizar elementos de empuje cuando proceda y evitar ajustar con energía disponible.",
+        "Registrar inspección de guarda, extracción, mando de detención y estado del disco."
+      ],
+      [
+        "Armado y fijación",
+        "Atrapamiento al presentar piezas, proyección por fijación y caída de componentes.",
+        "Asegurar soportes y posición antes de fijar. Coordinar manipulación y mantener terceros fuera del recorrido de herramientas.",
+        "Confirmar que las piezas conservan apoyo hasta terminar las fijaciones."
+      ],
+      [
+        "Aseo y entrega",
+        "Reinicio inesperado, clavos expuestos y polvo sedimentado.",
+        "Desenergizar para ajustes y retiro de atascos. Retirar puntas y limpiar con aspiración adecuada o método equivalente.",
+        "Supervisor comprueba herramientas fuera de servicio para mantenimiento y área entregada."
+      ]
+    ],
+    "stop": "Detener por guarda ausente, vibración anormal, disco dañado o pieza sin apoyo. Para rescate o ajuste, detener y controlar energías con el procedimiento del equipo.",
+    "resources": "Banco, guías, medios de empuje cuando proceda, resguardos y captación acoplada a la máquina. Verificar protección ocular y auditiva. Controlar el riesgo de arrastre al seleccionar protección de manos cerca de piezas giratorias."
+  },
+  "ENFIERRADOR": {
+    "scope": "Recepción, corte, doblado, armado y posicionamiento de armaduras de refuerzo.",
+    "prerequisites": "Confirmar planillas de acero y planos, equipos autorizados, método de manipulación y protección de barras expuestas. Verificar si el montaje requiere izaje o acceso sobre plataformas.",
+    "stages": [
+      [
+        "Descarga y almacenamiento",
+        "Rodadura, golpes por paquetes y sobreesfuerzo.",
+        "Segregar carga, apoyar paquetes con calces y manipular con ayuda mecánica cuando corresponde.",
+        "Revisar estabilidad de acopios y ruta libre antes de liberar eslingas."
+      ],
+      [
+        "Corte y doblado",
+        "Atrapamiento en rodillos, corte y latigazo de barras largas.",
+        "Usar resguardos, apoyo para barras y zona de exclusión sobre su giro. Aislar las energías antes de despejar un atasco.",
+        "Probar mando y detención de acuerdo con el fabricante e inspeccionar herramientas."
+      ],
+      [
+        "Armado y amarre",
+        "Punciones, caída sobre puntas y vuelco de jaulas.",
+        "Proteger extremos expuestos, habilitar paso y sujetar jaulas antes de amarrar o retirar aparejos.",
+        "Supervisor verifica protecciones y estabilidad de la armadura en su posición."
+      ],
+      [
+        "Inspección previa al hormigonado",
+        "Hundimiento, interferencia con moldajes y apoyos incompletos.",
+        "Verificar separadores, recubrimiento y accesos conforme al proyecto. Coordinar pasarelas y no transitar sobre zonas no autorizadas.",
+        "Registrar liberación de armadura y controles pendientes antes del vaciado."
+      ]
+    ],
+    "stop": "Detener ante jaula inestable, barra sin protección en una zona de tránsito o resguardo removido. Aislar y solicitar corrección por el responsable del frente.",
+    "resources": "Apoyos para barras largas, cortadora y dobladora con resguardos, medios de manipulación y protecciones para extremos de barras. Verificar protección ocular y resistencia al corte y punción según tareas."
+  },
+  "TECHADOR": {
+    "scope": "Acceso, montaje y mantenimiento de cubiertas, remates y canaletas en los sectores autorizados.",
+    "prerequisites": "Revisar resistencia y fragilidad de la cubierta, huecos, accesos, límites ambientales aplicables, segregación inferior y plan de rescate compatible con el frente.",
+    "stages": [
+      [
+        "Ingreso y preparación",
+        "Caída durante el acceso, paso por superficies frágiles y objetos sobre terceros.",
+        "Habilitar acceso identificado, pasarelas o protección colectiva según evaluación y cubrir o segregar huecos.",
+        "Verificar accesos, protecciones y disponibilidad de rescate antes del ascenso."
+      ],
+      [
+        "Izaje y acopio de cubierta",
+        "Golpe por planchas al viento, caída de carga y sobrecarga de estructura.",
+        "Delimitar área inferior, controlar la manipulación de planchas y acopiar solo sobre sectores aceptados por proyecto.",
+        "Validar ruta, condición meteorológica y capacidad del sector de apoyo."
+      ],
+      [
+        "Instalación y remates",
+        "Caídas por bordes o tragaluces, cortes y pérdida de equilibrio.",
+        "Mantener protecciones colectivas. Si persiste exposición, aplicar sistema anticaídas compatible con proyecto y altura libre, y controlar piezas sueltas.",
+        "Verificar continuidad de la protección al avanzar y sujeción de cada tramo."
+      ],
+      [
+        "Retiro y entrega",
+        "Caída por protección retirada prematuramente y deslizamiento de residuos.",
+        "Retirar herramientas y residuos sin perder protección. Mantener señalizadas las superficies frágiles y accesos restringidos.",
+        "Revisar fijaciones con el responsable de obra y dejar condición de la cubierta documentada."
+      ]
+    ],
+    "stop": "Detener si cambia el viento fuera de lo autorizado, se pierde el acceso seguro o falta protección o rescate. Aplicar el plan y evitar maniobras improvisadas.",
+    "resources": "Accesos asegurados, pasarelas sobre sectores frágiles, protección de aberturas y medios de rescate del frente. Cualquier sistema personal anticaídas debe ser compatible con anclajes, conectores y altura libre."
+  },
+  "CERAMISTA": {
+    "scope": "Preparación de base, corte y colocación de revestimientos cerámicos o porcelanatos, fragüe y entrega.",
+    "prerequisites": "Confirmar estado de base, método de corte, ventilación, tránsito alternativo y HDS de adhesivos y fragües. Identificar barreras y zonas húmedas.",
+    "stages": [
+      [
+        "Preparación de superficie",
+        "Polvo respirable, contacto con herramientas y tropiezos.",
+        "Definir método de retiro o desbaste con control de polvo en origen y resguardar entradas al recinto.",
+        "Comprobar extracción o aporte de agua previsto y segregación."
+      ],
+      [
+        "Dimensionado y corte",
+        "Proyección de fragmentos, corte con disco y exposición a sílice.",
+        "Usar equipo con resguardos, soporte estable y método de corte controlado. Mantener separación de tareas.",
+        "Verificar disco, resguardo y método de limpieza del puesto."
+      ],
+      [
+        "Colocación y fragüe",
+        "Exposición a cementos, posturas sostenidas y resbalones.",
+        "Ajustar posición y organizar pausas o rotación según evaluación. Controlar salpicaduras y proteger superficies en proceso.",
+        "Comprobar ventilación y que queden rutas alternativas para terceros."
+      ],
+      [
+        "Curado y entrega",
+        "Caídas por ingreso al área húmeda y contacto con residuos.",
+        "Mantener barreras durante el tiempo definido para el producto y retirar residuos sin barrido en seco donde genere polvo.",
+        "Anotar el área liberada y las restricciones de tránsito remanentes."
+      ]
+    ],
+    "stop": "Detener ante control de polvo inoperante, acceso no segregado o herramienta fuera de condición. Atender incidentes según HDS y plan.",
+    "resources": "Cortadora con resguardos y método húmedo o extracción, soporte estable, aspiración, ventilación y medios para reducir trabajo de rodillas. Seleccionar protección ocular, auditiva y de contacto con morteros según evaluación."
+  },
+  "OPERARIO DE HORMIGON": {
+    "scope": "Recepción, descarga, colocación, vibrado, nivelación y curado de hormigón.",
+    "prerequisites": "Confirmar liberación de moldaje y armadura, secuencia y alimentación, plan de tránsito, comunicaciones con operador y disponibilidad de lavado.",
+    "stages": [
+      [
+        "Recepción y posicionamiento",
+        "Atropello, atrapamiento entre vehículos y vuelco o movimiento inesperado.",
+        "Segregar radios de maniobra, usar señalero y verificar ubicación y apoyo del equipo por responsable.",
+        "Registrar ruta y posición aceptadas antes de descargar."
+      ],
+      [
+        "Conducción y descarga",
+        "Latigazo de manguera, rotura de unión y salpicadura alcalina.",
+        "Verificar uniones, sujeción y ruta aprobadas. Mantener fuera de la línea de proyección, detener y despresurizar antes de corregir un bloqueo.",
+        "Operador y supervisión revisan comunicación, accesorios y presión conforme al plan del equipo."
+      ],
+      [
+        "Vaciado y vibrado",
+        "Falla de moldaje por secuencia indebida, caída y exposición a agentes físicos.",
+        "Colocar según secuencia y ritmo autorizados. Inspeccionar deformaciones, asegurar el acceso y controlar herramientas y cables.",
+        "Supervisión comprueba comportamiento del moldaje y registra anomalías o pausas."
+      ],
+      [
+        "Nivelación, curado y cierre",
+        "Quemaduras por cemento húmedo, resbalones y descontrol de residuos.",
+        "Habilitar lavado y controlar tránsito en superficies húmedas. Limpiar en puntos autorizados y mantener restricción al acceso.",
+        "Registrar elemento colocado, condiciones de curado y turno responsable."
+      ]
+    ],
+    "stop": "Detener por falla de comunicación, deformación del moldaje, pérdida de estabilidad o manguera con comportamiento anormal. Aislar y activar respuesta de la obra.",
+    "resources": "Equipo de descarga y vibrado inspeccionado, comunicaciones, accesos habilitados y lavado cercano. Verificar protección frente a salpicadura alcalina, contacto con hormigón húmedo, ruido y vibraciones."
+  },
+  "MOLDAJERO": {
+    "scope": "Armado, nivelación, arriostramiento, inspección y retiro de moldajes y apuntalamientos.",
+    "prerequisites": "Tener planos vigentes de montaje y desapuntalamiento, elementos compatibles, suelo de apoyo aceptado y secuencia de liberación técnica.",
+    "stages": [
+      [
+        "Revisión y preparación",
+        "Colapso por componentes dañados, apoyos inadecuados o mezcla de sistemas.",
+        "Inspeccionar piezas y bases, separar material fuera de servicio y usar configuraciones autorizadas.",
+        "Identificar plano y comprobar estado de puntales, uniones y apoyos."
+      ],
+      [
+        "Montaje y ajuste",
+        "Atrapamiento, caída, giro de paneles o vuelco antes del arriostramiento.",
+        "Montar por secuencia con estabilidad temporal. Usar acceso seguro y excluir terceros de maniobras con paneles.",
+        "Verificar anclajes y arriostramiento previo a quitar apoyos provisorios."
+      ],
+      [
+        "Entrega al vaciado",
+        "Falla de moldaje por cierre, anclaje o secuencia deficientes.",
+        "Conforme al proyecto, revisar geometría, apoyos y uniones. Coordinar vigilancia y límites de vaciado con el equipo de hormigón.",
+        "Registrar inspección y autorización de vaciado por la línea técnica."
+      ],
+      [
+        "Desmolde y desapuntalamiento",
+        "Colapso por retiro prematuro y caída de elementos.",
+        "Ejecutar con autorización técnica y secuencia aprobada, mantener exclusión inferior y acopiar piezas estabilizadas.",
+        "Registrar liberación y puntales o restricciones que deban mantenerse."
+      ]
+    ],
+    "stop": "Detener por apoyo asentado, panel sin arriostramiento, deformación o ausencia de autorización de retiro. Aislar y pedir evaluación competente.",
+    "resources": "Sistema de moldaje compatible, puntales, apoyos y uniones de proyecto, medios de maniobra y plataformas protegidas. Revisar elementos de protección contra caída de objetos y riesgos residuales de altura y atrapamiento."
+  },
+  "ALUMINERO": {
+    "scope": "Fabricación y montaje de marcos, perfiles y elementos vidriados en vanos autorizados.",
+    "prerequisites": "Comprobar fijaciones de proyecto, método de manejo del vidrio, estado del vano, protecciones de borde y equipo de manipulación compatible.",
+    "stages": [
+      [
+        "Mecanizado de perfiles",
+        "Corte, expulsión de piezas y proyección de virutas.",
+        "Sujetar perfiles con apoyos adecuados y mantener guardas. Inspeccionar consumibles y retirar viruta con equipo detenido.",
+        "Registrar condición del banco, discos y resguardos."
+      ],
+      [
+        "Preparación del vano",
+        "Caída a distinto nivel, contacto con borde y caída de objetos.",
+        "Mantener protección del vano hasta habilitar control equivalente. Delimitar la zona bajo la instalación.",
+        "Supervisión verifica acceso y continuidad de protecciones."
+      ],
+      [
+        "Manipulación y presentación del vidrio",
+        "Rotura, cortes graves, atrapamiento y sobrecarga.",
+        "Mover en bastidor estable y con ayudas compatibles con tamaño y condiciones. Coordinar agarre y recorrido.",
+        "Inspeccionar elementos de manipulación y la estabilidad del conjunto antes de soltar."
+      ],
+      [
+        "Fijación y prueba funcional",
+        "Desprendimiento, golpe por hoja móvil y exposición a sellantes.",
+        "Verificar anclajes y sellantes del sistema. Mantener sujeción hasta comprobar fijación y operación controlada.",
+        "Registrar inspección de fijaciones, topes y retiro de residuos cortantes."
+      ]
+    ],
+    "stop": "Detener ante vidrio fisurado, protección de vano incompleta o pérdida de sujeción. Aislar y evitar retirar piezas inestables sin método autorizado.",
+    "resources": "Bastidores para paños vidriados, equipos de sujeción compatibles, banco de corte, protección del vano y exclusión inferior. Verificar protección ocular y de manos y antebrazos frente a aristas de vidrio y perfiles."
+  },
+  "OPERARIO DE URBANIZACION": {
+    "scope": "Replanteo exterior, excavaciones, cámaras, canalizaciones, soleras y pavimentos en áreas coordinadas.",
+    "prerequisites": "Confirmar planos de servicios, permiso de excavación, interferencia con tránsito y validación de protección de excavaciones antes de habilitar acceso.",
+    "stages": [
+      [
+        "Trazado y segregación",
+        "Atropello, interacción con equipos y afectación de terceros.",
+        "Separar paso público, vehículos y cuadrillas. Definir comunicación y rutas de maniobra.",
+        "Comprobar barreras, señalero cuando aplica y rutas peatonales."
+      ],
+      [
+        "Excavación y preparación",
+        "Contacto con redes, derrumbe y caída en bordes.",
+        "Replantear redes con métodos autorizados, verificar estabilidad y mantener protección y accesos. Mantener acopios y equipos según evaluación de borde.",
+        "Inspeccionar condición del terreno, protecciones y servicios identificados."
+      ],
+      [
+        "Instalación de cámaras y soleras",
+        "Aplastamiento, giro de prefabricados y sobrecarga.",
+        "Usar manejo mecánico según plan. Mantener exclusión y manos fuera de puntos de pellizco.",
+        "Verificar accesorios, apoyo de la pieza y liberación segura de la carga."
+      ],
+      [
+        "Relleno, pavimentación y cierre",
+        "Atropello, polvo y reapertura con desniveles.",
+        "Coordinar compactación y tránsito. Aplicar control de polvo y mantener rutas separadas hasta habilitación.",
+        "Registrar pavimento, tapas y señalización revisados por supervisión."
+      ]
+    ],
+    "stop": "Detener ante red no prevista, variación del terreno, ingreso público no controlado o pérdida de protección. Aislar y activar coordinación con servicios afectados.",
+    "resources": "Barreras, protección de excavación, acceso definido, equipos de movimiento de tierra inspeccionados y medios de señalización. Seleccionar alta visibilidad y protección auditiva, ocular y respiratoria según la exposición."
+  },
+  "IMPERMEABILIZADOR": {
+    "scope": "Preparación e impermeabilización mediante membranas, imprimantes o recubrimientos compatibles con el soporte.",
+    "prerequisites": "Identificar sistema y HDS, compatibilidad de productos, ventilación, accesos y permisos si hay calor o llama. Evaluar bordes, penetraciones y combustibles vecinos.",
+    "stages": [
+      [
+        "Preparación del soporte",
+        "Polvo, caídas y lesión por herramientas.",
+        "Controlar polvo en origen, habilitar acceso y segregar bordes y huecos, con herramientas inspeccionadas.",
+        "Revisar soporte, limpieza, humedad o condición exigida por fabricante."
+      ],
+      [
+        "Preparación de insumos",
+        "Vapores, contacto químico, derrame y fuego.",
+        "Mantener productos identificados y ventilación. Segregar incompatibles y verificar contención y extinción según HDS.",
+        "Revisar el sistema, HDS y ausencia de interferencias antes de trasvasar o aplicar."
+      ],
+      [
+        "Colocación de membranas o recubrimiento",
+        "Quemaduras, incendio, inhalación y caída.",
+        "Preferir método sin llama cuando el sistema lo permita. Si se emplea calor o llama, usar autorización y vigilancia según el plan de obra.",
+        "Verificar aplicación, juntas y controles del frente, incluida vigilancia cuando corresponda."
+      ],
+      [
+        "Revisión y entrega",
+        "Exposición residual, ingreso a superficie resbalosa y protección dañada.",
+        "Restringir acceso durante curado o prueba y dejar bordes protegidos. Resguardar desagües y contener residuos.",
+        "Registrar prueba según proyecto y condiciones para liberar a la siguiente partida."
+      ]
+    ],
+    "stop": "Detener ante falla de ventilación, combustibles no controlados, hueco descubierto o autorización incompleta. Activar el plan ante humo, fuego o derrame.",
+    "resources": "Equipo del sistema aplicado, control de fuentes de ignición y ventilación. Si hay llama, disponer de medios de extinción y vigilancia previstos en permiso. Verificar compatibilidad de protección ocular, térmica y química según la tarea."
+  },
+  "ESTRUCTURERO METALICO": {
+    "scope": "Prefabricación, izaje, presentación, alineación, fijación y entrega de elementos estructurales metálicos. La soldadura en obra requiere personal competente y su procedimiento aplicable.",
+    "prerequisites": "Confirmar planos y secuencia de montaje, estabilidad temporal, plan de izaje, condición meteorológica y coordinación de montaje en altura. Identificar puntos de apoyo, exclusiones y comunicación.",
+    "stages": [
+      [
+        "Preparación y prearmado",
+        "Cortes, proyecciones, atrapamiento y vuelco de perfiles en acopio.",
+        "Asegurar perfiles y bancos, aplicar resguardos y delimitar mecanizado. Revisar planos, apoyos y piezas antes de mover.",
+        "Verificar piezas, herramientas, acopio y disponibilidad de fijaciones provisionales."
+      ],
+      [
+        "Izaje y presentación de elementos",
+        "Caída o giro de carga, golpe, aplastamiento y pérdida de control por viento.",
+        "Aplicar el plan de izaje, inspeccionar accesorios compatibles y establecer exclusión. Coordinar señales y mantener a las personas fuera de la línea de carga.",
+        "Registrar responsable, accesorios y método, y confirmar apoyo o sujeción antes de liberar el aparejo."
+      ],
+      [
+        "Alineación, conexión y estabilidad",
+        "Pellizcos, caída de altura o colapso por pérdida de arriostramiento.",
+        "Mantener estabilidad temporal según ingeniería y usar acceso protegido. Coordinar alineación y no retirar apoyos antes de la autorización.",
+        "Verificar conexión inicial, arriostramiento y protección al cambiar de nivel."
+      ],
+      [
+        "Fijación definitiva y entrega",
+        "Falla por unión sin verificar, retiro prematuro de apoyos y caída de herramientas.",
+        "Aplicar controles de unión definidos en proyecto, conservar apoyos hasta liberación técnica y ordenar exclusiones.",
+        "Registrar uniones verificadas, estado de apoyos y liberación de la estructura."
+      ]
+    ],
+    "stop": "Detener ante deformación, pérdida de estabilidad o comunicación, exclusión invadida o condiciones fuera del plan. Suspender maniobra, aislar y activar respuesta técnica o rescate según el frente.",
+    "resources": "Accesorios de izaje inspeccionados, arriostramiento previsto por ingeniería, plataformas protegidas y herramientas de apriete verificadas. Seleccionar protección residual según proyección, atrapamiento, ruido y altura de cada etapa."
+  },
+  "NIVELADOR DE PISOS": {
+    "scope": "Inspección, preparación de soporte, mezclado y nivelación de pisos interiores o exteriores conforme al sistema.",
+    "prerequisites": "Confirmar estado y nivel del soporte, ventilación, zonas de mezclado, HDS y restricción de tránsito durante fraguado.",
+    "stages": [
+      [
+        "Preparación del soporte",
+        "Polvo respirable, proyecciones y tropiezos por cables.",
+        "Seleccionar extracción o método húmedo compatible. Resguardar equipos y segregar el paso.",
+        "Verificar condición de la superficie y control de polvo antes de desbastar."
+      ],
+      [
+        "Dosificación y mezclado",
+        "Contacto con mortero, atrapamiento con mezclador y sobrecarga.",
+        "Estabilizar el recipiente, usar el equipo con control de arranque y ayuda para cargas. Aplicar la HDS.",
+        "Comprobar estado del equipo y punto de lavado."
+      ],
+      [
+        "Vertido y afinado",
+        "Resbalones, contacto alcalino y posturas forzadas.",
+        "Mantener accesos alternativos, distribuir el material de acuerdo con la secuencia y usar herramientas que reduzcan posturas sostenidas.",
+        "Verificar límites del paño, juntas y barreras de paso."
+      ],
+      [
+        "Curado y liberación",
+        "Caída sobre material fresco o deterioro por tránsito prematuro.",
+        "Mantener señalización hasta cumplir condición de puesta en servicio del producto y retirar residuos.",
+        "Identificar paños liberados y zonas con restricción en la entrega."
+      ]
+    ],
+    "stop": "Detener por aspiración sin servicio, ingreso al paño húmedo o equipo defectuoso. Aislar el sector y resolver antes de retomar.",
+    "resources": "Desbaste con control de polvo, mezclador inspeccionado, carros y barreras de tránsito. Verificar protección de ojos, piel y vías respiratorias según el agente y el método."
+  },
+  "ALFOMBRERO": {
+    "scope": "Preparación de superficies, corte e instalación de alfombras, palmetas y perfiles de remate.",
+    "prerequisites": "Verificar humedad y limpieza de base, HDS de adhesivo, ventilación, ruta de traslado de rollos y zona de corte.",
+    "stages": [
+      [
+        "Desembalaje y traslado",
+        "Atrapamiento con rollos y sobrecarga por manipulación.",
+        "Planificar traslado con apoyo mecánico o cuadrilla según evaluación, evitar rodadura y despejar ruta.",
+        "Comprobar apoyos, ruta y almacenamiento sin obstruir salidas."
+      ],
+      [
+        "Preparación y corte",
+        "Cortes con cuchilla y exposición a polvo del soporte.",
+        "Usar mesa o base firme, controlar posición de manos y guardar la cuchilla al interrumpir. Controlar polvo en origen.",
+        "Verificar herramienta, área separada y método de aseo."
+      ],
+      [
+        "Aplicación y colocación",
+        "Vapores, contacto con adhesivo y posturas sostenidas.",
+        "Mantener ventilación, seguir HDS y organizar la tarea para reducir sobrecarga. Restringir ingreso mientras el producto actúa.",
+        "Confirmar HDS, ventilación y barrera vigente."
+      ],
+      [
+        "Remates y habilitación",
+        "Tropiezo por juntas, bordes o perfiles sueltos.",
+        "Inspeccionar encuentros, bordes y encuentros con puertas. Mantener restricción hasta la liberación del sistema.",
+        "Registrar uniones revisadas y zonas habilitadas."
+      ]
+    ],
+    "stop": "Detener ante ventilación insuficiente, adhesivo sin identificación o accesos inseguros. Suspender exposición y aplicar el plan ante derrame o síntomas.",
+    "resources": "Carros para rollos, banco de corte, cuchillas con protección cuando no se usan y ventilación para adhesivos. Seleccionar protección de contacto según HDS y evitar posiciones sostenidas mediante apoyos y ajustes."
+  },
+  "HOJALATERO": {
+    "scope": "Fabricación y montaje de canaletas, bajadas, tapajuntas y remates de chapa.",
+    "prerequisites": "Comprobar banco de trabajo, aristas, soportes y sujeción, traslado de piezas largas y control colectivo de bordes cuando el montaje se realice en altura.",
+    "stages": [
+      [
+        "Trazado y corte",
+        "Cortes por aristas, proyecciones y atrapamiento en equipos.",
+        "Sujetar la chapa, mantener guardas y retirar rebabas con método controlado. Aislar antes de ajustes.",
+        "Inspeccionar cizalla, banco y guantes adecuados a la tarea."
+      ],
+      [
+        "Plegado y manipulación",
+        "Puntos de pellizco, pérdida de equilibrio o impacto por piezas largas.",
+        "Apoyar la pieza y coordinar movimientos, controlar extremos y separar tránsito.",
+        "Revisar zona de operación y apoyos antes de plegar."
+      ],
+      [
+        "Presentación y fijación",
+        "Caídas, golpe por piezas al viento y objetos sobre terceros.",
+        "Usar acceso con protección, segregar bajo el trabajo y sostener la pieza hasta fijación estable.",
+        "Verificar protección del borde y puntos de fijación del proyecto."
+      ],
+      [
+        "Sellado y cierre",
+        "Contacto con sellante y caída de piezas o recortes.",
+        "Aplicar HDS, retirar recortes y comprobar fijación, sellos y descarga de agua conforme al proyecto.",
+        "Registrar revisión del tramo y retirar barreras solo al completar el cierre."
+      ]
+    ],
+    "stop": "Detener por pieza sin apoyo, protección de borde intervenida o viento fuera de lo previsto. Mantener la exclusión hasta recuperar control.",
+    "resources": "Banco, cizalla y plegadora con resguardos, sujeción temporal, acceso protegido y medios de manipulación para piezas largas. Verificar protección ocular y contra aristas y caídas según evaluación."
+  },
+  "ELECTRICO": {
+    "scope": "Canalizaciones, tendido e instalación eléctrica desenergizada, pruebas y entrega autorizada. El trabajo energizado exige un procedimiento específico y la autorización que corresponda.",
+    "prerequisites": "Revisar unilineal, alcance y competencias. Identificar fuentes principales, retornos y energía almacenada, con responsable de consignación y plan de aviso.",
+    "stages": [
+      [
+        "Identificación y consignación",
+        "Electrocución, arco y energización por fuentes ajenas.",
+        "Identificar circuitos y aislar todas las fuentes, bloquear, señalizar y verificar ausencia de tensión con equipo apto conforme al procedimiento aplicable. Controlar energía almacenada e instalar puesta a tierra temporal cuando corresponda.",
+        "Registrar puntos aislados, responsable, verificación y control de llaves."
+      ],
+      [
+        "Canalización y tendido",
+        "Cortes, caídas, atrapamiento al tirar conductores y perforación de servicios.",
+        "Confirmar ruta y redes, sostener carretes, controlar arrastre y usar acceso protegido.",
+        "Verificar segregación, apoyos, herramientas y estado del aislamiento."
+      ],
+      [
+        "Conexión y pruebas",
+        "Contacto eléctrico, conexiones incorrectas y exposición de terceros.",
+        "Mantener consignación durante armado. Verificar continuidad, identificación y pruebas previstas conforme a proyecto antes de autorizar energía.",
+        "Registrar circuito, inspecciones, pruebas y defectos corregidos."
+      ],
+      [
+        "Energización y entrega",
+        "Arranque inesperado o energización de zonas ocupadas.",
+        "Cerrar protecciones, retirar personas y herramientas, avisar a involucrados y energizar únicamente por responsable autorizado.",
+        "Registrar hora, responsable, circuitos liberados y condición final."
+      ]
+    ],
+    "stop": "Detener ante fuente no identificada, tensión inesperada, bloqueo intervenido o acceso de terceros. Ante incidente eléctrico, controlar la energía y activar el plan antes de intentar auxilio en el área.",
+    "resources": "Dispositivos de bloqueo e identificación, instrumento de verificación apto para la instalación, herramientas adecuadas y plano vigente. La protección eléctrica y contra arco, cuando corresponda, se selecciona conforme al riesgo y al procedimiento autorizado.",
+    "legal_basis": "SEC, Pliego Técnico Normativo RIC N.º 17, sección 6.3. Operación y mantenimiento con condición segura de trabajo."
+  },
+  "INSTALADOR DE EIFS": {
+    "scope": "Preparación de fachada e instalación de paneles, fijaciones, adhesivos, malla y terminación del sistema EIFS previsto.",
+    "prerequisites": "Verificar soporte, aprobación del sistema, acceso de fachada, fijaciones, HDS y condiciones ambientales indicadas por fabricante.",
+    "stages": [
+      [
+        "Inspección de fachada y acceso",
+        "Caída de altura, desprendimiento del soporte y objetos sobre terceros.",
+        "Habilitar plataforma inspeccionada, proteger bordes y separar zona inferior. Confirmar adherencia y condición de base.",
+        "Registrar revisión de acceso, soporte y exclusión."
+      ],
+      [
+        "Corte y preparación de componentes",
+        "Corte, polvo o contacto químico, y acumulación de material combustible.",
+        "Designar zona de preparación, controlar residuos y verificar resguardos y HDS de productos.",
+        "Comprobar manipulación segura, estado de herramientas y ventilación."
+      ],
+      [
+        "Instalación de paneles, malla y fijaciones",
+        "Caídas, desprendimientos y sobreesfuerzos al mover paneles.",
+        "Mantener protección colectiva, usar ayudas para paneles y aplicar la secuencia de fijación del sistema.",
+        "Inspeccionar anclajes, continuidad y juntas según diseño antes de cubrir."
+      ],
+      [
+        "Terminación y entrega",
+        "Caída de elementos, exposición a productos húmedos y deterioro por clima.",
+        "Mantener segregación durante aplicación y curado. Interrumpir si el clima excede las condiciones del sistema o acceso.",
+        "Registrar paños, terminación y restricciones antes de retirar protecciones."
+      ]
+    ],
+    "stop": "Detener ante andamio modificado, soporte desprendido, o condiciones fuera de lo autorizado. Aislar inferior y activar el plan si hay caída o desprendimiento.",
+    "resources": "Plataforma de fachada protegida, medios de elevación de paneles, herramientas inspeccionadas y manejo de residuos. Seleccionar protección ocular, de contacto con adhesivos y anticaídas residual compatible con el frente."
+  },
+  "CAMARERO": {
+    "scope": "Construcción, instalación o revisión de cámaras de inspección. El ingreso a una cámara se evalúa según su condición y puede exigir un procedimiento específico de espacios confinados.",
+    "prerequisites": "Confirmar servicios, condición de excavación, maniobra de tapas, control de afluentes y si la tarea puede completarse desde el exterior.",
+    "stages": [
+      [
+        "Apertura y delimitación",
+        "Caída por abertura, golpe al mover tapa y exposición a tránsito.",
+        "Segregar e instalar protección de abertura. Usar medio de manipulación compatible con la tapa y controlar el tránsito.",
+        "Verificar barreras, señalización y estabilidad de la tapa fuera de la abertura."
+      ],
+      [
+        "Instalación o inspección exterior",
+        "Derrumbe, atropello y aplastamiento al posicionar elementos.",
+        "Controlar borde y accesos, inspeccionar protección de excavación y aplicar plan de manipulación de la cámara.",
+        "Confirmar apoyo, nivelación e interferencias antes de retirar aparejos."
+      ],
+      [
+        "Evaluación de ingreso",
+        "Atmósfera peligrosa, inundación, atrapamiento y rescate fallido.",
+        "Preferir trabajo exterior. Si el ingreso procede, exigir permiso, evaluación y monitoreo según plan, vigía, comunicaciones y rescate preparado.",
+        "Responsable verifica condiciones, aislamiento de afluentes y disponibilidad efectiva de rescate."
+      ],
+      [
+        "Pruebas y restitución",
+        "Caída a abertura o falla por tapa inestable.",
+        "Comprobar estanqueidad o condición según proyecto y restituir tapa y protección para el tránsito previsto.",
+        "Registrar cierre de permiso y entrega de cámara identificada."
+      ]
+    ],
+    "stop": "Detener ante alarma, pérdida de comunicación, entrada no controlada de fluidos o rescate indisponible. Activar el equipo de respuesta sin ingresar de forma improvisada.",
+    "resources": "Medios para manejo de tapas, protección de aberturas y control de tránsito. Si se autoriza ingreso, comprobar equipos de monitoreo, comunicación y rescate identificados en el permiso antes de entrar."
+  },
+  "INSTALADOR DE PANDERETAS / VIBRADOS": {
+    "scope": "Montaje de postes y placas de cierres prefabricados de hormigón en el trazado validado.",
+    "prerequisites": "Confirmar redes del trazado, terreno y apoyos, secuencia de montaje, método de manipulación y estabilización temporal conforme al diseño.",
+    "stages": [
+      [
+        "Trazado y excavación de apoyos",
+        "Contacto con servicios y caída en excavaciones.",
+        "Confirmar trazado y redes, delimitar excavaciones y mantener rutas separadas para el movimiento de elementos.",
+        "Liberar ubicación de apoyos con el responsable del frente."
+      ],
+      [
+        "Posicionamiento de postes",
+        "Giro, golpe, atrapamiento y vuelco al soltar.",
+        "Usar medio de manejo autorizado, exclusión y arriostramiento provisional. Mantener sujeción hasta asegurar apoyo.",
+        "Verificar alineación, apoyo y estabilidad antes de liberar."
+      ],
+      [
+        "Instalación de placas",
+        "Aplastamiento por caída y pellizcos durante encaje.",
+        "Guiar desde posición segura, evitar manos bajo la placa y mantener postes estabilizados durante el montaje.",
+        "Registrar estado de placas y encaje de cada tramo."
+      ],
+      [
+        "Terminación y liberación",
+        "Vuelco por retirada temprana de soportes y caída de piezas al tránsito.",
+        "Retener apoyos provisionales hasta autorización y segregar tramos incompletos.",
+        "Verificar aplome, fijaciones y condición final con supervisión."
+      ]
+    ],
+    "stop": "Detener ante poste sin soporte, placa dañada o ingreso al radio de montaje. Mantener exclusión hasta recuperar estabilidad.",
+    "resources": "Accesorios de manejo e izaje autorizados para las placas, arriostramientos y barreras. Verificar protección contra objetos, aristas y proyección, manteniendo manos fuera de puntos de apoyo y pellizco."
+  },
+  "CARPINTERIA EN TERMINACIONES": {
+    "scope": "Presentación, ajuste e instalación de puertas, marcos, guardapolvos y molduras en recintos terminados.",
+    "prerequisites": "Coordinar presencia de terceros y terminaciones vecinas. Confirmar fijaciones, rutas para hojas, ventilación para adhesivos y puesto de corte.",
+    "stages": [
+      [
+        "Replanteo y traslado",
+        "Golpes por hojas voluminosas, sobrecarga y contacto con terceros.",
+        "Retirar obstáculos, usar soportes o carro y mantener hojas estabilizadas durante el traslado.",
+        "Comprobar recorrido y apoyo seguro antes de maniobrar."
+      ],
+      [
+        "Corte de ajuste",
+        "Corte, proyección y exposición a polvo en recinto cerrado.",
+        "Utilizar banco, resguardos y captación o método equivalente. No improvisar corte sobre la pieza sostenida a mano.",
+        "Inspeccionar herramientas y control de polvo antes de mecanizar."
+      ],
+      [
+        "Presentación y fijación",
+        "Atrapamiento de dedos, caída de la hoja y perforación de servicios.",
+        "Identificar servicios, usar cuñas o soportes y mantener sujeción hasta fijar bisagras y marco.",
+        "Registrar fijaciones y verificar juego y operación controlada."
+      ],
+      [
+        "Remates y entrega",
+        "Puntas expuestas, adhesivos y tránsito con obstáculos.",
+        "Retirar recortes, ventilar cuando corresponda e inspeccionar elementos móviles y terminaciones.",
+        "Entregar recinto sin defectos de seguridad y con medidas pendientes comunicadas."
+      ]
+    ],
+    "stop": "Detener ante hoja sin apoyo, energía o red no identificada o si se pierde la segregación. Asegurar el elemento antes de corregir.",
+    "resources": "Soportes para hojas, carro, banco de corte y captación de polvo apta para trabajo interior. Verificar protección ocular, auditiva y de manos según la operación y sus riesgos de arrastre."
+  },
+  "MUEBLISTA": {
+    "scope": "Armado y anclaje de mobiliario fijo, cubiertas y módulos en recintos de obra.",
+    "prerequisites": "Confirmar capacidad del soporte, herrajes, planos, ruta de traslado, servicios ocultos y medios de elevación o apoyo.",
+    "stages": [
+      [
+        "Despacho y acopio",
+        "Caída o vuelco de módulos, golpes, atrapamiento y sobreesfuerzo.",
+        "Asegurar módulos, organizar entrega al punto de instalación y usar ayudas de traslado.",
+        "Verificar estabilidad y ruta libre."
+      ],
+      [
+        "Ajuste y preparación de fijaciones",
+        "Cortes, exposición a polvo y perforación de instalaciones.",
+        "Fijar pieza en banco, aplicar resguardos y extracción, y confirmar servicios del muro antes de perforar.",
+        "Comprobar soporte y fijación compatible con especificación."
+      ],
+      [
+        "Presentación y anclaje",
+        "Caída de módulo, golpe bajo mueble suspendido y pellizcos.",
+        "Usar soporte auxiliar, segregar bajo el módulo y mantener apoyo hasta completar anclaje.",
+        "Verificar todos los anclajes antes de retirar soportes."
+      ],
+      [
+        "Prueba y entrega",
+        "Desprendimiento, vuelco o atrapamiento entre puertas y cajones.",
+        "Comprobar continuidad de fijaciones, topes y apertura. Asegurar módulos altos según proyecto.",
+        "Registrar revisión final y liberar recinto con rutas despejadas."
+      ]
+    ],
+    "stop": "Detener por muro sin comprobar, apoyo provisional inestable o anclaje incompatible. Suspender carga y solicitar revisión del soporte.",
+    "resources": "Carros, soportes de montaje, fijaciones especificadas e instrumentos para verificar el soporte y servicios. Usar acceso estable y seleccionar protección ocular y control de polvo al mecanizar o perforar."
+  },
+  "PAISAJISTA": {
+    "scope": "Preparación de áreas verdes, riego, plantación y mantención de vegetación en el área aprobada.",
+    "prerequisites": "Identificar servicios, paso público, herramientas motrices y productos efectivos. Gestionar HDS y restricciones específicas antes de aplicar insumos químicos.",
+    "stages": [
+      [
+        "Replanteo y preparación de suelo",
+        "Contacto con redes, proyección de material y sobrecarga por movimiento de tierra.",
+        "Confirmar servicios, segregar paso público y controlar polvo y operación de herramientas.",
+        "Verificar bordes, interferencias y área de preparación."
+      ],
+      [
+        "Riego y excavaciones menores",
+        "Corte, tropiezos, humedad con equipos y caída a zanjas.",
+        "Marcar redes, proteger excavaciones y separar agua de conexiones eléctricas. Restituir tránsito de forma controlada.",
+        "Comprobar estanqueidad y estado del relleno antes de abrir."
+      ],
+      [
+        "Plantación y mantención",
+        "Proyección por maquinaria, punciones y exposición solar o a productos.",
+        "Mantener resguardos, distancia de terceros y controles UV según evaluación. Aplicar químicos únicamente con autorización y HDS específica.",
+        "Comprobar guardas, condiciones de exposición y restricciones del producto si aplica."
+      ],
+      [
+        "Limpieza y entrega",
+        "Herramientas abandonadas, zanjas o mangueras en pasos y residuos.",
+        "Retirar residuos y equipos, cubrir o cerrar aberturas y dejar riego sin fugas hacia circulaciones.",
+        "Revisar rutas, áreas abiertas y señalización residual."
+      ]
+    ],
+    "stop": "Detener ante red inesperada, ingreso público, maquinaria sin guarda o insumo sin identificación. Aislar y activar el plan de la obra.",
+    "resources": "Herramientas motrices con guarda y mandos operativos, barreras para terceros y medios de riego segregados de conexiones. Verificar protección UV, ocular y auditiva, y requisitos de HDS si se usan productos."
+  },
+  "OPERARIO DE OBRA GRUESA": {
+    "scope": "Apoyo a partidas estructurales de fundaciones, muros y losas dentro de la secuencia autorizada por jefatura de obra.",
+    "prerequisites": "Confirmar actividad del turno, planos, interfaces de excavación, armadura, moldaje e izaje, y qué equipos puede operar el personal.",
+    "stages": [
+      [
+        "Preparación del frente y acopio",
+        "Atropello, giro de cargas y estructuras provisionales inestables.",
+        "Segregar circulación, estabilizar apoyos y coordinar maniobras con señalero cuando se requiera.",
+        "Supervisor verifica límites de frente, tránsito y zona de exclusión."
+      ],
+      [
+        "Apoyo de armado y preparación",
+        "Punciones, atrapamiento y caída a desniveles.",
+        "Proteger puntas, habilitar pasarelas y estabilizar elementos. Coordinar traslado con ayudas mecánicas según evaluación.",
+        "Comprobar barandas, protecciones y trabajos simultáneos."
+      ],
+      [
+        "Apoyo a vaciados y trabajos simultáneos",
+        "Exposición a cemento, falla de moldajes o caída de herramientas y materiales.",
+        "Confirmar liberación de moldaje y armadura. Mantener acceso protegido, comunicación y medios de lavado. No operar equipos sin autorización.",
+        "Controlar secuencia y comunicar de inmediato deformaciones, fugas y cambios."
+      ],
+      [
+        "Orden, revisión y traspaso",
+        "Acceso a zonas con resistencia insuficiente o retiro de protecciones.",
+        "Mantener barreras, apuntalamientos y señalización según indicaciones de ingeniería y supervisión.",
+        "Registrar qué sectores permanecen restringidos al traspaso de turno."
+      ]
+    ],
+    "stop": "Detener ante deformaciones, exposición inesperada, interferencia con izaje o desaparición de barreras. Desocupar el área y activar coordinación de obra.",
+    "resources": "Pasarelas, barreras, protección de puntas, ayudas de transporte y equipos autorizados para el turno. Verificar protección ocular, de piel y contra caída de objetos según la partida coordinada."
+  },
+  "SOLDADOR": {
+    "scope": "Preparación, presentación, unión y revisión de elementos metálicos por procesos de soldadura previstos para el frente.",
+    "prerequisites": "Confirmar proceso, base, consumibles y HDS, ventilación y extracción, permiso de trabajo en caliente, vigía y protección de personas próximas.",
+    "stages": [
+      [
+        "Preparación y segregación",
+        "Incendio en materiales vecinos, caída de piezas y exposición de terceros.",
+        "Retirar o proteger combustibles, estabilizar piezas y delimitar el frente. Usar barreras adecuadas para la radiación y proyecciones.",
+        "Registrar permiso, alcance, vigía y medios de respuesta."
+      ],
+      [
+        "Ajuste de equipos y piezas",
+        "Choque eléctrico, fuga de gas y atrapamiento.",
+        "Verificar equipo, cables, retorno y, si aplica, sujeción y estado de cilindros y conexiones según fabricante. Asegurar unión y apoyos.",
+        "Inspeccionar equipos y comprobar controles antes de iniciar."
+      ],
+      [
+        "Ejecución de la unión",
+        "Humos, radiación, quemaduras y propagación de chispas.",
+        "Captar humos en origen según evaluación, mantener barreras y controlar exposición residual. Suspender si se pierde ventilación o vigilancia.",
+        "Verificar funcionamiento de extracción y vigencia de controles durante la tarea."
+      ],
+      [
+        "Inspección y vigilancia posterior",
+        "Piezas calientes, focos latentes y retiro prematuro de protección.",
+        "Identificar material caliente, aislar equipos y aplicar vigilancia posterior según permiso. Entregar el frente tras verificar zonas expuestas a chispas.",
+        "Cerrar permiso con responsable, horario e inspección posterior."
+      ]
+    ],
+    "stop": "Detener por fuga, pérdida de extracción, combustible no protegido o permiso vencido. Aislar de manera segura y activar respuesta ante humo, fuego o exposición.",
+    "resources": "Sujeción de piezas, pantallas para terceros, captación de humos y equipo de respuesta previsto en el permiso. Seleccionar pantalla, ropa, guantes y respirador si procede según proceso, proyecciones, contaminantes y exposición."
+  }
+}

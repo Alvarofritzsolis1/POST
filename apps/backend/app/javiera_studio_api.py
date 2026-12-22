@@ -13,6 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from .db import get_db
 from .javiera_logic import DOCUMENT_BY_CODE, field, normalize_cargo
 from .javiera_formats import initial, integrate
+from .javiera_pts_profiles import REVISION as PTS_PROFILE_REVISION, apply_profile, technical_profile
 from .javiera_studio import (
     Content, PTS_RECEIPT_DERIVED, catalog, document_fields, import_reference, reference_warnings, render_draft,
     seed_content, status, studio_role,
@@ -321,7 +322,19 @@ def create(ident: str, payload: CreateDraft, user: User = Depends(administrator)
                                     "activity": format_row.activity_scope}
         else:
             content = initial(payload.code, data, payload.activity)
-        if payload.code == "irl" or (payload.include_reference and payload.code == "pts"):
+        profile = technical_profile(base_role) if payload.code == "pts" and payload.include_reference else None
+        if profile:
+            apply_profile(content, profile, custom=bool(format_row))
+            content = Content.model_validate(content.model_dump())
+            provenance["reference"] = {
+                "role": alias, "revision": PTS_PROFILE_REVISION, "status": "REFERENCE_PENDING_REVIEW",
+                "source": "javiera_pts_por_cargo", "imported_sections": len(profile["stages"]),
+            }
+            provenance["reference_warnings"] = [
+                "Pauta técnica del cargo. Define las tareas incluidas y excluidas para este frente "
+                "y adapta las etapas, controles y verificaciones antes de emitir."
+            ]
+        elif payload.code == "irl" or (payload.include_reference and payload.code == "pts"):
             ref = catalog_reference()
             extra = import_reference(payload.code, base_role, ref)
             warnings = reference_warnings(payload.code, base_role, ref)
