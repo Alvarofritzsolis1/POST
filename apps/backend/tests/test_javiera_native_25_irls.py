@@ -51,3 +51,25 @@ def test_each_irl_renders_every_risk(role):
         assert all(_key(value) in alltext for row in rows for value in row)
         assert all(page.rect.width > 0 and page.rect.height > 0 for page in pdf)
 
+
+
+@pytest.mark.parametrize("role", ROLES)
+def test_each_pts_renders_all_technical_stages(role):
+    from app.javiera_pts_profiles import profiles, apply_profile
+    from app.javiera_studio import _glyphs
+    assert set(profiles()) == set(ROLES)
+    form = initial("pts", {
+        "role": role, "worker": {"name": "Persona QA", "rut": "10000112-8"},
+        "employer": {"name": "Empresa QA", "rut": "10000111-K"}, "site": {"name": "Obra QA"},
+        "event": {"date": "2026-12-23", "pts_code": "PTS-QA", "pts_version": "1",
+                  "technical_owner": "Instructor QA", "work_front": "Frente QA",
+                  "risk_matrix": "MIPER QA", "control_references": "Planos QA",
+                  "emergency_plan": "Plan de emergencia QA", "pts_scope": "Alcance sintético QA",
+                  "stop_conditions": "Detener prueba QA", "work_closeout": "Cierre QA"},
+    }, "Actividad QA")
+    apply_profile(form, profiles()[role])
+    assert status("pts", form)["can_issue"]
+    with fitz.open(stream=render_document("pts", form, folio="QA"), filetype="pdf") as pdf:
+        text = _glyphs("".join(page.get_text() for page in pdf))
+        for step in profiles()[role]["stages"]:
+            assert all(_glyphs(value) in text for value in step)
