@@ -213,3 +213,32 @@ def test_subcontractor_preserves_mandante_and_direct_contractor(env):
                         json={"expected_revision": 1, "content": draft["content"]})
     assert result.status_code == 200, result.text
     assert any("tres empresas" in error for error in result.json()["status"]["errors"])
+
+
+def test_guided_reuse_separates_company_and_worker_data(env):
+    from test_platform import rut
+    client, _ = env
+    headers = login(client, "a@example.cl")
+    firm, _, first, payload = setup_dossier(client, headers)
+
+    def create(dossier):
+        response = client.post(ROOT + "/dossiers/" + dossier["id"] + "/drafts",
+                               headers=headers, json={"code": "labor_contract", "guided": True})
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    original = create(first)
+    content = original["content"]
+    content["values"].update({"extra.employer_city": "Santiago", "extra.worker_address": "Calle Uno 11"})
+    saved = client.put(ROOT + "/drafts/" + original["id"], headers=headers,
+                       json={"expected_revision": 1, "content": content})
+    assert saved.status_code == 200, saved.text
+    assert create(first)["content"]["values"]["extra.worker_address"] == "Calle Uno 11"
+    base = "/api/v1/javiera/v166"
+    second = client.post(base + "/people", headers=headers, json={
+        "company_id": firm["id"], "origin": "new", "name": "Otra Persona", "rut": rut(10000122)})
+    payload["person_id"] = second.json()["id"]
+    other = client.post(base + "/dossiers", headers=headers, json=payload)
+    values = create(other.json())["content"]["values"]
+    assert values["extra.employer_city"] == "Santiago"
+    assert not values["extra.worker_address"]

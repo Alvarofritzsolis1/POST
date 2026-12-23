@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
@@ -52,6 +54,10 @@ def snapshot(db, user, dossier, code):
     data["site"] = {"name": site.name}
     data["extra"] = {**(company.details or {}), **(person.details or {} if person else {}),
                      **(data.get("extra") if isinstance(data.get("extra"), dict) else {})}
+    if person and not str(data.get("role") or "").strip():
+        role = (person.details or {}).get("role")
+        if isinstance(role, str) and role.strip():
+            data["role"] = role
     if dossier.relationship == "subcontractor":
         data["extra"]["direct_contractor"] = dossier.parent_name or ""
     else:
@@ -98,25 +104,32 @@ def field_from_values(content, key):
     return value
 
 
+def linked_pts_fields(issue, receipt):
+    source = (issue.snapshot.get("content") or {}) if issue else {}
+    values = source.get("values") or {}
+    if (
+        not values.get("event.pts_code") or not values.get("event.pts_version")
+        or not source.get("title") or not values.get("event.date")
+        or studio_role(values.get("role", "")) != studio_role(receipt.get("role", ""))
+        or any(values.get(key, "") != receipt.get(key, "") for key in PERSON_IDENTITY)
+    ):
+        return None
+    return dict(zip(PTS_RECEIPT_DERIVED, (values["event.pts_code"], values["event.pts_version"], source["title"])))
+
+
 def pts_receipt_values(db, org_id, dossier_id, content):
     folio = content.values.get("event.pts_folio", "").strip()
     issue = db.scalar(select(JavieraLocalIssue).where(
         JavieraLocalIssue.id == folio, JavieraLocalIssue.org_id == org_id,
         JavieraLocalIssue.dossier_id == dossier_id, JavieraLocalIssue.code == "pts"
     ))
-    source = (issue.snapshot.get("content") or {}) if issue else {}
-    values = source.get("values") or {}
-    if (
-        not values.get("event.pts_code") or not values.get("event.pts_version")
-        or not source.get("title") or not values.get("event.date")
-        or studio_role(values.get("role", "")) != studio_role(content.values.get("role", ""))
-        or any(values.get(key, "") != content.values.get(key, "") for key in PERSON_IDENTITY)
-    ):
+    derived = linked_pts_fields(issue, content.values)
+    if derived is None:
         raise HTTPException(422, "Selecciona un PTS con código y revisión emitido para la misma persona, obra y cargo.")
     receipt_date = content.values.get("event.date", "")
-    if receipt_date and receipt_date < values["event.date"]:
+    if receipt_date and receipt_date < issue.snapshot["content"]["values"]["event.date"]:
         raise HTTPException(422, "La recepción no puede ser anterior a la fecha del PTS.")
-    return dict(zip(PTS_RECEIPT_DERIVED, (values["event.pts_code"], values["event.pts_version"], source["title"])))
+    return derived
 
 
 def source_conflict(provenance, content):
@@ -166,6 +179,7 @@ class CreateDraft(BaseModel):
     code: str
     activity: str = Field(default="", max_length=180)
     include_reference: bool = False
+    guided: bool = False
 
 
 class UpdateDraft(BaseModel):
@@ -284,6 +298,80 @@ def get_drafts(ident: str, user: User = Depends(administrator), db: Session = De
     return [serialize(row) for row in rows]
 
 
+def guided_document_links(db, dossier, code, values):
+    if code not in {"pts_receipt", "transfer_addendum", "extension_addendum"}:
+        return
+    source_code = "pts" if code == "pts_receipt" else "labor_contract"
+    issues = db.scalars(select(JavieraLocalIssue).where(
+        JavieraLocalIssue.org_id == dossier.org_id, JavieraLocalIssue.dossier_id == dossier.id,
+        JavieraLocalIssue.code == source_code,
+    ))
+    matches = []
+    for issue in issues:
+        source = (issue.snapshot.get("content") or {}).get("values") or {}
+        if code == "pts_receipt":
+            linked = linked_pts_fields(issue, values)
+            if linked and source["event.date"] <= values["event.date"]:
+                matches.append({**linked, "event.pts_folio": issue.id})
+        elif all(source.get(key) and source[key] == values.get(key) for key in PERSON_IDENTITY):
+            signed_on = source.get("event.date", "")
+            if re.fullmatch(r"\d{4}-\d{2}-\d{2}", signed_on):
+                matches.append({
+                    "contract.original_ref": f"Contrato del {signed_on} · folio {issue.id}",
+                    **{key: source.get(key, "") for key in ("contract.start", "contract.end") if key in values},
+                })
+        if len(matches) > 1:
+            return
+    if matches:
+        # An old receipt may point to a different procedure. Use the unique eligible PTS only.
+        for key, value in matches[0].items():
+            if code == "pts_receipt" or not values.get(key, "").strip():
+                values[key] = value
+
+
+def guided_defaults(db, dossier, code, content):
+    """Reuse only stable fields. Never infer an attendance, receipt or signature."""
+    today = datetime.now(ZoneInfo("America/Santiago")).date().isoformat()
+    values = content.values
+    values["event.date"] = today
+    if code == "labor_contract" and not values["employment_type"]:
+        values["employment_type"] = "dependiente"
+    if code == "pts_receipt":
+        for key in ("event.pts_folio", *PTS_RECEIPT_DERIVED):
+            values[key] = ""
+    guided_document_links(db, dossier, code, values)
+    if code == "ppe_delivery":
+        for key in ("event.epp_reason", "event.epp_specs", "event.epp_delivered_by"):
+            values[key] = ""
+        from .javiera_epp import suggested_equipment
+        values["event.epp_items"] = suggested_equipment(studio_role(values.get("role")))
+    common = {"extra.employer_address", "extra.employer_city", "extra.employer_commune",
+              "extra.employer_phone", "extra.employer_email", "extra.site_address",
+              "extra.representative_name", "extra.representative_rut", "extra.representative_nationality",
+              "extra.principal_company", "extra.principal_rut"}
+    personal = {"extra.worker_birthdate", "extra.worker_nationality", "extra.worker_address",
+                "extra.worker_commune", "extra.worker_email", "extra.worker_phone", "extra.worker_marital_status",
+                "extra.afp", "extra.health_provider"}
+    for keys, scope_filter in ((personal, JavieraStudioDraft.dossier_id == dossier.id),
+                               (common, JavieraLocalDossier.company_id == dossier.company_id)):
+        pending = {k for k in keys if k in values and not values[k]}
+        if not pending:
+            continue
+        prior = db.scalars(select(JavieraStudioDraft.content).join(JavieraLocalDossier).where(
+            JavieraStudioDraft.org_id == dossier.org_id, JavieraLocalDossier.org_id == dossier.org_id,
+            JavieraLocalDossier.site_id == dossier.site_id, scope_filter,
+            JavieraStudioDraft.revision > 1,
+        ).order_by(JavieraStudioDraft.updated_at.desc()).limit(20))
+        for draft in prior:
+            for key in tuple(pending):
+                value = draft.get("values", {}).get(key)
+                if isinstance(value, str) and value.strip():
+                    values[key] = value
+                    pending.remove(key)
+            if not pending:
+                break
+
+
 @router.post("/dossiers/{ident}/drafts")
 def create(ident: str, payload: CreateDraft, user: User = Depends(administrator), db: Session = Depends(get_db)):
     if payload.code not in DOCUMENT_BY_CODE:
@@ -322,6 +410,9 @@ def create(ident: str, payload: CreateDraft, user: User = Depends(administrator)
                                     "activity": format_row.activity_scope}
         else:
             content = initial(payload.code, data, payload.activity)
+        if payload.guided:
+            guided_defaults(db, dossier, payload.code, content)
+            provenance["guided"] = True
         profile = technical_profile(base_role) if payload.code == "pts" and payload.include_reference else None
         if profile:
             apply_profile(content, profile, custom=bool(format_row))

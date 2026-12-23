@@ -174,6 +174,12 @@ def test_native_ten_documents_and_batch(env, tmp_path, monkeypatch):
         if code == "pts_receipt":
             options = client.get(path + "/issued-pts", headers=headers).json()
             assert options == [{"folio": pts_folio, "label": "PTS-MON-04 · rev. 2 · Montaje de estructuras"}]
+            guided = client.post(path + "/drafts", headers=headers,
+                                 json={"code": code, "guided": True})
+            assert guided.status_code == 200, guided.text
+            values = guided.json()["content"]["values"]
+            assert values["event.pts_folio"] == pts_folio
+            assert values["event.pts_version"] == "2"
             content["values"]["event.pts_folio"] = "folio-de-otro-documento"
             missing_pts = client.put(
                 ROOT + "/drafts/" + doc["id"], headers=headers,
@@ -310,3 +316,34 @@ def test_native_ten_documents_and_batch(env, tmp_path, monkeypatch):
     assert (
         client.post(path, headers=other, json={"documents": batch}).status_code == 404
     )
+
+
+def test_guided_ppe_prints_empty_boxes_and_manual_signatures(env, tmp_path, monkeypatch):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    client, _ = env
+    monkeypatch.setattr(settings(), "document_dir", tmp_path)
+    headers = login(client, "a@example.cl")
+    _, _, dossier, payload = setup_dossier(client, headers)
+    payload["shared"].update(role="Soldador", event={"date": "2020-01-01", "epp_items": "8 cascos"})
+    payload.update(dossier_id=dossier["id"], expected_revision=dossier["revision"])
+    client.post("/api/v1/javiera/v166/dossiers", headers=headers, json=payload).raise_for_status()
+    path = ROOT + "/dossiers/" + dossier["id"]
+    draft = client.post(path + "/drafts", headers=headers, json={"code":"ppe_delivery","guided":True}).json()
+    assert draft["status"]["can_issue"], draft["status"]
+    values = draft["content"]["values"]
+    assert values["event.date"] == datetime.now(ZoneInfo("America/Santiago")).date().isoformat()
+    assert "8 cascos" not in values["event.epp_items"]
+    assert "[ ] Máscara de soldar" in values["event.epp_items"]
+    values["event.epp_items"] += "\n[ ] Protector de cuello"
+    saved = client.put(ROOT + "/drafts/" + draft["id"], headers=headers,
+                       json={"expected_revision": 1, "content": draft["content"]}).json()
+    result = client.post(path + "/issue", headers=headers, json={"documents": [
+        {"id":draft["id"], "revision":saved["revision"]}]})
+    assert result.status_code == 200, result.text
+    with fitz.open(stream=client.get(result.json()["url"]).content, filetype="pdf") as pdf:
+        text = " ".join(" ".join(page.get_text() for page in pdf).split())
+        assert text.count("Firma del trabajador que recibe") == 1, text
+        assert "Quien entrega" not in text and "Responsable de la entrega" not in text, text
+        assert "Protector de cuello" in text, text
+        assert text.count("[ ]") == len(values["event.epp_items"].splitlines()), text

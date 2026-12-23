@@ -713,7 +713,7 @@ function App() {
           </div>}
           {section === "network" && <Suspense fallback={<PageSkeleton title="Cargando Red de Obras" />}><RedDeObras user={user} onOpenUsers={() => setNetworkUsersSignal((value) => value + 1)} /></Suspense>}
           {section === "ine" && <ErrorBoundary name="Control INE"><Suspense fallback={<PageSkeleton title="Cargando INE" />}><Ine user={user} version={version} onBack={() => go("home")}/></Suspense></ErrorBoundary>}
-          {section === "javiera" && <ErrorBoundary name="Proyecto JAVIERA"><Suspense fallback={<PageSkeleton title="Cargando Proyecto JAVIERA" />}><Javiera onBack={() => go("home")} onConfig={user.role === "admin" ? () => go("javiera_config") : undefined} /></Suspense></ErrorBoundary>}
+          {section === "javiera" && <ErrorBoundary name="Proyecto JAVIERA"><Suspense fallback={<PageSkeleton title="Cargando Proyecto JAVIERA" />}><Javiera siteId={site} onBack={() => go("home")} onConfig={user.role === "admin" ? () => go("javiera_config") : undefined} /></Suspense></ErrorBoundary>}
           {error && (
             <div role="alert" className="alert danger">
               {error}

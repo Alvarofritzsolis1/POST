@@ -15,7 +15,7 @@ from typing import Literal
 import fitz
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from .javiera_epp import native_delivery_items
+from .javiera_epp import native_delivery_items, paper_equipment, PAPER_OPTIONS
 from .javiera_logic import DOCUMENTS, DOCUMENT_BY_CODE, LAYOUT_REQUIRED, field, normalize_cargo, rut_valid, validate_requirements
 
 NATIVE_TITLES = {
@@ -120,6 +120,7 @@ OPTIONAL = {
                        "extra.afp", "extra.health_provider", "extra.employer_email", "extra.worker_email",
                        "contract.additional_terms"),
     "pts_receipt": PTS_RECEIPT_DERIVED,
+    "ppe_delivery": EXTRA["ppe_delivery"],
 }
 CHOICES = {
     "employment_type": {"dependiente": "Dependiente"},
@@ -208,6 +209,7 @@ def _date_field(key: str) -> bool:
 
 def catalog() -> list[dict]:
     return [{"code": code, "area": area, "title": NATIVE_TITLES.get(code, title),
+             **({"equipment": PAPER_OPTIONS} if code == "ppe_delivery" else {}),
              "required_sections": SECTIONS.get(code, []),
              "fields": [{"key": key, "label": LABELS.get(key, key),
                          "required": key in required_fields(code),
@@ -357,13 +359,17 @@ def status(code: str, content: Content) -> dict:
             data.setdefault(group, {})[name] = value
         else:
             data[key] = value
+    manual = code == "ppe_delivery" and values.get("event.epp_items", "").startswith("[ ]")
     missing, errors = validate_requirements(data, [key for key in required if key != "event.epp_items"])
     if code == "ppe_delivery":
         if not values.get("event.epp_items", "").strip():
             missing.append("event.epp_items")
         else:
             try:
-                native_delivery_items(values["event.epp_items"])
+                if manual:
+                    paper_equipment(values["event.epp_items"])
+                else:
+                    native_delivery_items(values["event.epp_items"])
             except ValueError as exc:
                 errors.append(f"event.epp_items: {exc}")
     missing.extend(f.key for f in content.extra_fields if f.required and not values.get(f.key, "").strip())
@@ -732,7 +738,10 @@ def _print_field(values, key):
 
 def _record_fields(code, values):
     parts = []
+    manual = code == "ppe_delivery" and values.get("event.epp_items", "").startswith("[ ]")
     for title, keys in RECORD_GROUPS[code]:
+        if manual and "event.epp_items" in keys:
+            title = "Marca solo los equipos que recibes y firma al final"
         parts.append('<h2>' + title + '</h2>')
         if code == "pts" and title == "Control del procedimiento":
             parts.append('<table class="compact">')
@@ -745,6 +754,13 @@ def _record_fields(code, values):
             parts.append("</table>")
             continue
         for key in keys:
+            if manual and key == "event.epp_items":
+                equipment = paper_equipment(values[key])
+                parts.extend(_table_parts([["Equipo", "Recibí", "Cantidad", "Modelo / certificado"],
+                                           *[[name, "[\u00a0\u00a0\u00a0\u00a0\u00a0]", "", ""] for name in equipment]]))
+                continue
+            if code == "ppe_delivery" and key in OPTIONAL[code] and not values.get(key, "").strip():
+                continue
             if key == "event.epp_items" and values.get(key):
                 try:
                     equipment = native_delivery_items(values[key])
@@ -878,7 +894,7 @@ def _render_draft(code: str, content: Content, *, folio: str, fresh_tables: bool
             roles = {
                 "sworn_declaration": (("Representante legal", "extra.representative_name"),),
                 "induction": (("Quien imparte", "event.instructor"), ("Persona participante", "worker.name")),
-                "ppe_delivery": (("Quien entrega", "event.epp_delivered_by"), ("Persona receptora", "worker.name")),
+                "ppe_delivery": (("Firma del trabajador que recibe", "worker.name"),),
                 "pts": (("Responsable técnico", "event.technical_owner"),),
                 "pts_receipt": (("Quien instruye", "event.instructor"), ("Persona receptora", "worker.name")),
                 "internal_rules_receipt": (("Empleadora", "employer.name"), ("Persona receptora", "worker.name")),
