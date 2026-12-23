@@ -27,7 +27,6 @@ services:
       dockerfile: apps/backend/Dockerfile
       args:
         SOURCE_COMMIT: "${SOURCE_COMMIT:-unknown}"
-        GALANT_HELD_CHILETRABAJOS_COMMIT: "${GALANT_HELD_CHILETRABAJOS_COMMIT:-}"
     restart: unless-stopped
     environment: &backend
       APP_SECRET: ${APP_SECRET:?Missing APP_SECRET}
@@ -44,9 +43,6 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM: ${SMTP_FROM:-}
-      CHILETRABAJOS_WORKER_URL: ${CHILETRABAJOS_WORKER_URL:-}
-      CHILETRABAJOS_WORKER_TOKEN: ${CHILETRABAJOS_WORKER_TOKEN:-}
-      CHILETRABAJOS_ORG_ID: ${CHILETRABAJOS_ORG_ID:-}
       BNE_ENABLED: ${BNE_ENABLED:-false}
       BNE_AUTO_SYNC_ENABLED: ${BNE_AUTO_SYNC_ENABLED:-false}
       BNE_ORG_ID: ${BNE_ORG_ID:-}
@@ -93,7 +89,6 @@ services:
 
     volumes:
       - ./preview-storage:/data/private
-      - /opt/galant-chiletrabajos/ipc:/run/chiletrabajos:ro
     depends_on: {db: {condition: service_healthy}}
     networks: [internal, galancito-egress, cpu-lora-egress]
     healthcheck:
@@ -113,7 +108,6 @@ services:
     command: ["python", "-m", "app.worker"]
     environment:
       <<: *backend
-      CHILETRABAJOS_WORKER_TOKEN: ""
       BNE_ENABLED: "false"
       BNE_CONSUMER_KEY: ""
       BNE_CONSUMER_SECRET: ""

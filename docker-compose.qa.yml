@@ -8,7 +8,6 @@ services:
     mem_limit: 450m
     volumes:
       - ./qa-storage:/data/private
-      - /run/chiletrabajos
   worker:
     command: ["python", "-m", "app.control_worker"]
     mem_limit: 180m

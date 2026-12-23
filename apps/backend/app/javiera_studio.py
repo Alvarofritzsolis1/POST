@@ -15,7 +15,8 @@ from typing import Literal
 import fitz
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from .javiera_epp import native_delivery_items
+from .javiera_wording import INSTRUMENT_TEXT
+from .javiera_epp import native_delivery_items, paper_equipment, PAPER_OPTIONS
 from .javiera_logic import DOCUMENTS, DOCUMENT_BY_CODE, LAYOUT_REQUIRED, field, normalize_cargo, rut_valid, validate_requirements
 
 NATIVE_TITLES = {
@@ -119,7 +120,11 @@ OPTIONAL = {
     "labor_contract": ("contract.end", "contract.work_scope_end", "extra.bank_account", "extra.worker_marital_status",
                        "extra.afp", "extra.health_provider", "extra.employer_email", "extra.worker_email",
                        "contract.additional_terms"),
+    "sworn_declaration": ("role",),
+    "extension_addendum": ("role",),
+    "internal_rules_receipt": ("role",),
     "pts_receipt": PTS_RECEIPT_DERIVED,
+    "ppe_delivery": EXTRA["ppe_delivery"],
 }
 CHOICES = {
     "employment_type": {"dependiente": "Dependiente"},
@@ -172,11 +177,35 @@ class ExtraField(BaseModel):
     required: bool = True
 
 
+class PrintStyle(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    family: Literal["serif", "sans-serif"] | None = None
+    size: int | None = Field(default=None, ge=9, le=14)
+    align: Literal["left", "center", "right"] | None = None
+    accent: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
+
+    def css(self):
+        rules = []
+        if self.family:
+            rules.append("body,body.formal-contract,.formal-contract h1,.formal-contract .contract-clause"
+                         f"{{font-family:{self.family};}}")
+        if self.size:
+            rules.append(f"body,body.formal-contract,td,th{{font-size:{self.size}pt;}}")
+        if self.align:
+            rules.append(f".document-header h1{{text-align:{self.align};}}")
+        if self.accent:
+            rules.append(f"h1,h2{{color:{self.accent};}}")
+        return "".join(rules)
+
+
 class Content(BaseModel):
     model_config = ConfigDict(extra="forbid")
     title: str = Field(max_length=220)
     header: str = Field(default="", max_length=300)
     footer: str = Field(default="", max_length=300)
+    style: PrintStyle = Field(default_factory=PrintStyle)
+    wording: dict[str, list[str]] = Field(default_factory=dict, max_length=100)
+    equipment: list[str] = Field(default_factory=list, max_length=30)
     values: dict[str, str] = Field(default_factory=dict, max_length=100)
     blocks: list[Block] = Field(default_factory=list, max_length=150)
     extra_fields: list[ExtraField] = Field(default_factory=list, max_length=40)
@@ -208,7 +237,8 @@ def _date_field(key: str) -> bool:
 
 def catalog() -> list[dict]:
     return [{"code": code, "area": area, "title": NATIVE_TITLES.get(code, title),
-             "required_sections": SECTIONS.get(code, []),
+             **({"equipment": PAPER_OPTIONS} if code == "ppe_delivery" else {}),
+             "required_sections": SECTIONS.get(code, []), "wording": wording_defaults(code),
              "fields": [{"key": key, "label": LABELS.get(key, key),
                          "required": key in required_fields(code),
                          "type": "date" if _date_field(key)
@@ -357,13 +387,17 @@ def status(code: str, content: Content) -> dict:
             data.setdefault(group, {})[name] = value
         else:
             data[key] = value
+    manual = code == "ppe_delivery" and values.get("event.epp_items", "").startswith("[ ]")
     missing, errors = validate_requirements(data, [key for key in required if key != "event.epp_items"])
     if code == "ppe_delivery":
         if not values.get("event.epp_items", "").strip():
             missing.append("event.epp_items")
         else:
             try:
-                native_delivery_items(values["event.epp_items"])
+                if manual:
+                    paper_equipment(values["event.epp_items"])
+                else:
+                    native_delivery_items(values["event.epp_items"])
             except ValueError as exc:
                 errors.append(f"event.epp_items: {exc}")
     missing.extend(f.key for f in content.extra_fields if f.required and not values.get(f.key, "").strip())
@@ -576,6 +610,7 @@ def render_draft(code: str, content: Content) -> bytes:
 
 
 def render_document(code: str, content: Content, *, folio: str = "") -> bytes:
+    validate_design(code, content)
     if code == "irl":
         from .javiera_irl_dpr import components, render
         if _date_errors(code, content):
@@ -599,123 +634,105 @@ def render_document(code: str, content: Content, *, folio: str = "") -> bytes:
         return _render_draft(code, content, folio=folio, fresh_tables=True)
 
 
-def _contract_body(values: dict[str, str]) -> list[str]:
-    """Render the agreed terms as operative clauses, rather than an input summary."""
-    pending = '<span class="missing">Por completar</span>'
-
-    def value(key):
-        raw = values.get(key, "").strip()
-        return _safe(raw) if raw else pending
-
-    def day(key):
-        raw = values.get(key)
-        return date.fromisoformat(raw).strftime("%d/%m/%Y") if raw else pending
-
-    def place(address, commune):
-        return ", ".join(value(key) for key in (address, commune))
-
-    def email(key):
-        return ", correo " + value(key) if values.get(key, "").strip() else ""
-
-    def clause(title, text):
-        return '<h2 class="contract-clause">' + title + '</h2><p class="contract-text">' + text + "</p>"
-
-    workplace = value("site.name") + ", " + value("extra.site_address")
-    amount = values.get("contract.salary", "").replace(".", "").strip()
-    if amount.isascii() and amount.isdecimal() and len(amount) <= 15:
-        amount = "$" + f"{int(amount):,}".replace(",", ".") + " CLP"
-    else:
-        amount = value("contract.salary")
-    kind = values.get("contract.kind")
-    terms = {
-        "plazo_fijo": lambda: "El contrato es a plazo fijo, desde el " + day("contract.start") + " hasta el " + day("contract.end") + ".",
-        "indefinido": lambda: "El contrato es de duración indefinida y las labores comienzan el " + day("contract.start") + ".",
-        "obra_faena": lambda: ("El contrato comienza el " + day("contract.start")
-                              + " y se celebra por la obra o faena individualizada a continuación. El término se determina por la conclusión del trabajo convenido.<br/>"
-                              + value("contract.work_scope_end")),
-    }
-    result = [
-        '<p class="contract-text">En ' + value("extra.contract_city") + ", el " + day("event.date")
-        + ", las partes individualizadas a continuación acuerdan este contrato de trabajo.</p>",
-        '<p class="contract-party"><b>Empleadora.</b> ' + value("employer.name") + ", RUT " + value("employer.rut")
-        + ", representada por " + value("extra.representative_name") + ", RUT " + value("extra.representative_rut")
-        + ", ambos con domicilio para estos efectos en " + place("extra.employer_address", "extra.employer_commune")
-        + email("extra.employer_email") + ".</p>",
-        '<p class="contract-party"><b>Persona trabajadora.</b> ' + value("worker.name") + ", RUT " + value("worker.rut")
-        + ", nacionalidad " + value("extra.worker_nationality") + ", con fecha de nacimiento "
-        + day("extra.worker_birthdate") + ", con domicilio en "
-        + place("extra.worker_address", "extra.worker_commune") + email("extra.worker_email") + ".</p>",
-        clause("Primera. Servicios y lugar de trabajo",
-               "La persona trabajadora prestará servicios como " + value("role") + " en " + workplace
-               + ", bajo la dependencia de la empleadora. Las funciones pactadas son las siguientes.<br/>"
-               + value("contract.service")),
-        clause("Segunda. Jornada de trabajo",
-               "La jornada ordinaria será de " + value("contract.hours")
-               + " horas semanales y se distribuirá de la siguiente manera.<br/>" + value("contract.schedule")),
-        clause("Tercera. Remuneración y pago",
-               "La empleadora pagará un sueldo base de " + amount + ". La periodicidad de pago será "
-               + value("extra.payment_frequency") + " y la forma de pago será " + value("contract.payment_method") + "."),
-        clause("Cuarta. Inicio y duración", terms.get(kind, lambda: "Modalidad " + pending)()),
-    ]
-    result.extend([
-        clause("Quinta. Asistencia, descansos y horas extraordinarias",
-               "La persona trabajadora registrará su asistencia por el medio habilitado por la empleadora. "
-               "Los descansos se otorgarán conforme a la ley y a la jornada pactada. Las horas extraordinarias "
-               "se ajustarán a las causales, límites, formalidades y recargos legales."),
-        clause("Sexta. Seguridad y salud en el trabajo",
-               "La empleadora informará los riesgos antes del inicio de las labores, impartirá la instrucción "
-               "aplicable y proporcionará sin costo los elementos de protección adecuados al riesgo. "
-               "La persona trabajadora seguirá los procedimientos del frente, cuidará el equipo e informará "
-               "de inmediato las condiciones inseguras. Podrá interrumpir el trabajo ante un riesgo grave e inminente en los términos legales."),
-        clause("Séptima. Reglamento y modificaciones",
-               "La empleadora entregará el reglamento interno que corresponda. Las modificaciones pactadas "
-               "se consignarán por escrito y serán suscritas por ambas partes."),
-    ])
-    if values.get("contract.additional_terms", "").strip():
-        result.append(clause("Octava. Otros pactos y beneficios", value("contract.additional_terms")))
-    return result
+def signature_roles(code):
+    return {
+        "irl": (("FIRMA TRABAJADOR", "worker.name"), ("FIRMA DE QUIEN INFORMA", "event.instructor")),
+        "sworn_declaration": (("Representante legal", "extra.representative_name"),),
+        "induction": (("Quien imparte", "event.instructor"), ("Persona participante", "worker.name")),
+        "ppe_delivery": (("Firma del trabajador que recibe", "worker.name"),),
+        "pts": (("Responsable técnico", "event.technical_owner"),),
+        "pts_receipt": (("Quien instruye", "event.instructor"), ("Persona receptora", "worker.name")),
+        "internal_rules_receipt": (("Empleadora", "employer.name"), ("Persona receptora", "worker.name")),
+    }.get(code, (("En representación de la empleadora", "extra.representative_name"),
+                 ("Persona trabajadora", "worker.name")))
 
 
-def _related_instrument(code: str, values: dict[str, str]) -> list[str]:
+TOKEN = re.compile(r"{{([a-z_.]+)}}")
+
+
+def wording_defaults(code):
+    texts = dict(INSTRUMENT_TEXT.get(code, {}))
+    for index, (title, keys) in enumerate(RECORD_GROUPS.get(code, ())):
+        texts[f"group.{index}"] = title
+        for key in keys:
+            texts[key] = DISPLAY_LABELS.get(key, LABELS[key])
+    if code == "irl":
+        from .javiera_irl_dpr import dpr_wording
+        texts.update(dpr_wording())
+        texts.update({"group.0": "Antecedentes de la faena", "worker.name": "Trabajador",
+                      "worker.rut": "RUT", "employer.name": "Entidad empleadora", "site.name": "Obra",
+                      "event.date": "Fecha de información", "employer.rut": "RUT empleadora"})
+    if code == "ppe_delivery":
+        texts["manual"] = "Marca solo los equipos que recibes y firma al final"
+        for index, label in enumerate(("Equipo", "Recibí", "Cantidad", "Modelo / certificado")):
+            texts[f"column.{index}"] = label
+    if code == "pts":
+        texts.update(zip(PTS_OPERATION_FIELDS, ("Plan de emergencia de la faena",
+                                                "Detención y reanudación", "Verificación al cierre")))
+    if code in RECORD_GROUPS:
+        texts["coordination"] = "Puesto y método de trabajo" if code == "irl" else "Coordinación de faena"
+        texts.update({key: LABELS[key] for key in PARTIES})
+    for index, (caption, _) in enumerate(signature_roles(code)):
+        texts[f"signature.{index}"] = caption
+    return texts
+
+
+def validate_design(code, content):
+    defaults = wording_defaults(code)
+    for key, segments in content.wording.items():
+        if key not in defaults or len(segments) != len(TOKEN.findall(defaults[key])) + 1:
+            raise ValueError("Vuelve a abrir el formato para recuperar los datos automáticos.")
+        if sum(map(len, segments)) > 5000 or (len(segments) == 1 and not segments[0].strip()):
+            raise ValueError("Completa los textos del formato. Máximo 5.000 caracteres por apartado.")
+        if key.startswith("signature.") and ("\n" in segments[0] or fitz.get_text_length(segments[0], fontsize=8.6) > 213):
+            raise ValueError("Acorta el título de la firma para que quepa en una línea.")
+    if content.equipment:
+        if code != "ppe_delivery" or any(len(name.splitlines()) != 1 for name in content.equipment):
+            raise ValueError("Indica un equipo por línea.")
+        paper_equipment("\n".join("[ ] " + name for name in content.equipment))
+
+
+def _instrument_body(code, values, wording):
+    contract = code == "labor_contract"
     def display(key):
+        raw = values.get(key, "").strip()
+        if key in ("extra.employer_email", "extra.worker_email"):
+            return ", correo " + _safe(raw) if raw else ""
+        if not contract and key == "extra.representative_rut":
+            return ", RUT " + _safe(raw) if raw else ""
+        if key == "contract.salary":
+            amount = raw.replace(".", "")
+            if amount.isascii() and amount.isdecimal() and len(amount) <= 15:
+                return "$" + f"{int(amount):,}".replace(",", ".") + " CLP"
         return _print_field(values, key)
 
-    def paragraph(text):
-        return '<p class="contract-text">' + text + "</p>"
+    texts = INSTRUMENT_TEXT[code]
+    def render(key):
+        parts = TOKEN.split(texts[key])
+        segments = wording.get(key, parts[::2])
+        return "".join(display(part) if i % 2 else _safe(segments[i // 2]) for i, part in enumerate(parts))
 
-    employer = display("employer.name") + ", RUT " + display("employer.rut")
-    representative = display("extra.representative_name")
-    if values.get("extra.representative_rut"):
-        representative += ", RUT " + display("extra.representative_rut")
-    destination = display("site.name") + ", " + display("extra.site_address")
-    if code == "sworn_declaration":
-        return [
-            paragraph("Con fecha " + display("event.date") + ", yo, " + representative
-                      + ", en representación de " + employer + ", declaro bajo juramento que la empresa "
-                      "no tuvo personal prestando servicios en " + destination + " durante "
-                      + display("extra.declaration_period") + "."),
-            paragraph("<b>Destinataria.</b> " + display("extra.principal_company") + ", RUT "
-                      + display("extra.principal_rut") + "."),
-            paragraph("<b>Motivo consignado.</b> " + display("contract.declaration_reason")),
-            paragraph("<b>Registros revisados.</b> " + display("event.declaration_evidence")),
-        ]
-    result = [
-        paragraph("Con fecha " + display("event.date") + ", comparecen " + employer + ", representada por "
-                  + representative + ", y " + display("worker.name") + ", RUT " + display("worker.rut")
-                  + ". Las partes acuerdan modificar el contrato individualizado a continuación."),
-        paragraph("<b>Contrato original.</b> " + display("contract.original_ref")),
-    ]
-    if code == "transfer_addendum":
-        result.append(paragraph("<b>Primera. Lugar de prestación.</b> A contar del " + display("contract.transfer_date")
-                                + ", la persona trabajadora prestará servicios como " + display("role")
-                                + " en " + destination + ". El lugar anterior era " + display("contract.origin") + "."))
-        result.append(paragraph("<b>Información preventiva.</b> Antes de iniciar labores en el nuevo frente, la "
-                                "empleadora informará los riesgos y medidas aplicables y coordinará las interferencias de la faena."))
-    else:
-        result.append(paragraph("<b>Primera. Prórroga.</b> El contrato a plazo fijo iniciado el " + display("contract.start")
-                                + ", con vencimiento original el " + display("contract.end") + ", se prorroga "
-                                "por primera vez hasta el " + display("contract.new_end") + "."))
-    result.append(paragraph("<b>Segunda. Estipulaciones vigentes.</b> Las demás cláusulas del contrato se mantienen vigentes."))
+    keys = [key for key in texts if not key.endswith("_title") and key != "copies"]
+    if contract:
+        kind = values.get("contract.kind")
+        duration = kind if kind in CHOICES["contract.kind"] else "plazo_fijo"
+        keys = ["intro", "employer", "worker", "service", "hours", "pay", duration,
+                "attendance", "safety", "rules"]
+        if values.get("contract.additional_terms", "").strip():
+            keys.append("additional")
+    result = []
+    for key in keys:
+        title = render(key + "_title") if key + "_title" in texts else ""
+        text = render(key)
+        if contract and key == duration and kind not in CHOICES["contract.kind"]:
+            text = 'Modalidad <span class="missing">Por completar</span>'
+        party = contract and key in ("employer", "worker")
+        if title and contract and not party:
+            result.append('<h2 class="contract-clause">' + title + '</h2>')
+        elif title:
+            text = "<b>" + title + "</b> " + text
+        style = "contract-party" if party else "contract-text"
+        result.append(f'<p class="{style}">' + text + "</p>")
     return result
 
 
@@ -730,21 +747,33 @@ def _print_field(values, key):
     return _safe(raw)
 
 
-def _record_fields(code, values):
+def _record_fields(code, values, labels):
     parts = []
-    for title, keys in RECORD_GROUPS[code]:
-        parts.append('<h2>' + title + '</h2>')
+    manual = code == "ppe_delivery" and values.get("event.epp_items", "").startswith("[ ]")
+    for index, (title, keys) in enumerate(RECORD_GROUPS[code]):
+        if manual and "event.epp_items" in keys:
+            heading = labels["manual"]
+        else:
+            heading = labels[f"group.{index}"]
+        parts.append('<h2>' + _safe(heading) + '</h2>')
         if code == "pts" and title == "Control del procedimiento":
             parts.append('<table class="compact">')
             for i in range(0, len(keys), 2):
                 cells = [
-                    '<td width="50%"><b>' + LABELS[key] + '.</b> ' + _print_field(values, key) + '</td>'
+                    '<td width="50%"><b>' + _safe(labels[key]) + '.</b> ' + _print_field(values, key) + '</td>'
                     for key in keys[i:i+2]
                 ]
                 parts.append("<tr>" + "".join(cells) + ("<td></td>" if len(cells) == 1 else "") + "</tr>")
             parts.append("</table>")
             continue
         for key in keys:
+            if manual and key == "event.epp_items":
+                equipment = paper_equipment(values[key])
+                parts.extend(_table_parts([[labels[f"column.{i}"] for i in range(4)],
+                                           *[[name, "[\u00a0\u00a0\u00a0\u00a0\u00a0]", "", ""] for name in equipment]]))
+                continue
+            if code == "ppe_delivery" and key in OPTIONAL[code] and not values.get(key, "").strip():
+                continue
             if key == "event.epp_items" and values.get(key):
                 try:
                     equipment = native_delivery_items(values[key])
@@ -755,12 +784,12 @@ def _record_fields(code, values):
                     table.extend([[item, str(count)] for count, item in equipment])
                     parts.extend(_table_parts(table))
                     continue
-            label = DISPLAY_LABELS.get(key, LABELS[key])
+            label = labels[key]
             parts.append('<p><b>' + _safe(label) + '.</b> ' + _print_field(values, key) + '</p>')
     parties = [key for key in PARTIES if values.get(key, "").strip()]
     if parties:
-        parts.append('<h2>Coordinación de faena</h2>')
-        parts.extend('<p><b>' + LABELS[key] + '.</b> ' + _print_field(values, key) + '</p>' for key in parties)
+        parts.append('<h2>' + _safe(labels['coordination']) + '</h2>')
+        parts.extend('<p><b>' + _safe(labels[key]) + '.</b> ' + _print_field(values, key) + '</p>' for key in parties)
     return parts
 
 
@@ -776,12 +805,12 @@ def _render_draft(code: str, content: Content, *, folio: str, fresh_tables: bool
     for key, choices in CHOICES.items():
         if values.get(key) in choices:
             values[key] = choices[values[key]]
-    if code == "labor_contract":
-        parts.extend(_contract_body(content.values))
-    elif instrument:
-        parts.extend(_related_instrument(code, values))
+    labels = wording_defaults(code)
+    labels.update({key: parts[0] for key, parts in content.wording.items() if len(parts) == 1})
+    if instrument:
+        parts.extend(_instrument_body(code, content.values, content.wording))
     else:
-        parts.extend(_record_fields(code, values))
+        parts.extend(_record_fields(code, values, labels))
     if content.extra_fields:
         parts.append('<h2>Datos adicionales</h2><table class="facts">')
         for extra in content.extra_fields:
@@ -819,21 +848,19 @@ def _render_draft(code: str, content: Content, *, folio: str, fresh_tables: bool
         else:
             parts.extend(_table_parts(block.rows))
     if code == "pts":
-        for title, key in zip(
-            ("Plan de emergencia de la faena", "Detención y reanudación", "Verificación al cierre"),
-            PTS_OPERATION_FIELDS,
-        ):
+        for key in PTS_OPERATION_FIELDS:
+            title = _safe(labels[key])
             if len(values.get(key, "")) <= 380:
                 parts.append('<table class="operational"><tr><td><b>' + title + '</b><br/>'
                              + _print_field(values, key) + '</td></tr></table>')
             else:
                 parts.append('<h2 class="block-heading">' + title + '</h2><p>' + _print_field(values, key) + '</p>')
     if instrument and code != "sworn_declaration":
-        parts.append('<p class="contract-text">Se firma en dos ejemplares de igual tenor. Cada parte conserva el suyo.</p>')
+        parts.append('<p class="contract-text">' + _safe(labels["copies"]) + '</p>')
     if content.footer.strip():
         parts.append('<p class="document-footer">'+_safe(content.footer)+'</p>')
     body = '<body class="formal-contract">' if instrument else "<body>"
-    story = fitz.Story(html="<html>"+body+"".join(parts)+"</body></html>", user_css=PDF_CSS)
+    story = fitz.Story(html="<html>"+body+"".join(parts)+"</body></html>", user_css=PDF_CSS + content.style.css())
     a4 = fitz.paper_rect("a4")
     margin = 54 if instrument else 48
     area = fitz.Rect(margin, 70 if instrument else 76, a4.width-margin, a4.height-60)
@@ -855,7 +882,7 @@ def _render_draft(code: str, content: Content, *, folio: str, fresh_tables: bool
         with fitz.open(target) as pdf:
             # A cropped cell may disappear entirely from get_text("blocks").
             # Verify actual printed content before adding page numbers or notices.
-            expected = _glyphs(unescape(re.sub(r"<[^>]*>", "", "".join(parts))))
+            expected = _glyphs(unescape(re.sub(r"<[^<>]*>", "", "".join(parts))))
             actual = _glyphs("".join(page.get_text() for page in pdf))
             if expected != actual:
                 raise _PdfParityError("El PDF perdería contenido. Revisa la tabla y los caracteres especiales.")
@@ -875,16 +902,8 @@ def _render_draft(code: str, content: Content, *, folio: str, fresh_tables: bool
                             raise ValueError("El dato supera el espacio disponible para identificar la hoja de firmas.")
                         y += 23
                 y += 58
-            roles = {
-                "sworn_declaration": (("Representante legal", "extra.representative_name"),),
-                "induction": (("Quien imparte", "event.instructor"), ("Persona participante", "worker.name")),
-                "ppe_delivery": (("Quien entrega", "event.epp_delivered_by"), ("Persona receptora", "worker.name")),
-                "pts": (("Responsable técnico", "event.technical_owner"),),
-                "pts_receipt": (("Quien instruye", "event.instructor"), ("Persona receptora", "worker.name")),
-                "internal_rules_receipt": (("Empleadora", "employer.name"), ("Persona receptora", "worker.name")),
-            }.get(code, (("En representación de la empleadora", "extra.representative_name"),
-                         ("Persona trabajadora", "worker.name")))
-            for x, (caption, key) in zip((margin, 326), roles):
+            for i, (x, (_, key)) in enumerate(zip((margin, 326), signature_roles(code))):
+                caption = labels[f"signature.{i}"]
                 last.draw_line((x, y), (x + 213, y), color=ink, width=.6)
                 last.insert_text((x, y+14), caption, fontsize=8.6, color=ink)
                 name = content.values.get(key, "").strip()

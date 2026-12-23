@@ -193,7 +193,7 @@ class Sheet:
         self.name(79, caption)
         return self.text(L, 99, title, 26, "tiro", NAVY) + 14
 
-    def paint(self, doc):
+    def paint(self, doc, accent=None):
         page = doc.new_page(width=612, height=792)
         expected = []
         writer = None
@@ -203,6 +203,8 @@ class Sheet:
                 page.draw_rect(item[1], color=None, fill=item[2])
             else:
                 _, point, row, face, size, color = item
+                if accent and color in (NAVY, TEAL):
+                    color = tuple(int(accent[i:i+2], 16) / 255 for i in (1, 3, 5))
                 if writer is None or previous != color:
                     if writer is not None:
                         writer.write_text(page, color=previous)
@@ -281,17 +283,49 @@ def _fit(draw, maximum=11, minimum=8):
     )
 
 
-def cover(s, z, v, work):
-    s.text(L, 110, "Información de riesgos laborales", 28, "tibo", NAVY, 520)
+def dpr_wording():
+    texts = {"intro": DATA["intro"], "notice": DATA["notice"], "declaration": DATA["declaration"]}
+    for group in ("basis", "duties"):
+        texts.update({f"{group}.{i}": value for i, value in enumerate(DATA[group])})
+    for i, rule in enumerate(DATA["rules"]):
+        texts.update({f"rule.{i}.{j}": value for j, value in enumerate(rule)})
+    texts.update({f"product.{i}": label for i, label in enumerate(PRODUCT)})
+    texts.update({
+        "cover.identification": "IDENTIFICACIÓN",
+        "cover.norms": "MARCO NORMATIVO",
+        "job.specialty": "Especialidad evaluada de riesgos",
+        "job.description": "Descripción del cargo",
+        "job.area": "a) Espacio de trabajo",
+        "job.environment": "b) Condiciones ambientales del puesto",
+        "job.order": "c) Orden y aseo del puesto",
+        "job.tools": "d) Máquinas y herramientas que se deberán emplear",
+        "risk.title": "Riesgos y medidas preventivas",
+        "risk.hazard": "Riesgos detectados",
+        "risk.harm": "Consecuencias potenciales",
+        "risk.measure": "Medidas preventivas obligatorias",
+        "products.title": "Productos y sustancias a manipular",
+        "sign.title": "Constancia de recepción",
+        "sign.duty": "Obligaciones preventivas del trabajador",
+        "sign.role": "Cargo informado"
+    })
+    return texts
+
+
+def cover(s, z, v, content, texts):
+    if s.text(L, 110, content.title, 28, "tibo", NAVY, 520) > 152:
+        raise ValueError("Acorta el título de la portada del IRL.")
     s.text(L, 152, v("role"), 13, "hebo", MUTED, 520)
     s.text(L, 178, "DECRETO SUPREMO N° 44", 8.5, "hebo", TEAL)
     s.rule(205)
-    s.name(222, "IDENTIFICACIÓN")
+    s.name(222, texts["cover.identification"])
+    def label_for(key, default):
+        return content.wording.get(key, [default])[0]
+
     y = 250
     for label, value, label2, value2 in (
-        ("Trabajador", v("worker.name"), "RUT", v("worker.rut")),
-        ("Entidad empleadora", v("employer.name"), "RUT empleadora", v("employer.rut")),
-        ("Cargo", v("role"), "Fecha de información", v("event.date")),
+        (label_for("worker.name", "Trabajador"), v("worker.name"), label_for("worker.rut", "RUT"), v("worker.rut")),
+        (label_for("employer.name", "Entidad empleadora"), v("employer.name"), label_for("employer.rut", "RUT empleadora"), v("employer.rut")),
+        (label_for("role", "Cargo"), v("role"), label_for("event.date", "Fecha de información"), v("event.date")),
     ):
         ends = []
         for x, k, t, w in [(L, label, value, 334), (408, label2, value2, 158)]:
@@ -301,12 +335,12 @@ def cover(s, z, v, work):
         s.rule(y)
         y += 10
     y += 10
-    s.name(y, "MARCO NORMATIVO")
+    s.name(y, texts["cover.norms"])
     y = (
         s.text(
             L,
             y + 21,
-            DATA["intro"].rstrip(".") + " " + v("role") + ".",
+            texts["intro"].rstrip(".") + " " + v("role") + ".",
             z,
             "helv",
             INK,
@@ -319,29 +353,29 @@ def cover(s, z, v, work):
         return y + 135
     s.rect(L, y, 520, 135, PALE)
     s.rect(L, y, 2.5, 135, TEAL)
-    y = s.text(62, y + 11, DATA["basis"][0], z - 0.5, "hebo", TEAL, 486) + 8
-    return s.text(62, y, DATA["basis"][1], z + 1, "tiit", NAVY, 486, 1.27) + 10
+    y = s.text(62, y + 11, texts["basis.0"], z - 0.5, "hebo", TEAL, 486) + 8
+    return s.text(62, y, texts["basis.1"], z + 1, "tiit", NAVY, 486, 1.27) + 10
 
 
-def job_page(s, z, v, work, notes, content):
+def job_page(s, z, v, work, notes, content, texts):
     y = s.heading(
-        "Puesto y método de trabajo",
+        content.wording.get("coordination", ["Puesto y método de trabajo"])[0],
         "01    /    RIESGOS INHERENTES A LA ACTIVIDAD REALIZADA",
     )
     y = (
         s.text(
-            L, y, "Especialidad evaluada de riesgos   /   " + v("role"), z, "hebo", NAVY
+            L, y, texts["job.specialty"] + "   /   " + v("role"), z, "hebo", NAVY
         )
         + 3
     )
-    y = s.text(L, y, "Obra   /   " + v("site.name"), z, "helv", MUTED) + 11
+    y = s.text(L, y, content.wording.get("site.name", ["Obra"])[0] + "   /   " + v("site.name"), z, "helv", MUTED) + 11
     for label, desc in zip(
         (
-            "Descripción del cargo",
-            "a) Espacio de trabajo",
-            "b) Condiciones ambientales del puesto",
-            "c) Orden y aseo del puesto",
-            "d) Máquinas y herramientas que se deberán emplear",
+            texts["job.description"],
+            texts["job.area"],
+            texts["job.environment"],
+            texts["job.order"],
+            texts["job.tools"],
         ),
         work,
     ):
@@ -364,21 +398,21 @@ def job_page(s, z, v, work, notes, content):
     return y
 
 
-def risk_page(s, z, rows, start):
-    y = s.heading("Riesgos y medidas preventivas", "02    /    ACTIVIDADES DEL CARGO")
+def risk_page(s, z, rows, start, texts):
+    y = s.heading(texts["risk.title"], "02    /    ACTIVIDADES DEL CARGO")
     for j, (activity, hazard, harm, measure) in enumerate(rows):
         s.rule(y)
         s.text(L, y + 8, f"{start + j + 1:02}", 18, "tiro", BRASS)
         y = s.text(82, y + 10, activity, z + 2, "hebo", NAVY, 484) + 7
         ends = []
         for x, label, body in [
-            (82, "Riesgos detectados", hazard),
-            (331, "Consecuencias potenciales", harm),
+            (82, texts["risk.hazard"], hazard),
+            (331, texts["risk.harm"], harm),
         ]:
             s.text(x, y, label.upper(), 8, "hebo", MUTED, 235)
             ends.append(s.text(x, y + 13, body, z, "helv", INK, 235))
         y = max(ends) + 7
-        label = "Medidas preventivas obligatorias"
+        label = texts["risk.measure"]
         height = len(lines(measure, 459, FACES["helv"], z)) * z * 1.29 + 29
         s.rect(82, y, 484, height, PALE)
         s.rect(82, y, 2, height, TEAL)
@@ -387,17 +421,17 @@ def risk_page(s, z, rows, start):
     return y - 4
 
 
-def products(s, z, hds):
+def products(s, z, hds, texts):
     y = s.heading(
-        "Productos y sustancias a manipular",
+        texts["products.title"],
         "03    /    CARACTERÍSTICAS Y FICHAS DE SEGURIDAD",
     )
-    for i, (title, value) in enumerate(zip(PRODUCT, hds)):
+    for i, value in enumerate(hds):
         s.rule(y)
         s.text(L, y + 6, chr(97 + i) + ")", z, "hebo", BRASS)
         y = (
             max(
-                s.text(66, y + 6, title, z, "hebo", NAVY, 164),
+                s.text(66, y + 6, texts[f"product.{i}"], z, "hebo", NAVY, 164),
                 s.text(243, y + 6, value, z, "helv", INK, 323),
             )
             + 7
@@ -407,7 +441,7 @@ def products(s, z, hds):
 
 
 def evidence(s, z, content, v):
-    y = s.heading("Antecedentes de la faena", "04    /    INFORMACIÓN Y COORDINACIÓN")
+    y = s.heading(content.wording.get("group.0", ["Antecedentes de la faena"])[0], "04    /    INFORMACIÓN Y COORDINACIÓN")
     fields = [
         ("Inicio efectivo de las labores", "event.effective_start_date"),
         ("Frente de trabajo", "event.work_front"),
@@ -426,17 +460,17 @@ def evidence(s, z, content, v):
             fields.append((label, key))
     for label, key in fields:
         s.rule(y)
-        y = s.text(L, y + 7, label, z, "hebo", TEAL, 520) + 3
+        y = s.text(L, y + 7, content.wording.get(key, [label])[0], z, "hebo", TEAL, 520) + 3
         y = s.text(L, y, v(key), z, "helv", INK, 520, 1.25) + 9
     return y
 
 
-def rules(s, z, first, last, title):
+def rules(s, z, first, last, title, texts):
     y = s.heading(title, "05    /    NORMAS GENERALES DE SEGURIDAD")
     if first == 1:
-        y = s.text(L, y, DATA["notice"], z, "tiit", INK, 520, 1.33) + 14
+        y = s.text(L, y, texts["notice"], z, "tiit", INK, 520, 1.33) + 14
     for number in range(first, last + 1):
-        heading, *items = DATA["rules"][number - 1]
+        heading, *items = [texts[f"rule.{number-1}.{j}"] for j in range(len(DATA["rules"][number-1]))]
         s.rule(y)
         s.tick(L, y + 13)
         y = s.text(73, y + 10, f"{number}.- {heading}", z + 0.8, "hebo", NAVY, 493) + 7
@@ -447,20 +481,21 @@ def rules(s, z, first, last, title):
     return y - 6
 
 
-def sign(s, z, v):
-    y = s.heading("Constancia de recepción", "06    /    DECLARACIÓN Y FIRMA")
-    y = s.text(L, y, "Obligaciones preventivas del trabajador", 14, "tibo", NAVY) + 10
-    for duty in DATA["duties"]:
+def sign(s, z, v, texts):
+    y = s.heading(texts["sign.title"], "06    /    DECLARACIÓN Y FIRMA")
+    y = s.text(L, y, texts["sign.duty"], 14, "tibo", NAVY) + 10
+    for i in range(len(DATA["duties"])):
+        duty = texts[f"duties.{i}"]
         s.rect(48, y + 5, 3, 3, BRASS)
         y = s.text(61, y, duty, z, "helv", INK, 505, 1.35) + 6
     y += 14
     s.rule(y)
-    y = s.text(L, y + 16, DATA["declaration"], z, "helv", INK) + 13
-    y = s.text(L, y, "Cargo informado: " + v("role"), z, "hebo", NAVY) + 10
+    y = s.text(L, y + 16, texts["declaration"], z, "helv", INK) + 13
+    y = s.text(L, y, texts["sign.role"] + ": " + v("role"), z, "hebo", NAVY) + 10
     y = max(y + 65, 586)
     for x, caption, name in [
-        (L, "FIRMA TRABAJADOR", v("worker.name")),
-        (315, "FIRMA DE QUIEN INFORMA", v("event.instructor")),
+        (L, texts.get("signature.0", "FIRMA TRABAJADOR"), v("worker.name")),
+        (315, texts.get("signature.1", "FIRMA DE QUIEN INFORMA"), v("event.instructor")),
     ]:
         s.rule(y, x, 248, NAVY)
         s.text(x, y + 9, caption, 8.4, "hebo", TEAL)
@@ -479,9 +514,11 @@ def render(content, folio):
             return date.fromisoformat(value).strftime("%d/%m/%Y")
         return value or "Pendiente"
 
+    texts = dpr_wording()
+    texts.update({key: parts[0] for key, parts in content.wording.items()})
     sheets = [
-        _fit(lambda s, z: cover(s, z, field, work)),
-        _fit(lambda s, z: job_page(s, z, field, work, notes, content)),
+        _fit(lambda s, z: cover(s, z, field, content, texts)),
+        _fit(lambda s, z: job_page(s, z, field, work, notes, content, texts)),
     ]
     count = (len(rows) + 3) // 4
     start = 0
@@ -490,7 +527,7 @@ def render(content, folio):
         sheets.append(
             _fit(
                 lambda s, z, start=start, end=end: risk_page(
-                    s, z, rows[start:end], start
+                    s, z, rows[start:end], start, texts
                 ),
                 11,
                 7.5,
@@ -498,7 +535,7 @@ def render(content, folio):
         )
         start = end
     sheets.extend([
-        _fit(lambda s, z: products(s, z, hds)),
+        _fit(lambda s, z: products(s, z, hds, texts)),
         _fit(lambda s, z: evidence(s, z, content, field)),
     ])
     for first, last, title in [
@@ -509,16 +546,16 @@ def render(content, folio):
         sheets.append(
             _fit(
                 lambda s, z, first=first, last=last, title=title: rules(
-                    s, z, first, last, title
+                    s, z, first, last, title, texts
                 ),
                 11.5,
             )
         )
-    sheets.append(_fit(lambda s, z: sign(s, z, field)))
+    sheets.append(_fit(lambda s, z: sign(s, z, field, texts)))
     with fitz.open() as doc:
         for num, sheet in enumerate(sheets, 1):
             _frame(sheet, num, len(sheets), content, folio)
-            sheet.paint(doc)
+            sheet.paint(doc, content.style.accent)
         doc.set_metadata(
             {"title": content.title, "subject": "DPR-IRL-03 · Versión 9.1"}
         )

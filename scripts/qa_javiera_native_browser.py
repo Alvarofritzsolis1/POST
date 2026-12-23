@@ -43,9 +43,10 @@ def check(browser, base, output):
     for width in (1440, 390):
         second.set_viewport_size({"width": width, "height": 844})
         second.goto(base + "/proyecto-javiera?modo=simple", wait_until="domcontentloaded")
+        studio(second).get_by_role("button", name=re.compile("^No, ya está registrado")).click()
         cards = studio(second).locator(".js-doc-grid label")
         expect(cards).to_have_count(10, timeout=15000)
-        proceed = studio(second).get_by_role("button", name="Continuar", exact=True)
+        proceed = studio(second).get_by_role("button", name=re.compile(r"^Continuar"))
         expect(proceed).to_be_disabled()
         irl = cards.filter(has_text="Información de riesgos laborales").get_by_role("checkbox")
         irl.focus()
@@ -54,9 +55,9 @@ def check(browser, base, output):
         assert second.evaluate("document.documentElement.scrollWidth <= innerWidth")
         second.screenshot(path=output / f"irl-{width}.png", full_page=True)
         proceed.click()
-        second.get_by_placeholder("Buscar expediente…").fill(b["name"])
-        expect(studio(second).get_by_role("radio")).to_have_count(1)
-        expect(studio(second).get_by_role("radio")).to_have_accessible_name(
+        second.get_by_placeholder("Buscar trabajador").fill(b["name"])
+        expect(studio(second).locator(".js-person")).to_have_count(1)
+        expect(studio(second).locator(".js-person")).to_have_accessible_name(
             re.compile(b["name"]))
     print("PASS JAVIERA: two sessions, revision conflicts, PDF, IRL, keyboard and mobile")
 

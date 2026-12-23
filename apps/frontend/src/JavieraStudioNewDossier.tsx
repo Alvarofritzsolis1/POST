@@ -9,10 +9,10 @@ const empty:Sources={sites:[],companies:[],operational_companies:[],people:[],op
 const post=<T,>(endpoint:string,data:unknown)=>request<T>(path+endpoint,{method:"POST",body:JSON.stringify(data)});
 const err=(e:unknown)=>e instanceof Error?e.message:String(e);
 
-export default function JavieraStudioNewDossier({selected,needsRole,onOpen,onCancel}:{selected:string[];needsRole:boolean;onOpen:(d:Dossier)=>void;onCancel:()=>void}){
+export default function JavieraStudioNewDossier({selected,needsRole,onOpen,onCancel,initialSite,newWorker}:{initialSite:string;newWorker:boolean;selected:string[];needsRole:boolean;onOpen:(d:Dossier)=>void;onCancel:()=>void}){
   const formId=useId();
   const [sources,setSources]=useState(empty);
-  const [site,setSite]=useState("");
+  const [site,setSite]=useState(initialSite);
   const [companyChoice,setCompanyChoice]=useState("");
   const [companyName,setCompanyName]=useState("");
   const [companyRut,setCompanyRut]=useState("");
@@ -31,7 +31,7 @@ export default function JavieraStudioNewDossier({selected,needsRole,onOpen,onCan
   const [error,setError]=useState("");
   const [sourceReady,setSourceReady]=useState(false);
   const [retry,setRetry]=useState(0);
-  const dirty=!!(site||companyChoice||personChoice||role||parent||principal||principalRut||parentRut);
+  const dirty=!!(companyChoice||personChoice||role||parent||principal||principalRut||parentRut);
   useEffect(()=>{
     if(!dirty)return;
     const warn=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue=""};
@@ -39,16 +39,17 @@ export default function JavieraStudioNewDossier({selected,needsRole,onOpen,onCan
     return()=>window.removeEventListener("beforeunload",warn);
   },[dirty]);
   const declaration=selected.includes("sworn_declaration");
-  useEffect(()=>{let active=true;setBusy(true);setSourceReady(false);setError("");request<Sources>(path+"/sources"+(site?"?site_id="+encodeURIComponent(site):"")).then(d=>{if(active){setSources(d);setSourceReady(true)}}).catch(e=>{if(active)setError(err(e))}).finally(()=>{if(active)setBusy(false)});return()=>{active=false}},[site,retry]);
+  useEffect(()=>{let active=true;setBusy(true);setSourceReady(false);setError("");request<Sources>(path+"/sources"+(site?"?site_id="+encodeURIComponent(site):"")).then(d=>{if(active){if(!site&&d.sites.length===1){setSite(d.sites[0].id);return}
+      setSources(d);setSourceReady(true)}}).catch(e=>{if(active)setError(err(e))}).finally(()=>{if(active)setBusy(false)});return()=>{active=false}},[site,retry]);
   const resetCompany=()=>{setRole("");setRelationship("contractor");setParent("");setParentRut("");setPrincipal("");setPrincipalRut("");setError("");setCompany(null);setCompanyChoice("");setCompanyName("");setCompanyRut("");setPeople([]);setPersonChoice("");setPersonName("");setPersonRut("")};
-  const saveCompany=async()=>{
-    if(!sourceReady||!site||!companyChoice||busy)return;
+  const saveCompany=async(choice=companyChoice)=>{
+    if(!sourceReady||!site||!choice||busy)return;
     setBusy(true);setError("");
     try{
-      const [origin,id]=companyChoice.split(":");
+      const [origin,id]=choice.split(":");
       const saved=await post<Identity>("/companies",{site_id:site,origin,source_id:id||null,name:origin==="new"?companyName.trim():"",rut:origin==="new"?companyRut.trim():"",details:{}});
       const list=await request<Sources>(path+"/sources?site_id="+encodeURIComponent(site)+"&company_id="+encodeURIComponent(saved.id));
-      setPeople([...list.people,...list.operational_people]);setCompany(saved);
+      setPeople([...list.people,...list.operational_people]);setCompany(saved);if(!declaration&&newWorker)setPersonChoice("new");
     }catch(e){setError(err(e))}finally{setBusy(false)}
   };
   const finish=async()=>{
@@ -77,7 +78,7 @@ export default function JavieraStudioNewDossier({selected,needsRole,onOpen,onCan
     }catch(e){setError(err(e))}finally{setBusy(false)}
   };
   return <div className="js-panel" style={{marginTop:12}}>
-    <div className="js-work-head"><div><h2>Nuevo expediente documental</h2><p>No da de alta empresas ni trabajadores en la dotación operativa.</p></div><button disabled={busy} onClick={()=>{if(!dirty||window.confirm("¿Salir del alta y descartar los cambios pendientes? Las fichas ya creadas se conservarán."))onCancel()}}>Cancelar</button></div>
+    <div className="js-work-head"><div><h2>{declaration?"Datos de la empresa":!company?"¿En qué empresa trabaja?":"¿Quién es el trabajador?"}</h2><p>Estos datos se usan solo para preparar los documentos.</p></div><button disabled={busy} onClick={()=>{if(!dirty||window.confirm("¿Salir del alta y descartar los cambios pendientes? Las fichas ya creadas se conservarán."))onCancel()}}>Cancelar</button></div>
     {error&&<div className="js-error" role="alert">{error}</div>}
     {!sourceReady&&!busy&&<button onClick={()=>setRetry(n=>n+1)}>Volver a cargar las opciones</button>}
     <fieldset className="js-fieldset" disabled={busy||!sourceReady} aria-busy={busy}>
@@ -91,7 +92,10 @@ export default function JavieraStudioNewDossier({selected,needsRole,onOpen,onCan
       </div>
       {site&&sourceReady&&<div className="js-form-label">
         <label htmlFor={formId+"-company"}>Empresa</label>
-        <select id={formId+"-company"} disabled={busy} value={companyChoice} onChange={e=>setCompanyChoice(e.target.value)}>
+        <select id={formId+"-company"} disabled={busy} value={companyChoice} onChange={e=>{
+          const next=e.target.value;setCompanyChoice(next);
+          if(next&&next!=="new")void saveCompany(next);
+        }}>
           <option value="">Seleccionar contratista</option>
           {sources.companies.map(x=><option key={x.origin+x.id} value={x.origin+":"+x.id}>{x.name} · ficha documental</option>)}
           {sources.operational_companies.map(x=><option key={x.origin+x.id} value={x.origin+":"+x.id}>{x.name} · existente en obra</option>)}
@@ -99,20 +103,24 @@ export default function JavieraStudioNewDossier({selected,needsRole,onOpen,onCan
         </select>
       </div>}
       {companyChoice==="new"&&<><label className="js-form-label">Razón social<input value={companyName} onChange={e=>setCompanyName(e.target.value)} placeholder="Nombre de empresa"/></label><label className="js-form-label">RUT empresa (si falta, se marcará después)<input value={companyRut} onChange={e=>setCompanyRut(e.target.value)}/></label></>}
-    </div><button className="primary" disabled={busy||!site||!companyChoice||(companyChoice==="new"&&companyName.trim().length<2)} onClick={()=>void saveCompany()}>Continuar con empresa</button></>:<>
+    </div>{companyChoice&&<button className="primary" disabled={busy||!site||!companyChoice||(companyChoice==="new"&&companyName.trim().length<2)} onClick={()=>void saveCompany()}>{companyChoice==="new"?"Guardar empresa":"Continuar"}</button>}</>:<>
     <div className="js-info"><strong>{sources.sites.find(s=>s.id===site)?.name} · {company.name}</strong> <button disabled={busy} onClick={()=>{if(!(personChoice||role||parent)||window.confirm("¿Cambiar de empresa y descartar los datos pendientes del trabajador?"))resetCompany()}}>Cambiar</button></div>
     <div className="js-fields">{!declaration&&<>
-      <div className="js-form-label">
+      {personChoice!=="new"?<div className="js-form-label">
         <label htmlFor={formId+"-person"}>Trabajador</label>
         <select id={formId+"-person"} disabled={busy} value={personChoice} onChange={e=>{setPersonChoice(e.target.value);setRole("")}}>
           <option value="">Seleccionar trabajador</option>
           {people.map(x=><option key={x.origin+x.id} value={x.origin+":"+x.id}>{x.name} · {x.rut||"sin RUT"} · {x.origin==="documentary"?"documental":"obra"}</option>)}
           <option value="new">+ Nuevo trabajador</option>
         </select>
-      </div>
+      </div>:people.length>0&&<button type="button" onClick={()=>setPersonChoice("")}>Elegir trabajador registrado</button>}
       {personChoice==="new"&&<><label className="js-form-label">Nombre completo<input value={personName} onChange={e=>setPersonName(e.target.value)}/></label><label className="js-form-label">RUT trabajador<input value={personRut} onChange={e=>setPersonRut(e.target.value)}/></label></>}
-      {needsRole&&<label className="js-form-label">Cargo<input maxLength={160} value={role} onChange={e=>setRole(e.target.value)} placeholder="Ej. Carpintero"/></label>}
     </>}
+      {needsRole&&<label className="js-form-label">{declaration?"Cargo del formato (opcional)":"Cargo"}<input maxLength={160} value={role} onChange={e=>setRole(e.target.value)} placeholder="Ej. Carpintero"/></label>}
+    </div>
+    <details open={relationship==="subcontractor"||undefined}>
+      <summary>{relationship==="contractor"?"Contratista":"Subcontratista"} · Cambiar relación o indicar mandante</summary>
+      <div className="js-fields">
       <div className="js-form-label">
         <label htmlFor={formId+"-relationship"}>Relación contractual</label>
         <select id={formId+"-relationship"} value={relationship} onChange={e=>setRelationship(e.target.value)}>
@@ -126,7 +134,7 @@ export default function JavieraStudioNewDossier({selected,needsRole,onOpen,onCan
         <label className="js-form-label">Contratista que encarga la subcontrata<input value={parent} onChange={e=>setParent(e.target.value)}/></label>
         <label className="js-form-label">RUT de ese contratista<input value={parentRut} onChange={e=>setParentRut(e.target.value)}/></label>
       </>}
-    </div><button className="primary" disabled={busy||(!declaration&&(!personChoice||(personChoice==="new"&&personName.trim().length<2)))||(relationship==="subcontractor"&&!parent.trim())} onClick={()=>void finish()}>Abrir expediente</button></>}
+    </div></details><button className="primary" disabled={busy||(!declaration&&(!personChoice||(personChoice==="new"&&personName.trim().length<2)))||(relationship==="subcontractor"&&!parent.trim())} onClick={()=>void finish()}>Preparar documentos</button></>}
     </fieldset>
   </div>
 }

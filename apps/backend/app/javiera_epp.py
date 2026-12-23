@@ -121,3 +121,37 @@ def epp_catalog() -> list[dict]:
         {"name": name, "aliases": list(EPP_ALIASES[index]), "max_quantity": 30}
         for index, name in enumerate(EPP_NAMES)
     ]
+
+
+def paper_equipment(raw: str) -> list[str]:
+    """Blank paper boxes and recorded deliveries have disjoint representations."""
+    rows = raw.splitlines()
+    if not 1 <= len(rows) <= 30:
+        raise EppInputError("Incluye entre 1 y 30 equipos.")
+    result = []
+    seen = set()
+    for row in rows:
+        name = row.removeprefix("[ ] ").strip()
+        key = normalize_epp(name)
+        if (not row.startswith("[ ] ") or not re.fullmatch(r"[^\W\d_][\w .,/()+-]{1,79}", name)
+                or key in seen or key in {"ninguno", "varios", "epp"}):
+            raise EppInputError("Revisa los nombres de los equipos y elimina los repetidos.")
+        result.append(name)
+        seen.add(key)
+    return result
+
+
+PAPER_OPTIONS = {
+    "common": [*EPP_NAMES[:4], "Chaleco reflectante", "Protección auditiva"],
+    "welding": ["Máscara de soldar", "Guantes de soldador", "Delantal de cuero", "Polainas de cuero"],
+    "height": ["Arnés de seguridad"],
+}
+
+
+def suggested_equipment(role: str) -> str:
+    names = PAPER_OPTIONS["common"].copy()
+    if re.search(r"\bSOLDAD(OR|ORA|URA)\b", role):
+        names.extend(PAPER_OPTIONS["welding"])
+    if re.search("ALTURA|TECHUMBRE|ANDAMIO", role):
+        names.extend(PAPER_OPTIONS["height"])
+    return "\n".join("[ ] " + name for name in names)

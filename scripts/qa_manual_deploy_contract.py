@@ -1,7 +1,6 @@
 """Guardrails for safe GALANT manual + commit-gated auto deployments."""
 from pathlib import Path
 import re
-import subprocess
 
 ROOT = Path(__file__).resolve().parent.parent
 ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
@@ -100,52 +99,8 @@ assert 'if (( ! runtime_changed ))' in updater
 
 
 # The opt-in Javiera route still passes through the main-only deploy job and
-# shared rollback. The full release must compare to the held worker, not the API.
+# shared rollback.
 assert 'default: full' in manual and 'DEPLOY_SCOPE: ${{ inputs.scope }}' in manual
 assert 'bash "$bootstrap_script" "$target_ref" "$scope"' in manual
 assert 'scope="${2:-full}"' in updater
 assert updater.index('scripts/check_javiera_release.py') < updater.index('git checkout --detach "$target_ref"')
-assert 'worker_ref="${previous_held_worker:-$previous_ref}"' in updater
-assert 'git rev-parse "${worker_ref}:tools/chilebot-local/portal.js"' in updater
-assert 'export GALANT_HELD_CHILETRABAJOS_COMMIT="$previous_held_worker"' in updater
-assert 'verify_held_worker "$target_ref"' in updater
-assert 'CHILETRABAJOS_SYNC=preserved COMMIT=$worker_ref' in updater
-
-chiletrabajos_installer = (ROOT / "scripts/enable-chiletrabajos.sh").read_text(encoding="utf-8")
-assert 'if [[ "$mode" != true ]]; then' in chiletrabajos_installer
-assert chiletrabajos_installer.index('if [[ -n "$held_worker" ]]; then') < chiletrabajos_installer.index('install_tools()')
-
-# Exercise the deployed Bash decision with synthetic probe output, without
-# connecting to a portal, changing services or checking out another revision.
-
-classifier = updater[updater.index("classify_plan_check() {"):updater.index("preserve_worker() {")]
-decision = updater[updater.index('        plan_result='):updater.index('\n    fi\nfi\ngit checkout --detach "$target_ref"')]
-scenario = classifier + """
-check_chiletrabajos_price() { classify_plan_check "$status" "$output"; }
-git() { return "$diff_status"; }
-preserve_worker() { echo preserved; }
-status=$1 output=$2 previous_held_worker=$3 diff_status=$4
-previous_ref=old target_ref=new
-""" + decision
-browser = "PLAN_SELECTED_CHECK=failed STAGE=browser"
-zero = "PLAN_SELECTED_CHECK=verified_zero"
-for status, output, held, diff, expected in [
-    (0, "PLAN_PROBE=ok\n" + zero, "pin", 0, "sync"),
-    (1, browser, "pin", 0, "preserve"),
-    (1, browser, "", 0, "stop"),
-    (1, browser, "pin", 1, "stop"),
-    (1, browser, "pin", 128, "stop"),
-    (124, browser, "pin", 0, "stop"),
-    (1, browser + "\nother", "pin", 0, "stop"),
-    (1, "PLAN_SELECTED_CHECK=failed STAGE=price", "pin", 0, "stop"),
-    (1, "PLAN_SELECTED_CHECK=failed STAGE=blocked_write", "pin", 0, "stop"),
-    (0, "", "pin", 0, "stop"),
-]:
-    result = subprocess.run(
-        ["bash", "-eu", "-c", scenario, "test", str(status), output, held, str(diff)],
-        capture_output=True, text=True,
-    )
-    actual = "stop" if result.returncode else "preserve" if "preserved" in result.stdout else "sync"
-    assert actual == expected, (output, actual, expected, result.stderr)
-assert 'if [[ -n "$worker_invocation" ]]; then\n    verify_held_worker "$target_ref"' in updater
-assert 'verify_held_worker "$previous_ref" true' in updater
