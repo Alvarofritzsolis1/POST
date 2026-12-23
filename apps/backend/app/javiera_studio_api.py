@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 from datetime import datetime
 from zoneinfo import ZoneInfo
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
@@ -477,6 +478,10 @@ def guided_defaults(db, dossier, code, content):
     today = datetime.now(ZoneInfo("America/Santiago")).date().isoformat()
     values = content.values
     values["event.date"] = today
+    if code == "pts" and not values.get("event.pts_code"):
+        # A newly assigned unique document ID is metadata, never a technical approval.
+        values["event.pts_code"] = "PTS-" + uuid4().hex[:12].upper()
+        values["event.pts_version"] = "1"
     if code == "labor_contract" and not values["employment_type"]:
         values["employment_type"] = "dependiente"
     if code == "pts_receipt":

@@ -4,7 +4,7 @@ from .javiera_studio import Block, INSTRUMENTS, SECTIONS, seed_content
 TEXT = {
     "internal_rules_receipt": [
         ("Constancia de recepción",
-         "Con mi firma dejo constancia de que recibí gratuitamente un ejemplar del reglamento vigente individualizado en este documento."),
+         "Con mi firma dejo constancia de que recibí gratuitamente un ejemplar del reglamento individualizado en este documento."),
     ],
     "ppe_delivery": [
         (SECTIONS["ppe_delivery"][0],

@@ -221,14 +221,27 @@ class Content(BaseModel):
         return self
 
 
+# Imported Excel mappings include fields that the native instrument does not use.
+# Keep them available for historical edits, but never block a simplified draft.
+NATIVE_NONBLOCKING = {
+    "labor_contract": ("extra.employer_city",),
+    "transfer_addendum": ("extra.employer_city",),
+    "sworn_declaration": ("extra.representative_nationality", "extra.employer_address",
+                          "extra.employer_city", "extra.specialty"),
+    "internal_rules_receipt": ("extra.employer_commune", "extra.employer_city", "extra.regulation_version"),
+    "pts": ("extra.representative_name", "extra.representative_rut"),
+    "pts_receipt": ("extra.representative_name", "extra.representative_rut"),
+}
+
+
 def required_fields(code: str) -> list[str]:
-    optional = OPTIONAL.get(code, ())
+    optional = (*OPTIONAL.get(code, ()), *NATIVE_NONBLOCKING.get(code, ()))
     fields = (*COMMON, *DOCUMENT_BY_CODE[code][4], *LAYOUT_REQUIRED.get(code, ()), *EXTRA[code])
     return list(dict.fromkeys(key for key in fields if key not in optional))
 
 
 def document_fields(code: str) -> list[str]:
-    return list(dict.fromkeys([*required_fields(code), *PARTIES, *OPTIONAL.get(code, ())]))
+    return list(dict.fromkeys([*required_fields(code), *PARTIES, *OPTIONAL.get(code, ()), *NATIVE_NONBLOCKING.get(code, ())]))
 
 
 def _date_field(key: str) -> bool:
@@ -411,12 +424,12 @@ def status(code: str, content: Content) -> dict:
         if values.get(key) and not rut_valid(values[key]):
             errors.append(key + ": RUT inválido")
     when = values.get("event.date", "")
-    if code in {"irl", "internal_rules_receipt"}:
-        key = "event.effective_start_date" if code == "irl" else "extra.regulation_effective_date"
-        effective = values.get(key, "")
-        if when and effective and ((when > effective) if code == "irl" else (when < effective)):
-            message = "la información debe entregarse antes de iniciar las labores" if code == "irl" else "el ejemplar indicado aún no estaba vigente"
-            errors.append("event.date: " + message)
+    # A reglamento may actually be delivered before its effective date.
+    # Its receipt identifies the actual edition and delivery date.
+    if code == "irl":
+        effective = values.get("event.effective_start_date", "")
+        if when and effective and when > effective:
+            errors.append("event.date: la información debe entregarse antes de iniciar las labores")
     if code == "labor_contract":
         placeholders = {"ejemplo", "pendiente", "por definir", "por confirmar", "n/a", "no aplica",
                         "completar", "según contrato", "segun contrato"}
@@ -550,6 +563,26 @@ p.step {margin:0 0 1pt;}
 
 
 
+# Distinct, restrained A4 system for the other eight documents.
+# Preserve IRL and induction lettering, structure, and page rules.
+PROFESSIONAL_CSS = """
+body {color:#182a32;line-height:1.31;}
+h1 {font-size:22pt;color:#153b43;margin:6pt 0 7pt;}
+h2 {font-size:11pt;color:#174e4a;margin:11pt 0 5pt;}
+.document-header {border-bottom:2pt solid #28786a;padding-bottom:7pt;}
+.formal-contract .document-header {border-bottom:1.2pt solid #28786a;padding-bottom:7pt;}
+.formal-contract h1 {font-size:21pt;color:#123a40;}
+.formal-contract .contract-clause {color:#174e4a;margin:9pt 0 3pt;}
+.formal-contract .contract-party {margin:3pt 0 8pt;}
+.compact td {background:#f5f8f7;border:.45pt solid #d4dfdc;padding:6pt 7pt;}
+.block-heading {border-bottom:.6pt solid #93aea8;}
+th {background:#e3eeeb;color:#153b43;}
+.ppe-grid td,.ppe-grid th {padding:6pt 4pt;border:.45pt solid #98aba7;}
+.pts-stage td {border-left:2pt solid #28786a;background:#f5f8f7;padding:8pt;}
+.operational td {background:#f5f8f7;border-top:.6pt solid #93aea8;padding:7pt;}
+"""
+
+
 def _safe(value: str, width: int = 36) -> str:
     # Story otherwise enlarges the entire table to fit an unbroken token.
     def wrap(match: re.Match) -> str:
@@ -664,7 +697,7 @@ def wording_defaults(code):
                       "event.date": "Fecha de información", "employer.rut": "RUT empleadora"})
     if code == "ppe_delivery":
         texts["manual"] = "Marca solo los equipos que recibes y firma al final"
-        for index, label in enumerate(("Equipo", "Recibí", "Cantidad", "Modelo / certificado")):
+        for index, label in enumerate(("Equipo", "Recibí", "Cantidad", "Modelo / certificado", "Talla", "Observaciones")):
             texts[f"column.{index}"] = label
     if code == "pts":
         texts.update(zip(PTS_OPERATION_FIELDS, ("Plan de emergencia de la faena",
@@ -727,7 +760,7 @@ def _instrument_body(code, values, wording):
         if contract and key == duration and kind not in CHOICES["contract.kind"]:
             text = 'Modalidad <span class="missing">Por completar</span>'
         party = contract and key in ("employer", "worker")
-        if title and contract and not party:
+        if title and not party:
             result.append('<h2 class="contract-clause">' + title + '</h2>')
         elif title:
             text = "<b>" + title + "</b> " + text
@@ -756,7 +789,8 @@ def _record_fields(code, values, labels):
         else:
             heading = labels[f"group.{index}"]
         parts.append('<h2>' + _safe(heading) + '</h2>')
-        if code == "pts" and title == "Control del procedimiento":
+        if code not in {"irl", "induction"} and title not in {"Equipos entregados", "Alcance específico", "Verificaciones previas de la faena"}:
+            keys = tuple(key for key in keys if values.get(key, "").strip() or key in required_fields(code) or key in PTS_RECEIPT_DERIVED)
             parts.append('<table class="compact">')
             for i in range(0, len(keys), 2):
                 cells = [
@@ -769,8 +803,13 @@ def _record_fields(code, values, labels):
         for key in keys:
             if manual and key == "event.epp_items":
                 equipment = paper_equipment(values[key])
-                parts.extend(_table_parts([[labels[f"column.{i}"] for i in range(4)],
-                                           *[[name, "[\u00a0\u00a0\u00a0\u00a0\u00a0]", "", ""] for name in equipment]]))
+                parts.append('<table class="ppe-grid"><tr>' + "".join(
+                    '<th>' + _safe(labels[f"column.{i}"], 12) + '</th>' for i in range(6)) + '</tr>')
+                for name in equipment:
+                    parts.append('<tr><td width="29%">' + _safe(name, 16) +
+                                 '</td><td width="9%">[\u00a0\u00a0]</td><td width="12%"></td>'
+                                 '<td width="21%"></td><td width="9%"></td><td width="20%"></td></tr>')
+                parts.append('</table>')
                 continue
             if code == "ppe_delivery" and key in OPTIONAL[code] and not values.get(key, "").strip():
                 continue
@@ -860,7 +899,8 @@ def _render_draft(code: str, content: Content, *, folio: str, fresh_tables: bool
     if content.footer.strip():
         parts.append('<p class="document-footer">'+_safe(content.footer)+'</p>')
     body = '<body class="formal-contract">' if instrument else "<body>"
-    story = fitz.Story(html="<html>"+body+"".join(parts)+"</body></html>", user_css=PDF_CSS + content.style.css())
+    modern = "" if code in {"irl", "induction"} else PROFESSIONAL_CSS
+    story = fitz.Story(html="<html>"+body+"".join(parts)+"</body></html>", user_css=PDF_CSS + modern + content.style.css())
     a4 = fitz.paper_rect("a4")
     margin = 54 if instrument else 48
     area = fitz.Rect(margin, 70 if instrument else 76, a4.width-margin, a4.height-60)
@@ -925,18 +965,13 @@ def _page_frame(page, code, folio, number, total, content, margin):
         page.insert_text((right - width, y), text, fontsize=size, color=gray)
 
     employer = content.values.get("employer.name", "").strip() or "Entidad empleadora"
-    if page.insert_textbox(fitz.Rect(margin, 27, right - 124, 56), employer,
+    if page.insert_textbox(fitz.Rect(margin, 27, right - (124 if code in {"irl", "induction"} else 0), 56), employer,
                            fontname="hebo", fontsize=8.5, color=gray) < 0:
         raise ValueError("La razón social supera el espacio del encabezado.")
-    if code == "pts":
-        code_and_version = " · ".join(content.values.get(key, "") for key in ("event.pts_code", "event.pts_version"))
-        if code_and_version.strip(" ·"):
-            if page.insert_textbox(fitz.Rect(right-118, 27, right, 56), code_and_version, align=2,
-                                   fontsize=8, color=gray) < 0:
-                raise ValueError("El código o la revisión del PTS supera el espacio del encabezado.")
     page.draw_line((margin, 59), (right, 59), color=(.72, .72, .72), width=.45)
     y = page.rect.height - 39
     label = ("Folio " + folio + " · Pendiente de firma"
              if folio else "BORRADOR - NO VALIDADO · Pendiente de firma")
     page.insert_text((margin, y), label, fontsize=8, color=gray)
     align_right(y, f"Página {number} de {total}", 8)
+
