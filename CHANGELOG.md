@@ -1,3 +1,7 @@
+## 20.9.55-rc1 — Publicación coordinada
+
+- Javiera incorpora diez formatos editables por cargo, vista previa en PDF, flujo guiado y firma única de recepción de EPP. Se retira Chiletrabajos y se conservan BNE y la Central de publicaciones.
+
 ## 20.9.54-rc1 — Publicación coordinada
 
 - Panel ampliado de gestión de usuarios con permisos individuales, asignación de obras, baja y reactivación auditadas. Incluye las mejoras de Red de Obras ya integradas en main.
