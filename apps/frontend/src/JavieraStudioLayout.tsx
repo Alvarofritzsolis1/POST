@@ -1,8 +1,9 @@
+import JavieraWording from "./JavieraWording";
 import {useState,useEffect,useRef} from "react";
 import {ClipboardPaste, Plus} from "lucide-react";
-import {type Block,type Content,pasteTable,textBlock,tableBlock} from "./javiera-studio-types";
+import {type Catalog,type Block,type Content,pasteTable,textBlock,tableBlock} from "./javiera-studio-types";
 
-export default function JavieraStudioLayout({content,onChange:commit,allowFields=false,requiredSections=[]}:{content:Content;onChange:(next:Content)=>void;allowFields?:boolean;requiredSections?:string[]}){
+export default function JavieraStudioLayout({onField,suggestions,config,templateRole,content,onChange:commit,allowFields=false,requiredSections=[]}:{onField?:(key:string)=>void;suggestions?:string[];config?:Catalog;templateRole?:string;content:Content;onChange:(next:Content)=>void;allowFields?:boolean;requiredSections?:string[]}){
   const [paste,setPaste]=useState<{index:number;value:string}|null>(null);
   const [error,setError]=useState("");
   const dialog=useRef<HTMLDialogElement>(null);
@@ -48,6 +49,7 @@ export default function JavieraStudioLayout({content,onChange:commit,allowFields
       </button>)}
     </div>}
     <div className="js-fields"><label className="js-form-label">Título<input maxLength={220} value={content.title} onChange={e=>onChange({...content,title:e.target.value})}/></label><label className="js-form-label">Encabezado<input maxLength={300} value={content.header} onChange={e=>onChange({...content,header:e.target.value})}/></label></div>
+    {config&&<JavieraWording onField={onField} suggestions={suggestions} config={config} content={content} onChange={onChange} templateRole={templateRole}/>}
     {allowFields&&<section className="js-block"><h3>Datos adicionales que deberá completar el usuario</h3><p className="js-muted">Los datos existentes del tipo documental se conservan. Puedes añadir campos propios, obligatorios u opcionales.</p>{(content.extra_fields||[]).map((f,i)=><div className="js-inline" key={f.key}><input aria-label={"Nombre del dato "+(i+1)} aria-invalid={!f.label.trim()} style={{flex:1}} maxLength={120} value={f.label} onChange={e=>onChange({...content,extra_fields:(content.extra_fields||[]).map((x,j)=>i===j?{...x,label:e.target.value}:x)})}/><select aria-label={"Tipo del dato "+(i+1)} style={{width:"auto"}} value={f.type} onChange={e=>onChange({...content,extra_fields:(content.extra_fields||[]).map((x,j)=>i===j?{...x,type:e.target.value}:x)})}><option value="text">Texto</option><option value="textarea">Texto largo</option><option value="date">Fecha</option><option value="month">Mes</option></select><label className="js-checkbox"><input type="checkbox" checked={f.required!==false} onChange={e=>onChange({...content,extra_fields:(content.extra_fields||[]).map((x,j)=>i===j?{...x,required:e.target.checked}:x)})}/> Obligatorio</label><button className="danger" aria-label={"Quitar dato "+f.label} onClick={()=>{
       if(content.values[f.key]&&!window.confirm("¿Quitar el dato y su valor del borrador?"))return;
       const values={...content.values};delete values[f.key];

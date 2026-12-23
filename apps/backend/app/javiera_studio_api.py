@@ -18,7 +18,7 @@ from .javiera_formats import initial, integrate
 from .javiera_pts_profiles import REVISION as PTS_PROFILE_REVISION, apply_profile, technical_profile
 from .javiera_studio import (
     Content, PTS_RECEIPT_DERIVED, catalog, document_fields, import_reference, reference_warnings, render_draft,
-    seed_content, status, studio_role,
+    seed_content, status, studio_role, validate_design,
 )
 from .javiera_studio_models import JavieraStudioDraft, JavieraStudioFormatRevision
 from .javiera_studio_catalog import catalog_reference, reference_row_provenance
@@ -180,6 +180,7 @@ class CreateDraft(BaseModel):
     activity: str = Field(default="", max_length=180)
     include_reference: bool = False
     guided: bool = False
+    role: str = Field(default="", max_length=160)
 
 
 class UpdateDraft(BaseModel):
@@ -191,13 +192,25 @@ class UpdateDraft(BaseModel):
 def scope(code, role, activity):
     if code not in DOCUMENT_BY_CODE:
         raise HTTPException(404, "Tipo documental desconocido")
-    role = normalize_cargo(role) if code in {"irl", "pts"} else ""
+    role = normalize_cargo(role)
     activity = activity.strip().casefold() if code == "pts" else ""
     if activity and not role:
         raise HTTPException(422, "Indica el cargo para configurar una actividad")
     if len(role) > 160 or len(activity) > 180:
         raise HTTPException(422, "Cargo o actividad demasiado extensos")
     return role, activity
+
+
+def format_candidates(role, activity):
+    alias = studio_role(role)
+    return list(dict.fromkeys([(role, activity), (alias, activity), (role, ""), (alias, ""), ("", "")]))
+
+
+def check_design(code, content):
+    try:
+        validate_design(code, content)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 def latest_format(db, user, code, role, activity):
@@ -233,15 +246,45 @@ def get_format(code: str, role: str = "", activity: str = "", base: bool = False
     role, activity = scope(code, role, activity)
     row = latest_format(db, user, code, role, activity)
     result = format_response(code, role, activity, None if base else row)
+    if role and not base and not row:
+        for candidate, act in format_candidates(role, activity)[1:]:
+            parent = latest_format(db, user, code, candidate, act)
+            if parent:
+                result.update(content=parent.layout, inherited=candidate or "General")
+                break
+    if code == "ppe_delivery":
+        from .javiera_epp import paper_equipment, suggested_equipment
+        result["suggestions"] = paper_equipment(suggested_equipment(studio_role(role)))
     if base and row:
         result["revision"] = row.revision
     return result
+
+
+@router.post("/formats/{code}/preview")
+def preview_format(code: str, content: Content, user: User = Depends(administrator)):
+    scope(code, "", "")
+    check_design(code, content)
+    if content.values:
+        raise HTTPException(422, "La vista del formato solo admite una plantilla sin datos personales.")
+    try:
+        if code == "irl":
+            from .javiera_irl_dpr import components
+            components(content)
+        if code == "ppe_delivery":
+            from .javiera_epp import suggested_equipment
+            content.values["event.epp_items"] = ("\n".join("[ ] " + item for item in content.equipment)
+                                                 or suggested_equipment(""))
+        raw = render_draft(code, content)
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return Response(raw, media_type="application/pdf", headers={"Cache-Control": "no-store"})
 
 
 @router.put("/formats/{code}")
 def save_format(code: str, payload: FormatUpdate, user: User = Depends(administrator),
                 db: Session = Depends(get_db)):
     role, activity = scope(code, payload.role, payload.activity)
+    check_design(code, payload.content)
     if payload.content.values:
         raise HTTPException(422, "No se permiten datos de trabajadores o empresas en los formatos reutilizables")
     if not payload.content.title.strip() or any(not field.label.strip() for field in payload.content.extra_fields):
@@ -264,8 +307,14 @@ def save_format(code: str, payload: FormatUpdate, user: User = Depends(administr
 
 
 @router.get("/catalog")
-def get_catalog(user: User = Depends(document_reviewer)):
-    return catalog()
+def get_catalog(user: User = Depends(document_reviewer), db: Session = Depends(get_db)):
+    roles = {}
+    revision = JavieraStudioFormatRevision
+    for code, role in db.execute(select(revision.code, revision.role_scope).where(
+        revision.org_id == user.org_id, revision.role_scope != ""
+    ).distinct().order_by(revision.role_scope)):
+        roles.setdefault(code, []).append(role)
+    return [dict(item, roles=roles.get(item["code"], [])) for item in catalog()]
 
 
 @router.get("/dossiers/{ident}/issued-pts")
@@ -344,7 +393,8 @@ def guided_defaults(db, dossier, code, content):
         for key in ("event.epp_reason", "event.epp_specs", "event.epp_delivered_by"):
             values[key] = ""
         from .javiera_epp import suggested_equipment
-        values["event.epp_items"] = suggested_equipment(studio_role(values.get("role")))
+        values["event.epp_items"] = ("\n".join("[ ] " + name for name in content.equipment)
+                                     or suggested_equipment(studio_role(values.get("role"))))
     common = {"extra.employer_address", "extra.employer_city", "extra.employer_commune",
               "extra.employer_phone", "extra.employer_email", "extra.site_address",
               "extra.representative_name", "extra.representative_rut", "extra.representative_nationality",
@@ -382,6 +432,8 @@ def create(ident: str, payload: CreateDraft, user: User = Depends(administrator)
     if payload.code != "sworn_declaration" and not dossier.person_id:
         raise HTTPException(422, "Selecciona un expediente individual para este documento")
     data = snapshot(db, user, dossier, payload.code)
+    if payload.role.strip():
+        data["role"] = payload.role.strip()
     try:
         provenance = {
             "dossier_revision": dossier.revision, "format": None, "historical_template_revision": None,
@@ -394,9 +446,7 @@ def create(ident: str, payload: CreateDraft, user: User = Depends(administrator)
         # Preserve existing format keys. Prefer an exact match before using a
         # canonical alias, and an activity-specific format before a generic one.
         alias = studio_role(role)
-        for candidate_role, candidate_act in dict.fromkeys([
-            (role, act), (alias, act), (role, ""), (alias, ""), ("", "")
-        ]):
+        for candidate_role, candidate_act in format_candidates(role, act):
             format_row = latest_format(db, user, payload.code, candidate_role, candidate_act)
             if format_row:
                 break
@@ -464,6 +514,7 @@ def save(ident: str, payload: UpdateDraft, user: User = Depends(administrator), 
         raise HTTPException(404, "Borrador no encontrado")
     if row.revision != payload.expected_revision:
         raise HTTPException(409, "El borrador cambió. Recarga antes de guardar.")
+    check_design(row.code, payload.content)
     conflict = source_conflict(row.provenance, payload.content)
     if conflict:
         raise HTTPException(409, conflict)

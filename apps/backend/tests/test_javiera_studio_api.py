@@ -242,3 +242,96 @@ def test_guided_reuse_separates_company_and_worker_data(env):
     values = create(other.json())["content"]["values"]
     assert values["extra.employer_city"] == "Santiago"
     assert not values["extra.worker_address"]
+
+
+def test_role_designs_for_every_document_and_guided_equipment(env):
+    client, _ = env
+    headers = login(client, "a@example.cl")
+    _, _, dossier, _ = setup_dossier(client, headers)
+    catalog = client.get(ROOT + "/catalog").json()
+    assert len(catalog) == 10
+    for doc in catalog:
+        code = doc["code"]
+        path = ROOT + "/formats/" + code
+        assert doc["wording"]["signature.0"]
+        assert any(f["key"] == "role" for f in doc["fields"])
+        general = client.get(path).json()["content"]
+        general["header"] = "Obra centro"
+        client.put(path, headers=headers, json={"expected_revision": 0, "content": general}).raise_for_status()
+        copy = client.get(path + "?role=Carpintero").json()
+        assert copy["inherited"] == "General" and copy["revision"] == 0
+        assert copy["content"]["header"] == "Obra centro"
+        design = copy["content"]
+        design["header"] = "Solo carpintería"
+        if code == "ppe_delivery":
+            design["equipment"] = ["Guantes de cuero", "Lentes claros"]
+            design["wording"] = {"column.0": ["Protección"], "signature.0": ["Firma de recepción"]}
+        saved = client.put(path, headers=headers, json={
+            "role": "Carpintero", "expected_revision": 0, "content": design})
+        assert saved.status_code == 200, saved.text
+        assert client.get(path + "?role=Soldador").json()["content"]["header"] == "Obra centro"
+        assert client.get(path).json()["content"]["header"] == "Obra centro"
+        if code == "sworn_declaration":
+            continue
+        draft = client.post(ROOT + "/dossiers/" + dossier["id"] + "/drafts", headers=headers,
+                            json={"code": code, "guided": True, "activity": "Corte" if code == "pts" else ""})
+        assert draft.status_code == 200, draft.text
+        data = draft.json()
+        assert data["content"]["header"] == "Solo carpintería"
+        assert data["content"]["values"]["role"] == "CARPINTERO"
+        if code == "ppe_delivery":
+            assert data["content"]["values"]["event.epp_items"] == "[ ] Guantes de cuero\n[ ] Lentes claros"
+            response = client.get(ROOT + "/drafts/" + data["id"] + "/pdf?expected_revision=1")
+            response.raise_for_status()
+            with fitz.open(stream=response.content, filetype="pdf") as pdf:
+                text = " ".join(page.get_text() for page in pdf)
+                assert "Protección" in text and "Firma de recepción" in text
+                assert "Lentes claros" in text
+    assert all(item["roles"] == ["CARPINTERO"] for item in client.get(ROOT + "/catalog").json())
+
+
+def test_edit_contract_preserves_automatic_values(env):
+    client, _ = env
+    headers = login(client, "a@example.cl")
+    path = ROOT + "/formats/labor_contract"
+    content = client.get(path).json()["content"]
+    content["wording"] = {"hours": ["Sin jornada"]}
+    payload = {"expected_revision": 0, "content": content}
+    assert client.put(path, headers=headers, json=payload).status_code == 422
+    content["wording"] = {"hours": ["Jornada de ", " horas. Distribución ", "."],
+                          "safety_title": ["Sexta. Protección del equipo"]}
+    client.put(path, headers=headers, json=payload).raise_for_status()
+    from app.javiera_studio import Content, render_draft
+    design = Content.model_validate(client.get(path).json()["content"])
+    design.values.update({"contract.hours": "40", "contract.schedule": "Lunes a viernes"})
+    with fitz.open(stream=render_draft("labor_contract", design), filetype="pdf") as pdf:
+        text = " ".join(" ".join(page.get_text() for page in pdf).split())
+        assert "Jornada de 40 horas. Distribución Lunes a viernes." in text
+        assert "Sexta. Protección del equipo" in text
+
+
+def test_preview_before_save_and_role_override(env):
+    client, _ = env
+    headers = login(client, "a@example.cl")
+    _, _, dossier, _ = setup_dossier(client, headers)
+    path = ROOT + "/formats/ppe_delivery"
+    design = client.get(path + "?role=Soldador").json()
+    content = design["content"]
+    content["style"] = {"size": 11, "align": "center", "family": "serif", "accent": "#164773"}
+    content["equipment"] = design["suggestions"]
+    content["wording"] = {"manual": ["Marcar al recibir"]}
+    result = client.post(path + "/preview", headers=headers, json=content)
+    result.raise_for_status()
+    with fitz.open(stream=result.content, filetype="pdf") as pdf:
+        text = " ".join(page.get_text() for page in pdf)
+        assert "Marcar al recibir" in text and "Máscara de soldar" in text and "BORRADOR" in text
+    assert client.get(path + "?role=Soldador").json()["revision"] == 0
+    client.put(path, headers=headers, json={"expected_revision": 0, "role": "Soldador",
+                                            "content": content}).raise_for_status()
+    drafts = ROOT + "/dossiers/" + dossier["id"] + "/drafts"
+    for role, expected in (("Soldador", "Soldador"), ("", "CARPINTERO")):
+        draft = client.post(drafts, headers=headers, json={"code": "ppe_delivery", "role": role, "guided": True}).json()
+        assert draft["content"]["values"]["role"] == expected
+        assert bool(draft["provenance"]["format"]) == bool(role)
+    content["style"]["accent"] = "red;background:url(x)"
+    assert client.post(path + "/preview", headers=headers, json=content).status_code == 422

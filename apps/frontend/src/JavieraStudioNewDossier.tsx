@@ -115,8 +115,9 @@ export default function JavieraStudioNewDossier({selected,needsRole,onOpen,onCan
         </select>
       </div>:people.length>0&&<button type="button" onClick={()=>setPersonChoice("")}>Elegir trabajador registrado</button>}
       {personChoice==="new"&&<><label className="js-form-label">Nombre completo<input value={personName} onChange={e=>setPersonName(e.target.value)}/></label><label className="js-form-label">RUT trabajador<input value={personRut} onChange={e=>setPersonRut(e.target.value)}/></label></>}
-      {needsRole&&<label className="js-form-label">Cargo<input maxLength={160} value={role} onChange={e=>setRole(e.target.value)} placeholder="Ej. Carpintero"/></label>}
-    </>}</div>
+    </>}
+      {needsRole&&<label className="js-form-label">{declaration?"Cargo del formato (opcional)":"Cargo"}<input maxLength={160} value={role} onChange={e=>setRole(e.target.value)} placeholder="Ej. Carpintero"/></label>}
+    </div>
     <details open={relationship==="subcontractor"||undefined}>
       <summary>{relationship==="contractor"?"Contratista":"Subcontratista"} · Cambiar relación o indicar mandante</summary>
       <div className="js-fields">

@@ -99,3 +99,16 @@ def test_deployment_native_pdf_probe():
     from app.deploy_verify import verify_native_pdf
 
     verify_native_pdf()
+
+
+def test_irl_custom_wording_stays_in_this_copy():
+    irl = form("ESTRUCTURERO METÁLICO")
+    irl.wording = {"rule.0.0": ["Control de riesgos locales"], "signature.0": ["Firma de la persona"],
+                   "declaration": ["Constancia de prueba"]}
+    irl.style.accent = "#123456"
+    with fitz.open(stream=render_draft("irl", irl), filetype="pdf") as pdf:
+        text = " ".join(page.get_text() for page in pdf)
+        assert "Control de riesgos locales" in text
+        assert "Firma de la persona" in text
+        assert "Constancia de prueba" in text
+    assert not form("ESTRUCTURERO METÁLICO").wording

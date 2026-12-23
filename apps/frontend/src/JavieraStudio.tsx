@@ -74,6 +74,7 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const [message,setMessage]=useState("");
+  const [roleOverride,setRoleOverride]=useState("");
   const [activity,setActivity]=useState("");
   const [reference,setReference]=useState(true);
   const [search,setSearch]=useState("");
@@ -106,7 +107,7 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
   const fields=[...(config?.fields||[]),...(content?.extra_fields||[])].filter(
     f=>!f.key.startsWith("extra.direct_contractor")||activeDossier?.relationship==="subcontractor"||!!content?.values[f.key]);
   const paper=current?.code==="ppe_delivery"&&content?.values["event.epp_items"]?.startsWith("[ ]");
-  const items=paper?content!.values["event.epp_items"].split("\n").map(line=>line.slice(4)).filter(Boolean):[];
+  const items=paper?content!.values["event.epp_items"].split("\n").map(line=>line.slice(4)):[];
   const required=(field:{key:string;required?:boolean})=>
     field.required!==false||
     (current?.code==="labor_contract"&&((field.key==="contract.end"&&content?.values["contract.kind"]==="plazo_fijo")||
@@ -148,7 +149,7 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
         if(source)values[key]=source.content.values[key];
       }
     }
-    setCurrent(d);setContent({...d.content,values});setMode("data");setOnlyMissing(true);setPendingFilter(d.status.missing_fields.filter(key=>!values[key]));setEquipment("");setFieldPaste(null);setMessage("");setError("")};
+    setCurrent(d);setContent({...d.content,values});setMode("data");setOnlyMissing(d.status.missing_fields.length>0);setPendingFilter(d.status.missing_fields.filter(key=>!values[key]));setEquipment("");setFieldPaste(null);setMessage("");setError("")};
   async function openPreparedDocument(d: Draft) {
     if (busy || current?.id === d.id || fieldPaste !== null || equipment.trim()) return;
     const saved = dirty ? await save() : null;
@@ -172,7 +173,7 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
   }
   const leave=()=>!(dirty||fieldPaste||equipment.trim())||window.confirm("Hay cambios sin guardar. ¿Descartarlos y salir de esta edición?");
   const requestDraft=(id:string,code:string)=>request<Draft>(root+"/dossiers/"+encodeURIComponent(id)+"/drafts",
-    json("POST",{code,guided:true,activity:code==="pts"?activity.trim():"",include_reference:reference}));
+    json("POST",{code,guided:true,role:roleOverride.trim(),activity:code==="pts"?activity.trim():"",include_reference:reference}));
   const loadDrafts=async(id:string)=>{
     setBusy(true);setDossier(id);setError("");setMessage("");
     try{
@@ -330,19 +331,24 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
         <input value={activity} maxLength={180} placeholder="Ej. Montaje de moldajes" onChange={e=>setActivity(e.target.value)}/></label>}
       <div className="js-actions"><button onClick={()=>setStep("worker")}>Atrás</button>
         <button className="primary" disabled={!selected.length||(selected.includes("pts")&&!activity.trim())}
-          onClick={()=>{setError("");setNewDossier(newWorker&&!companyOnly);setStep("dossier")}}>Continuar {selected.length>0?"("+selected.length+")":""}</button></div></section>}
+          onClick={()=>{setError("");setRoleOverride("");setNewDossier(newWorker&&!companyOnly);setStep("dossier")}}>Continuar {selected.length>0?"("+selected.length+")":""}</button></div></section>}
       {step==="dossier"&&<>
         {!newDossier?<section className="js-panel">
           <div className="js-work-head"><p>Elige {companyOnly?"la empresa":"una persona"} para preparar {selected.length===1?"el documento":"los documentos"} con fecha de hoy.</p>
             {siteId&&<label className="js-checkbox"><input type="checkbox" checked={allSites} disabled={busy} onChange={e=>setAllSites(e.target.checked)}/>Todas las obras</label>}</div>
           <label className="js-form-label">{companyOnly?"Empresa":"Nombre, RUT o empresa"}
             <input type="search" autoFocus disabled={busy} value={search} onChange={e=>setSearch(e.target.value)} placeholder={companyOnly?"Buscar empresa":"Buscar trabajador"}/></label>
+          <label className="js-form-label">Cargo para estos borradores (opcional)
+            <input list="studio-roles" disabled={busy} maxLength={160} placeholder="Usar el cargo del expediente"
+              value={roleOverride} onChange={e=>setRoleOverride(e.target.value)}/>
+            <datalist id="studio-roles">{[...new Set(catalog.filter(c=>selected.includes(c.code)).flatMap(c=>c.roles||[]))].map(r=><option key={r} value={r}/>)}</datalist>
+          </label>
           <div className="js-dossier-list">{visibleDossiers.map(d=><button className="js-person" key={d.id} disabled={busy} onClick={()=>void loadDrafts(d.id)}>
             <span>{d.person_name||d.company_name}<small>{[d.person_rut,d.person_name&&d.company_name,d.site_name,d.shared?.role].filter(Boolean).join(" · ")}</small></span>
             {busy&&d.id===dossier?"Preparando…":"→"}</button>)}</div>
           {!visibleDossiers.length&&!busy&&<p role="status" className="js-note">Sin resultados. {siteId&&!allSites?"Prueba en todas las obras o agrega una ficha.":"Puedes agregar una ficha aquí."}</p>}
           <div className="js-actions"><button disabled={busy} onClick={()=>setStep("select")}>Atrás</button>
-            <button disabled={busy} onClick={()=>setNewDossier(true)}><Plus size={16}/>{companyOnly?"Agregar empresa":"Buscar en la obra o registrar trabajador"}</button></div>
+            <button disabled={busy} onClick={()=>{setRoleOverride("");setNewDossier(true)}}><Plus size={16}/>{companyOnly?"Agregar empresa":"Buscar en la obra o registrar trabajador"}</button></div>
         </section>:busy?<p role="status">Preparando documentos…</p>:<JavieraStudioNewDossier initialSite={siteId} newWorker={newWorker} selected={selected}
           needsRole={catalog.some(c=>selected.includes(c.code)&&c.fields.some(f=>f.key==="role"))}
           onCancel={()=>{setNewDossier(false);if(newWorker&&!companyOnly)setStep("select")}}
@@ -374,7 +380,7 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
         </aside>
         <main className="js-panel js-work">
           {!current||!content?<div className="js-empty"><FileText size={44}/><h2>Selecciona o crea un borrador</h2><p>Cada PTS puede ser un documento distinto para el mismo cargo y expediente.</p></div>:<>
-            <div className="js-work-head"><div><h2>{config?.title}</h2><small role="status">{savingBackground?"Guardando borrador…":dirty?"Cambios sin guardar":"Versión "+current.revision+" · guardada"}</small></div><div className="js-work-actions"><label className="js-checkbox"><input type="checkbox" checked={autoSave} disabled={busy} onChange={e=>setAutoSave(e.target.checked)}/> Autoguardar</label>{editable&&<button disabled={busy||fieldPaste!==null||!!equipment.trim()} onClick={()=>void preview()}><Eye size={16}/> Vista previa</button>}{(!autoSave||dirty)&&<button disabled={busy||fieldPaste!==null||!dirty} onClick={()=>void save()}><Save size={16}/> Guardar</button>}</div></div>
+            <div className="js-work-head"><div><h2>{content.title||config?.title}</h2>{current.provenance.format&&<small>Formato {current.provenance.format.role||"general"} · Versión {current.provenance.format.revision}</small>}<small role="status">{savingBackground?"Guardando borrador…":dirty?"Cambios sin guardar":"Versión "+current.revision+" · guardada"}</small></div><div className="js-work-actions"><label className="js-checkbox"><input type="checkbox" checked={autoSave} disabled={busy} onChange={e=>setAutoSave(e.target.checked)}/> Autoguardar</label>{editable&&<button disabled={busy||fieldPaste!==null||!!equipment.trim()} onClick={()=>void preview()}><Eye size={16}/> Vista previa</button>}{(!autoSave||dirty)&&<button disabled={busy||fieldPaste!==null||!dirty} onClick={()=>void save()}><Save size={16}/> Guardar</button>}</div></div>
             <fieldset className="js-fieldset" disabled={busy&&!savingBackground}><div className="js-tabs"><button aria-pressed={mode==="data"} className={mode==="data"?"active":""} onClick={()=>setMode("data")}>Datos {missing.length>0&&<span>{missing.length}</span>}</button><button aria-pressed={mode==="design"} className={mode==="design"?"active":""} disabled={!!fieldPaste} onClick={()=>setMode("design")}><Settings2 size={16}/> Editar documento</button></div>
             {mode==="data"?<>
               {(!paper||missing.length>0)&&<h3>{missing.length?"Completa "+missing.length+(missing.length===1?" dato":" datos"):invalid?"Revisa los avisos del documento":"Datos completos"}</h3>}
@@ -385,9 +391,9 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
               {content.values["event.date"]&&<p>Fecha · {content.values["event.date"].split("-").reverse().join("/")} <button onClick={()=>inspect("event.date")}>Cambiar</button></p>}
               {paper&&<section className="js-paper">
                 <h3>Equipos para marcar en papel</h3>
-                <p>El trabajador marca solo lo que recibe y firma. Revisa las sugerencias según el cargo y los riesgos de la tarea.</p>
+                <p>El trabajador marca solo lo que recibe y firma. Edita cualquier nombre o quita equipos con ×. Revisa la lista según los riesgos de la tarea.</p>
                 <div className="js-equipment-grid">{items.map((name,index)=><div key={index} className="js-equipment">
-                  <span>□　{name}</span><button disabled={items.length===1} aria-label={"Quitar "+name} onClick={()=>updateItems(items.filter((_,i)=>i!==index))}>×</button>
+                  <input aria-label={"Equipo "+(index+1)} maxLength={80} value={name} onChange={e=>updateItems(items.map((item,i)=>i===index?e.target.value:item))}/><button disabled={items.length===1} aria-label={"Quitar "+name} onClick={()=>updateItems(items.filter((_,i)=>i!==index))}>×</button>
                 </div>)}</div>
                 {items.length<30&&<div className="js-equipment"><input aria-label="Otro EPP" placeholder="Otro EPP, por ejemplo respirador P100" maxLength={80} value={equipment}
                   onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();addEquipment()}}} onChange={e=>setEquipment(e.target.value)}/>
@@ -396,11 +402,10 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
               </section>}
               <div className="js-inline"><label className="js-checkbox"><input type="checkbox" checked={!onlyMissing} onChange={e=>{setPendingFilter(missing.map(f=>f.key));setOnlyMissing(!e.target.checked)}}/> Revisar datos precargados y opcionales</label>{!paper&&!onlyMissing&&<button disabled={fieldPaste!==null} onClick={()=>setFieldPaste("")}>Pegar datos en bloque</button>}</div>{fieldPaste!==null&&<div className="js-paste"><strong>Pegar nombre de campo y valor</strong><p>Usa dos columnas separadas por tabulación, una fila por campo. Puedes utilizar el nombre mostrado o su clave. Los campos no reconocidos se rechazan.</p><textarea aria-label="Campos y valores" rows={5} value={fieldPaste} onChange={e=>setFieldPaste(e.target.value)}/><div className="js-actions"><button onClick={()=>setFieldPaste(null)}>Cancelar</button><button className="primary" onClick={()=>{const rows=fieldPaste.trim().split(/\r?\n/).filter(Boolean).map(x=>x.split("\t"));const values:Record<string,string>={};const unknown:string[]=[];for(const [key,...parts] of rows){const f=fields.find(f=>f.key===key.trim()||f.label.toLocaleLowerCase()===key.trim().toLocaleLowerCase());if(!f||locked(f.key)||parts.length!==1||f.key in values)unknown.push(key);else values[f.key]=parts.join("\t")}if(unknown.length){setError("Revisa las filas desconocidas, duplicadas, protegidas o con más de dos columnas. "+unknown.join(", "));return}if(Object.keys(values).length&&window.confirm("¿Actualizar "+Object.keys(values).length+" campos de este borrador?")){change(old=>({...old,values:{...old.values,...values}}));setFieldPaste(null);setError("")}}}>Aplicar datos</button></div></div>}<div className="js-fields">{fields.filter(f=>!(paper&&f.key==="event.epp_items")&&(!onlyMissing||pendingFilter.includes(f.key)||missing.includes(f))).map(f=>{const v=content.values[f.key]||"";const bad=required(f)&&blank(v);const errors=errorsFor(f.key,f.type);const changeValue=(value:string)=>{if(!locked(f.key)){
                   if(onlyMissing&&!pendingFilter.includes(f.key))setPendingFilter(old=>[...old,f.key]);
-                  if(paper&&f.key==="role"&&config?.equipment){
-                    const prior=roleEquipment(v);
+                  if(paper&&f.key==="role"&&config?.equipment&&!content.equipment?.length){
                     const next=roleEquipment(value);
-                    const keep=items.filter(name=>!prior.includes(name)||next.includes(name));
-                    const additions=next.filter(name=>!prior.includes(name)&&!keep.includes(name));
+                    const keep=items;
+                    const additions=next.filter(name=>!keep.some(item=>searchKey(item)===searchKey(name)));
                     if(keep.length+additions.length>0&&keep.length+additions.length<=30)updateItems([...keep,...additions]);
                   }
                   change(old=>({...old,values:{...old.values,[f.key]:value}}))
@@ -411,8 +416,8 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
               </select>:f.type==="textarea"?<textarea id={"studio-"+f.key} value={v} onChange={e=>changeValue(e.target.value)}/>:f.type==="select"?<select id={"studio-"+f.key} value={v} onChange={e=>changeValue(e.target.value)}>
                 <option value="">Seleccionar</option>{Object.entries("options" in f?(f.options||{}):{}).map(([key,label])=><option key={key} value={key}>{label}</option>)}
               </select>:<input id={"studio-"+f.key} aria-invalid={bad||!!errors.length} aria-required={required(f)} readOnly={locked(f.key)} placeholder={f.key==="event.work_front"?"Ej. Torre B, piso 2":f.key==="contract.schedule"?"Ej. Lunes a viernes de 8:00 a 17:00":undefined} type={["date","month"].includes(f.type)&&!invalidDate(f.type,v)?f.type:"text"} value={v} onChange={e=>changeValue(e.target.value)}/>} {locked(f.key)&&<small>{f.key==="role"?"Cargo vinculado al contenido.":f.key==="extra.activity"?"Actividad vinculada al formato.":"Dato del expediente."}</small>}{errors.map(e=><small key={e}>{e}</small>)}</label>})}</div>{(missingSections.length>0||missingBlocks.length>0||noBlocks)&&<div className="js-actions"><button disabled={!!fieldPaste} onClick={()=>setMode("design")}>Completar apartados pendientes →</button></div>}</>:<>
-            {structuredInstrument&&<p className="js-note">Las cláusulas base se completan con los datos del expediente. Añade aquí los pactos o apartados particulares.</p>}
-            <JavieraStudioLayout key={current.id} content={content} onChange={next=>{setMessage("");setContent(next)}} requiredSections={config?.required_sections} allowFields/></>}</fieldset>
+            {structuredInstrument&&<p className="js-note">Puedes cambiar la redacción de las cláusulas y añadir pactos. Los cambios se aplican solo a este borrador.</p>}
+            <JavieraStudioLayout onField={inspect} config={config} key={current.id} content={content} onChange={next=>{setMessage("");setContent(next)}} requiredSections={config?.required_sections} allowFields/></>}</fieldset>
             <div className="js-issue">
               <span>{equipment.trim()?"Agrega el equipo pendiente":invalid?"Completa los datos señalados":dirty?"Se guardará al emitir":"Documento listo para imprimir"}</span>
               <button className="primary" disabled={busy||!!equipment.trim()||fieldPaste!==null||invalid||(!dirty&&!current.status.can_issue)}

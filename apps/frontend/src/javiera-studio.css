@@ -47,3 +47,13 @@
 @media(max-width:760px){.js-studio .js-work{grid-row:1}.js-studio .js-head h1{font-size:21px}.js-studio .js-steps{gap:3px}.js-studio .js-steps span{font-size:11px;padding:6px}}
 .js-equipment-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,275px),1fr));column-gap:24px}
 @media(min-width:901px){.js-studio .js-simple-paper{grid-template-columns:minmax(180px,1fr) minmax(0,3fr)}}
+
+.js-wording summary{font-weight:700;color:var(--j-blue);cursor:pointer;padding:6px 0}
+.js-wording[open]{display:grid;gap:12px}
+.js-copy-row{border-top:1px solid var(--j-line);padding:12px 0}
+.js-copy-row strong{font-size:14px}
+.js-copy-row button{margin-left:auto}
+.js-sentence{display:flex;align-items:center;flex-wrap:wrap;gap:5px;margin-top:6px}
+.js-sentence span,.js-studio .js-sentence .js-auto-field{margin:0;background:#e6f2ff;color:#164773;padding:6px 9px;border-radius:7px;font-size:13px;overflow-wrap:anywhere}
+.js-studio .js-sentence textarea{min-width:0;max-width:100%;min-height:38px;field-sizing:content;padding:8px;line-height:1.45;resize:vertical}
+@supports not (field-sizing:content){.js-studio .js-sentence textarea{min-height:78px}}

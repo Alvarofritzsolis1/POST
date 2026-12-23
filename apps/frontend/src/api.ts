@@ -20,6 +20,10 @@ export class ApiError extends Error {
 }
 
 export async function request<T>(url:string,options:RequestInit={}):Promise<T> {
+  const response=await requestResponse(url,options)
+  return response.json() as Promise<T>
+}
+export async function requestResponse(url:string,options:RequestInit={}):Promise<Response> {
   const headers=new Headers(options.headers)
   const method=(options.method||"GET").toUpperCase()
   if(options.body && !(options.body instanceof FormData))headers.set("Content-Type","application/json")
@@ -40,7 +44,7 @@ export async function request<T>(url:string,options:RequestInit={}):Promise<T> {
     }catch{}
     throw new ApiError(response.status,message)
   }
-  return response.json() as Promise<T>
+  return response
 }
 export const api={
   version:()=>request<{version:string;commit:string}>("/version"),
