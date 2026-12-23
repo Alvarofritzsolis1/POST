@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {parseIRLClipboard,serializeIRLClipboard} from "../apps/frontend/src/javiera-irl-clipboard.ts";
+import {parseIRLClipboard,serializeIRLClipboard,parseIRLTable,IRL_TABLE_HEADERS} from "../apps/frontend/src/javiera-irl-clipboard.ts";
 
 test("pega cuatro columnas con cabecera Excel y mantiene la relación técnica",()=>{
   const tsv="Actividad\tPeligro\tConsecuencia\tMedida preventiva\n"+
@@ -51,4 +51,12 @@ test("protege exportación a hojas de cálculo de expresiones de fórmula",()=>{
   const exported=serializeIRLClipboard([["=HYPERLINK(\"https://example.com\")","Corte",
     "Herida","Control"]],false);
   assert.match(exported,/^"'=HYPERLINK/);
+});
+
+test("edición masiva mantiene todas las filas, no rellena ni elimina riesgos",()=>{
+  const row="Tarea\tCorte\tHeridas\tRevisar herramientas";
+  const rows=parseIRLTable("Actividad\tPeligro\tConsecuencia\tMedida preventiva\n"+row+"\n"+row);
+  assert.deepEqual(rows,[IRL_TABLE_HEADERS,row.split("\t"),row.split("\t")]);
+  assert.throws(()=>parseIRLTable("Tarea\tPeligro\tHerida\t"),/cuatro columnas/);
+  assert.throws(()=>parseIRLTable(row+"\tExtra"),/cuatro columnas/);
 });

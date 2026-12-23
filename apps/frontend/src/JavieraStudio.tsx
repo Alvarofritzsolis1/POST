@@ -9,7 +9,7 @@ import JavieraStudioFormats from "./JavieraStudioFormats";
 import JavieraStudioNewDossier from "./JavieraStudioNewDossier";
 import type {Catalog,Content} from "./javiera-studio-types";
 
-type Draft = {id:string;code:string;revision:number;content:Content;provenance:{format?:{role:string;activity:string;revision:number}|null;historical_template_revision:number|null;reference:null|{imported_sections:number;status:string;role:string}};status:{corrective_suggestion?:{task:string;hazard:string;risk:string;control:string};can_issue:boolean;locked_fields?:string[];warnings?:string[];missing_sections?:string[];missing_fields:string[];errors:string[];missing_blocks:number[]}};
+type Draft = {id:string;code:string;revision:number;content:Content;provenance:{format?:{role:string;activity:string;revision:number}|null;historical_template_revision:number|null;reference:null|{imported_sections:number;status:string;role:string}};status:{reusable_count?:number;hds_suggestion?:string;corrective_suggestion?:{task:string;hazard:string;risk:string;control:string};can_issue:boolean;locked_fields?:string[];warnings?:string[];missing_sections?:string[];missing_fields:string[];errors:string[];missing_blocks:number[]}};
 type Dossier = {id:string;site_id?:string;person_rut?:string;company_name:string;person_name:string|null;site_name:string;relationship?:string;shared?:{role?:string}};
 const root="/javiera/studio";
 const json=(method:string,data:unknown):RequestInit=>({method,body:JSON.stringify(data)});
@@ -74,6 +74,7 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
   const [error,setError]=useState("");
   const [message,setMessage]=useState("");
   const [roleOverride,setRoleOverride]=useState("");
+  const [commonTargets,setCommonTargets]=useState<string[]>([]);
   const [activity,setActivity]=useState("");
   const [reference,setReference]=useState(true);
   const [newDossier,setNewDossier]=useState(false);
@@ -143,7 +144,7 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
         if(source)values[key]=source.content.values[key];
       }
     }
-    setCurrent(d);setContent({...d.content,values});setMode("data");setOnlyMissing(true);setPendingFilter(d.status.missing_fields.filter(key=>!values[key]));setEquipment("");setFieldPaste(null);setMessage("");setError("")};
+    setCommonTargets([]);setCurrent(d);setContent({...d.content,values});setMode("data");setOnlyMissing(true);setPendingFilter(d.status.missing_fields.filter(key=>!values[key]));setEquipment("");setFieldPaste(null);setMessage("");setError("")};
   async function openPreparedDocument(d: Draft) {
     if (busy || current?.id === d.id || fieldPaste !== null || equipment.trim()) return;
     const saved = dirty ? await save() : null;
@@ -184,6 +185,26 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
       if(opened.length)choose(opened[0]);
       if(problems.length)setError(problems.join(" · "));
       setStep("edit");
+    }catch(e){setError(errorText(e))}finally{setBusy(false)}
+  };
+  const applyShared=async()=>{
+    if(!dossier||!current||busy||dirty||!commonTargets.length)return;
+    const targets=drafts.filter(d=>commonTargets.includes(d.id)&&d.id!==current.id);
+    if(!targets.length||!window.confirm("¿Actualizar antecedentes permanentes en "+targets.length+" documentos seleccionados, incluidos los valores existentes? No se copiarán fechas de eventos, firmas ni entregas."))return;
+    setBusy(true);setError("");
+    try{
+      const result=await request<{changed_fields:number;drafts:Draft[]}>(root+"/dossiers/"+encodeURIComponent(dossier)+"/drafts/bulk-common",json("POST",{source:{id:current.id,revision:current.revision},targets:targets.map(d=>({id:d.id,revision:d.revision})),overwrite:true}));
+      setDrafts(old=>old.map(d=>result.drafts.find(x=>x.id===d.id)||d));setCommonTargets([]);
+      setMessage(result.changed_fields+" campos actualizados en los documentos seleccionados.");
+    }catch(e){setError(errorText(e))}finally{setBusy(false)}
+  };
+  const rememberDefaults=async()=>{
+    if(!current||busy||dirty)return;
+    if(!window.confirm("¿Guardar los antecedentes permanentes de la empresa y del trabajador para reutilizarlos? Revisa que estén vigentes. No se guardan fechas de eventos, firmas ni entregas."))return;
+    setBusy(true);setError("");
+    try{
+      const result=await request<{saved:number}>(root+"/drafts/"+encodeURIComponent(current.id)+"/document-defaults",json("POST",{expected_revision:current.revision}));
+      setMessage(result.saved+" antecedentes reutilizables guardados.");
     }catch(e){setError(errorText(e))}finally{setBusy(false)}
   };
   const rememberPrevention=async()=>{
@@ -349,6 +370,10 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
         <span>{activeDossier.company_name} · {activeDossier.site_name}{activeDossier.shared?.role?" · "+activeDossier.shared.role:""}</span></div>}
       <div className={"js-editor"+(paper&&!invalid&&!current?.status.warnings?.length?" js-simple-paper":"")} aria-busy={busy}>
         <aside className="js-panel js-docs"><h2>Documentos</h2><small>Para esta selección</small><div className="js-side-list">{drafts.map(d=><button key={d.id} disabled={busy} aria-pressed={current?.id===d.id} className={current?.id===d.id?"active":""} onClick={()=>void openPreparedDocument(d)}><FileText size={16}/><span>{d.content.title}<small>{d.content.values["extra.activity"]|| (d.status.can_issue?"Listo para descargar":"Requiere revisión")}</small></span>{d.status.missing_fields.length>0&&<span className="js-red">{d.status.missing_fields.length}</span>}</button>)}</div>
+          {current&&drafts.length>1&&!!current.status.reusable_count&&<details><summary>Editar datos comunes en varios documentos</summary>
+            {drafts.filter(d=>d.id!==current.id).map(d=><label key={d.id} className="js-checkbox"><input type="checkbox" checked={commonTargets.includes(d.id)} disabled={busy||(!commonTargets.includes(d.id)&&commonTargets.length>=9)} onChange={e=>setCommonTargets(old=>e.target.checked?[...old,d.id]:old.filter(id=>id!==d.id))}/>{d.content.title}</label>)}
+            <button disabled={busy||dirty||!commonTargets.length} onClick={()=>void applyShared()}>Aplicar datos del documento actual ({commonTargets.length})</button>
+          </details>}
           {drafts.length>1&&<details className="js-batch"><summary>Emitir varios PDF</summary>
             {drafts.map(d=><label className="js-checkbox" key={d.id}>
               <input type="checkbox" checked={batch.includes(d.id)}
@@ -374,7 +399,8 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
               {(!paper||missing.length>0)&&<h3>{missing.length?"Falta "+missing.length+(missing.length===1?" dato indispensable":" datos indispensables"):invalid?"Revisa los avisos del documento":"Datos completos"}</h3>}
               {current.code!=="ppe_delivery"&&documentHelp[current.code]&&<p>{documentHelp[current.code]}</p>}
               {current.status.corrective_suggestion&&<details className="js-note"><summary>Propuesta para completar la matriz de carpintero</summary><p><strong>Riesgo:</strong> {current.status.corrective_suggestion.risk}</p><p><strong>Medida:</strong> {current.status.corrective_suggestion.control}</p><p>Propuesta técnica no aprobada. Debe revisarla el responsable de prevención según la faena real.</p><button disabled={busy} onClick={()=>{const proposed=current.status.corrective_suggestion;if(!proposed||!window.confirm("¿El responsable de prevención revisó y confirmó que esta propuesta corresponde a la faena?"))return;change(old=>({...old,blocks:old.blocks.map(b=>b.kind==="table"?{...b,rows:b.rows.map(r=>r.length===4&&r[0]===proposed.task&&r[1]===proposed.hazard&&!r[2].trim()&&!r[3].trim()?[r[0],r[1],proposed.risk,proposed.control]:r)}:b)}));setMode("design")}}>Incorporar propuesta revisada</button></details>}
-              {current.code==="irl"&&<div className="js-note"><strong>Datos de la obra reutilizables</strong><p>Configura una vez MIPER, programa, frente, plan de emergencia y HDS vigentes. Los próximos documentos del mismo cargo los recuperarán; verifica si cambió la faena.</p><button disabled={busy||dirty} onClick={()=>void rememberPrevention()}>Guardar contexto de obra</button>{dirty&&<small> Guarda el borrador antes.</small>}</div>}
+              {current.status.hds_suggestion&&<details className="js-note"><summary>Cargar los 12 antecedentes de sustancias del cargo</summary><p>Referencia del catálogo; verifica que corresponda a los productos y fichas vigentes de la faena.</p><button disabled={busy} onClick={()=>{const suggestion=current.status.hds_suggestion;if(!suggestion||!window.confirm("¿Has verificado que los productos y los datos HDS del catálogo corresponden a esta faena?"))return;change(old=>({...old,blocks:old.blocks.map(b=>b.section==="Productos, sustancias y fichas de seguridad"?{...b,text:suggestion}:b)}));inspect("event.hds_reference")}}>Cargar antecedentes verificados</button><button onClick={()=>setMode("design")}>Revisar contenido</button></details>}
+              {((current.status.reusable_count||0)>0||current.code==="irl")&&<details className="js-note"><summary>Guardar datos para próximos documentos</summary><p>Guarda los antecedentes permanentes una vez, sin repetirlos en cada emisión.</p>{(current.status.reusable_count||0)>0&&<button disabled={busy||dirty} onClick={()=>void rememberDefaults()}>Guardar antecedentes</button>}{current.code==="irl"&&<button disabled={busy||dirty} onClick={()=>void rememberPrevention()}>Guardar contexto preventivo y HDS</button>}{dirty&&<small> Guarda el borrador antes.</small>}</details>}
               {current.code==="pts_receipt"&&content.values["event.pts_folio"]&&<p>
                 PTS · {content.values["event.pts_title"]||content.values["event.pts_folio"]} <button onClick={()=>inspect("event.pts_folio")}>Cambiar PTS</button>
               </p>}

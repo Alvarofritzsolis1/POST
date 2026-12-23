@@ -96,3 +96,53 @@ def test_prevention_context_reuse_is_explicit_and_does_not_copy_event_facts(env)
     assert values["event.hds_reference"] == "HDS QA"
     assert not values["event.instructor"]
     assert not values["event.effective_start_date"]
+
+
+
+def test_correction_and_hds_are_visible_without_claiming_verification(env):
+    client, _ = env
+    headers = login(client, "a@example.cl")
+    _, _, dossier, _ = setup_dossier(client, headers)
+    path = STUDIO + "/dossiers/" + dossier["id"] + "/drafts"
+    response = client.post(path, headers=headers, json={"code": "irl", "guided": True})
+    assert response.status_code == 200, response.text
+    draft = response.json()
+    assert draft["status"]["corrective_suggestion"]["risk"]
+    assert draft["status"]["hds_suggestion"]
+    assert not draft["status"]["can_issue"]
+    response = client.post(path, headers=headers, json={"code": "irl", "guided": True, "role": "PAISAJISTA"})
+    assert response.status_code == 200, response.text
+    assert not response.json()["status"].get("hds_suggestion")
+    assert not response.json()["status"]["can_issue"]
+
+
+def test_bulk_document_defaults_are_scoped_and_revision_checked(env):
+    client, _ = env
+    headers = login(client, "a@example.cl")
+    _, _, dossier, _ = setup_dossier(client, headers)
+    path = STUDIO + "/dossiers/" + dossier["id"] + "/drafts"
+    source_response = client.post(path, headers=headers, json={"code": "labor_contract", "guided": True})
+    target_response = client.post(path, headers=headers, json={"code": "extension_addendum", "guided": True})
+    assert source_response.status_code == target_response.status_code == 200
+    source, target = source_response.json(), target_response.json()
+    source["content"]["values"]["extra.representative_name"] = "Representante QA"
+    target_event = target["content"]["values"]["event.date"]
+    url = STUDIO + "/drafts/" + source["id"]
+    saved = client.put(url, headers=headers, json={"expected_revision": source["revision"], "content": source["content"]})
+    assert saved.status_code == 200, saved.text
+    source = saved.json()
+    data = {"source": {"id": source["id"], "revision": source["revision"]},
+            "targets": [{"id": target["id"], "revision": target["revision"]}], "overwrite": True}
+    copied = client.post(path + "/bulk-common", headers=headers, json=data)
+    assert copied.status_code == 200, copied.text
+    assert copied.json()["changed_fields"] >= 1
+    values = copied.json()["drafts"][0]["content"]["values"]
+    assert values["extra.representative_name"] == "Representante QA"
+    assert values["event.date"] == target_event
+    assert client.post(path + "/bulk-common", headers=headers, json=data).status_code == 409
+    defaults = client.post(url + "/document-defaults", headers=headers,
+                           json={"expected_revision": source["revision"]})
+    assert defaults.status_code == 200, defaults.text
+    fresh = client.post(path, headers=headers, json={"code": "extension_addendum", "guided": True})
+    assert fresh.status_code == 200, fresh.text
+    assert fresh.json()["content"]["values"]["extra.representative_name"] == "Representante QA"

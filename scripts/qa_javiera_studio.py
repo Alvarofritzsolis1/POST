@@ -26,10 +26,24 @@ createRoot(document.getElementById('root')).render(<Studio onBack={()=>{}}/>);""
             return route.fulfill(json=[])
         if req.url.endswith("/catalog"):
             return route.fulfill(json=[{"code":"pts","title":"PTS de prueba","area":"Prevención",
-                                        "fields":[{"key":"role","label":"Cargo","type":"text"}]}])
-        if req.url.endswith("/dossiers"):
-            return route.fulfill(json=[dict(id=n, person_name=n, company_name="Empresa de prueba",
-                                            site_name="Obra", shared={"role":"Carpintero"}) for n in ("Alfa", "Beta")])
+                                        "roles":["CARPINTERO"], "fields":[{"key":"role","label":"Cargo","type":"text"}]}])
+        if "/javiera/v166/sources?" in req.url:
+            assert "active_only=true" in req.url
+            return route.fulfill(json={"sites":[{"id":"site","name":"Obra"}],
+                "companies":[], "people":[], "operational_companies":[
+                    {"id":"op-company","name":"Empresa de prueba","rut":"123","origin":"operational"}],
+                "operational_people":[{"id":n,"name":n,"rut":"123","role":"CARPINTERO","origin":"operational"}
+                                      for n in ("Alfa","Beta")] if "company_id=" in req.url else []})
+        if req.url.endswith("/javiera/v166/companies") and req.method=="POST":
+            assert req.post_data_json["active_only"]
+            return route.fulfill(json={"id":"company","name":"Empresa de prueba","rut":"123","origin":"documentary"})
+        if req.url.endswith("/javiera/v166/people") and req.method=="POST":
+            assert req.post_data_json["active_only"] and req.post_data_json["source_id"]=="Beta"
+            return route.fulfill(json={"id":"Beta","name":"Beta","rut":"123","origin":"documentary"})
+        if "/javiera/v166/dossiers/lookup?" in req.url:
+            assert "person_id=Beta" in req.url
+            return route.fulfill(json={"found":True,"dossier":{"id":"Beta","person_name":"Beta",
+                "company_name":"Empresa de prueba","site_name":"Obra","shared":{"role":"CARPINTERO"}}})
         if "/dossiers/Beta/drafts" in req.url:
             activity = req.post_data_json["activity"] if req.method == "POST" else "Corte"
             data = dict(id=activity, revision=1, code="pts", provenance={"reference":None},
@@ -54,18 +68,22 @@ createRoot(document.getElementById('root')).render(<Studio onBack={()=>{}}/>);""
         page.goto(url + "/__studio_qa.html")
         def button(name):
             return page.get_by_role("button", name=name, exact=True)
-        page.get_by_role("button", name=re.compile("^No, ya está registrado")).click()
+        page.get_by_role("button", name=re.compile("^Trabajador registrado")).click()
         expect(button("Continuar")).to_be_disabled()
         page.get_by_role("checkbox", name=re.compile("PTS de prueba")).check()
         expect(button("Continuar (1)")).to_be_disabled()
         page.get_by_label("¿Qué actividad cubre el PTS?").fill("Izaje")
         button("Continuar (1)").click()
-        alfa = page.get_by_role("button", name=re.compile("^Alfa"))
+        page.get_by_placeholder("Buscar empresa o RUT").fill("Empresa de prueba")
+        page.locator(".js-roster-list button").filter(has_text="Empresa de prueba").click()
+        alfa = page.locator(".js-roster-option").filter(has_text="Alfa")
         expect(alfa).to_be_visible()
-        page.get_by_role("searchbox").fill("Beta")
+        page.get_by_placeholder("Buscar nombre o RUT").fill("Beta")
         expect(alfa).to_have_count(0)
+        page.locator(".js-roster-option").filter(has_text="Beta").get_by_role("radio").check()
+        expect(page.locator(".js-role-grid label").filter(has_text="CARPINTERO").get_by_role("radio")).to_be_checked()
         with page.expect_request(lambda req: req.method == "POST" and req.url.endswith("/dossiers/Beta/drafts")) as creation:
-            page.get_by_role("button", name=re.compile("^Beta")).click()
+            button("Preparar documentos").click()
         payload = creation.value.post_data_json
         assert payload["guided"] and payload["code"] == "pts" and payload["activity"] == "Izaje"
         assert not any("/dossiers/Alfa/" in url for url in calls)

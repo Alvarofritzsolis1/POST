@@ -77,3 +77,23 @@ def reference_source(db, org_id, code, fallback):
         raise ValueError("Fuente documental no disponible.")
     return {"source_sha256": obj.sha256, "revision": obj.revision,
             "matrices": workbook_matrices(raw_for(obj)), "columns": fallback["columns"]}
+
+
+def published_reference(db, org_id, code, fallback):
+    """Prefer the organization's explicitly published revision; never mix sources.
+
+    A missing publication can use the bundled reference for a draft. A bad
+    hash or unreadable published workbook is an error, not a silent fallback.
+    """
+    from .javiera_workbook_models import JavieraWorkbookHead, JavieraWorkbook
+    from .javiera_workbook_api import raw_for
+    head = db.get(JavieraWorkbookHead, org_id)
+    ident = (head.publications or {}).get(code) if head else None
+    if not ident:
+        return fallback
+    obj = db.get(JavieraWorkbook, ident)
+    if obj is None or obj.org_id != org_id:
+        raise ValueError("Fuente publicada no disponible.")
+    return {"source_sha256": obj.sha256, "revision": obj.revision,
+            "status": "PUBLISHED_WORKBOOK_REFERENCE",
+            "matrices": workbook_matrices(raw_for(obj)), "columns": fallback["columns"]}

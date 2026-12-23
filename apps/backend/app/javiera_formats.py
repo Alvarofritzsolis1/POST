@@ -42,7 +42,7 @@ def initial(code, data, activity=""):
     return content
 
 
-def integrate(content, code, extra):
+def integrate(content, code, extra, source=None):
     """Conservar cada fila de riesgo y cada texto una sola vez."""
     if code == "irl":
         groups = [[], [], [], []]
@@ -61,7 +61,7 @@ def integrate(content, code, extra):
             if not standard[2].text.strip():
                 from .javiera_studio import import_reference
                 from .javiera_studio_catalog import catalog_reference
-                pts = import_reference("pts", content.values.get("role",""), catalog_reference())
+                pts = import_reference("pts", content.values.get("role",""), source if source is not None else catalog_reference())
                 method = [b.text for b in pts if "TAREA QUE REALIZA" in b.title or "10.1. EN LAS TAREAS" in b.title]
                 standard[2].text = "\n".join(method) or "Verifique los controles de cada tarea antes de comenzar y manténgalos durante el trabajo."
             for table in tables:
