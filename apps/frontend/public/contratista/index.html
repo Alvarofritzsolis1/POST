@@ -1,31 +1,133 @@
 <!doctype html>
 <html lang="es-CL">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#ffffff">
-<meta name="description" content="Guía gratuita para iniciar como contratista de construcción en Chile. Trámites, costos y seguimiento paso a paso.">
-<title>Galilea · Contratista desde cero | GALANT</title>
-<link rel="icon" href="/favicon.svg">
-<link rel="stylesheet" href="/contratista/guia.css">
-<script defer src="/contratista/guia.js"></script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="description" content="Aprende a trabajar como contratista en Chile. Videos cortos, trámites, costos y una lista para tu primera obra.">
+  <title>Galilea · Guía de contratistas</title>
+  <link rel="icon" href="/favicon.svg">
+  <link rel="stylesheet" href="/contratista/guia.css">
+  <script defer src="/contratista/videos.js"></script>
+  <script defer src="/contratista/guia.js"></script>
 </head>
 <body>
-<header class="header"><div class="shell header-inner"><a class="brand" href="/" aria-label="Volver a GALANT"><span class="logo" role="img" aria-label="Galilea, 45 años"></span><span>GALANT <small>Guía de contratistas</small></span></a><a class="back" href="/">Acceso GALANT</a></div></header>
+<header>
+  <div class="shell bar">
+    <a class="brand" href="#inicio" aria-label="Galilea, inicio de la guía"><img src="/contratista/galilea.png" width="110" height="40" alt="Galilea"><span>Guía de contratistas</span></a>
+    <nav aria-label="Menú principal"><a href="#inicio">Inicio</a><a href="#videos">Videos</a><a href="#costos">Costos</a><a href="#ayuda">Ayuda</a></nav>
+    <a class="my-list" href="#lista"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5H5v16h14V5h-3M9 3h6v4H9zM9 14l2 2 4-5"/></svg> Mi lista</a>
+  </div>
+</header>
 <main class="shell">
-<section class="hero"><div class="hero-copy"><span class="eyebrow">GUÍA GRATUITA · CHILE</span><h1>Empieza como<br>contratista desde cero.</h1><p>Aprende qué hacer, cuánto cuesta y qué documentos necesitas para tu primera obra. A tu ritmo, sin crear una cuenta.</p><a class="button primary" href="#ruta" id="start">Empezar mi ruta</a><a class="button secondary" href="#costos">Ver costos</a></div><div class="hero-image" role="img" aria-label="Equipo de construcción en una obra de Linares"><a class="photo-credit" href="https://www.redmaule.com/linares-lidera-innovacion-habitacional-con-primer-edificio-de-madera-de" target="_blank" rel="noopener noreferrer">Foto: Diarios en Red · Linares</a></div></section>
-<section id="ruta" aria-labelledby="route-title">
-<div class="section-head"><div><span class="eyebrow">TU RECORRIDO</span><h2 id="route-title">Primero, elige cómo trabajarás</h2></div><span class="local">Sin registro · avance en este dispositivo</span></div>
-<div class="choices"><fieldset><legend>¿Con qué RUT cobrarás?</legend><label class="choice"><input type="radio" name="person" value="personal" checked><span><strong>Mi propio RUT</strong><small>Persona natural</small></span></label><label class="choice"><input type="radio" name="person" value="company"><span><strong>Una empresa nueva</strong><small>Necesito crearla</small></span></label><label class="choice"><input type="radio" name="person" value="existing"><span><strong>Una empresa existente</strong><small>Ya tengo su RUT</small></span></label></fieldset>
-<fieldset><legend>¿Quién hará el trabajo?</legend><label class="choice"><input type="radio" name="team" value="solo" checked><span><strong>Yo solo</strong><small>Sin trabajadores contratados</small></span></label><label class="choice"><input type="radio" name="team" value="staff"><span><strong>Con trabajadores</strong><small>Tendré personal a cargo</small></span></label></fieldset></div>
-<fieldset class="address-choice"><legend>¿Dónde está tu negocio?</legend><label class="choice"><input type="radio" name="address" value="unknown" checked><span><strong>No lo sé todavía</strong></span></label><label class="choice"><input type="radio" name="address" value="own"><span><strong>Propio</strong></span></label><label class="choice"><input type="radio" name="address" value="rent"><span><strong>Arrendado</strong></span></label><label class="choice"><input type="radio" name="address" value="loan"><span><strong>Prestado</strong></span></label></fieldset>
-<div class="guide-next" aria-labelledby="next-title"><div class="helmet-scene" aria-hidden="true"><div class="helmet-shadow"></div><div class="helmet"><div class="helmet-dome"><span>Galilea</span></div><div class="helmet-brim"></div></div></div><div class="next-copy"><span class="eyebrow">TU PRÓXIMO PASO</span><h2 id="next-title">Preparemos tus claves</h2><p id="next-task" aria-live="polite"></p><a class="button primary" id="next-link" target="_blank" rel="noopener noreferrer" hidden>Abrir trámite oficial</a><button class="button secondary" id="next-detail" type="button">Ver instrucciones</button></div></div>
-<div class="dashboard"><aside class="progress-card"><span class="eyebrow">MI AVANCE</span><div class="progress-number"><strong id="percent">0%</strong><span id="progress-count">0 de 0</span></div><progress id="progress" max="100" value="0" aria-label="Avance de tareas"></progress><p id="progress-note" aria-live="polite">Marca lo que ya terminaste.</p><button class="button primary full" id="resume" type="button">Continuar mi ruta</button><p class="muted small" id="storage-note">Tu avance se guarda en este navegador. No se envía a GALANT.</p><div class="progress-actions"><button class="text-button" id="download-list" type="button">Descargar lista de tareas</button><button class="text-button" id="backup" type="button">Guardar copia del avance</button><button class="text-button" id="restore" type="button">Recuperar copia</button><input id="restore-file" type="file" accept=".json,application/json" hidden><button class="text-button" id="reset" type="button">Reiniciar avance</button></div><p class="small" id="backup-note" role="status"></p></aside>
-<div id="steps" class="steps" aria-label="Pasos para formalizarte"></div></div>
-</section>
-<section id="costos" class="cost-section" aria-labelledby="cost-title"><div class="section-head"><div><span class="eyebrow">PRESUPUESTO PERSONAL</span><h2 id="cost-title">¿Cuánto debo reservar?</h2><p>Valores referenciales al 23 de diciembre de 2026. Completa solo los gastos que te corresponden. Si no aplica, escribe 0. Puedes usar las referencias como punto de partida.</p></div><button id="print" class="button secondary" type="button">Imprimir mi guía</button></div><div class="cost-card"><div id="cost-rows"></div><div class="cost-total"><div><span>Gastos iniciales conocidos</span><strong id="initial">$0</strong></div><div><span>Reserva mensual conocida</span><strong id="monthly">$0</strong></div></div><p id="cost-pending" class="small" role="status"></p><p class="small muted">Los montos iniciales son ejemplos, no una cotización. Confirma los cobros de tu comuna y proveedor. No incluyen todos los impuestos ni gastos de la obra.</p></div></section>
-<section id="ingreso" class="check-section"><div class="section-head"><div><span class="eyebrow">ANTES DE LA OBRA</span><h2>Mi lista de ingreso</h2><p>Revisa la documentación que te pide la obra. Marcar una tarea no sustituye la revisión del encargado.</p></div></div><div class="check-card" id="checklist"></div><div class="notice" id="ready-note" role="status"></div><div class="reminder"><h3>Que no se te olvide</h3><p class="small muted">Elige una fecha de revisión de tu carpeta y agrégala a tu calendario. Tú decides cuándo revisarla; no es un vencimiento legal.</p><label for="review-date">Fecha de revisión</label><div class="reminder-controls"><input type="date" id="review-date"><button class="button secondary" id="calendar" type="button" disabled>Agregar al calendario</button></div><p class="small muted">Abre el archivo de calendario descargado y confirma el evento en tu aplicación.</p></div></section>
-<section class="help"><details><summary>¿Qué hago si no entiendo un trámite?</summary><p>Abre los enlaces de cada paso y consulta con la institución. Pide al encargado de Subcontratos de tu obra la lista de ingreso vigente. Nunca compartas tus claves ni envíes documentos personales por canales que no hayan autorizado.</p></details><details><summary>¿Qué debo hacer todos los meses?</summary><p>Revisa tus cobros y el calendario del SII. Si estás afecto a IVA, declara el F29 incluso sin movimiento. Si eres empleador, paga sueldos y cotizaciones y guarda sus respaldos.</p><p><a href="https://www.sii.cl/servicios_online/1042-3264.html" target="_blank" rel="noopener noreferrer">Declarar F29</a> · <a href="https://misiir.sii.cl/cgi_calendario/calendario.cgi" target="_blank" rel="noopener noreferrer">Calendario SII</a></p></details><details><summary>¿Qué hago ante un accidente laboral?</summary><p>Detén la tarea y activa la atención de urgencia. Avisa al encargado y al organismo administrador. El empleador debe presentar la DIAT en 24 horas desde que conoció el accidente. Si es grave o fatal, suspende la faena afectada, informa inmediatamente a la DT y SEREMI y reanuda solo con autorización.</p><a href="https://www.dt.gob.cl/portal/1626/w3-article-94375.html" target="_blank" rel="noopener noreferrer">Información oficial DT</a></details></section>
-</main><footer><div class="shell"><strong>GALANT · Gestión de contratistas</strong><p>Basado en el manual de Álvaro Fritz. Orientación general. Los requisitos particulares deben confirmarse con la obra, el SII, la DT y el organismo administrador.</p><p>Actualización de referencias: 23 de diciembre de 2026.</p></div></footer>
-<noscript>Activa JavaScript para personalizar tu ruta y guardar tus tareas. Puedes consultar directamente <a href="https://www.sii.cl/">SII</a>, <a href="https://www.registrodeempresasysociedades.cl/">Registro de Empresas</a> y <a href="https://midt.dirtrab.cl/">Mi DT</a>.</noscript>
-</body></html>
+  <section id="inicio">
+    <div class="hero">
+      <div>
+        <span class="eyebrow">Guía gratuita para contratistas</span>
+        <h1 tabindex="-1">Tu primera obra,<br><em>paso a paso.</em></h1>
+        <p>Descubre qué trámites hacer, cuánto cuestan y qué documentos llevar para trabajar en una obra en Chile.</p>
+        <div class="actions"><a class="primary arrow" id="start" href="#pregunta-1">Empezar la guía</a><a id="shortcut" href="#pasos">Ver los pasos</a></div>
+        <small id="start-note">Solo 3 preguntas. Sin registro ni contraseñas.</small>
+      </div>
+      <button class="cover" data-video="inicio" aria-label="Ver video de introducción, 20 segundos">
+        <span class="play"></span><strong>¿Cómo empiezo?</strong><span class="duration">0:20</span>
+      </button>
+    </div>
+    <div class="section-title"><h2>Aprende con videos cortos</h2><a href="#videos" class="arrow">Ver todos</a></div>
+    <div class="featured">
+      <button data-video="claves"><span><img src="/contratista/videos/claves.webp" alt=""></span><strong>Cómo obtener tus claves<small>Ver video · 20 s</small></strong></button>
+      <button data-video="sii"><span><img src="/contratista/videos/sii.webp" alt=""></span><strong>Cómo iniciar actividades<small>Ver video · 20 s</small></strong></button>
+      <button data-video="ingreso"><span><img src="/contratista/videos/ingreso.webp" alt=""></span><strong>Qué llevar a la obra<small>Ver video · 20 s</small></strong></button>
+    </div>
+  </section>
+
+  <section id="preguntas" class="narrow" hidden>
+    <a id="back" class="back" href="#inicio">Volver</a>
+    <div class="panel">
+      <span class="eyebrow" id="question-count"></span>
+      <h1 tabindex="-1" id="question"></h1>
+      <p id="hint"></p>
+      <div id="options"></div>
+    </div>
+  </section>
+
+  <section id="ruta" hidden>
+    <div class="section-title">
+      <a class="back" id="return" href="#inicio">Inicio</a>
+      <a href="#pregunta-1" id="profile">Cambiar respuestas</a>
+    </div>
+    <div class="route-grid">
+      <div class="panel" id="lesson"></div>
+      <aside class="panel">
+        <div class="section-title"><strong>Mi avance</strong><strong id="percent"></strong></div>
+        <progress id="progress" max="100" value="0" aria-label="Tareas realizadas"></progress>
+        <span id="progress-count" role="status"></span>
+        <p id="profile-label"></p>
+        <a id="resume" class="primary" href="#claves">Continuar</a>
+        <a href="#costos">Calcular mis costos</a>
+        <a href="#lista">Revisar mi lista</a>
+        <small id="storage-note"></small>
+      </aside>
+    </div>
+  </section>
+
+  <section id="videos" class="narrow" hidden>
+    <a class="back" href="#inicio">Inicio</a>
+    <h1 tabindex="-1">Videos paso a paso</h1>
+    <p>Cada video dura 20 segundos. Puedes pausarlo, repetirlo o leer la explicación.</p>
+    <div id="library" class="panel"></div>
+  </section>
+
+  <section id="costos" class="narrow" hidden>
+    <a id="cost-back" class="back" href="#inicio">Volver</a>
+    <div class="section-title"><h1 tabindex="-1">¿Cuánto debo reservar?</h1><button class="watch" data-video="costos">Ver ejemplo</button></div>
+    <div id="cost-profile"></div>
+    <p>Escribe tus gastos en pesos chilenos. Si un gasto no corresponde, anota 0. Si aún no sabes cuánto cuesta, déjalo vacío.</p>
+    <p class="muted">Las claves y el inicio de actividades en los portales oficiales son gratis. Los precios del manual son ejemplos del 23 de diciembre de 2026. Confirma el valor antes de pagar.</p>
+    <div class="panel">
+      <div id="cost-rows"></div>
+      <div class="totals"><div>Para empezar<strong id="initial"></strong></div><div>Cada mes<strong id="monthly"></strong></div></div>
+      <p id="cost-pending" role="status"></p>
+      <details><summary>Dónde revisar precios</summary><div id="prices"></div></details>
+    </div>
+    <div class="actions"><a href="#pasos" class="primary">Ver mis pasos</a><a href="#pregunta-1">Cambiar respuestas</a></div>
+  </section>
+
+  <section id="ayuda" class="narrow" hidden>
+    <a class="back" href="#inicio">Inicio</a>
+    <h1 tabindex="-1">¿Necesitas ayuda?</h1>
+    <div class="panel help">
+      <details open><summary>¿Qué le pregunto al encargado?</summary><div id="message"></div></details>
+      <details><summary>¿Qué hago si no entiendo un trámite?</summary><p>Abre los enlaces de cada paso y consulta con la institución. Pide al encargado de Subcontratos de tu obra la lista de ingreso vigente. Nunca compartas tus claves ni envíes documentos personales por canales que no hayan autorizado.</p></details><details><summary>¿Qué debo hacer todos los meses?</summary><p>Revisa tus cobros y el calendario del SII. Si estás afecto a IVA, declara el F29 incluso sin movimiento. Si eres empleador, paga sueldos y cotizaciones y guarda sus respaldos.</p><p><a href="https://www.sii.cl/servicios_online/1042-3264.html" target="_blank" rel="noopener noreferrer">Declarar F29</a> · <a href="https://misiir.sii.cl/cgi_calendario/calendario.cgi" target="_blank" rel="noopener noreferrer">Calendario SII</a></p></details><details><summary>¿Qué hago ante un accidente laboral?</summary><p>Detén la tarea y activa la atención de urgencia. Avisa al encargado y al organismo administrador. El empleador debe presentar la DIAT en 24 horas desde que conoció el accidente. Si es grave o fatal, suspende la faena afectada, informa inmediatamente a la DT y SEREMI y reanuda solo con autorización.</p><a href="https://www.dt.gob.cl/portal/1626/w3-article-94375.html" target="_blank" rel="noopener noreferrer">Información oficial DT</a></details>
+      <details><summary>¿Cómo guardo o recupero mi avance?</summary>
+        <p>La guía guarda las tareas y los montos en este navegador. Para cambiar de teléfono, guarda una copia y ábrela en el otro dispositivo.</p>
+        <div class="actions"><button id="backup">Guardar copia</button><button id="restore">Recuperar copia</button><input id="restore-file" type="file" accept=".json,application/json" hidden></div>
+        <p id="backup-note" role="status"></p><button id="reset">Borrar avance</button>
+      </details>
+    </div>
+  </section>
+
+  <section id="tools" class="narrow" hidden>
+    <div class="actions"><button id="download-list">Descargar mi lista</button><button id="print">Imprimir guía</button><a href="#ayuda">Guardar o recuperar avance</a></div>
+    <details><summary>Recordarme que revise la carpeta</summary>
+      <p>Elige una fecha y abre el archivo descargado en tu calendario. Es un recordatorio personal.</p>
+      <div class="actions"><label>Fecha de revisión <input type="date" id="review-date"></label><button id="calendar" disabled>Agregar al calendario</button></div>
+    </details>
+  </section>
+  <div id="paper"></div>
+  <noscript>Activa JavaScript para personalizar la guía. También puedes consultar <a href="https://www.sii.cl/">SII</a> y <a href="https://midt.dirtrab.cl/">Mi DT</a>.</noscript>
+</main>
+<footer class="shell">
+  <div>Manual de Álvaro Fritz · Galilea · 2026<br><a href="https://www.redmaule.com/linares-lidera-innovacion-habitacional-con-primer-edificio-de-madera-de" target="_blank" rel="noopener noreferrer">Foto de Linares · Diarios en Red</a></div>
+  <a href="/">Acceso GALANT ↗</a>
+</footer>
+<dialog id="player" aria-labelledby="video-title">
+  <div class="section-title"><h2 id="video-title"></h2><button id="close" aria-label="Cerrar video">✕</button></div>
+  <video controls playsinline preload="none" aria-describedby="transcript"></video>
+  <p id="caption"></p>
+  <div id="player-note" role="status"></div>
+  <div class="actions"><button id="listen">Escuchar explicación</button><button id="replay">Volver a ver</button></div>
+  <details id="reading"><summary>Leer la explicación</summary><ol id="transcript"></ol></details>
+</dialog>
+</body>
+</html>

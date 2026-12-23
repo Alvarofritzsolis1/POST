@@ -27,3 +27,53 @@ test('no network writes or external credentials in public script',()=>{
  assert.doesNotMatch(source,/\b(?:fetch|XMLHttpRequest|sendBeacon)\s*\(/);
  assert.equal(run('Object.values(urls).every(s=>s.startsWith("https://"))'),true);
 });
+
+const guide = new URL('../apps/frontend/public/contratista/',import.meta.url);
+const script = name=>readFileSync(new URL(name,guide),'utf8');
+vm.runInContext(script('videos.js'),sandbox);
+
+test('all 30 profiles lead to applicable steps with video, links and unique tasks',()=>{
+  for(const person of ['personal','company','existing']){
+    for(const team of ['solo','staff']){
+      for(const address of ['unknown','own','rent','loan','usufruct']){
+        run('state=clean('+JSON.stringify({person,team,address})+')');
+        assert.equal(run('activeSteps().some(s=>s.id==="empresa")'),person!=="personal");
+        assert.equal(run('activeSteps().some(s=>s.id==="contratos")'),team==="staff");
+        assert.equal(run('costs().some(c=>c.id==="sueldos")'),team==="staff");
+        assert.equal(run('activeSteps().every(s=>videos[s.id] && s.links.every(([,k])=>urls[k]?.startsWith("https://")))'),true);
+        assert.equal(run('allTasks().every(t=>knownTasks.has(t.id))'),true);
+        assert.equal(run('new Set(allTasks().map(t=>t.id)).size===allTasks().length'),true);
+        assert.equal(run('pending()'),'claves');
+        run('state.done.clave=true;state.done.tribut=true');
+        assert.equal(run('pending()'),person==="personal"?"domicilio":"empresa");
+        run('for(const t of allTasks())state.done[t.id]=true');
+        assert.equal(run('pending()'),'lista');
+      }
+    }
+  }
+});
+test('changing address or staff clears obsolete confirmations and keeps valid progress',()=>{
+  run('state=clean({done:{clave:true,domicilio:true,sii:true,factura:true,induccion:true,autorizado:true}})');
+  assert.equal(run('invalidated({...state,address:"usufruct"}).sort().join()'),'autorizado,domicilio,factura,sii');
+  assert.equal(run('invalidated({...state,team:"staff"}).sort().join()'),'autorizado,induccion');
+  assert.equal(run('invalidated({...state,person:"company"}).includes("clave")'),false);
+  assert.equal(run('invalidated(state).length'),0);
+});
+test('each lesson has four readable scenes and a local MP4, with no video requested on page load',()=>{
+  const data=JSON.parse(run('JSON.stringify(videos)'));
+  assert.equal(Object.keys(data).length,12);
+  for(const [id,[title,scenes]] of Object.entries(data)){
+    assert.ok(title);
+    assert.equal(scenes.length,4);
+    assert.ok(scenes.every(scene=>scene.length===4 && scene.every(Boolean)));
+    const file=readFileSync(new URL('videos/'+id+'.mp4',guide));
+    assert.equal(file.toString('ascii',4,8),'ftyp');
+    assert.ok(file.includes('avc1') && file.indexOf('moov')<file.indexOf('mdat'));
+  }
+  const html=script('index.html');
+  assert.match(html,/<video controls playsinline preload="none"/);
+  for(const [,key] of html.matchAll(/data-video="(\w+)"/g))assert.ok(data[key]);
+  const ids=Array.from(html.matchAll(/\sid="([^"]+)"/g),m=>m[1]);
+  assert.equal(new Set(ids).size,ids.length);
+  for(const [,id] of source.matchAll(/\$\("([\w-]+)"\)/g))assert.ok(ids.includes(id)||id==='ready-note',id);
+});
