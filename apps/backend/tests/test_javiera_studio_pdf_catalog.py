@@ -10,6 +10,11 @@ from app.javiera_studio_catalog import catalog_reference
 
 
 class NativeCatalogPdfTests(unittest.TestCase):
+    def test_pdf_parity_preserves_literal_angle_brackets(self):
+        content = Content(title="Control de obra", header="Medición < 5 y > 2 & <texto>")
+        with fitz.open(stream=render_draft("induction", content), filetype="pdf") as pdf:
+            self.assertIn(content.header, pdf[0].get_text())
+
     def test_albanil_and_ceramista_keep_every_matrix_row(self):
         source = catalog_reference()
         for role in ("ALBAÑIL", "CERAMISTA"):

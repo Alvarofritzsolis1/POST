@@ -882,7 +882,7 @@ def _render_draft(code: str, content: Content, *, folio: str, fresh_tables: bool
         with fitz.open(target) as pdf:
             # A cropped cell may disappear entirely from get_text("blocks").
             # Verify actual printed content before adding page numbers or notices.
-            expected = _glyphs(unescape(re.sub(r"<[^>]*>", "", "".join(parts))))
+            expected = _glyphs(unescape(re.sub(r"<[^<>]*>", "", "".join(parts))))
             actual = _glyphs("".join(page.get_text() for page in pdf))
             if expected != actual:
                 raise _PdfParityError("El PDF perdería contenido. Revisa la tabla y los caracteres especiales.")
