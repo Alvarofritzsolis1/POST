@@ -37,7 +37,7 @@ Antes de entrar a trabajar, acuerda por escrito qué trabajo harás, cuánto te 
 
 ### 06 — Costos
 
-Primero, anota cuánto pagas a cada trabajador y los aportes previsionales que te corresponden como empleador. Si todavía no sabes ese monto, revisa la ayuda para estimarlo y confirma los valores con Previred. Indica cuántas personas trabajan contigo y durante cuánto tiempo. Si tienes otros gastos, agrégalos. La calculadora te dirá cuánto necesitas para cubrir esos costos, sin estimar ganancias.
+No necesitas saber matemáticas ni ingresar sueldos. Solo elige cuántos trabajadores tendrás. Te mostraremos un ejemplo mensual basado en el sueldo mínimo, una reserva de gratificación y las cotizaciones que corresponden al empleador en ese caso. Es una referencia para preparar tus gastos. Confirma tus tasas y el sueldo real antes de contratar.
 
 ## Segunda tanda (si se necesitan tutoriales específicos)
 

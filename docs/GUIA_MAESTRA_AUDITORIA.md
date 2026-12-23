@@ -7,9 +7,9 @@
 | Hallazgo | Impacto | Corrección aplicada |
 | --- | --- | --- |
 | La configuración exigía domicilio aunque el usuario aún no sabe qué trámite hará | Abandono y pregunta prematura | Dos preguntas iniciales; domicilio en su propio trámite y opción de cambiarlo |
-| La rentabilidad no forma parte del alcance inmediato | Distracción y confusión | Costo por trabajador, por equipo y monto necesario para cubrir gastos; sin margen, utilidad ni precio recomendado |
+| La rentabilidad no forma parte del alcance inmediato | Distracción y confusión | Costo referencial mensual de un trabajador al mínimo y del equipo; sin campos de montos, margen, utilidad ni precio recomendado |
 | Quitar todos los caracteres distintos de números convertía -500 en 500 y 1.5 en 15 | Cotizaciones incorrectas | Validación explícita de números y miles chilenos; no generar resultado cuando hay errores |
-| Desglose solo mensual | No sirve bien para trabajos de pocos días | Unidad día/mes, sin inventar tarifas ni cotizaciones |
+| Desglose solo mensual | No sirve bien para trabajos de pocos días | Se prioriza referencia mensual a sueldo mínimo; no se extrapola a jornal ni pago diario |
 | Etapa, siguiente pendiente y trámite exigían clics sucesivos | Navegación repetitiva | Acción directa al siguiente pendiente, regreso explícito sin marcar, enlace siguiente tras completar |
 | Primer párrafo original ocultaba la acción importante; títulos técnicos | El usuario podía marcar sin entender | Resúmenes de acción por trámite, instrucciones desplegables, etiquetas de verificación y explicación F30/F30-1 |
 | La lista podía parecer un proceso oficial de aprobación | Falsa seguridad | Mensaje de que es una declaración personal y copiar consulta al encargado |
@@ -37,16 +37,21 @@ Actúa como especialista sénior de experiencia de usuario, administración de c
 
 ## Criterios de aceptación
 - Dos respuestas iniciales; condiciones adicionales a demanda. Ninguna obligación se elimina por simplificación.
-- Una persona determina el costo de uno o cuatro trabajadores y cuánto necesita recibir para cubrir los gastos, sin preguntas de ganancia.
+- Una persona obtiene una referencia mensual para uno o cuatro trabajadores con solo tocar un botón, sin escribir sueldo o cotizaciones.
 - Un error numérico no produce un monto alternativo silencioso.
 - El siguiente pendiente puede abrirse directamente; el usuario no tiene que fingir cumplimiento para volver.
 - La guía nunca declara a alguien habilitado por marcar una lista.
 - Controles probados con navegador real y usuarios representativos; no declarar cumplimiento sin resultados.
 
-## Estimación previsional acotada
-El cálculo manual siempre está disponible. La opción de referencia usa exclusivamente remuneraciones de diciembre de 2026: aporte previsional del empleador 3,5% (SP); AFC 3% plazo fijo u obra o 2,4% indefinido ordinario (AFC); accidentes 0,90% más tasa adicional informada por la empresa y SANNA 0,03% (SUSESO). Topes mensuales AFP $3.751.065 y AFC $5.634.933, según PREVIRED diciembre 2026. No extrapolar a otro mes, casos especiales o contratos indefinidos de larga duración. Verificar bases imponibles, tasas y redondeos antes de pago.
-
+## Estimación automática sin formularios (último alcance solicitado)
+- Un botón por cantidad de trabajadores, más controles de sumar/restar. La pantalla entrega directamente costo por persona y por equipo. Eliminar campos de sueldo, cotizaciones, tipo de contrato y gastos.
+- Referencia exclusivamente diciembre 2026. Sueldo mínimo $553.553 para el grupo general de 18 a 65 años, según DT y Ley 21.830. Reserva de gratificación ilustrativa de 25% con tope anual equivalente mensual, solo si aplica (art. 50); no afirmar que todo empleador está obligado a anticiparla mensualmente.
+- Supuesto de trabajador afiliado activo AFP, jornada completa, contrato plazo fijo/obra. Aporte previsional del empleador 3,5%; AFC 3%; accidentes 0,90% más 2,55% de tasa adicional de referencia de empresa nueva de construcción residencial; SANNA 0,03%. Topes AFP y AFC según PREVIRED diciembre 2026.
+- Con esos supuestos: $760.997 por trabajador y $3.043.988 por cuatro. La tasa real y gratificación pueden diferir. No incluye otros gastos de obra, horas extra, provisiones de vacaciones ni término de contrato. No es una liquidación y no extrapolar a otros períodos. Revisión obligatoria del período antes de publicar una nueva referencia.
+- Fuentes: https://www.dt.gob.cl/portal/1628/w3-article-60141.html
+- https://dt.gob.cl/portal/1626/w3-article-99034.html
 - https://www.spensiones.cl/portal/institucional/594/w3-propertyvalue-10906.html
 - https://www.afc.cl/empleadores/pagos-y-dudas-sobre-cotizaciones/cotizaciones-cuanto-y-como-se-paga/
-- https://www.suseso.cl/613/articles-481018_archivo_24.pdf
+- https://www.suseso.cl/619/articles-619435_archivo_01.pdf
+- https://www.isl.gob.cl/cotizaciones/
 - https://www.previred.com/wp-content/uploads/2026/12/Indicadores-Previsionales-Previred-Diciembre-2026.pdf

@@ -78,42 +78,51 @@
   <section id="costos" class="narrow" hidden>
     <a id="cost-back" class="back" href="#inicio">Volver</a>
     <div class="section-title"><h1 tabindex="-1">¿Cuánto me cuesta mi equipo?</h1></div>
-    <div id="cost-profile"></div>
-    <p>Calcula cuánto necesitas para pagar a tus trabajadores y cubrir los gastos del trabajo.</p>
+    <p>Elige cuántos trabajadores tendrás. No necesitas escribir ningún monto.</p>
     <div class="panel">
-      <label class="quote-field"><span>¿Cómo quieres calcular?</span><select id="quote-period"><option value="month">Por mes</option><option value="day">Por día</option></select></label>
-      <div id="quote-fields"></div>
-      <details><summary>Agregar otros gastos o cambiar duración</summary><div id="quote-extras"></div></details>
-      <details id="estimate-details">
-        <summary id="estimate-toggle">No sé cuánto me corresponde pagar en cotizaciones</summary>
-        <p class="muted">Referencia exclusiva para trabajadores dependientes activos afiliados a AFP, remuneraciones de diciembre de 2026. No aplica automáticamente a otros períodos, pensionados ni situaciones especiales. Confirma la tasa de accidentes adicional de tu empresa.</p>
-        <label class="quote-field"><span>Sueldo imponible mensual ($)</span><input id="estimate-base" inputmode="numeric" placeholder="Antes de descuentos"></label>
-        <label class="quote-field"><span>Tipo de contrato</span><select id="estimate-contract"><option value="">Elige una opción</option><option value="fixed">Plazo fijo u obra/faena</option><option value="indefinite">Indefinido (caso general)</option></select></label>
-        <label class="quote-field"><span>Tasa adicional de accidentes (%)</span><input id="estimate-risk" inputmode="decimal" placeholder="Confirma con tu mutualidad"></label>
-        <button id="estimate-apply" class="primary">Estimar aportes del empleador</button>
-        <p id="estimate-note" role="status"></p><p id="estimate-breakdown"></p>
-        <p class="muted">Fuentes: <a href="https://www.spensiones.cl/portal/institucional/594/w3-propertyvalue-10906.html" target="_blank" rel="noopener noreferrer">Superintendencia de Pensiones</a>, <a href="https://www.afc.cl/empleadores/pagos-y-dudas-sobre-cotizaciones/cotizaciones-cuanto-y-como-se-paga/" target="_blank" rel="noopener noreferrer">AFC</a>, <a href="https://www.suseso.cl/613/articles-481018_archivo_24.pdf" target="_blank" rel="noopener noreferrer">SUSESO</a>, <a href="https://www.previred.com/wp-content/uploads/2026/12/Indicadores-Previsionales-Previred-Diciembre-2026.pdf" target="_blank" rel="noopener noreferrer">PREVIRED diciembre 2026</a>.</p>
-      </details>
-      <div class="quote-result" aria-live="polite">
-        <div><span id="quote-worker-label">Costo por trabajador al mes</span><strong id="quote-worker">—</strong></div>
-        <div>Remuneraciones del equipo<strong id="quote-wages">—</strong></div>
-        <div>Aportes del empleador del equipo<strong id="quote-contributions">—</strong></div>
-        <div><span id="quote-team-label">Costo del equipo al mes</span><strong id="quote-labor">—</strong></div>
-        <div><span id="quote-period-label-text">Gastos totales por mes</span><strong id="quote-periodCost">—</strong></div>
-        <div class="quote-highlight">Necesitas recibir para cubrir estos gastos<strong id="quote-total">—</strong></div>
+      <div class="worker-picker">
+        <button id="workers-minus" aria-label="Quitar un trabajador">−</button>
+        <div><strong id="worker-count" role="status">1</strong><span>Trabajadores</span></div>
+        <button id="workers-plus" aria-label="Agregar un trabajador">+</button>
       </div>
-      <p id="quote-status" role="status"></p>
+      <div id="worker-presets" class="worker-presets" aria-label="Cantidad rápida de trabajadores">
+        <button data-count="1" aria-pressed="true">1</button><button data-count="2" aria-pressed="false">2</button><button data-count="3" aria-pressed="false">3</button><button data-count="4" aria-pressed="false">4</button><button data-count="5" aria-pressed="false">5</button><button data-count="10" aria-pressed="false">10</button>
+      </div>
+      <div class="minimum-result" aria-live="polite">
+        <span>Reserva laboral mensual de referencia</span><strong id="quote-total">—</strong>
+        <small>Por trabajador: <b id="quote-worker">—</b></small>
+      </div>
+      <div class="brief-costs">
+        <div><span>Sueldos base del equipo</span><strong id="quote-base">—</strong></div>
+        <div><span>Reserva de gratificación del ejemplo</span><strong id="quote-gratification">—</strong></div>
+        <div><span>Total haberes estimados</span><strong id="quote-wages">—</strong></div>
+        <div><span>Cotizaciones de cargo del empleador</span><strong id="quote-contributions">—</strong></div>
+      </div>
+      <p id="quote-status" class="muted" role="status"></p>
+      <details>
+        <summary>¿Qué cotizaciones paga el empleador?</summary>
+        <div class="brief-costs">
+          <div><span>Pensión y seguro social</span><strong id="quote-pension">—</strong></div>
+          <div><span>Seguro de cesantía</span><strong id="quote-afc">—</strong></div>
+          <div><span>Seguro de accidentes</span><strong id="quote-accident">—</strong></div>
+          <div><span>SANNA</span><strong id="quote-sanna">—</strong></div>
+        </div>
+        <p>Las cotizaciones descontadas al trabajador forman parte de sus haberes; no se suman otra vez al costo del empleador. El sueldo líquido depende de su AFP, salud y otros descuentos.</p>
+      </details>
+      <details>
+        <summary>¿Cómo se calculó este ejemplo?</summary>
+        <p>Trabajadores de 18 a 65 años, jornada completa, contrato por obra o plazo fijo, afiliados activos a AFP, sueldo base mínimo de $553.553 (diciembre de 2026). Para presupuestar se considera una reserva de gratificación de 25% del sueldo con tope anual equivalente mensual; solo corresponde cuando aplique. La tasa adicional de accidentes de referencia es 2,55% para construcción de edificios residenciales en el caso de una empresa nueva. La tasa de cada empresa puede ser distinta.</p>
+        <p>Faltan otros gastos reales, como herramientas, EPP, transporte, horas extra y provisiones por vacaciones o término de contrato. Verifica tu liquidación y PREVIRED antes de pagar. Valores históricos si consultas después de diciembre de 2026: deben actualizarse.</p>
+        <p class="muted">Fuentes: <a href="https://www.dt.gob.cl/portal/1628/w3-article-60141.html" target="_blank" rel="noopener noreferrer">Ingreso mínimo DT</a>, <a href="https://dt.gob.cl/portal/1626/w3-article-99034.html" target="_blank" rel="noopener noreferrer">Gratificación DT</a>, <a href="https://www.spensiones.cl/portal/institucional/594/w3-propertyvalue-10906.html" target="_blank" rel="noopener noreferrer">Superintendencia de Pensiones</a>, <a href="https://www.afc.cl/empleadores/pagos-y-dudas-sobre-cotizaciones/cotizaciones-cuanto-y-como-se-paga/" target="_blank" rel="noopener noreferrer">AFC</a>, <a href="https://www.suseso.cl/619/articles-619435_archivo_01.pdf" target="_blank" rel="noopener noreferrer">SUSESO</a>, <a href="https://www.isl.gob.cl/cotizaciones/" target="_blank" rel="noopener noreferrer">ISL</a> y <a href="https://www.previred.com/wp-content/uploads/2026/12/Indicadores-Previsionales-Previred-Diciembre-2026.pdf" target="_blank" rel="noopener noreferrer">PREVIRED diciembre 2026</a>.</p>
+      </details>
     </div>
     <details class="panel startup-costs">
-      <summary>Calcular gastos para iniciar el negocio</summary>
-      <p>Escribe tus gastos en pesos chilenos. Para un gasto que no aplica, anota 0.</p>
-      <p class="muted">Referencias del manual del 23 de diciembre de 2026. Confirma el valor vigente antes de pagar.</p>
+      <summary>¿Cuánto cuestan los trámites para iniciar el negocio?</summary>
+      <p class="muted">Referencias del manual del 23 de diciembre de 2026. Confirma el precio antes de pagar.</p>
       <div id="cost-rows"></div>
-      <div class="totals"><div>Para empezar<strong id="initial"></strong></div><div>Cada mes<strong id="monthly"></strong></div></div>
-      <p id="cost-pending" role="status"></p>
       <details><summary>Dónde revisar precios</summary><div id="prices"></div></details>
     </details>
-    <div class="actions"><a href="#pasos" class="primary">Ir a mi guía</a><a href="#pregunta-1">Cambiar respuestas</a></div>
+    <div class="actions"><a href="#pasos" class="primary">Ir a mi guía</a></div>
   </section>
 
   <section id="ayuda" class="narrow" hidden>

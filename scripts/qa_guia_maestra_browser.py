@@ -25,21 +25,15 @@ def test():
             page.reload()
             assert page.locator("#lesson h1").inner_text()=="Crea tu empresa"
             page.get_by_role("link",name="Costos",exact=True).click()
-            fields=page.locator("#quote-fields input")
-            assert fields.count()==3
-            for i,val in enumerate(["4","600000","45000"]):
-                fields.nth(i).fill(val)
-            page.get_by_text("Agregar otros gastos o cambiar duración",exact=True).click()
-            page.locator("#quote-extras input").nth(0).fill("2")
-            page.locator("#quote-extras input").nth(1).fill("100000")
-            assert "645.000" in page.locator("#quote-worker").inner_text()
-            assert "5.360.000" in page.locator("#quote-total").inner_text()
-            fields.nth(1).fill("-500")
-            assert page.locator("#quote-total").inner_text()=="—"
-            assert fields.nth(1).get_attribute("aria-invalid")=="true"
-            fields.nth(1).fill("600.000")
+            assert page.locator("#costos input").count()==0
+            assert "760.997" in page.locator("#quote-worker").inner_text()
+            page.get_by_role("button",name="4",exact=True).click()
+            assert page.locator("#worker-count").inner_text()=="4"
+            assert "3.043.988" in page.locator("#quote-total").inner_text()
             page.reload()
-            assert "5.360.000" in page.locator("#quote-total").inner_text()
+            assert page.locator("#worker-count").inner_text()=="4"
+            page.get_by_role("button",name="Agregar un trabajador").click()
+            assert page.locator("#worker-count").inner_text()=="5"
             page.get_by_role("link",name="Guías",exact=True).click()
             page.locator("#library button").first.click()
             assert page.locator("#player").is_visible()

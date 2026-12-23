@@ -254,3 +254,19 @@ input[aria-invalid="true"]{border:2px solid #b91226}
 .cost-controls .input-error{color:#a81022}
 #lesson .task-heading{font-size:1rem;margin:18px 0 8px}
 @media(max-width:760px){.quote-field select{width:100%}}
+
+/* Estimador sin formularios: elegir la cantidad y observar el resultado. */
+.worker-picker{display:flex;align-items:center;justify-content:center;gap:24px;margin-bottom:14px;text-align:center}
+.worker-picker>div{min-width:110px}
+.worker-picker strong{font-size:2.5rem;line-height:1;display:block}
+.worker-picker span{display:block;font-size:.9rem;color:var(--muted);margin-top:8px}
+.worker-picker button{width:52px;height:52px;font-size:1.7rem;padding:0}
+.worker-presets{display:flex;justify-content:center;gap:8px;flex-wrap:wrap}
+.worker-presets button{min-width:44px;padding:8px 14px}
+.worker-presets [aria-pressed="true"]{background:var(--red);color:white;border-color:var(--red)}
+.minimum-result{margin:24px 0;background:var(--tint);border-radius:16px;padding:20px;text-align:center;color:#a81022}
+.minimum-result span,.minimum-result small{display:block}
+.minimum-result>strong{display:block;font-size:clamp(1.8rem,6vw,2.8rem);overflow-wrap:anywhere;line-height:1.2;margin:8px 0}
+.brief-costs>div{display:flex;gap:14px;justify-content:space-between;align-items:flex-start;border-bottom:1px solid var(--line);padding:12px 0}
+.brief-costs>div strong{white-space:nowrap}
+@media(max-width:360px){.worker-picker{gap:12px}.brief-costs>div{font-size:.9rem}}

@@ -45,7 +45,7 @@ let state = defaults(), canSave = true, configured = false;
 const profiles={person:["personal","company","existing"],team:["solo","staff"],address:["unknown","own","rent","loan","usufruct"]};
 const validDate=x=>typeof x==="string" && /^\d{4}-\d{2}-\d{2}$/.test(x) && !Number.isNaN(Date.parse(x)) && new Date(x).toISOString().slice(0,10)===x;
 const knownTasks=new Set(["induccion","equipo","clave","tribut","empresa-company","empresa-existing","domicilio","patente","sii","factura","seguro-solo","seguro-staff","f30-solo","f30-staff","contrato","matriz","reglamento","seguridad-staff","seguridad-solo","acuerdo","carpeta","autorizado"]);
-const knownCosts=new Set(["firma","dom","pat","cert","epp","seguro","sueldos","otros","qcount","qwage","qcontrib","qmonths","qperiod","qexpense"]);
+const knownCosts=new Set(["firma","dom","pat","cert","epp","seguro","sueldos","otros","qcount"]);
 function clean(raw){
  const out=defaults();
  if(!raw || typeof raw!=="object" || Array.isArray(raw))return out;
@@ -218,21 +218,18 @@ function contributionEstimate(imponible,contract,additional){
  const sanna=Math.round(capped*0.0003);
  return {pension,afc,accident,sanna,total:pension+afc+accident+sanna};
 }
-function coverage(values){
- const keys=["qcount","qwage","qcontrib","qmonths","qexpense"];
- const v={};
- for(const k of keys){
-   const parsed=parseWhole(values[k],!["qcount","qmonths"].includes(k));
-   if(parsed===null||parsed==="")return {error:"Completa los datos. Si no tienes otros gastos, escribe 0."};
-   v[k]=Number(parsed);
- }
- if(v.qcount<1||v.qmonths<1||v.qwage<1)return {error:"Indica al menos un trabajador, un período y su sueldo."};
- const worker=v.qwage+v.qcontrib, wages=v.qwage*v.qcount, contributions=v.qcontrib*v.qcount;
- const labor=wages+contributions, periodCost=labor+v.qexpense, total=periodCost*v.qmonths;
- if(![worker,wages,contributions,labor,periodCost,total].every(Number.isSafeInteger))return {error:"Revisa los números ingresados: son demasiado altos."};
- return {worker,wages,contributions,labor,periodCost,total};
+// Fixed, dated educational example. New parameters must be reviewed before reuse.
+const MINIMUM_REFERENCE=Object.freeze({period:"Diciembre 2026",minimum:553553,additionalAccident:2.55,contract:"fixed",age:"18 a 65",activity:"Construcción residencial (empresa nueva)"});
+function minimumExample(count){
+ if(!Number.isInteger(count)||count<1||count>100)return null;
+ const base=MINIMUM_REFERENCE.minimum;
+ const gratification=Math.round(Math.min(base*0.25,base*4.75/12));
+ const gross=base+gratification;
+ const contributions=contributionEstimate(gross,MINIMUM_REFERENCE.contract,MINIMUM_REFERENCE.additionalAccident);
+ const worker=gross+contributions.total;
+ return {count,base,gratification,gross,contributions,worker,wages:gross*count,employer:contributions.total*count,total:worker*count};
 }
-function currentQuote(){return coverage(state.costs);}
+function currentQuote(){return minimumExample(Math.min(100,Math.max(1,Number(state.costs.qcount)||1)))||minimumExample(1);}
 function saveProfile(next){
  const affected=invalidated(next);
  if(affected.length&&!confirm("Al cambiar tus respuestas tendrás que revisar algunas tareas ya marcadas. ¿Continuar?"))return false;
@@ -474,85 +471,37 @@ function profileSummary(container){
   container.append(summary);
 }
 function renderQuote(){
- const box=$("quote-fields"), extras=$("quote-extras");box.replaceChildren();extras.replaceChildren();
- const daily=state.costs.qperiod==="1";
- $("quote-period").value=daily?"day":"month";
- $("estimate-toggle").hidden=daily;
- $("estimate-details").hidden=daily;
- if(daily)$("estimate-details").open=false;
- const fields=[
- ["qcount","¿Cuántos trabajadores tendrás?","1"],
- ["qwage",daily?"Pago bruto por trabajador cada día ($)":"Total de haberes por trabajador al mes ($)","",daily?"Antes de descuentos.":"Antes de descuentos; incluye haberes imponibles y no imponibles."],
- ["qcontrib",daily?"Aportes del empleador por trabajador al día ($)":"Aportes del empleador por trabajador al mes ($)","","No sumes los descuentos previsionales del trabajador otra vez."],
- ["qmonths",daily?"¿Cuántos días durará el trabajo?":"¿Cuántos meses quieres calcular?","1"],
- ["qexpense",daily?"Otros gastos de todo el equipo por día ($)":"Otros gastos de todo el equipo al mes ($)","0","Por ejemplo, herramientas, EPP y transporte; no repitas montos ya incluidos."]
- ];
- for(const [id,name,defaultValue,hint] of fields){
-   if(state.costs[id]===undefined&&defaultValue!=="")state.costs[id]=defaultValue;
-   const label=el("label","quote-field"), info=el("span","quote-label",name),input=el("input");
-   if(hint)info.append(el("small","",hint));
-   input.type="text";input.inputMode="numeric";input.placeholder="Sin definir";input.value=state.costs[id]||"";input.dataset.cost=id;
-   const formatted=!["qcount","qmonths"].includes(id);
-   const error=el("small","input-error");error.hidden=true;
-   input.addEventListener("input",()=>{
-     const value=parseWhole(input.value,formatted);
-     input.setAttribute("aria-invalid",String(value===null));
-     error.hidden=value!==null;error.textContent=value===null?"Ingresa un número entero, sin signos ni decimales.":"";
-     state.costs[id]=value===null?"":value;
-     if(["qwage","qcontrib"].includes(id)){$("estimate-note").textContent="Si cambiaste los datos, vuelve a calcular o confirma los aportes ingresados.";$("estimate-breakdown").textContent="";}
-     save();quoteTotal();
-   });
-   label.append(info,input,error);(["qmonths","qexpense"].includes(id)?extras:box).append(label);
- }
- quoteTotal();
+ const q=currentQuote();
+ $("worker-count").textContent=String(q.count);
+ $("workers-minus").disabled=q.count<=1;
+ $("workers-plus").disabled=q.count>=100;
+ for(const b of $("worker-presets").querySelectorAll("button"))b.setAttribute("aria-pressed",String(Number(b.dataset.count)===q.count));
+ for(const [id,amount] of Object.entries({
+  "quote-worker":q.worker,"quote-total":q.total,"quote-base":q.base*q.count,
+  "quote-gratification":q.gratification*q.count,"quote-wages":q.wages,
+  "quote-contributions":q.employer,"quote-pension":q.contributions.pension*q.count,
+  "quote-afc":q.contributions.afc*q.count,"quote-accident":q.contributions.accident*q.count,
+  "quote-sanna":q.contributions.sanna*q.count
+ }))$(id).textContent=money(amount);
+ $("quote-status").textContent="Referencia de "+MINIMUM_REFERENCE.period+". Incluye una reserva de gratificación ilustrativa y los aportes patronales de este ejemplo. No es una liquidación ni un presupuesto completo.";
 }
-function quoteTotal(){
- const daily=state.costs.qperiod==="1";
- const result=currentQuote();
- $("quote-status").textContent=result.error||"Monto referencial para cubrir solo los gastos ingresados. No incluye utilidad ni IVA."+ (daily?" El cálculo diario sirve para presupuestar, no para liquidar cotizaciones.":"");
- for(const k of ["worker","wages","contributions","labor","periodCost","total"])$("quote-"+k).textContent=result.error?"—":money(result[k]);
- $("quote-worker-label").textContent=daily?"Costo por trabajador al día":"Costo por trabajador al mes";
- $("quote-team-label").textContent=daily?"Costo del equipo al día":"Costo del equipo al mes";
- $("quote-period-label-text").textContent=daily?"Gastos totales por día":"Gastos totales por mes";
+function setWorkers(count){
+ state.costs.qcount=String(Math.min(100,Math.max(1,count)));save();renderQuote();
 }
-$("quote-period").addEventListener("change",e=>{
- const value=e.target.value==="day"?"1":"0";
- if(value===(state.costs.qperiod||"0"))return;
- if(["qwage","qcontrib","qmonths","qexpense"].some(k=>state.costs[k]&&state.costs[k]!=="0")&&!confirm("Al cambiar de día a mes, o al revés, se limpiarán los montos y la duración. ¿Continuar?")){
-   e.target.value=state.costs.qperiod==="1"?"day":"month";return;
- }
- for(const k of ["qwage","qcontrib","qmonths","qexpense"])delete state.costs[k];
- state.costs.qperiod=value;save();renderQuote();
-});
-for(const id of ["estimate-base","estimate-risk","estimate-contract"])$(id).addEventListener("input",()=>{$("estimate-breakdown").textContent="";$("estimate-note").textContent="Vuelve a pulsar Estimar para aplicar los datos nuevos.";});
-$("estimate-apply").addEventListener("click",()=>{
- const base=parseWhole($("estimate-base").value), risk=$("estimate-risk").value.trim().replace(",",".");
- const contract=$("estimate-contract").value, gross=parseWhole(state.costs.qwage);
- const result=base&&gross&&Number(base)<=Number(gross)&&/^\d{1,3}(?:\.\d{1,2})?$/.test(risk)?contributionEstimate(Number(base),contract,Number(risk)):null;
- if(!result){$("estimate-note").textContent="Revisa el sueldo, la base imponible, el tipo de contrato y la tasa adicional confirmada con tu mutualidad.";return;}
- $("estimate-breakdown").textContent="Pensión y seguro social "+money(result.pension)+" · Cesantía "+money(result.afc)+" · Accidentes "+money(result.accident)+" · SANNA "+money(result.sanna);
- state.costs.qcontrib=String(result.total);
- const input=$("quote-fields").querySelector('[data-cost="qcontrib"]');
- if(input){input.value=String(result.total);input.setAttribute("aria-invalid","false");const error=input.parentElement.querySelector(".input-error");if(error)error.hidden=true;}
- $("estimate-note").textContent="Aportes estimados de diciembre de 2026: "+money(result.total)+" por trabajador. Confirma el período y las tasas con PREVIRED.";
- save();quoteTotal();
-});
+$("workers-minus").addEventListener("click",()=>setWorkers(currentQuote().count-1));
+$("workers-plus").addEventListener("click",()=>setWorkers(currentQuote().count+1));
+$("worker-presets").addEventListener("click",e=>{const b=e.target.closest("[data-count]");if(b)setWorkers(Number(b.dataset.count));});
 function renderCosts(){
  renderQuote();
- $("cost-profile").replaceChildren();
- profileSummary($("cost-profile"));
  $("cost-rows").replaceChildren();
- costs().forEach(c=>{
-  const row=el("div","cost-row");const info=el("span");info.append(el("strong","",c.name),el("small","",c.hint));
-  const input=document.createElement("input");input.type="text";input.inputMode="numeric";input.placeholder="Sin definir";input.setAttribute("aria-label",c.name+" en pesos");input.value=state.costs[c.id]||"";
-  const error=el("small","input-error");error.hidden=true;input.addEventListener("input",()=>{const value=parseWhole(input.value);input.setAttribute("aria-invalid",String(value===null));error.hidden=value!==null;error.textContent=value===null?"Ingresa pesos enteros, sin signos ni decimales.":"";if(value===null)delete state.costs[c.id];else state.costs[c.id]=value;save();total();});const controls=el("div","cost-controls");controls.append(input,error);
-  if(c.estimate!==undefined){const use=el("button","text-button",(c.id==="firma"?"Ejemplo una firma: ":c.id==="pat"?"Usar mínimo anual: ":"Usar referencia: ")+money(c.estimate));use.type="button";use.addEventListener("click",()=>{input.value=String(c.estimate);input.dispatchEvent(new Event("input"));});controls.append(use);}
-  row.append(info,controls);$("cost-rows").append(row);
- });
- total();
+ for(const c of costs().filter(c=>!c.monthly)){
+   const row=el("div","cost-row");
+   const info=el("span");info.append(el("strong","",c.name),el("small","",c.hint));row.append(info);
+   $("cost-rows").append(row);
+ }
 }
 const money=x=>new Intl.NumberFormat("es-CL",{style:"currency",currency:"CLP",maximumFractionDigits:0}).format(x);
-function total(){let a=0,b=0,pending=0;costs().forEach(c=>{const v=state.costs[c.id];if(v===undefined||v==="")pending++;const n=Number(v||0);if(c.monthly)b+=n;else a+=n;});$("initial").textContent=money(a);$("monthly").textContent=money(b);$("cost-pending").textContent=pending?pending+" costos sin definir. El total es parcial. Completa los montos o escribe 0 si no aplican.":"Presupuesto completado según los montos que ingresaste.";}
+
 
 const player=$("player"), media=player.querySelector("video");
 const speech=window.speechSynthesis;
@@ -655,12 +604,10 @@ function printPage(){
     paper.append(block);
   }
   paper.append(el("p","","Obra __________________   Autorizó __________________   Fecha __________"),
-    el("p","","Registro personal. Solo el encargado de la obra autoriza el ingreso."),el("h2","","Presupuesto"));
-  for(const c of costs())paper.append(el("div","",c.name+" · "+(state.costs[c.id]?money(Number(state.costs[c.id])):"Sin definir")));
+    el("p","","Registro personal. Solo el encargado de la obra autoriza el ingreso."));
   const q=currentQuote();
-  if(!q.error)paper.append(el("h2","","Costos de trabajadores"),el("p","","Costo del equipo "+money(q.labor)+" por período · Total mínimo para cubrir los gastos ingresados "+money(q.total)));
-  total();
-  paper.append(el("p","","Inicial "+$("initial").textContent+" · Mensual "+$("monthly").textContent+" · "+$("cost-pending").textContent));
+  paper.append(el("h2","","Referencia laboral diciembre 2026"),el("p","",q.count+" trabajadores · Costo laboral mensual de referencia "+money(q.total)+" · Supuestos de la guía, no presupuesto total."));
+
 }
 window.addEventListener("beforeprint",printPage);
 $("print").addEventListener("click",()=>window.print());
@@ -670,10 +617,10 @@ $("reset").addEventListener("click",()=>{
 });
 function download(name,body,type){const url=URL.createObjectURL(new Blob([body],{type}));const a=el("a");a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 $("download-list").addEventListener("click",()=>{
- total();
+ const q=currentQuote();
  const lines=["GALILEA · Mi lista de contratista","Registro personal, no acredita autorización.",""];
  for(const s of route().filter(s=>s.tasks.length)){lines.push(s.title,...s.tasks.map(t=>(state.done[t.id]?"[X] ":"[ ] ")+t.text),...s.links.map(([t,k])=>t+": "+urls[k]),"");}
- lines.push("Ingreso a obra",...finalTasks.map(t=>(state.done[t.id]?"[X] ":"[ ] ")+t.text),"","Presupuesto conocido: "+$("initial").textContent+" inicial / "+$("monthly").textContent+" mensual",$("cost-pending").textContent);
+ lines.push("Ingreso a obra",...finalTasks.map(t=>(state.done[t.id]?"[X] ":"[ ] ")+t.text),"","Referencia laboral diciembre 2026: "+q.count+" trabajadores, "+money(q.total)+" al mes. Escenario de la guía, no presupuesto completo.");
  download("mi-lista-contratista.txt",lines.join("\n"),"text/plain;charset=utf-8");
 });
 $("backup").addEventListener("click",()=>{download("mi-avance-galant.json",JSON.stringify({format:"galant-contratista-v1",state},null,2),"application/json");$("backup-note").textContent="Conserva este archivo para recuperar tu avance en otro dispositivo.";});

@@ -91,13 +91,18 @@ test('three objectives cover each applicable task once, including final admissio
   }
  }
 });
-test('coverage calculates cost per worker, 4 workers and monthly coverage, without profit',()=>{
- const x={qcount:'4',qwage:'600000',qcontrib:'45000',qmonths:'2',qexpense:'100000'};
- const result=JSON.parse(run('JSON.stringify(coverage('+JSON.stringify(x)+'))'));
- assert.deepEqual(result,{worker:645000,wages:2400000,contributions:180000,labor:2580000,periodCost:2680000,total:5360000});
- assert.ok(run('coverage({}).error'));
- assert.ok(run('coverage({...'+JSON.stringify(x)+',qwage:"-1"}).error'));
- assert.ok(run('coverage({...'+JSON.stringify(x)+',qcount:"999999999999",qwage:"999999999999"}).error'));
+test('fixed minimum wage scenario automatically calculates one and four workers',()=>{
+ const one=JSON.parse(run('JSON.stringify(minimumExample(1))'));
+ const four=JSON.parse(run('JSON.stringify(minimumExample(4))'));
+ assert.equal(one.base,553553);
+ assert.equal(one.gratification,138388);
+ assert.equal(one.gross,691941);
+ assert.equal(one.contributions.total,69056);
+ assert.equal(one.worker,760997);
+ assert.equal(four.total,3043988);
+ assert.equal(four.total,one.total*4);
+ assert.equal(run('minimumExample(0)'),null);
+ assert.equal(run('minimumExample(101)'),null);
 });
 test('dated December 2026 employer estimate separates contributions, caps and contract',()=>{
  assert.deepEqual(JSON.parse(run('JSON.stringify(contributionEstimate(600000,"fixed",0))')),{pension:21000,afc:18000,accident:5400,sanna:180,total:44580});
