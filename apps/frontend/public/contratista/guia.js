@@ -45,7 +45,7 @@ let state = defaults(), canSave = true, configured = false;
 const profiles={person:["personal","company","existing"],team:["solo","staff"],address:["unknown","own","rent","loan","usufruct"]};
 const validDate=x=>typeof x==="string" && /^\d{4}-\d{2}-\d{2}$/.test(x) && !Number.isNaN(Date.parse(x)) && new Date(x).toISOString().slice(0,10)===x;
 const knownTasks=new Set(["induccion","equipo","clave","tribut","empresa-company","empresa-existing","domicilio","patente","sii","factura","seguro-solo","seguro-staff","f30-solo","f30-staff","contrato","matriz","reglamento","seguridad-staff","seguridad-solo","acuerdo","carpeta","autorizado"]);
-const knownCosts=new Set(["firma","dom","pat","cert","epp","seguro","sueldos","otros"]);
+const knownCosts=new Set(["firma","dom","pat","cert","epp","seguro","sueldos","otros","qcount","qwage","qcontrib","qmonths","qmaterials","qother","qmargin","qadvance","qsimple","qmode"]);
 function clean(raw){
  const out=defaults();
  if(!raw || typeof raw!=="object" || Array.isArray(raw))return out;
@@ -180,7 +180,7 @@ function costs(){return [
 function el(tag,cls,text){const x=document.createElement(tag);if(cls)x.className=cls;if(text!==undefined)x.textContent=text;return x;}
 
 const allTasks=()=>[...activeSteps().flatMap(s=>s.tasks),...finalTasks];
-const pending=()=>activeSteps().find(s=>s.tasks.some(t=>!state.done[t.id]))?.id || "lista";
+const pending=()=>activeSteps().find(s=>s.tasks.some(t=>!state.done[t.id]))?.id || (finalTasks.some(t=>!state.done[t.id])?"ingreso":"lista");
 const profileLabel=()=>questions.slice(0,2).map(([name,,,choices])=>choices.find(([value])=>value===state[name])[1]).join(" · ");
 function invalidated(changes){
   const affected=new Set();
@@ -190,6 +190,30 @@ function invalidated(changes){
   }
   if(changes.address!==state.address)for(const id of ["domicilio","patente","sii","factura","carpeta","autorizado"])affected.add(id);
   return [...affected].filter(id=>state.done[id]);
+}
+const stageDefinitions=[
+ {id:"negocio",title:"Prepara tu negocio",description:"Claves, empresa y SII.",steps:["claves","empresa","domicilio","sii","factura"]},
+ {id:"obra",title:"Prepárate para trabajar",description:"Seguro, documentos e ingreso a obra.",steps:["seguro","f30","contratos","seguridad","ingreso"]},
+ {id:"dinero",title:"Administra tu dinero",description:"Calcula cuánto cuesta tu trabajo y cuánto cobrar.",steps:[]}
+];
+const stageItems=stage=>[...activeSteps(),{id:"ingreso",title:"Confirma tu ingreso",tasks:finalTasks}].filter(s=>stage.steps.includes(s.id));
+const stageFor=id=>stageDefinitions.find(s=>s.steps.includes(id));
+const nextStageItem=stage=>stageItems(stage).find(s=>s.tasks.some(t=>!state.done[t.id]));
+function quote(values,staff=true){
+  const keys=staff?["qcount","qwage","qcontrib","qmonths","qmaterials","qother","qmargin","qadvance"]:["qmaterials","qother","qmargin","qadvance"];
+  const v={};
+  for(const k of keys){
+    if(typeof values[k]!=="string"||!/^\d{1,12}$/.test(values[k]))return {error:"Completa los montos. Escribe 0 cuando no corresponda."};
+    v[k]=Number(values[k]);
+  }
+  if(staff&&(v.qcount<1||v.qmonths<1))return {error:"Indica al menos un trabajador y un mes."};
+  if(v.qmargin>=100)return {error:"El margen debe estar entre 0 y 99 %."};
+  const worker=staff?v.qwage+v.qcontrib:0;
+  const labor=staff?worker*v.qcount*v.qmonths:0;
+  const cost=labor+v.qmaterials+v.qother;
+  const price=Math.ceil(cost/(1-v.qmargin/100));
+  if(![worker,labor,cost,price].every(Number.isSafeInteger))return {error:"Los montos son demasiado altos. Revísalos."};
+  return {worker,labor,cost,price,profit:price-cost,cash:Math.max(0,cost-v.qadvance)};
 }
 function syncControls(){
   $("review-date").value=state.review;
@@ -256,7 +280,7 @@ function question(n){
       Object.assign(state,draft);
       configured=true;
       save();
-      location.hash=["costos","lista"].includes(startPage)?startPage:pending();
+      location.hash=["costos","lista"].includes(startPage)?startPage:"pasos";
     });
     const text=el("span");
     text.append(el("strong","",label));
@@ -290,85 +314,139 @@ function progress(){
   const pct=Math.round(100*done/tasks.length);
   $("percent").textContent=pct+"%";
   $("progress").value=pct;
-  $("progress-count").textContent=done+" de "+tasks.length+" tareas listas";
-  $("profile-label").textContent=profileLabel();
-  $("resume").href="#"+pending();
-  $("resume").textContent=pending()==="lista"?"Ver lista final":"Ir al primer pendiente";
+  $("progress-count").textContent=done===tasks.length?"Lista personal completa":"Avance de tu preparación";
+  $("profile-label").textContent=configured?profileLabel():"Personaliza tu guía";
+  $("resume").href="#"+(!configured?"pregunta-1":pending()==="lista"?"lista":stageFor(pending()).id);
+  $("resume").textContent=!configured?"Empezar":pending()==="lista"?"Ver mi lista":"Continuar donde quedé";
   $("resume").hidden=pending()===location.hash.slice(1);
   const status=$("ready-note");
   if(status)status.textContent=done===tasks.length?
     "Completaste tu lista personal. Conserva tus comprobantes. Solo el encargado de la obra puede autorizar tu ingreso.":
-    "Te quedan "+(tasks.length-done)+" tareas. Marcar la lista no autoriza el ingreso.";
+    "Completa lo que corresponda. Solo la obra puede autorizar el ingreso.";
   $("start").textContent=configured||done?"Continuar mi guía":"Empezar la guía";
-  $("start").href=configured||done?"#"+pending():"#pregunta-1";
-  $("start-note").textContent=configured||done?$("progress-count").textContent+" · "+profileLabel():"Solo 3 preguntas. Sin registro ni contraseñas.";
+  $("start").href=configured||done?"#pasos":"#pregunta-1";
+  $("start-note").textContent=configured||done?(canSave?"Tu avance está guardado aquí.":"No se pudo guardar el avance."):"Sin registro. A tu ritmo.";
 }
 function heading(title){const h=el("h1","",title);h.tabIndex=-1;return h;}
 function watch(id){
-  const b=el("button","watch","Ver video · 20 s");
+  const b=el("button","watch","Ver explicación");
   b.dataset.video=id;
   return b;
 }
+function stageCard(stage){
+ const card=el("article","stage-card"), items=stageItems(stage);
+ const done=items.length>0&&items.every(s=>s.tasks.every(t=>state.done[t.id]));
+ const icon=el("span","stage-icon",stage.id==="negocio"?"1":stage.id==="obra"?"2":"3");
+ const content=el("div","stage-copy");
+ content.append(el("h2","",stage.title),el("p","",stage.description));
+ if(done)content.append(el("small","complete","✓ Preparación marcada"));
+ const action=link(stage.id==="dinero"?"Calcular":done?"Revisar":"Continuar",stage.id==="dinero"?"costos":stage.id,"primary arrow");
+ card.append(icon,content,action);
+ return card;
+}
 function lesson(id){
-  const box=$("lesson"), steps=activeSteps();
-  const index=steps.findIndex(s=>s.id===id);
-  box.replaceChildren();
-  $("return").href=id==="pasos"?"#inicio":"#pasos";
-  $("return").textContent=id==="pasos"?"Inicio":"Todos mis pasos";
-  if(id==="lista"){
-    box.append(heading("Mi lista de ingreso"),watch("ingreso"));
-    profileSummary(box);
-    box.append(el("p","","Marca lo que ya hiciste. Si algo no aplica, confírmalo con el encargado."));
-    for(const s of steps){
-      box.append(link(s.title,s.id,"group-link arrow"),...s.tasks.map(checkbox));
-    }
-    box.append(el("h2","","Antes de entrar"),...finalTasks.map(checkbox));
-    const note=el("p","notice");
-    note.id="ready-note";
-    note.setAttribute("role","status");
-    box.append(note);
-    return;
-  }
-  if(index<0){
-    box.append(heading("Mis pasos"),el("p","",configured?profileLabel():"Ejemplo para una persona que trabaja sola con su RUT. Personaliza tu lista en tres preguntas."));
-    if(!configured)box.append(link("Personalizar mi guía","pregunta-1","primary"));
-    if(state.person==="personal")box.append(el("p","muted","Con tu propio RUT puedes saltar el paso 1, crear una empresa. También puedes contratar trabajadores."));
-    for(const s of steps){
-      const a=link("",s.id,"option");
-      const name=el("span");
-      name.append(el("small","",s.index),el("strong","",s.title));
-      a.append(name);
-      if(s.tasks.every(t=>state.done[t.id]))name.append(el("small","complete","✓ Listo"));
-      box.append(a);
-    }
-    box.append(link("Mi lista de ingreso","lista","option"));
-    return;
-  }
-  const s=steps[index], row=el("div","section-title");
-  row.append(el("span","eyebrow",s.index),watch(s.id));
-  box.append(row,heading(s.title));
-  if(id==="domicilio" && state.person==="personal")box.append(el("p","muted","Saltamos el paso 1 porque usarás tu propio RUT."));
-  const instructions=el("ol","instructions");
-  for(const text of s.body)instructions.append(el("li","",text));
-  box.append(instructions);
-  if(id==="claves" || (id==="f30" && state.team==="solo")){
-    const detail=el("details");
-    detail.open=id==="f30";
-    detail.append(el("summary","","Mensaje para la obra"),message(id==="f30"));
-    box.append(detail);
-  }
-  box.append(links(s.links),el("h3","","Marca lo que ya hiciste"),...s.tasks.map(checkbox));
-  const actions=el("div","actions");
-  actions.append(link("Anterior",steps[index-1]?.id||"pasos","back"),
-    link(steps[index+1]?"Siguiente":"Ver mi lista",steps[index+1]?.id||"lista","primary arrow"));
-  box.append(actions);
+ const box=$("lesson"), steps=activeSteps(), index=steps.findIndex(s=>s.id===id);
+ const stage=stageFor(id)||stageDefinitions.find(s=>s.id===id);
+ box.replaceChildren();
+ $("return").href=id==="pasos"?"#inicio":stage&&stage.id!==id?"#"+stage.id:"#pasos";
+ $("return").textContent=id==="pasos"?"Inicio":stage&&stage.id!==id?stage.title:"Mi guía";
+ if(id==="pasos"){
+   box.append(heading("Tu guía"),el("p","muted",configured?profileLabel():"Personaliza la guía para ver solo lo que necesitas."));
+   if(!configured){box.append(link("Personalizar mi guía","pregunta-1","primary"));return;}
+   box.append(...stageDefinitions.map(s=>stageCard(s)));
+   return;
+ }
+ if(id==="lista"){
+   box.append(heading("Mi lista de ingreso"));
+   profileSummary(box);
+   if(!configured){box.append(link("Personalizar mi lista","pregunta-1","primary"));return;}
+   for(const stage of stageDefinitions.filter(s=>s.steps.length)){
+     const group=el("details","stage-checklist");
+     const items=stageItems(stage);
+     group.append(el("summary","",stage.title));
+     for(const s of items){
+       group.append(link(s.title,s.id,"group-link arrow"),...s.tasks.map(checkbox));
+     }
+     box.append(group);
+   }
+   const note=el("p","notice");note.id="ready-note";note.setAttribute("role","status");box.append(note);
+   return;
+ }
+ if(stage&&stage.id===id){
+   const next=nextStageItem(stage);
+   box.append(heading(stage.title),el("p","muted",stage.description));
+   if(!configured){box.append(link("Personalizar mi guía","pregunta-1","primary"));return;}
+   if(next){
+     const nextCard=el("div","next-card");
+     nextCard.append(el("small","","Lo siguiente"),el("h2","",next.title),link("Hacer ahora",next.id,"primary arrow"));
+     box.append(nextCard);
+   }else{
+     box.append(el("p","notice","Marcaste todas las tareas de esta etapa. Conserva tus comprobantes."));
+     box.append(link(stage.id==="negocio"?"Preparar mi ingreso":"Calcular cuánto cobrar",stage.id==="negocio"?"obra":"costos","primary arrow"));
+   }
+   const details=el("details","stage-checklist");
+   details.append(el("summary","","Ver otros trámites de esta etapa"));
+   for(const s of stageItems(stage)){
+     const a=link(s.title,s.id,"option");
+     if(s.tasks.every(t=>state.done[t.id]))a.append(el("small","complete","✓ Listo"));
+     details.append(a);
+   }
+   box.append(details);
+   return;
+ }
+ if(id==="ingreso"){
+   box.append(heading("Confirma tu ingreso"),el("p","","Acuerda el trabajo y el pago, entrega la carpeta y espera la autorización del encargado."),...finalTasks.map(checkbox),link("Volver a mi guía","pasos","primary"));
+   return;
+ }
+ if(index<0){box.append(heading("Mi guía"),link("Ver mi guía","pasos","primary"));return;}
+ const s=steps[index];
+ box.append(heading(s.title),el("p","lesson-lead",s.body[0]));
+ const visibleLinks=id==="claves"?2:1;
+ box.append(links(s.links.slice(0,visibleLinks)),...s.tasks.map(checkbox));
+ const details=el("details","lesson-details");
+ details.append(el("summary","","Necesito ayuda con este trámite"));
+ const instructions=el("ol","instructions");
+ for(const text of s.body)instructions.append(el("li","",text));
+ details.append(instructions,links(s.links.slice(visibleLinks)),watch(s.id));
+ if(id==="claves"||(id==="f30"&&state.team==="solo"))details.append(message(id==="f30"));
+ box.append(details);
+ const actions=el("div","actions");
+ actions.append(link("Volver a la etapa",stage.id,"back"),link("Continuar",stage.id,"primary arrow"));
+ box.append(actions);
 }
 function profileSummary(container){
   const summary=el("div","profile-summary");
   summary.append(el("span","",configured?profileLabel():"Ejemplo para quien trabaja solo con su RUT."),link(configured?"Cambiar respuestas":"Personalizar en 3 preguntas","pregunta-1"));
   container.append(summary);
 }
+function renderQuote(){
+ const box=$("quote-fields");box.replaceChildren();
+ const advanced=state.costs.qmode==="1";
+ $("quote-mode").textContent=advanced?"Usar cálculo rápido":"Desglosar trabajadores y gastos";
+ const fields=advanced?[
+ ...(state.team==="staff"?[["qcount","Número de trabajadores"],["qwage","Sueldo bruto mensual por trabajador ($)"],["qcontrib","Otros costos del empleador por trabajador al mes ($)"],["qmonths","Meses de trabajo"]]:[]),
+ ["qmaterials",state.team==="solo"?"Materiales y valor de tu propio trabajo ($)":"Materiales y herramientas ($)"],
+ ["qother","Otros gastos del trabajo ($)"],["qmargin","Margen de utilidad deseado (%)"],["qadvance","Anticipo disponible para este trabajo ($)"]
+ ]:[["qsimple","Costo total estimado del trabajo ($)"],["qmargin","Margen de utilidad deseado (%)"]];
+ for(const [id,name] of fields){
+   const label=el("label","quote-field"), input=el("input");
+   input.type="text";input.inputMode="numeric";input.maxLength=id==="qmargin"?2:12;input.placeholder="Sin definir";input.value=state.costs[id]||"";
+   input.addEventListener("input",()=>{input.value=input.value.replace(/[^0-9]/g,"").slice(0,input.maxLength);state.costs[id]=input.value;save();quoteTotal();});
+   label.append(el("span","",name),input);box.append(label);
+ }
+ quoteTotal();
+}
+function quoteTotal(){
+ const advanced=state.costs.qmode==="1";
+ const result=advanced?quote(state.costs,state.team==="staff"):quote({qmaterials:state.costs.qsimple,qother:"0",qmargin:state.costs.qmargin,qadvance:"0"},false);
+ $("quote-status").textContent=result.error||"Estimación según los datos ingresados, sin IVA.";
+ for(const k of ["worker","cost","price","profit","cash"])$("quote-"+k).textContent=result.error?"—":money(result[k]);
+ $("quote-worker-row").hidden=!advanced||state.team!=="staff";
+ $("quote-cash-row").hidden=!advanced;
+}
+$("quote-mode").addEventListener("click",()=>{state.costs.qmode=state.costs.qmode==="1"?"0":"1";save();renderQuote();});
 function renderCosts(){
+ renderQuote();
  $("cost-profile").replaceChildren();
  profileSummary($("cost-profile"));
  $("cost-rows").replaceChildren();
@@ -394,7 +472,7 @@ media.addEventListener("timeupdate",()=>{
 });
 function stopReading(){
   if(utterance){utterance=null;speech.cancel();}
-  $("listen").textContent="Escuchar explicación";
+  $("listen").textContent="Leer con voz del dispositivo";
 }
 function play(){
   stopReading();
@@ -405,18 +483,19 @@ function play(){
   });
 }
 function openVideo(id){
+  if(!videos[id])return;
   const [title,scenes]=videos[id];
   currentScenes=scenes;
-  $("caption").textContent=scenes[0][2]+" "+scenes[0][3];
   $("video-title").textContent=title;
-  $("reading").open=false;
   $("transcript").replaceChildren(...scenes.map(([,,a,b])=>el("li","",a+" "+b)));
-  $("player-note").textContent="";
-  $("listen").hidden=!speech || !window.SpeechSynthesisUtterance;
-  media.src="/contratista/videos/"+id+".mp4";
+  $("reading").open=true;
+  $("caption").textContent="";
+  media.hidden=true;
+  $("replay").hidden=true;
+  $("player-note").textContent="Explicación escrita. El nuevo video con narración humana aún no está disponible.";
+  $("listen").hidden=!speech||!window.SpeechSynthesisUtterance;
   player.showModal();
   player.scrollTop=0;
-  play();
 }
 document.addEventListener("click",e=>{
   const b=e.target.closest("[data-video]");
@@ -453,7 +532,7 @@ function render(){
   const origin=previousPage;
   previousPage=id;
   if(q && !origin.startsWith("pregunta-"))startPage=origin;
-  let section=q?"preguntas":["pasos","lista",...activeSteps().map(s=>s.id)].includes(id)?"ruta":id;
+  let section=q?"preguntas":["pasos","lista","ingreso","negocio","obra",...activeSteps().map(s=>s.id)].includes(id)?"ruta":id;
   if(!["inicio","preguntas","ruta","videos","costos","ayuda"].includes(section))section="inicio";
   for(const panel of document.querySelectorAll("main > section"))panel.hidden=panel.id!==section;
   $("tools").hidden=id!=="lista" && id!=="costos";
@@ -461,7 +540,8 @@ function render(){
     if(a.hash==="#"+id)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current");
   }
   if(q)question(Number(id.at(-1))-1);
-  if(section==="ruta")lesson(id);
+  if(section==="ruta")lesson(!configured&&!["pasos","lista"].includes(id)?"pasos":id);
+  if(section==="videos")renderLibrary();
   if(section==="costos"){
     $("cost-back").href=configured?"#pasos":"#inicio";
     renderCosts();
@@ -485,6 +565,8 @@ function printPage(){
   paper.append(el("p","","Obra __________________   Autorizó __________________   Fecha __________"),
     el("p","","Registro personal. Solo el encargado de la obra autoriza el ingreso."),el("h2","","Presupuesto"));
   for(const c of costs())paper.append(el("div","",c.name+" · "+(state.costs[c.id]?money(Number(state.costs[c.id])):"Sin definir")));
+  const q=state.costs.qmode==="1"?quote(state.costs,state.team==="staff"):quote({qmaterials:state.costs.qsimple,qother:"0",qmargin:state.costs.qmargin,qadvance:"0"},false);
+  if(!q.error)paper.append(el("h2","","Cotización estimada (sin IVA)"),el("p","","Costo "+money(q.cost)+" · Precio "+money(q.price)+" · Utilidad antes de impuestos "+money(q.profit)));
   total();
   paper.append(el("p","","Inicial "+$("initial").textContent+" · Mensual "+$("monthly").textContent+" · "+$("cost-pending").textContent));
 }
@@ -510,11 +592,13 @@ $("calendar").addEventListener("click",()=>{if(!validDate(state.review))return;c
 
 $("message").append(message());
 $("prices").append(links([["Firma electrónica","firma"],["Notaría","notario"],["Certificado digital eCert","precio"],["Valor UTM","utm"]]));
-for(const [id,[title]] of Object.entries(videos)){
-  const b=el("button","option watch",title);
-  b.append(el("small","","0:20"));
-  b.dataset.video=id;
-  $("library").append(b);
+function renderLibrary(){
+ const library=$("library");library.replaceChildren();
+ for(const id of ["inicio",...activeSteps().map(s=>s.id),"ingreso","costos"]){
+   const b=button(videos[id][0],"option",()=>openVideo(id));
+   library.append(b);
+ }
 }
 window.addEventListener("hashchange",render);
 render();
+

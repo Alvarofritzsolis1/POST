@@ -77,3 +77,27 @@ test('each lesson has four readable scenes and a local MP4, with no video reques
   assert.equal(new Set(ids).size,ids.length);
   for(const [,id] of source.matchAll(/\$\("([\w-]+)"\)/g))assert.ok(ids.includes(id)||id==='ready-note',id);
 });
+
+
+test('three objectives cover each applicable task once, including final admission',()=>{
+ for(const person of ['personal','company','existing'])for(const team of ['solo','staff'])for(const address of ['unknown','own','rent','loan','usufruct']){
+  run('state=clean('+JSON.stringify({person,team,address})+')');
+  assert.equal(run('stageDefinitions.length'),3);
+  assert.equal(run('stageDefinitions.flatMap(s=>stageItems(s)).flatMap(s=>s.tasks).map(t=>t.id).sort().join()'),run('allTasks().map(t=>t.id).sort().join()'));
+  assert.equal(run('nextStageItem(stageDefinitions[0]).id'),'claves');
+  for(const stage of ['negocio','obra']) {
+   run('for(const s of stageItems(stageDefinitions.find(x=>x.id==="'+stage+'")))for(const t of s.tasks)state.done[t.id]=true');
+   assert.equal(run('nextStageItem(stageDefinitions.find(x=>x.id==="'+stage+'"))'),undefined);
+  }
+ }
+});
+test('quote calculates gross labor and margin, not markup; handles incomplete and unsafe input',()=>{
+ const x={qcount:'2',qwage:'500000',qcontrib:'100000',qmonths:'2',qmaterials:'400000',qother:'200000',qmargin:'25',qadvance:'1000000'};
+ const result=JSON.parse(run('JSON.stringify(quote('+JSON.stringify(x)+',true))'));
+ assert.deepEqual(result,{worker:600000,labor:2400000,cost:3000000,price:4000000,profit:1000000,cash:2000000});
+ assert.equal(run('quote({qmaterials:"100",qother:"0",qmargin:"20",qadvance:"0"},false).price'),125);
+ assert.ok(run('quote({qmaterials:"100",qother:"0",qmargin:"100",qadvance:"0"},false).error'));
+ assert.ok(run('quote({},false).error'));
+ assert.ok(run('quote({qmaterials:"-1",qother:"0",qmargin:"10",qadvance:"0"},false).error'));
+ assert.ok(run('quote({...'+JSON.stringify(x)+',qcount:"999999999999",qwage:"999999999999"},true).error'));
+});

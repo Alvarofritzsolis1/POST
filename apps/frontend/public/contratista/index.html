@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#ffffff">
-  <meta name="description" content="Aprende a trabajar como contratista en Chile. Videos cortos, trámites, costos y una lista para tu primera obra.">
+  <meta name="description" content="Aprende a trabajar como contratista en Chile. Trámites, ingreso a obra y costos en una guía sencilla.">
   <title>Galilea · Guía de contratistas</title>
   <link rel="icon" href="/favicon.svg">
   <link rel="stylesheet" href="/contratista/guia.css">
@@ -15,7 +15,7 @@
 <header>
   <div class="shell bar">
     <a class="brand" href="#inicio" aria-label="Galilea, inicio de la guía"><img src="/contratista/galilea.png" width="110" height="40" alt="Galilea"><span>Guía de contratistas</span></a>
-    <nav aria-label="Menú principal"><a href="#inicio">Inicio</a><a href="#videos">Videos</a><a href="#costos">Costos</a><a href="#ayuda">Ayuda</a></nav>
+    <nav aria-label="Menú principal"><a href="#inicio">Inicio</a><a href="#videos">Guías</a><a href="#costos">Costos</a><a href="#ayuda">Ayuda</a></nav>
     <a class="my-list" href="#lista"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5H5v16h14V5h-3M9 3h6v4H9zM9 14l2 2 4-5"/></svg> Mi lista</a>
   </div>
 </header>
@@ -23,21 +23,18 @@
   <section id="inicio">
     <div class="hero">
       <div>
-        <span class="eyebrow">Guía gratuita para contratistas</span>
-        <h1 tabindex="-1">Tu primera obra,<br><em>paso a paso.</em></h1>
-        <p>Descubre qué trámites hacer, cuánto cuestan y qué documentos llevar para trabajar en una obra en Chile.</p>
-        <div class="actions"><a class="primary arrow" id="start" href="#pregunta-1">Empezar la guía</a><a id="shortcut" href="#pasos">Ver los pasos</a></div>
-        <small id="start-note">Solo 3 preguntas. Sin registro ni contraseñas.</small>
+        <h1 tabindex="-1">Tu primera obra,<br><em>sin complicarte.</em></h1>
+        <p>Te ayudamos a preparar tu negocio, entrar a obra y saber cuánto cobrar.</p>
+        <div class="actions"><a class="primary arrow" id="start" href="#pregunta-1">Empezar mi guía</a></div>
+        <small id="start-note">Sin registro. A tu ritmo.</small>
       </div>
-      <button class="cover" data-video="inicio" aria-label="Ver video de introducción, 20 segundos">
-        <span class="play"></span><strong>¿Cómo empiezo?</strong><span class="duration">0:20</span>
-      </button>
+      <div class="cover still" role="img" aria-label="Trabajadores de construcción en una obra"></div>
     </div>
-    <div class="section-title"><h2>Aprende con videos cortos</h2><a href="#videos" class="arrow">Ver todos</a></div>
-    <div class="featured">
-      <button data-video="claves"><span><img src="/contratista/videos/claves.webp" alt=""></span><strong>Cómo obtener tus claves<small>Ver video · 20 s</small></strong></button>
-      <button data-video="sii"><span><img src="/contratista/videos/sii.webp" alt=""></span><strong>Cómo iniciar actividades<small>Ver video · 20 s</small></strong></button>
-      <button data-video="ingreso"><span><img src="/contratista/videos/ingreso.webp" alt=""></span><strong>Qué llevar a la obra<small>Ver video · 20 s</small></strong></button>
+    <h2>Lo que necesitas hacer</h2>
+    <div class="home-stages">
+      <a href="#negocio" class="home-stage"><span class="stage-icon">1</span><strong>Prepara tu negocio</strong><small>Claves, empresa y SII</small></a>
+      <a href="#obra" class="home-stage"><span class="stage-icon">2</span><strong>Prepárate para trabajar</strong><small>Documentos e ingreso</small></a>
+      <a href="#costos" class="home-stage"><span class="stage-icon">3</span><strong>Administra tu dinero</strong><small>Costos y cuánto cobrar</small></a>
     </div>
   </section>
 
@@ -73,24 +70,39 @@
 
   <section id="videos" class="narrow" hidden>
     <a class="back" href="#inicio">Inicio</a>
-    <h1 tabindex="-1">Videos paso a paso</h1>
-    <p>Cada video dura 20 segundos. Puedes pausarlo, repetirlo o leer la explicación.</p>
+    <h1 tabindex="-1">Ayuda paso a paso</h1>
+    <p>Consulta una explicación breve. Puedes leerla o usar la voz de tu dispositivo.</p>
     <div id="library" class="panel"></div>
   </section>
 
   <section id="costos" class="narrow" hidden>
     <a id="cost-back" class="back" href="#inicio">Volver</a>
-    <div class="section-title"><h1 tabindex="-1">¿Cuánto debo reservar?</h1><button class="watch" data-video="costos">Ver ejemplo</button></div>
+    <div class="section-title"><h1 tabindex="-1">¿Cuánto debo cobrar?</h1></div>
     <div id="cost-profile"></div>
-    <p>Escribe tus gastos en pesos chilenos. Si un gasto no corresponde, anota 0. Si aún no sabes cuánto cuesta, déjalo vacío.</p>
-    <p class="muted">Las claves y el inicio de actividades en los portales oficiales son gratis. Los precios del manual son ejemplos del 23 de diciembre de 2026. Confirma el valor antes de pagar.</p>
+    <p>Ingresa los costos de tu trabajo. Si algo no corresponde, escribe 0. No incluyas gastos dos veces.</p>
     <div class="panel">
+      <div id="quote-fields"></div>
+      <button id="quote-mode" class="text-button">Desglosar trabajadores y gastos</button>
+      <p class="muted">Incluye el costo de tu propio trabajo y, si contratas, las cotizaciones y otros costos del empleador confirmados con tu asesor. Los resultados no incluyen IVA ni impuestos a la utilidad.</p>
+      <div class="quote-result" aria-live="polite">
+        <div id="quote-worker-row">Costo mensual por trabajador<strong id="quote-worker">—</strong></div>
+        <div>Costo total del trabajo<strong id="quote-cost">—</strong></div>
+        <div class="quote-highlight">Precio estimado sin IVA<strong id="quote-price">—</strong></div>
+        <div>Utilidad estimada antes de impuestos<strong id="quote-profit">—</strong></div>
+        <div id="quote-cash-row">Dinero que falta financiar antes del pago<strong id="quote-cash">—</strong></div>
+      </div>
+      <p id="quote-status" role="status"></p>
+    </div>
+    <details class="panel startup-costs">
+      <summary>Calcular gastos para iniciar el negocio</summary>
+      <p>Escribe tus gastos en pesos chilenos. Para un gasto que no aplica, anota 0.</p>
+      <p class="muted">Referencias del manual del 23 de diciembre de 2026. Confirma el valor vigente antes de pagar.</p>
       <div id="cost-rows"></div>
       <div class="totals"><div>Para empezar<strong id="initial"></strong></div><div>Cada mes<strong id="monthly"></strong></div></div>
       <p id="cost-pending" role="status"></p>
       <details><summary>Dónde revisar precios</summary><div id="prices"></div></details>
-    </div>
-    <div class="actions"><a href="#pasos" class="primary">Ver mis pasos</a><a href="#pregunta-1">Cambiar respuestas</a></div>
+    </details>
+    <div class="actions"><a href="#pasos" class="primary">Ir a mi guía</a><a href="#pregunta-1">Cambiar respuestas</a></div>
   </section>
 
   <section id="ayuda" class="narrow" hidden>
@@ -122,12 +134,13 @@
   <a href="/">Acceso GALANT ↗</a>
 </footer>
 <dialog id="player" aria-labelledby="video-title">
-  <div class="section-title"><h2 id="video-title"></h2><button id="close" aria-label="Cerrar video">✕</button></div>
-  <video controls playsinline preload="none" aria-describedby="transcript"></video>
+  <div class="section-title"><h2 id="video-title"></h2><button id="close" aria-label="Cerrar explicación">✕</button></div>
+  <video controls playsinline preload="none" aria-describedby="transcript" hidden></video>
   <p id="caption"></p>
   <div id="player-note" role="status"></div>
-  <div class="actions"><button id="listen">Escuchar explicación</button><button id="replay">Volver a ver</button></div>
+  <div class="actions"><button id="listen">Leer con voz del dispositivo</button><button id="replay" hidden>Volver a ver</button></div>
   <details id="reading"><summary>Leer la explicación</summary><ol id="transcript"></ol></details>
 </dialog>
 </body>
 </html>
+
