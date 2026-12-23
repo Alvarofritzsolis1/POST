@@ -14,7 +14,7 @@
 - PTS: información del responsable, controles y etapas; asignar identificador inicial automático a nuevos PTS, mantener revisión técnica trazable sin duplicarla visualmente. La recepción debe vincular PTS emitido.
 - IRL e inducción: conservar estructura e impresión base. No cambiar el diseño a petición del usuario.
 - Edición individual de wording, campos, secciones y tablas; pegado en bloque que preserva filas; cambios comunes a varios borradores del expediente con confirmación, control de revisión y transacción. Documentos emitidos permanecen inmutables.
-- Pendiente: verificación visual y funcional en stack real de esta revisión; Excel privado y HDS efectivas; edición de estilos/formatos compartidos entre múltiples cargos y expedientes requiere pruebas adicionales. No aprobar por una sola prueba sintética.
+- Pendiente: verificación visual y funcional en stack real de esta revisión; Excel privado y HDS efectivas; edición masiva de apariencia implementada sobre cargos y tipos seleccionados, todavía requiere pruebas integradas. No se propagan textos de seguridad ni cláusulas entre formatos. No aprobar por una sola prueba sintética.
 
 ## Referencias públicas de contraste (no son plantillas copiadas)
 - Dirección del Trabajo, cláusulas esenciales: https://dt.gob.cl/portal/1628/w3-article-60800.html

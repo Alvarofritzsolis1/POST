@@ -17,6 +17,7 @@ export default function JavieraStudioFormats({catalog,onBack,initialCode}:{catal
   const loaded=opened?.format;
   const [layout,setLayout]=useState<Content|null>(null);
   const [busy,setBusy]=useState(false);
+  const [bulk,setBulk]=useState<string[]>([]);
   const [error,setError]=useState("");
   const [message,setMessage]=useState("");
   const dirty=!!(loaded&&layout&&JSON.stringify(loaded.content)!==JSON.stringify(layout));
@@ -41,7 +42,7 @@ export default function JavieraStudioFormats({catalog,onBack,initialCode}:{catal
       const data=await request<Format>(endpoint+encodeURIComponent(code)+"?"+qs);
       if(data.code!==code||!!role.trim()!==!!data.role||!!activity.trim()!==!!data.activity)
         throw new Error("No se pudo confirmar el cargo o la actividad. Revisa la selección.");
-      setOpened({query:filters,format:data});setLayout(data.content);
+      setOpened({query:filters,format:data});setLayout(data.content);setBulk([]);
     }catch(e){setError(e instanceof Error?e.message:String(e))}finally{setBusy(false)}
   };
   const readBase=async()=>{
@@ -82,11 +83,31 @@ export default function JavieraStudioFormats({catalog,onBack,initialCode}:{catal
       if(result.code!==loaded.code||result.role!==loaded.role||result.activity!==loaded.activity||result.revision!==loaded.revision+1)
         throw new Error("No se pudo confirmar la revisión guardada. Conservamos tus cambios en pantalla.");
       setOpened({query:opened.query,format:{...result,suggestions:loaded.suggestions}});setLayout(result.content);
-      setMessage("Versión guardada. Se usará en los nuevos borradores de este formato.");
+      setMessage("Formato guardado. Se usará en los nuevos borradores.");
+    }catch(e){setError(e instanceof Error?e.message:String(e))}finally{setBusy(false)}
+  };
+  const applyDesign=async()=>{
+    if(!loaded||!layout||busy||stale||!bulk.length)return;
+    if(!window.confirm("¿Aplicar encabezado, pie y estilo visual de este diseño a "+bulk.length+" formatos seleccionados? No se copiarán textos técnicos, riesgos ni datos personales."))return;
+    setBusy(true);setError("");setMessage("");
+    try{
+      const targets=await Promise.all(bulk.map(async key=>{
+        const [code,role]=JSON.parse(key) as [string,string];
+        const target=await request<Format>(endpoint+encodeURIComponent(code)+"?"+new URLSearchParams({role,activity:""}));
+        return {code:target.code,role:target.role,activity:target.activity,expected_revision:target.revision};
+      }));
+      const result=await request<{updated:number}>(endpoint+"bulk-design",{method:"POST",body:JSON.stringify({
+        targets,style:layout.style||{},header:layout.header||"",footer:layout.footer||""
+      })});
+      setBulk([]);setMessage(result.updated+" formatos actualizados. Solo se modificó su apariencia.");
     }catch(e){setError(e instanceof Error?e.message:String(e))}finally{setBusy(false)}
   };
   const current=catalog.find(c=>c.code===loaded?.code);
   const applicable=catalog.find(c=>c.code===code);
+  const options=loaded?[
+    ...catalog.map(c=>({key:JSON.stringify([c.code,""]),name:c.title+" · General"})),
+    ...(current?.roles||[]).map(role=>({key:JSON.stringify([loaded.code,role]),name:current?.title+" · "+role}))
+  ].filter(o=>o.key!==JSON.stringify([loaded.code,loaded.role])):[];
   return <>
     <div className="js-head"><div>
       <button disabled={busy} onClick={()=>{if(leave())onBack()}}><ArrowLeft size={16}/> Volver a documentos</button>
@@ -96,13 +117,12 @@ export default function JavieraStudioFormats({catalog,onBack,initialCode}:{catal
     <div className="js-panel js-format-source" aria-busy={busy}>
       <div className="js-fields">
         <label className="js-form-label">Documento
-          <select disabled={busy} value={code} onChange={e=>search({code:e.target.value,role,activity:""})}>
+          <select disabled={busy} value={code} onChange={e=>search({code:e.target.value,role:"",activity:""})}>
             {catalog.map(c=><option key={c.code} value={c.code}>{c.title}</option>)}
           </select>
         </label>
         <label className="js-form-label">Cargo (vacío para formato general)
-          <input list="studio-format-roles" disabled={busy} value={role} maxLength={160} aria-invalid={invalid} onChange={e=>search({...filters,role:e.target.value})} placeholder="Ej. Carpintero"/>
-          <datalist id="studio-format-roles">{applicable?.roles?.map(name=><option key={name} value={name}/>)}</datalist>
+          {applicable?.roles?.length?<select disabled={busy} value={role} onChange={e=>search({...filters,role:e.target.value})}><option value="">General</option>{applicable.roles.map(name=><option key={name} value={name}>{name}</option>)}</select>:<input disabled={busy} value={role} maxLength={160} aria-invalid={invalid} onChange={e=>search({...filters,role:e.target.value})} placeholder="Opcional"/>}
         </label>
         {code==="pts"&&<label className="js-form-label">Actividad (opcional)
           <input disabled={busy} maxLength={180} value={activity} onChange={e=>search({...filters,activity:e.target.value})} placeholder="Ej. Montaje de moldajes"/>
@@ -120,11 +140,11 @@ export default function JavieraStudioFormats({catalog,onBack,initialCode}:{catal
       </div>}
     </div>
     {error&&<div className="js-error" role="alert">{error}</div>}
-    {message&&!dirty&&<div className="js-success" role="status">{message}</div>}
+    {message&&<div className="js-success" role="status">{message}</div>}
     {loaded&&layout&&<div className="js-panel js-format-design">
       <div className="js-work-head">
         <div><h2>{current?.title} · {loaded.role||"General"} {loaded.activity&&" · "+loaded.activity}</h2>
-          <small role="status">Versión {loaded.revision} · {dirty?"Cambios sin guardar":"Formato disponible"}</small>
+          <small role="status">{dirty?"Cambios sin guardar":"Formato disponible"}</small>
         </div>
         <div className="js-inline">
           {loaded.revision>0&&<button disabled={busy||stale} onClick={()=>void readBase()}>Restaurar plantilla inicial</button>}
@@ -134,6 +154,13 @@ export default function JavieraStudioFormats({catalog,onBack,initialCode}:{catal
       </div>
       <>
         {loaded.inherited&&<p className="js-note">Partes de una copia de {loaded.inherited}. Al guardar, solo cambiará el formato de {loaded.role}.</p>}
+        <details className="js-note">
+          <summary>Aplicar apariencia a varios formatos</summary>
+          <p>Selecciona documentos o cargos. Se reutilizan encabezado, pie y fuente; no se cambian riesgos, cláusulas ni datos personales.</p>
+          <div className="js-inline"><button disabled={busy||stale} onClick={()=>setBulk(options.filter(o=>!["irl","induction"].includes(JSON.parse(o.key)[0])).map(o=>o.key))}>Seleccionar excepto IRL e inducción</button><button disabled={busy||stale} onClick={()=>setBulk([])}>Limpiar</button></div>
+          <div style={{maxHeight:240,overflow:"auto"}}>{options.map(option=><label className="js-checkbox" key={option.key}><input type="checkbox" disabled={busy||stale} checked={bulk.includes(option.key)} onChange={e=>setBulk(old=>e.target.checked?[...old,option.key]:old.filter(key=>key!==option.key))}/>{option.name}</label>)}</div>
+          <button disabled={busy||stale||!bulk.length} onClick={()=>void applyDesign()}>Aplicar a {bulk.length} formatos</button>
+        </details>
         <div className="js-note">Escribe solo contenido reutilizable. Los nombres, RUT y otros datos personales se completan en cada borrador.</div>
         {(missingTitle||missingLabel)&&<div role="alert" className="js-error">Completa el título y los nombres de todos los datos adicionales.</div>}
         <fieldset className="js-fieldset" disabled={busy||stale}>

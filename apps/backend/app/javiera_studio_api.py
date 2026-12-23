@@ -354,9 +354,7 @@ def preview_format(code: str, content: Content, user: User = Depends(administrat
     if content.values:
         raise HTTPException(422, "La vista del formato solo admite una plantilla sin datos personales.")
     try:
-        if code == "irl":
-            from .javiera_irl_dpr import components
-            components(content)
+        # Draft preview can show incomplete IRL layout with the normal watermark.
         if code == "ppe_delivery":
             from .javiera_epp import suggested_equipment
             content.values["event.epp_items"] = ("\n".join("[ ] " + item for item in content.equipment)
@@ -391,6 +389,67 @@ def save_format(code: str, payload: FormatUpdate, user: User = Depends(administr
         db.rollback()
         raise HTTPException(409, "Otro usuario guardó una revisión del formato; recarga.") from exc
     return format_response(code, role, activity, row)
+
+
+class BulkFormatTarget(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    code: str
+    role: str = Field(default="", max_length=160)
+    activity: str = Field(default="", max_length=180)
+    expected_revision: int = Field(ge=0)
+
+
+class BulkFormatDesign(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    targets: list[BulkFormatTarget] = Field(min_length=1, max_length=40)
+    style: dict = Field(default_factory=dict)
+    header: str = Field(default="", max_length=300)
+    footer: str = Field(default="", max_length=300)
+
+
+@router.post("/formats/bulk-design")
+def bulk_format_design(payload: BulkFormatDesign, user: User = Depends(administrator),
+                       db: Session = Depends(get_db)):
+    """Propagate only shared appearance; never copy risks, clauses or identities."""
+    from .javiera_studio import PrintStyle
+    try:
+        style = PrintStyle.model_validate(payload.style)
+    except ValueError as exc:
+        raise HTTPException(422, "Revisa el estilo seleccionado.") from exc
+    scopes = [(target.code, *scope(target.code, target.role, target.activity)) for target in payload.targets]
+    if len(set(scopes)) != len(scopes):
+        raise HTTPException(422, "La selección tiene formatos repetidos.")
+    rows = []
+    for target, (code, role, activity) in zip(payload.targets, scopes):
+        previous = latest_format(db, user, code, role, activity)
+        revision = previous.revision if previous else 0
+        if revision != target.expected_revision:
+            raise HTTPException(409, "Un formato cambió. Recarga la selección.")
+        if not previous:
+            for parent_role, parent_activity in format_candidates(role, activity)[1:]:
+                parent = latest_format(db, user, code, parent_role, parent_activity)
+                if parent:
+                    previous = parent
+                    break
+        layout = Content.model_validate(previous.layout) if previous else initial(code, {})
+        layout.values = {}
+        layout.style, layout.header, layout.footer = style, payload.header, payload.footer
+        check_design(code, layout)
+        row = JavieraStudioFormatRevision(
+            org_id=user.org_id, code=code, role_scope=role, activity_scope=activity,
+            revision=revision+1, layout=layout.model_dump(), created_by=user.id)
+        rows.append(row)
+    try:
+        db.add_all(rows)
+        db.flush()
+        for row in rows:
+            db.add(AuditEvent(org_id=user.org_id, user_id=user.id,
+                              action="javiera.studio.bulk_format_design", resource_id=row.id))
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "Otro usuario modificó un formato. No se guardó la selección.") from exc
+    return {"updated": len(rows)}
 
 
 @router.get("/catalog")

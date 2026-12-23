@@ -2,6 +2,7 @@
 from datetime import date
 import fitz
 from app.javiera_formats import initial
+from test_control_api import env
 from app.javiera_studio import catalog, required_fields, render_draft, status
 
 REFS = {
@@ -53,3 +54,24 @@ def test_all_non_irl_document_previews_render():
             if code == "ppe_delivery":
                 assert "Observaciones" in text and "Talla" in text
                 assert "Casco de seguridad" in text
+
+
+def test_bulk_format_only_updates_appearance_and_rejects_stale_selection(env):
+    from test_control_api import login
+    client, _ = env
+    headers = login(client, "a@example.cl")
+    path = "/api/v1/javiera/studio/formats/"
+    original = client.get(path + "transfer_addendum").json()
+    body = {"targets": [{"code": "transfer_addendum", "expected_revision": original["revision"]},
+                        {"code": "labor_contract", "expected_revision": 0}],
+            "style": {"accent": "#185c4e"}, "header": "Encabezado QA", "footer": ""}
+    response = client.post(path + "bulk-design", headers=headers, json=body)
+    assert response.status_code == 200, response.text
+    assert response.json()["updated"] == 2
+    updated = client.get(path + "transfer_addendum").json()
+    assert updated["content"]["title"] == original["content"]["title"]
+    assert updated["content"]["blocks"] == original["content"]["blocks"]
+    assert updated["content"]["wording"] == original["content"]["wording"]
+    assert updated["content"]["header"] == "Encabezado QA"
+    assert updated["content"]["values"] == {}
+    assert client.post(path + "bulk-design", headers=headers, json=body).status_code == 409
