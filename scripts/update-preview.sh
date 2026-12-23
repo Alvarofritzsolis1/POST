@@ -329,6 +329,7 @@ for asset in assets:
             raise SystemExit("Un recurso del frontend no está disponible")
 print(json.dumps({"proxy": "ok", "frontend_assets": len(assets), **health}))
 PY
+python3 scripts/check_contratista.py "$port"
 switched=0
 trap - EXIT
 echo "GALANT actualizado a ${target_ref}."
