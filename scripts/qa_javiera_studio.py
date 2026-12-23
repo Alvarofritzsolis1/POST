@@ -54,16 +54,22 @@ createRoot(document.getElementById('root')).render(<Studio onBack={()=>{}}/>);""
         page.goto(url + "/__studio_qa.html")
         def button(name):
             return page.get_by_role("button", name=name, exact=True)
+        page.get_by_role("button", name=re.compile("^No, ya está registrado")).click()
         expect(button("Continuar")).to_be_disabled()
-        page.locator(".js-doc-grid input").check()
-        button("Continuar").click()
-        page.get_by_role("radio", name="Alfa", exact=False).check()
-        page.get_by_placeholder("Buscar expediente…").fill("Beta")
-        expect(button("Abrir centro de edición")).to_be_disabled()
-        page.get_by_role("radio", name="Beta", exact=False).check()
-        button("Abrir centro de edición").click()
-        page.get_by_label("Actividad del PTS").fill("Izaje")
-        button("Preparar seleccionados").click()
+        page.get_by_role("checkbox", name=re.compile("PTS de prueba")).check()
+        expect(button("Continuar (1)")).to_be_disabled()
+        page.get_by_label("¿Qué actividad cubre el PTS?").fill("Izaje")
+        button("Continuar (1)").click()
+        alfa = page.get_by_role("button", name=re.compile("^Alfa"))
+        expect(alfa).to_be_visible()
+        page.get_by_role("searchbox").fill("Beta")
+        expect(alfa).to_have_count(0)
+        with page.expect_request(lambda req: req.method == "POST" and req.url.endswith("/dossiers/Beta/drafts")) as creation:
+            page.get_by_role("button", name=re.compile("^Beta")).click()
+        payload = creation.value.post_data_json
+        assert payload["guided"] and payload["code"] == "pts" and payload["activity"] == "Izaje"
+        assert not any("/dossiers/Alfa/" in url for url in calls)
+        expect(page.locator(".js-context strong")).to_have_text("Beta")
         expect(page.locator(".js-side-list")).to_contain_text("PTS Izaje")
         with page.expect_popup() as popup:
             button("Vista previa").click()
