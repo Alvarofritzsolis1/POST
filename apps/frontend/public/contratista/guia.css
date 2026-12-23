@@ -273,3 +273,8 @@ input[aria-invalid="true"]{border:2px solid #b91226}
 .startup-costs .cost-row{grid-template-columns:1fr}
 .minimum-result #quote-reference{font-size:.84rem;color:#77101b;margin-bottom:8px}
 .worker-presets button:focus-visible,.worker-picker button:focus-visible{outline-offset:4px}
+
+/* Keep the keyboard shortcut out of the visual layout until focused. */
+.skip-link{position:absolute;top:8px;left:8px;z-index:1000;transform:translateY(-150%);background:white;border:2px solid #036abb;padding:10px 16px;border-radius:8px}
+.skip-link:focus{transform:none}
+.worker-presets button{transition:none}

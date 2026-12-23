@@ -12,6 +12,7 @@
   <script defer src="/contratista/guia.js"></script>
 </head>
 <body>
+<a class="skip-link" href="#contenido">Ir al contenido</a>
 <header>
   <div class="shell bar">
     <a class="brand" href="#inicio" aria-label="Galilea, inicio de la guía"><img src="/contratista/galilea.png" width="110" height="40" alt="Galilea"><span>Guía de contratistas</span></a>
@@ -19,7 +20,7 @@
     <a class="my-list" href="#lista"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5H5v16h14V5h-3M9 3h6v4H9zM9 14l2 2 4-5"/></svg> Mi lista</a>
   </div>
 </header>
-<main class="shell">
+<main class="shell" id="contenido" tabindex="-1">
   <section id="inicio">
     <div class="hero">
       <div>
@@ -34,7 +35,7 @@
     <div class="home-stages">
       <a href="#negocio" class="home-stage"><span class="stage-icon">1</span><strong>Prepara tu negocio</strong><small>Claves, empresa y SII</small></a>
       <a href="#obra" class="home-stage"><span class="stage-icon">2</span><strong>Prepárate para trabajar</strong><small>Documentos e ingreso</small></a>
-      <a href="#costos" class="home-stage"><span class="stage-icon">3</span><strong>Administra tu dinero</strong><small>Cuánto cuesta tu equipo</small></a>
+      <a href="#costos" class="home-stage"><span class="stage-icon">3</span><strong>Calcula tus costos</strong><small>Cuánto cuesta tu equipo</small></a>
     </div>
   </section>
 
@@ -85,19 +86,20 @@
         <div><strong id="worker-count" role="status">1</strong><span>Trabajadores</span></div>
         <button id="workers-plus" aria-label="Agregar un trabajador">+</button>
       </div>
-      <div id="worker-presets" class="worker-presets" aria-label="Cantidad rápida de trabajadores">
+      <div id="worker-presets" class="worker-presets" role="group" aria-label="Cantidad rápida de trabajadores">
         <button data-count="1" aria-pressed="true">1</button><button data-count="2" aria-pressed="false">2</button><button data-count="3" aria-pressed="false">3</button><button data-count="4" aria-pressed="false">4</button><button data-count="5" aria-pressed="false">5</button><button data-count="10" aria-pressed="false">10</button>
       </div>
       <div class="minimum-result" aria-live="polite">
         <small id="quote-reference">Referencia de diciembre 2026</small>
-        <span>Reserva laboral mensual de referencia</span><strong id="quote-total">—</strong>
-        <small>Por trabajador: <b id="quote-worker">—</b></small>
+        <span>Cuánto necesitas cubrir al mes por tu equipo</span><strong id="quote-total">—</strong>
+        <small>Costo por trabajador: <b id="quote-worker">—</b></small>
+        <small>Sueldo base por persona: <b id="quote-minimum">—</b></small>
       </div>
       <div class="brief-costs">
         <div><span>Sueldos base del equipo</span><strong id="quote-base">—</strong></div>
-        <div><span>Reserva de gratificación del ejemplo</span><strong id="quote-gratification">—</strong></div>
-        <div><span>Total haberes estimados</span><strong id="quote-wages">—</strong></div>
-        <div><span>Cotizaciones de cargo del empleador</span><strong id="quote-contributions">—</strong></div>
+        <div><span>Gratificación estimada</span><strong id="quote-gratification">—</strong></div>
+        <div><span>Total de sueldos y gratificación</span><strong id="quote-wages">—</strong></div>
+        <div><span>Cotizaciones que pagas como empleador</span><strong id="quote-contributions">—</strong></div>
       </div>
       <p id="quote-status" class="muted" role="status"></p>
       <details>
@@ -119,7 +121,7 @@
     </div>
     <details class="panel startup-costs">
       <summary>¿Cuánto cuestan los trámites para iniciar el negocio?</summary>
-      <p class="muted">Referencias del manual del 23 de diciembre de 2026. Confirma el precio antes de pagar.</p>
+      <p class="muted">Algunos trámites son gratis y otros tienen un costo variable. Confirma el precio antes de pagar.</p>
       <div id="cost-rows"></div>
       <details><summary>Dónde revisar precios</summary><div id="prices"></div></details>
     </details>
@@ -131,7 +133,7 @@
     <h1 tabindex="-1">¿Necesitas ayuda?</h1>
     <div class="panel help">
       <details open><summary>¿Qué le pregunto al encargado?</summary><div id="message"></div></details>
-      <details><summary>¿Qué hago si no entiendo un trámite?</summary><p>Abre los enlaces de cada paso y consulta con la institución. Pide al encargado de Subcontratos de tu obra la lista de ingreso vigente. Nunca compartas tus claves ni envíes documentos personales por canales que no hayan autorizado.</p></details><details><summary>¿Qué debo hacer todos los meses?</summary><p>Revisa tus cobros y el calendario del SII. Si estás afecto a IVA, declara el F29 incluso sin movimiento. Si eres empleador, paga sueldos y cotizaciones y guarda sus respaldos.</p><p><a href="https://www.sii.cl/servicios_online/1042-3264.html" target="_blank" rel="noopener noreferrer">Declarar F29</a> · <a href="https://misiir.sii.cl/cgi_calendario/calendario.cgi" target="_blank" rel="noopener noreferrer">Calendario SII</a></p></details><details><summary>¿Qué hago ante un accidente laboral?</summary><p>Detén la tarea y activa la atención de urgencia. Avisa al encargado y al organismo administrador. El empleador debe presentar la DIAT en 24 horas desde que conoció el accidente. Si es grave o fatal, suspende la faena afectada, informa inmediatamente a la DT y SEREMI y reanuda solo con autorización.</p><a href="https://www.dt.gob.cl/portal/1626/w3-article-94375.html" target="_blank" rel="noopener noreferrer">Información oficial DT</a></details>
+      <details><summary>¿Qué hago si no entiendo un trámite?</summary><p>Abre los enlaces de cada paso y consulta con la institución. Pide al encargado de Subcontratos de tu obra la lista de ingreso vigente. Nunca compartas tus claves ni envíes documentos personales por canales que no hayan autorizado.</p></details><details><summary>¿Qué debo hacer todos los meses?</summary><p>Revisa tus cobros y el calendario del SII. Si estás afecto a IVA, declara el F29 incluso sin movimiento. Si tienes trabajadores, paga sueldos y cotizaciones y guarda las liquidaciones y los comprobantes. Pregunta a la obra si exige un F30-1 del período, registro de asistencia u otros respaldos para el estado de pago.</p><p><a href="https://www.sii.cl/servicios_online/1042-3264.html" target="_blank" rel="noopener noreferrer">Declarar F29</a> · <a href="https://www.previred.com/" target="_blank" rel="noopener noreferrer">Pagar cotizaciones</a> · <a href="https://misiir.sii.cl/cgi_calendario/calendario.cgi" target="_blank" rel="noopener noreferrer">Calendario SII</a></p></details><details><summary>¿Qué hago ante un accidente laboral?</summary><p>Detén la tarea y activa la atención de urgencia. Avisa al encargado y al organismo administrador. El empleador debe presentar la DIAT en 24 horas desde que conoció el accidente. Si es grave o fatal, suspende la faena afectada, informa inmediatamente a la DT y SEREMI y reanuda solo con autorización.</p><a href="https://www.dt.gob.cl/portal/1626/w3-article-94375.html" target="_blank" rel="noopener noreferrer">Información oficial DT</a></details>
       <details><summary>¿Cómo guardo o recupero mi avance?</summary>
         <p>La guía guarda las tareas y los montos en este navegador. Para cambiar de teléfono, guarda una copia y ábrela en el otro dispositivo.</p>
         <div class="actions"><button id="backup">Guardar copia</button><button id="restore">Recuperar copia</button><input id="restore-file" type="file" accept=".json,application/json" hidden></div>

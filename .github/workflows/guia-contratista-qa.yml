@@ -30,9 +30,11 @@ jobs:
         run: |
           python -m pip install playwright==1.62.0
           python -m playwright install --with-deps chromium
+          npm install --prefix "$RUNNER_TEMP/guia-axe" --no-audit --no-fund --ignore-scripts axe-core@4.10.3
       - name: Recorrer guía real en Chromium y guardar capturas
         env:
           GUIA_QA_OUTPUT: ${{ runner.temp }}/guia-contratista-evidence
+          GUIA_AXE_PATH: ${{ runner.temp }}/guia-axe/node_modules/axe-core/axe.min.js
         run: python scripts/qa_guia_maestra_browser.py
       - name: Evidencias de escritorio y móvil
         if: always()

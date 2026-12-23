@@ -59,7 +59,7 @@ function clean(raw){
 try {const stored=JSON.parse(localStorage.getItem(key)||"null"); state=clean(stored); configured=stored?.configured===true || (stored?.configured===undefined && profiles.person.includes(stored?.person));}catch {canSave=false;}
 const $ = id => document.getElementById(id);
 const save = () => {
-  try {localStorage.setItem(key,JSON.stringify({...state,configured}));}
+  try {localStorage.setItem(key,JSON.stringify({...state,configured}));canSave=true;}
   catch {canSave=false;}
   storageNote();
 };
@@ -129,7 +129,7 @@ function route(){
     step("seguro",staff?"Confirma el seguro de tu equipo":"Revisa tu seguro de accidentes","Paso 4 de 5",staff?[
       "Consulta en tu mutualidad o en el Instituto de Seguridad Laboral (ISL). En la ACHS, elige «Empresa» y completa la solicitud. Si corresponde el ISL, selecciónalo al declarar y pagar las cotizaciones.",
       "Pide el certificado de afiliación y la tasa que te corresponde. Si también trabajas en terreno, confirma tu propia cobertura.",
-      "Ejemplo de seguro mensual con una tasa de 2,63 % y un sueldo imponible de $1.000.000. Reservarías $26.300, sin contar otras cotizaciones."
+      "La tasa de seguro depende de tu actividad y de la evaluación de tu empresa. Revisa el ejemplo de sueldo mínimo en Costos, pero confirma tu propia tasa antes de pagar."
     ]:[
       "Si emites boletas de honorarios, consulta si tu declaración de renta te dio cobertura y hasta cuándo.",
       "Si eres independiente voluntario, revisa los requisitos de inscripción y mantén al día salud, pensión y seguro laboral.",
@@ -171,14 +171,14 @@ function route(){
 const activeSteps=()=>route().filter(s=>s.tasks.length);
 const finalTasks=[task("acuerdo","Acordé por escrito el trabajo, precio, materiales y forma de pago."),task("carpeta","Envié la carpeta solicitada y resolví las observaciones."),task("autorizado","El encargado de la obra confirmó que puedo ingresar.")];
 function costs(){return [
- {id:"firma",name:"Creación de empresa y firma",hint:"Formulario gratuito. Firma electrónica avanzada de $536–$1.000 por firma. Notaría 0,26 UF por acto ante un mismo notario (aprox. $10.820), más documentos si procede.",estimate:1000,show:state.person==="company"},
- {id:"dom",name:"Domicilio y notaría",hint:"Variable. Dominio vigente en Santiago desde $4.600 si se solicita.",initial:"",show:true},
- {id:"pat",name:"Patente municipal",hint:"Mínimo general 1 UTM anual si aplica ($72.802 en diciembre de 2026).",estimate:72802,show:true},
- {id:"cert",name:"Certificado digital para facturar",hint:"Ejemplo eCert, un año $19.028 con IVA.",estimate:19028,show:true},
+ {id:"firma",name:"Creación de empresa y firma",hint:"Formulario gratuito. La firma electrónica avanzada tiene precio variable. Notaría: 0,26 UF por acto ante un mismo notario, más documentos si procede.",estimate:1000,show:state.person==="company"},
+ {id:"dom",name:"Domicilio y notaría",hint:"Variable según el conservador y los documentos que te soliciten.",initial:"",show:true},
+ {id:"pat",name:"Patente municipal",hint:"Consulta en tu municipalidad según domicilio, actividad y capital.",estimate:72802,show:true},
+ {id:"cert",name:"Certificado digital para facturar",hint:"Precio variable según proveedor y vigencia.",estimate:19028,show:true},
  {id:"epp",name:"Equipos, capacitación y asesoría",hint:"Cotiza según tu actividad. Los formatos del ISL son gratuitos.",initial:"",show:true},
  {id:"seguro",name:"Seguro laboral mensual",hint:"Usa tu cobertura y tasa asignada.",initial:"",monthly:true,show:true},
  {id:"sueldos",name:"Sueldos y otras cotizaciones mensuales",hint:"Calcula según los contratos de tu equipo.",initial:"",monthly:true,show:state.team==="staff"},
- {id:"otros",name:"Otros gastos iniciales",hint:"Incluye trámites presenciales si los eliges. En Mi DT, el registro y los certificados son gratuitos. Referencia del manual por certificado presencial, $2.500 cada uno.",initial:"",show:true}
+ {id:"otros",name:"Otros gastos iniciales",hint:"Incluye trámites presenciales si los eliges. Consulta el costo y requisitos en el portal oficial antes de pagar.",initial:"",show:true}
  ].filter(c=>c.show);}
 function el(tag,cls,text){const x=document.createElement(tag);if(cls)x.className=cls;if(text!==undefined)x.textContent=text;return x;}
 
@@ -197,7 +197,7 @@ function invalidated(changes){
 const stageDefinitions=[
  {id:"negocio",title:"Prepara tu negocio",description:"Claves, empresa y SII.",steps:["claves","empresa","domicilio","sii","factura"]},
  {id:"obra",title:"Prepárate para trabajar",description:"Seguro, documentos e ingreso a obra.",steps:["seguro","f30","contratos","seguridad","ingreso"]},
- {id:"dinero",title:"Administra tu dinero",description:"Calcula cuánto cuestan tus trabajadores y cuánto necesitas para cubrir gastos.",steps:[]}
+ {id:"dinero",title:"Calcula tus costos",description:"Revisa cuánto necesitas cubrir al mes por tu equipo.",steps:[]}
 ];
 const stageItems=stage=>[...activeSteps(),{id:"ingreso",title:"Confirma tu ingreso",tasks:finalTasks}].filter(s=>stage.steps.includes(s.id));
 const stageFor=id=>stageDefinitions.find(s=>s.steps.includes(id));
@@ -344,7 +344,7 @@ function progress(){
   $("progress").value=pct;
   $("progress-count").textContent=done===tasks.length?"Lista personal completa":"Avance de tu preparación";
   $("profile-label").textContent=configured?profileLabel():"Personaliza tu guía";
-  $("resume").href="#"+(!configured?"pregunta-1":pending()==="lista"?"lista":stageFor(pending()).id);
+  $("resume").href="#"+(!configured?"pregunta-1":pending());
   $("resume").textContent=!configured?"Empezar":pending()==="lista"?"Ver mi lista":"Continuar donde quedé";
   $("resume").hidden=pending()===location.hash.slice(1);
   const currentId=location.hash.slice(1), currentStage=stageFor(currentId), action=document.querySelector("[data-lesson-next]");
@@ -485,14 +485,14 @@ function renderQuote(){
  $("workers-plus").disabled=q.count>=100;
  for(const b of $("worker-presets").querySelectorAll("button"))b.setAttribute("aria-pressed",String(Number(b.dataset.count)===q.count));
  for(const [id,amount] of Object.entries({
-  "quote-worker":q.worker,"quote-total":q.total,"quote-base":q.base*q.count,
+  "quote-worker":q.worker,"quote-total":q.total,"quote-minimum":q.base,"quote-base":q.base*q.count,
   "quote-gratification":q.gratification*q.count,"quote-wages":q.wages,
   "quote-contributions":q.employer,"quote-pension":q.contributions.pension*q.count,
   "quote-afc":q.contributions.afc*q.count,"quote-accident":q.contributions.accident*q.count,
   "quote-sanna":q.contributions.sanna*q.count
  }))$(id).textContent=money(amount);
  $("quote-reference").textContent=isReferenceMonth()?"Referencia de diciembre 2026":"Ejemplo histórico de diciembre 2026 · vigencia no confirmada";
- $("quote-status").textContent=(isReferenceMonth()?"":"Consulta el sueldo mínimo y aportes vigentes antes de utilizar estas cifras. ")+ "Incluye una reserva ilustrativa de gratificación y aportes del empleador. No es una liquidación ni un presupuesto completo.";
+ $("quote-status").textContent=(isReferenceMonth()?"":"Consulta el sueldo mínimo y aportes vigentes antes de utilizar estas cifras. ")+ "Es una estimación de sueldos, gratificación y cotizaciones. No incluye herramientas, transporte, vacaciones ni finiquitos. Confirma los costos reales antes de contratar.";
 }
 function setWorkers(count){
  state.costs.qcount=String(Math.min(100,Math.max(1,count)));save();renderQuote();
@@ -574,7 +574,7 @@ $("close").addEventListener("click",()=>player.close());
 player.addEventListener("close",()=>{
   stopReading();media.pause();media.removeAttribute("src");media.load();
 });
-let previousPage="inicio", startPage="inicio";
+let previousPage="inicio", startPage="inicio", firstRender=true;
 function render(){
   if(player.open)player.close();
   let id=location.hash.slice(1)||"inicio";
@@ -586,7 +586,7 @@ function render(){
   let section=q?"preguntas":["pasos","lista","ingreso","negocio","obra",...activeSteps().map(s=>s.id)].includes(id)?"ruta":id;
   if(!["inicio","preguntas","ruta","videos","costos","ayuda"].includes(section))section="inicio";
   for(const panel of document.querySelectorAll("main > section"))panel.hidden=panel.id!==section;
-  $("tools").hidden=id!=="lista" && id!=="costos";
+  $("tools").hidden=id!=="lista" || !configured;
   for(const a of document.querySelectorAll("nav a,.my-list")){
     if(a.hash==="#"+id)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current");
   }
@@ -601,7 +601,8 @@ function render(){
   progress();
   const h=$(section).querySelector("h1");
   document.title=h.innerText.replace(/\s+/g," ")+" · Galilea";
-  h.focus({preventScroll:true});
+  if(!firstRender)h.focus({preventScroll:true});
+  firstRender=false;
   window.scrollTo(0,0);
 }
 function printPage(){
@@ -633,9 +634,9 @@ $("download-list").addEventListener("click",()=>{
  lines.push("Ingreso a obra",...finalTasks.map(t=>(state.done[t.id]?"[X] ":"[ ] ")+t.text),"","Referencia laboral diciembre 2026: "+q.count+" trabajadores, "+money(q.total)+" al mes. Escenario de la guía, no presupuesto completo.");
  download("mi-lista-contratista.txt",lines.join("\n"),"text/plain;charset=utf-8");
 });
-$("backup").addEventListener("click",()=>{download("mi-avance-galant.json",JSON.stringify({format:"galant-contratista-v1",state},null,2),"application/json");$("backup-note").textContent="Conserva este archivo para recuperar tu avance en otro dispositivo.";});
+$("backup").addEventListener("click",()=>{download("mi-avance-galant.json",JSON.stringify({format:"galant-contratista-v1",state,configured},null,2),"application/json");$("backup-note").textContent="Conserva este archivo para recuperar tu avance en otro dispositivo.";});
 $("restore").addEventListener("click",()=>$("restore-file").click());
-$("restore-file").addEventListener("change",async e=>{const f=e.target.files?.[0];e.target.value="";if(!f)return;try{if(f.size>65536)throw Error();const raw=JSON.parse(await f.text());if(raw.format!=="galant-contratista-v1"||!raw.state||typeof raw.state!=="object"||Array.isArray(raw.state)||!profiles.person.includes(raw.state.person)||!profiles.team.includes(raw.state.team))throw Error();if(!confirm("¿Reemplazar el avance de este dispositivo por el archivo?"))return;state=clean(raw.state);configured=true;draft=null;save();render();$("backup-note").textContent="Recuperaste tu avance.";}catch{$("backup-note").textContent="No se pudo leer la copia. Selecciona un archivo exportado por esta guía.";}} );
+$("restore-file").addEventListener("change",async e=>{const f=e.target.files?.[0];e.target.value="";if(!f)return;try{if(f.size>65536)throw Error();const raw=JSON.parse(await f.text());if(raw.format!=="galant-contratista-v1"||!raw.state||typeof raw.state!=="object"||Array.isArray(raw.state)||!profiles.person.includes(raw.state.person)||!profiles.team.includes(raw.state.team))throw Error();if(!confirm("¿Reemplazar el avance de este dispositivo por el archivo?"))return;state=clean(raw.state);configured=raw.configured!==false;draft=null;save();render();$("backup-note").textContent="Recuperaste tu avance.";}catch{$("backup-note").textContent="No se pudo leer la copia. Selecciona un archivo exportado por esta guía.";}} );
 $("review-date").addEventListener("change",e=>{state.review=validDate(e.target.value)?e.target.value:"";$("calendar").disabled=!state.review;save();});
 $("calendar").addEventListener("click",()=>{if(!validDate(state.review))return;const date=state.review.replaceAll("-","");const stamp=new Date().toISOString().replace(/[-:]/g,"").replace(/\.\d{3}Z$/,"Z");download("revisar-carpeta-galant.ics",["BEGIN:VCALENDAR","VERSION:2.0","PRODID:-//GALANT//Contratista//ES","BEGIN:VEVENT","UID:revision-"+date+"@galant.lat","DTSTAMP:"+stamp,"DTSTART;VALUE=DATE:"+date,"SUMMARY:Revisar carpeta de contratista","DESCRIPTION:Revisa tus pendientes en https://galant.lat/contratista","END:VEVENT","END:VCALENDAR",""].join("\r\n"),"text/calendar;charset=utf-8");});
 
@@ -648,6 +649,7 @@ function renderLibrary(){
    library.append(b);
  }
 }
+document.querySelector(".skip-link").addEventListener("click",e=>{e.preventDefault();const main=$("contenido");main.focus();main.scrollIntoView({block:"start"});});
 window.addEventListener("hashchange",render);
 render();
 
