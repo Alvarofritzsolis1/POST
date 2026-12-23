@@ -47,6 +47,7 @@ export function Login({onLogin,version}:{onLogin:(user:Profile)=>void;version:st
         </span>
         <span><strong className="signature-login__wordmark">GALANT</strong><small className="signature-login__brand-subtitle">DOCUMENT INTELLIGENCE</small></span>
       </div>
+      <a className="signature-login__forgot" style={{marginLeft:"auto",marginInlineStart:"auto",paddingInlineStart:12,whiteSpace:"normal",textAlign:"right"}} href="/contratista">Guía gratuita para contratistas</a>
     </header>
     <main className="signature-login__main">
       <section className="signature-login__auth" aria-labelledby="signature-login-title">
