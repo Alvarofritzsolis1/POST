@@ -39,11 +39,9 @@ class ReleaseScopeTest(unittest.TestCase):
             cwd=self.root, text=True, capture_output=True, check=False,
         )
 
-    def test_javiera_and_deferred_worker_files_allow_independent_release(self):
+    def test_javiera_files_allow_independent_release(self):
         self.write("apps/backend/app/javiera_workbook.py", "test\n")
         self.write("apps/frontend/src/JavieraWorkbookAdmin.tsx", "test\n")
-        self.write("tools/chilebot-local/portal.js", "test\n")
-        self.write("tools/chiletrabajos-server/worker.mjs", "test\n")
         result = self.check()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("JAVIERA_RELEASE_SCOPE=verified", result.stdout)

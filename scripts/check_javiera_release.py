@@ -34,19 +34,13 @@ DEPLOYMENT_PATHS = {
     ".github/workflows/deploy-preview.yml",
     ".github/workflows/galant-deploy-manual.yml",
     "apps/backend/Dockerfile",
-    "apps/backend/app/network_chiletrabajos_api.py",
-    "apps/backend/tests/test_network_chiletrabajos.py",
     "docker-compose.preview.yml",
     "docs/COORDINACION_PUBLICACIONES.md",
     "scripts/check_javiera_release.py",
-    "scripts/enable-chiletrabajos.sh",
     "scripts/qa_manual_deploy_contract.py",
     "scripts/test_javiera_release_scope.py",
     "scripts/update-preview.sh",
 }
-# These trees are installed only by the separate systemd worker synchronizer.
-# A Javiera release never runs that synchronizer or opens the employer portal.
-HELD_WORKER_PATHS = ("tools/chilebot-local/", "tools/chiletrabajos-server/")
 
 
 def check(previous: str, target: str) -> list[str]:
@@ -58,7 +52,7 @@ def check(previous: str, target: str) -> list[str]:
     rejected = []
     for name in filter(None, changed.split(b"\0")):
         path = os.fsdecode(name)
-        if path in DEPLOYMENT_PATHS or path.startswith(HELD_WORKER_PATHS):
+        if path in DEPLOYMENT_PATHS:
             continue
         if any(fnmatchcase(path, pattern) for pattern in JAVIERA_PATHS):
             continue
