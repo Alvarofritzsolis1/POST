@@ -49,3 +49,26 @@ def test_each_irl_renders_every_risk(role):
         alltext = _key("".join(page.get_text() for page in pdf))
         assert all(_key(value) in alltext for row in rows for value in row)
         assert all(page.rect.width > 0 and page.rect.height > 0 for page in pdf)
+
+
+def test_private_excel_source_precedence_and_tenant(monkeypatch):
+    from types import SimpleNamespace
+    from app import javiera_studio_sources as sources
+    from app import javiera_workbook_api as api
+    from app.javiera_workbook_models import JavieraWorkbookHead, JavieraWorkbook
+    head = SimpleNamespace(publications={"irl": "published"}, current_id="uploaded")
+    published = SimpleNamespace(org_id="org", sha256="published-hash", revision=1)
+    uploaded = SimpleNamespace(org_id="org", sha256="uploaded-hash", revision=2)
+    objects = {(JavieraWorkbookHead, "org"): head,
+               (JavieraWorkbook, "published"): published,
+               (JavieraWorkbook, "uploaded"): uploaded}
+    db = SimpleNamespace(get=lambda cls, ident: objects.get((cls, ident)))
+    monkeypatch.setattr(api, "raw_for", lambda obj: obj.sha256.encode())
+    monkeypatch.setattr(sources, "workbook_matrices", lambda raw: [raw.decode()])
+    fallback = {"columns": {}}
+    assert sources.published_reference(db, "org", "irl", fallback)["matrices"] == ["published-hash"]
+    assert sources.published_reference(db, "org", "pts", fallback)["status"] == "IMPORTED_WORKBOOK_PENDING_REVIEW"
+    published.org_id = "other"
+    with pytest.raises(ValueError, match="privada"):
+        sources.published_reference(db, "org", "irl", fallback)
+    assert sources.published_reference(db, "another", "irl", fallback) is fallback

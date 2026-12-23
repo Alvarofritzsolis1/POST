@@ -794,7 +794,7 @@ def create(ident: str, payload: CreateDraft, user: User = Depends(administrator)
         ref = (published_reference(db, user.org_id, payload.code, catalog_reference())
                if payload.code == "irl" or (payload.code == "pts" and payload.include_reference) else None)
         profile = (technical_profile(base_role) if payload.code == "pts" and payload.include_reference
-                   and ref.get("status") != "PUBLISHED_WORKBOOK_REFERENCE" else None)
+                   and ref.get("status") not in {"PUBLISHED_WORKBOOK_REFERENCE", "IMPORTED_WORKBOOK_PENDING_REVIEW"} else None)
         if profile:
             apply_profile(content, profile, custom=bool(format_row))
             content = Content.model_validate(content.model_dump())
