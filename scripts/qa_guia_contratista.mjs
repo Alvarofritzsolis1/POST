@@ -91,13 +91,27 @@ test('three objectives cover each applicable task once, including final admissio
   }
  }
 });
-test('quote calculates gross labor and margin, not markup; handles incomplete and unsafe input',()=>{
- const x={qcount:'2',qwage:'500000',qcontrib:'100000',qmonths:'2',qmaterials:'400000',qother:'200000',qmargin:'25',qadvance:'1000000'};
- const result=JSON.parse(run('JSON.stringify(quote('+JSON.stringify(x)+',true))'));
- assert.deepEqual(result,{worker:600000,labor:2400000,cost:3000000,price:4000000,profit:1000000,cash:2000000});
- assert.equal(run('quote({qmaterials:"100",qother:"0",qmargin:"20",qadvance:"0"},false).price'),125);
- assert.ok(run('quote({qmaterials:"100",qother:"0",qmargin:"100",qadvance:"0"},false).error'));
- assert.ok(run('quote({},false).error'));
- assert.ok(run('quote({qmaterials:"-1",qother:"0",qmargin:"10",qadvance:"0"},false).error'));
- assert.ok(run('quote({...'+JSON.stringify(x)+',qcount:"999999999999",qwage:"999999999999"},true).error'));
+test('coverage calculates cost per worker, 4 workers and monthly coverage, without profit',()=>{
+ const x={qcount:'4',qwage:'600000',qcontrib:'45000',qmonths:'2',qexpense:'100000'};
+ const result=JSON.parse(run('JSON.stringify(coverage('+JSON.stringify(x)+'))'));
+ assert.deepEqual(result,{worker:645000,wages:2400000,contributions:180000,labor:2580000,periodCost:2680000,total:5360000});
+ assert.ok(run('coverage({}).error'));
+ assert.ok(run('coverage({...'+JSON.stringify(x)+',qwage:"-1"}).error'));
+ assert.ok(run('coverage({...'+JSON.stringify(x)+',qcount:"999999999999",qwage:"999999999999"}).error'));
+});
+test('dated December 2026 employer estimate separates contributions, caps and contract',()=>{
+ assert.deepEqual(JSON.parse(run('JSON.stringify(contributionEstimate(600000,"fixed",0))')),{pension:21000,afc:18000,accident:5400,sanna:180,total:44580});
+ assert.equal(run('contributionEstimate(600000,"indefinite",1).total'),46980);
+ assert.equal(run('contributionEstimate(600000,"",0)'),null);
+ assert.equal(run('contributionEstimate(600000,"fixed",-1)'),null);
+ assert.equal(run('contributionEstimate(6000000,"fixed",0).afc'),169048);
+});
+test('Chilean peso parser does not silently reinterpret negatives or decimals',()=>{
+ for (const input of ['-500','1.5','1,5','12.34','12abc','1e3','1.000.00','1000000000000']){
+  assert.equal(run('parseWhole('+JSON.stringify(input)+')'),null,input);
+ }
+ assert.equal(run('parseWhole("1.500.000")'),'1500000');
+ assert.equal(run('parseWhole(" 1000 ")'),'1000');
+ assert.equal(run('parseWhole("")'),'');
+ assert.equal(run('parseWhole("1.000",false)'),null);
 });

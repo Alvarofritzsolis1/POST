@@ -1,0 +1,52 @@
+# Auditoría de usabilidad profesional y siguiente iteración
+
+## Alcance y prioridad
+- PR #295, rama feat/contratista-guia-maestra. Inspección del código y de la experiencia anterior pública; no equivale a ensayo con contratistas reales, revisión legal completa ni certificación de accesibilidad.
+- El objetivo es que un maestro sin conocimientos administrativos pueda completar una acción sin formación previa, no añadir más pantallas.
+
+| Hallazgo | Impacto | Corrección aplicada |
+| --- | --- | --- |
+| La configuración exigía domicilio aunque el usuario aún no sabe qué trámite hará | Abandono y pregunta prematura | Dos preguntas iniciales; domicilio en su propio trámite y opción de cambiarlo |
+| La rentabilidad no forma parte del alcance inmediato | Distracción y confusión | Costo por trabajador, por equipo y monto necesario para cubrir gastos; sin margen, utilidad ni precio recomendado |
+| Quitar todos los caracteres distintos de números convertía -500 en 500 y 1.5 en 15 | Cotizaciones incorrectas | Validación explícita de números y miles chilenos; no generar resultado cuando hay errores |
+| Desglose solo mensual | No sirve bien para trabajos de pocos días | Unidad día/mes, sin inventar tarifas ni cotizaciones |
+| Etapa, siguiente pendiente y trámite exigían clics sucesivos | Navegación repetitiva | Acción directa al siguiente pendiente, regreso explícito sin marcar, enlace siguiente tras completar |
+| Primer párrafo original ocultaba la acción importante; títulos técnicos | El usuario podía marcar sin entender | Resúmenes de acción por trámite, instrucciones desplegables, etiquetas de verificación y explicación F30/F30-1 |
+| La lista podía parecer un proceso oficial de aprobación | Falsa seguridad | Mensaje de que es una declaración personal y copiar consulta al encargado |
+| Videos artificiales sin narración | Baja confianza | Guiones revisados; falta grabar, montar y probar material humano |
+| Guardar en el dispositivo no acredita documentación ni sustituye asesoría | Riesgo operativo | No solicitar datos personales; mantener límites claros |
+
+## Fuentes de contraste y revisión pendiente
+- DT, F30-1: https://www.dt.gob.cl/portal/1627/w3-article-124815.html — certificado para empleadores referido a una obra, faena o servicio y un período.
+- DT, registro de contratos: https://www.dt.gob.cl/portal/1626/w3-article-121013.html — verificar requisitos y distinguir firma del registro.
+- SII, ciclo de inicio de actividades: https://www.sii.cl/destacados/educacion/ciclo_vida_contribuyente/paso_02.html — categoría tributaria según actividad, no por el mero tipo de RUT.
+- Los textos y tasas heredados todavía requieren revisión integral con administración, prevención y tributación. No introducir tasas automáticas sin fuentes vigentes, ni suponer que una obligación de Galilea es una obligación general.
+
+## Prompt maestro de mejora continua (control de calidad)
+
+Actúa como especialista sénior de experiencia de usuario, administración de contratistas de construcción en Chile, accesibilidad y QA. Audita la rama actual del PR #295. No agregues características por cantidad: detecta y elimina fricción, ambigüedad y riesgos verificables.
+
+1. Prueba con personas que trabajan en obra, incluyendo una persona independiente que nunca ha tramitado documentos, un empleador primerizo, una empresa existente y un contratista que necesita estimar el costo de trabajadores por días. No dar instrucciones de uso durante la prueba. Medir si identifican su acción siguiente, cómo llegan a ella, dónde se detienen y si comprenden el resultado. Probar teléfono con pantalla pequeña y conexión lenta.
+2. Mostrar primero la acción útil: que el usuario pueda elegir iniciar su negocio, ingresar a obra o calcular el costo de su equipo sin recorrer contenido ajeno. Evitar que los clics adicionales sean requisito para obtener ayuda. Solo solicitar una respuesta en el momento en que cambia la solución. No eliminar requisitos legales para acortar el camino.
+3. En cada trámite responder: qué debo hacer, dónde lo hago, qué tengo que conseguir y qué hago si no sé. Mostrar las acciones principales y dejar requisitos complejos bajo demanda; no ocultar condiciones críticas y no confundir marcado personal con obtención o aceptación oficial. Considerar estados de documento pendiente, conseguido, enviado y aceptado únicamente si son útiles y distinguibles sin afirmar validaciones inexistentes.
+4. En cálculos, utilizar pesos chilenos; rechazar negativos y decimales inválidos sin reinterpretarlos. Verificar costo por trabajador, costo del equipo, valores cero y vacíos, distintos períodos y monto necesario para cubrir los gastos. No incorporar utilidad, márgenes, recomendaciones de precios ni rentabilidad sin nueva autorización. Mostrar qué no está incluido; permitir cotizar por unidad de obra cuando exista una necesidad verificada. No inventar aportes, salarios mínimos, tasas ni obligaciones. Si faltan datos, mostrar qué falta.
+5. Revisar con fuentes oficiales cada requisito del SII, DT, mutualidad/ISL y municipalidad. Separar legislación, orientación, práctica recomendada y requisitos particulares de la mandante. Validar enlaces y fechas. No pedir contraseñas ni RUT en esta guía pública.
+6. Videos: filmar los portales reales sin datos privados, obtener voces chilenas humanas conforme a los guiones, subtitular y verificar que las imágenes muestren justamente la instrucción narrada. No habilitar MP4 sin revisar. Medir legibilidad móvil y comprensión; si faltan audios, pedir archivos concretos al usuario y seguir con los demás trabajos.
+7. Verificar foco, navegación, teclado, lector de pantalla, contraste, mensajes de error, restauración del avance y fallos de almacenamiento. Probar los 30 perfiles y especialmente cambios de perfil, regreso, rutas directas y cálculo de trabajadores diario y mensual. Usar navegador real; automatización sin navegador no sustituye esas pruebas.
+8. Entregar evidencia reproducible, fallas restantes y correcciones efectuadas. Ejecutar CI y no generar publicación hasta superar pruebas bloqueantes, terminar revisión normativa y audiovisual, y seguir AGENTS.md y coordinación de publicaciones.
+
+## Criterios de aceptación
+- Dos respuestas iniciales; condiciones adicionales a demanda. Ninguna obligación se elimina por simplificación.
+- Una persona determina el costo de uno o cuatro trabajadores y cuánto necesita recibir para cubrir los gastos, sin preguntas de ganancia.
+- Un error numérico no produce un monto alternativo silencioso.
+- El siguiente pendiente puede abrirse directamente; el usuario no tiene que fingir cumplimiento para volver.
+- La guía nunca declara a alguien habilitado por marcar una lista.
+- Controles probados con navegador real y usuarios representativos; no declarar cumplimiento sin resultados.
+
+## Estimación previsional acotada
+El cálculo manual siempre está disponible. La opción de referencia usa exclusivamente remuneraciones de diciembre de 2026: aporte previsional del empleador 3,5% (SP); AFC 3% plazo fijo u obra o 2,4% indefinido ordinario (AFC); accidentes 0,90% más tasa adicional informada por la empresa y SANNA 0,03% (SUSESO). Topes mensuales AFP $3.751.065 y AFC $5.634.933, según PREVIRED diciembre 2026. No extrapolar a otro mes, casos especiales o contratos indefinidos de larga duración. Verificar bases imponibles, tasas y redondeos antes de pago.
+
+- https://www.spensiones.cl/portal/institucional/594/w3-propertyvalue-10906.html
+- https://www.afc.cl/empleadores/pagos-y-dudas-sobre-cotizaciones/cotizaciones-cuanto-y-como-se-paga/
+- https://www.suseso.cl/613/articles-481018_archivo_24.pdf
+- https://www.previred.com/wp-content/uploads/2026/12/Indicadores-Previsionales-Previred-Diciembre-2026.pdf

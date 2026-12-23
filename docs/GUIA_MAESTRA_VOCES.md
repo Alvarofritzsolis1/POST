@@ -17,7 +17,7 @@ Grabar primero estos seis audios, en español chileno natural, como si estuviera
 
 ### 01 — Bienvenida
 
-¿Sabes trabajar en construcción, pero no sabes por dónde empezar con tu negocio? Tranquilo. Esta guía te ayuda a preparar tus papeles, saber qué necesitas para entrar a una obra y calcular cuánto cobrar. Responde unas preguntas y te mostraremos solo lo que necesitas. No tienes que hacer todo de una vez. Puedes volver cuando quieras y continuar donde quedaste.
+¿Sabes trabajar en construcción, pero no sabes por dónde empezar con tu negocio? Tranquilo. Esta guía te ayuda a preparar tus papeles, saber qué necesitas para entrar a una obra y saber cuánto te cuesta trabajar. Responde unas preguntas y te mostraremos solo lo que necesitas. No tienes que hacer todo de una vez. Puedes volver cuando quieras y continuar donde quedaste.
 
 ### 02 — Claves
 
@@ -37,7 +37,7 @@ Antes de entrar a trabajar, acuerda por escrito qué trabajo harás, cuánto te 
 
 ### 06 — Costos
 
-Antes de ofrecer un precio, anota todo lo que te cuesta hacer el trabajo. Incluye la mano de obra, los materiales, el transporte y los demás gastos. En la calculadora puedes ingresar el costo total y el margen de ganancia que buscas. Si quieres, también puedes desglosar los trabajadores y sus costos. El resultado es una estimación, no una garantía. Confirma tus gastos e impuestos antes de cerrar el trato.
+Primero, anota cuánto pagas a cada trabajador y los aportes previsionales que te corresponden como empleador. Si todavía no sabes ese monto, revisa la ayuda para estimarlo y confirma los valores con Previred. Indica cuántas personas trabajan contigo y durante cuánto tiempo. Si tienes otros gastos, agrégalos. La calculadora te dirá cuánto necesitas para cubrir esos costos, sin estimar ganancias.
 
 ## Segunda tanda (si se necesitan tutoriales específicos)
 

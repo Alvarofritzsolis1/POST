@@ -45,7 +45,7 @@ let state = defaults(), canSave = true, configured = false;
 const profiles={person:["personal","company","existing"],team:["solo","staff"],address:["unknown","own","rent","loan","usufruct"]};
 const validDate=x=>typeof x==="string" && /^\d{4}-\d{2}-\d{2}$/.test(x) && !Number.isNaN(Date.parse(x)) && new Date(x).toISOString().slice(0,10)===x;
 const knownTasks=new Set(["induccion","equipo","clave","tribut","empresa-company","empresa-existing","domicilio","patente","sii","factura","seguro-solo","seguro-staff","f30-solo","f30-staff","contrato","matriz","reglamento","seguridad-staff","seguridad-solo","acuerdo","carpeta","autorizado"]);
-const knownCosts=new Set(["firma","dom","pat","cert","epp","seguro","sueldos","otros","qcount","qwage","qcontrib","qmonths","qmaterials","qother","qmargin","qadvance","qsimple","qmode"]);
+const knownCosts=new Set(["firma","dom","pat","cert","epp","seguro","sueldos","otros","qcount","qwage","qcontrib","qmonths","qperiod","qexpense"]);
 function clean(raw){
  const out=defaults();
  if(!raw || typeof raw!=="object" || Array.isArray(raw))return out;
@@ -194,26 +194,50 @@ function invalidated(changes){
 const stageDefinitions=[
  {id:"negocio",title:"Prepara tu negocio",description:"Claves, empresa y SII.",steps:["claves","empresa","domicilio","sii","factura"]},
  {id:"obra",title:"Prepárate para trabajar",description:"Seguro, documentos e ingreso a obra.",steps:["seguro","f30","contratos","seguridad","ingreso"]},
- {id:"dinero",title:"Administra tu dinero",description:"Calcula cuánto cuesta tu trabajo y cuánto cobrar.",steps:[]}
+ {id:"dinero",title:"Administra tu dinero",description:"Calcula cuánto cuestan tus trabajadores y cuánto necesitas para cubrir gastos.",steps:[]}
 ];
 const stageItems=stage=>[...activeSteps(),{id:"ingreso",title:"Confirma tu ingreso",tasks:finalTasks}].filter(s=>stage.steps.includes(s.id));
 const stageFor=id=>stageDefinitions.find(s=>s.steps.includes(id));
 const nextStageItem=stage=>stageItems(stage).find(s=>s.tasks.some(t=>!state.done[t.id]));
-function quote(values,staff=true){
-  const keys=staff?["qcount","qwage","qcontrib","qmonths","qmaterials","qother","qmargin","qadvance"]:["qmaterials","qother","qmargin","qadvance"];
-  const v={};
-  for(const k of keys){
-    if(typeof values[k]!=="string"||!/^\d{1,12}$/.test(values[k]))return {error:"Completa los montos. Escribe 0 cuando no corresponda."};
-    v[k]=Number(values[k]);
-  }
-  if(staff&&(v.qcount<1||v.qmonths<1))return {error:"Indica al menos un trabajador y un mes."};
-  if(v.qmargin>=100)return {error:"El margen debe estar entre 0 y 99 %."};
-  const worker=staff?v.qwage+v.qcontrib:0;
-  const labor=staff?worker*v.qcount*v.qmonths:0;
-  const cost=labor+v.qmaterials+v.qother;
-  const price=Math.ceil(cost/(1-v.qmargin/100));
-  if(![worker,labor,cost,price].every(Number.isSafeInteger))return {error:"Los montos son demasiado altos. Revísalos."};
-  return {worker,labor,cost,price,profit:price-cost,cash:Math.max(0,cost-v.qadvance)};
+// Whole CLP amounts accept clearly formatted Chilean thousands separators only.
+function parseWhole(raw,formatted=true){
+ if(typeof raw!=="string")return null;
+ const value=raw.trim();
+ if(value==="")return "";
+ if(/^\d{1,12}$/.test(value))return value;
+ if(formatted&&/^\d{1,3}(?:\.\d{3}){1,3}$/.test(value))return value.replaceAll(".","");
+ return null;
+}
+function contributionEstimate(imponible,contract,additional){
+ // Referencia exclusiva a remuneraciones de diciembre 2026: PREVIRED, SP, AFC y SUSESO.
+ if(!Number.isSafeInteger(imponible)||imponible<=0||!["fixed","indefinite"].includes(contract)||!Number.isFinite(additional)||additional<0||additional>100)return null;
+ const capped=Math.min(imponible,3751065),afcBase=Math.min(imponible,5634933);
+ const pension=Math.round(capped*0.035);
+ const afc=Math.round(afcBase*(contract==="fixed"?0.03:0.024));
+ const accident=Math.round(capped*(0.009+additional/100));
+ const sanna=Math.round(capped*0.0003);
+ return {pension,afc,accident,sanna,total:pension+afc+accident+sanna};
+}
+function coverage(values){
+ const keys=["qcount","qwage","qcontrib","qmonths","qexpense"];
+ const v={};
+ for(const k of keys){
+   const parsed=parseWhole(values[k],!["qcount","qmonths"].includes(k));
+   if(parsed===null||parsed==="")return {error:"Completa los datos. Si no tienes otros gastos, escribe 0."};
+   v[k]=Number(parsed);
+ }
+ if(v.qcount<1||v.qmonths<1||v.qwage<1)return {error:"Indica al menos un trabajador, un período y su sueldo."};
+ const worker=v.qwage+v.qcontrib, wages=v.qwage*v.qcount, contributions=v.qcontrib*v.qcount;
+ const labor=wages+contributions, periodCost=labor+v.qexpense, total=periodCost*v.qmonths;
+ if(![worker,wages,contributions,labor,periodCost,total].every(Number.isSafeInteger))return {error:"Revisa los números ingresados: son demasiado altos."};
+ return {worker,wages,contributions,labor,periodCost,total};
+}
+function currentQuote(){return coverage(state.costs);}
+function saveProfile(next){
+ const affected=invalidated(next);
+ if(affected.length&&!confirm("Al cambiar tus respuestas tendrás que revisar algunas tareas ya marcadas. ¿Continuar?"))return false;
+ for(const id of affected)delete state.done[id];
+ Object.assign(state,next);configured=true;save();return true;
 }
 function syncControls(){
   $("review-date").value=state.review;
@@ -265,22 +289,21 @@ let draft;
 function question(n){
   if(n===0 || !draft)draft={person:state.person,team:state.team,address:state.address};
   const [name,title,hint,options]=questions[n];
-  $("back").href=n?"#pregunta-"+n:"#"+startPage;
-  $("question-count").textContent="Pregunta "+(n+1)+" de 3";
+  $("back").href=n===2?"#domicilio":n?"#pregunta-1":"#"+startPage;
+  $("question-count").textContent=n===2?"Dirección del negocio":"Pregunta "+(n+1)+" de 2";
   $("question").textContent=title;
   $("hint").textContent=hint;
   $("options").replaceChildren();
   for(const [value,label,detail] of options){
     const b=button("","option",()=>{
       draft[name]=value;
-      if(n<2){ location.hash="pregunta-"+(n+2);return; }
-      const affected=invalidated(draft);
-      if(affected.length && !confirm("Tendrás que revisar de nuevo "+affected.length+" tareas marcadas. ¿Cambiar tus respuestas?"))return;
-      for(const id of affected)delete state.done[id];
-      Object.assign(state,draft);
-      configured=true;
-      save();
-      location.hash=["costos","lista"].includes(startPage)?startPage:"pasos";
+      if(n===0){location.hash="pregunta-2";return;}
+      if(n===2){
+        if(!saveProfile({...state,address:value}))return;
+        location.hash="domicilio";return;
+      }
+      if(!saveProfile(draft))return;
+      location.hash=["costos","lista","negocio","obra"].includes(startPage)?startPage:"pasos";
     });
     const text=el("span");
     text.append(el("strong","",label));
@@ -319,13 +342,21 @@ function progress(){
   $("resume").href="#"+(!configured?"pregunta-1":pending()==="lista"?"lista":stageFor(pending()).id);
   $("resume").textContent=!configured?"Empezar":pending()==="lista"?"Ver mi lista":"Continuar donde quedé";
   $("resume").hidden=pending()===location.hash.slice(1);
+  const currentId=location.hash.slice(1), currentStage=stageFor(currentId), action=document.querySelector("[data-lesson-next]");
+  if(currentStage&&action){
+    const next=nextStageItem(currentStage);
+    const current=stageItems(currentStage).find(x=>x.id===currentId);
+    const done=current?.tasks.every(t=>state.done[t.id]);
+    action.href="#"+(done?(next?.id||(currentStage.id==="negocio"?"obra":"costos")):currentStage.id);
+    action.textContent=done?"Siguiente trámite":"Volver sin marcar";
+  }
   const status=$("ready-note");
   if(status)status.textContent=done===tasks.length?
     "Completaste tu lista personal. Conserva tus comprobantes. Solo el encargado de la obra puede autorizar tu ingreso.":
     "Completa lo que corresponda. Solo la obra puede autorizar el ingreso.";
   $("start").textContent=configured||done?"Continuar mi guía":"Empezar la guía";
   $("start").href=configured||done?"#pasos":"#pregunta-1";
-  $("start-note").textContent=configured||done?(canSave?"Tu avance está guardado aquí.":"No se pudo guardar el avance."):"Sin registro. A tu ritmo.";
+  $("start-note").textContent=configured||done?(canSave?"Tu avance está guardado aquí.":"No se pudo guardar el avance."):"2 preguntas. Sin registro.";
 }
 function heading(title){const h=el("h1","",title);h.tabIndex=-1;return h;}
 function watch(id){
@@ -340,7 +371,9 @@ function stageCard(stage){
  const content=el("div","stage-copy");
  content.append(el("h2","",stage.title),el("p","",stage.description));
  if(done)content.append(el("small","complete","✓ Preparación marcada"));
- const action=link(stage.id==="dinero"?"Calcular":done?"Revisar":"Continuar",stage.id==="dinero"?"costos":stage.id,"primary arrow");
+ const next=nextStageItem(stage);
+ if(next)content.append(el("small","","Siguiente: "+next.title));
+ const action=link(stage.id==="dinero"?"Calcular":done?"Revisar":"Hacer ahora",stage.id==="dinero"?"costos":next?.id||stage.id,"primary arrow");
  card.append(icon,content,action);
  return card;
 }
@@ -375,14 +408,14 @@ function lesson(id){
  if(stage&&stage.id===id){
    const next=nextStageItem(stage);
    box.append(heading(stage.title),el("p","muted",stage.description));
-   if(!configured){box.append(link("Personalizar mi guía","pregunta-1","primary"));return;}
+   if(!configured){box.append(link("Responder 2 preguntas","pregunta-1","primary"));return;}
    if(next){
      const nextCard=el("div","next-card");
      nextCard.append(el("small","","Lo siguiente"),el("h2","",next.title),link("Hacer ahora",next.id,"primary arrow"));
      box.append(nextCard);
    }else{
      box.append(el("p","notice","Marcaste todas las tareas de esta etapa. Conserva tus comprobantes."));
-     box.append(link(stage.id==="negocio"?"Preparar mi ingreso":"Calcular cuánto cobrar",stage.id==="negocio"?"obra":"costos","primary arrow"));
+     box.append(link(stage.id==="negocio"?"Preparar mi ingreso":"Calcular cuánto necesito",stage.id==="negocio"?"obra":"costos","primary arrow"));
    }
    const details=el("details","stage-checklist");
    details.append(el("summary","","Ver otros trámites de esta etapa"));
@@ -395,14 +428,34 @@ function lesson(id){
    return;
  }
  if(id==="ingreso"){
-   box.append(heading("Confirma tu ingreso"),el("p","","Acuerda el trabajo y el pago, entrega la carpeta y espera la autorización del encargado."),...finalTasks.map(checkbox),link("Volver a mi guía","pasos","primary"));
+   box.append(heading("Confirma tu ingreso"),el("p","","Acuerda el trabajo y el pago, entrega la carpeta y espera la autorización del encargado. Esta lista solo registra lo que tú declaras: GALANT no verifica ni autoriza el ingreso."),...finalTasks.map(checkbox),message(),link("Volver a mi guía","pasos","primary"));
    return;
  }
  if(index<0){box.append(heading("Mi guía"),link("Ver mi guía","pasos","primary"));return;}
  const s=steps[index];
- box.append(heading(s.title),el("p","lesson-lead",s.body[0]));
- const visibleLinks=id==="claves"?2:1;
- box.append(links(s.links.slice(0,visibleLinks)),...s.tasks.map(checkbox));
+ box.append(heading(s.title));
+ const essentials={
+   claves:"Necesitas entrar a ClaveÚnica y al SII. Si ya puedes ingresar, no tienes que repetir el trámite.",
+   empresa:state.person==="existing"?"Revisa los papeles vigentes de tu empresa. No necesitas crear otra.":"Crea tu empresa solo si necesitas un RUT distinto del tuyo. Revisa el tipo de empresa antes de firmar.",
+   domicilio:"Necesitas respaldar la dirección donde funciona tu negocio. Elige tu situación para saber qué presentar.",
+   sii:"Avisa al SII qué trabajo haces, con qué RUT y en qué dirección. Guarda el certificado cuando esté disponible.",
+   factura:"Antes de dar un precio, confirma qué documento debes emitir y si el monto incluye IVA cuando corresponda.",
+   seguro:"Confirma tu cobertura de accidentes laborales antes de ir a la obra. Si tienes personal, revisa también la cobertura de tu equipo.",
+   f30:state.team==="staff"?"Pregunta a la obra si necesita F30 o F30-1, para qué obra y período. No son el mismo certificado.":"Si no tienes trabajadores, pregunta qué declaración o documento acepta la obra antes de solicitar certificados.",
+   contratos:"Firma el contrato de cada trabajador y regístralo según el plazo que corresponda. Guarda el comprobante.",
+   seguridad:"Antes de trabajar, confirma los riesgos, la protección y la inducción que pide la obra. Si tienes personal, revisa además tus obligaciones con prevención."
+ };
+ box.append(el("p","lesson-lead",essentials[id]||s.body[0]));
+ if(id==="domicilio"){
+   const current=questions[2][3].find(([value])=>value===state.address)[1];
+   const address=el("div","next-card");
+   address.append(el("small","","Tu dirección: "+current),el("p","",s.body[1]),link("Elegir o cambiar dirección","pregunta-3","primary arrow"));
+   box.append(address);
+ }
+ if(id==="f30")box.append(el("p","muted",state.team==="staff"?"F30: antecedentes laborales y previsionales. F30-1: cumplimiento por obra, faena o servicio y período.":"No marques un certificado como obtenido si solo te indicaron qué papel debes entregar."));
+
+ const visibleLinks=id==="claves"||id==="f30"&&state.team==="staff"?s.links.length:1;
+ box.append(links(s.links.slice(0,visibleLinks)),el("h3","task-heading","Marca solo lo que ya hiciste"),...s.tasks.map(checkbox));
  const details=el("details","lesson-details");
  details.append(el("summary","","Necesito ayuda con este trámite"));
  const instructions=el("ol","instructions");
@@ -411,40 +464,79 @@ function lesson(id){
  if(id==="claves"||(id==="f30"&&state.team==="solo"))details.append(message(id==="f30"));
  box.append(details);
  const actions=el("div","actions");
- actions.append(link("Volver a la etapa",stage.id,"back"),link("Continuar",stage.id,"primary arrow"));
+ const nextAction=link("Volver sin marcar",stage.id,"primary arrow");nextAction.dataset.lessonNext="true";
+ actions.append(nextAction);
  box.append(actions);
 }
 function profileSummary(container){
   const summary=el("div","profile-summary");
-  summary.append(el("span","",configured?profileLabel():"Ejemplo para quien trabaja solo con su RUT."),link(configured?"Cambiar respuestas":"Personalizar en 3 preguntas","pregunta-1"));
+  summary.append(el("span","",configured?profileLabel():"Ejemplo para quien trabaja solo con su RUT."),link(configured?"Cambiar respuestas":"Responder 2 preguntas","pregunta-1"));
   container.append(summary);
 }
 function renderQuote(){
- const box=$("quote-fields");box.replaceChildren();
- const advanced=state.costs.qmode==="1";
- $("quote-mode").textContent=advanced?"Usar cálculo rápido":"Desglosar trabajadores y gastos";
- const fields=advanced?[
- ...(state.team==="staff"?[["qcount","Número de trabajadores"],["qwage","Sueldo bruto mensual por trabajador ($)"],["qcontrib","Otros costos del empleador por trabajador al mes ($)"],["qmonths","Meses de trabajo"]]:[]),
- ["qmaterials",state.team==="solo"?"Materiales y valor de tu propio trabajo ($)":"Materiales y herramientas ($)"],
- ["qother","Otros gastos del trabajo ($)"],["qmargin","Margen de utilidad deseado (%)"],["qadvance","Anticipo disponible para este trabajo ($)"]
- ]:[["qsimple","Costo total estimado del trabajo ($)"],["qmargin","Margen de utilidad deseado (%)"]];
- for(const [id,name] of fields){
-   const label=el("label","quote-field"), input=el("input");
-   input.type="text";input.inputMode="numeric";input.maxLength=id==="qmargin"?2:12;input.placeholder="Sin definir";input.value=state.costs[id]||"";
-   input.addEventListener("input",()=>{input.value=input.value.replace(/[^0-9]/g,"").slice(0,input.maxLength);state.costs[id]=input.value;save();quoteTotal();});
-   label.append(el("span","",name),input);box.append(label);
+ const box=$("quote-fields"), extras=$("quote-extras");box.replaceChildren();extras.replaceChildren();
+ const daily=state.costs.qperiod==="1";
+ $("quote-period").value=daily?"day":"month";
+ $("estimate-toggle").hidden=daily;
+ $("estimate-details").hidden=daily;
+ if(daily)$("estimate-details").open=false;
+ const fields=[
+ ["qcount","¿Cuántos trabajadores tendrás?","1"],
+ ["qwage",daily?"Pago bruto por trabajador cada día ($)":"Total de haberes por trabajador al mes ($)","",daily?"Antes de descuentos.":"Antes de descuentos; incluye haberes imponibles y no imponibles."],
+ ["qcontrib",daily?"Aportes del empleador por trabajador al día ($)":"Aportes del empleador por trabajador al mes ($)","","No sumes los descuentos previsionales del trabajador otra vez."],
+ ["qmonths",daily?"¿Cuántos días durará el trabajo?":"¿Cuántos meses quieres calcular?","1"],
+ ["qexpense",daily?"Otros gastos de todo el equipo por día ($)":"Otros gastos de todo el equipo al mes ($)","0","Por ejemplo, herramientas, EPP y transporte; no repitas montos ya incluidos."]
+ ];
+ for(const [id,name,defaultValue,hint] of fields){
+   if(state.costs[id]===undefined&&defaultValue!=="")state.costs[id]=defaultValue;
+   const label=el("label","quote-field"), info=el("span","quote-label",name),input=el("input");
+   if(hint)info.append(el("small","",hint));
+   input.type="text";input.inputMode="numeric";input.placeholder="Sin definir";input.value=state.costs[id]||"";input.dataset.cost=id;
+   const formatted=!["qcount","qmonths"].includes(id);
+   const error=el("small","input-error");error.hidden=true;
+   input.addEventListener("input",()=>{
+     const value=parseWhole(input.value,formatted);
+     input.setAttribute("aria-invalid",String(value===null));
+     error.hidden=value!==null;error.textContent=value===null?"Ingresa un número entero, sin signos ni decimales.":"";
+     state.costs[id]=value===null?"":value;
+     if(["qwage","qcontrib"].includes(id)){$("estimate-note").textContent="Si cambiaste los datos, vuelve a calcular o confirma los aportes ingresados.";$("estimate-breakdown").textContent="";}
+     save();quoteTotal();
+   });
+   label.append(info,input,error);(["qmonths","qexpense"].includes(id)?extras:box).append(label);
  }
  quoteTotal();
 }
 function quoteTotal(){
- const advanced=state.costs.qmode==="1";
- const result=advanced?quote(state.costs,state.team==="staff"):quote({qmaterials:state.costs.qsimple,qother:"0",qmargin:state.costs.qmargin,qadvance:"0"},false);
- $("quote-status").textContent=result.error||"Estimación según los datos ingresados, sin IVA.";
- for(const k of ["worker","cost","price","profit","cash"])$("quote-"+k).textContent=result.error?"—":money(result[k]);
- $("quote-worker-row").hidden=!advanced||state.team!=="staff";
- $("quote-cash-row").hidden=!advanced;
+ const daily=state.costs.qperiod==="1";
+ const result=currentQuote();
+ $("quote-status").textContent=result.error||"Monto referencial para cubrir solo los gastos ingresados. No incluye utilidad ni IVA."+ (daily?" El cálculo diario sirve para presupuestar, no para liquidar cotizaciones.":"");
+ for(const k of ["worker","wages","contributions","labor","periodCost","total"])$("quote-"+k).textContent=result.error?"—":money(result[k]);
+ $("quote-worker-label").textContent=daily?"Costo por trabajador al día":"Costo por trabajador al mes";
+ $("quote-team-label").textContent=daily?"Costo del equipo al día":"Costo del equipo al mes";
+ $("quote-period-label-text").textContent=daily?"Gastos totales por día":"Gastos totales por mes";
 }
-$("quote-mode").addEventListener("click",()=>{state.costs.qmode=state.costs.qmode==="1"?"0":"1";save();renderQuote();});
+$("quote-period").addEventListener("change",e=>{
+ const value=e.target.value==="day"?"1":"0";
+ if(value===(state.costs.qperiod||"0"))return;
+ if(["qwage","qcontrib","qmonths","qexpense"].some(k=>state.costs[k]&&state.costs[k]!=="0")&&!confirm("Al cambiar de día a mes, o al revés, se limpiarán los montos y la duración. ¿Continuar?")){
+   e.target.value=state.costs.qperiod==="1"?"day":"month";return;
+ }
+ for(const k of ["qwage","qcontrib","qmonths","qexpense"])delete state.costs[k];
+ state.costs.qperiod=value;save();renderQuote();
+});
+for(const id of ["estimate-base","estimate-risk","estimate-contract"])$(id).addEventListener("input",()=>{$("estimate-breakdown").textContent="";$("estimate-note").textContent="Vuelve a pulsar Estimar para aplicar los datos nuevos.";});
+$("estimate-apply").addEventListener("click",()=>{
+ const base=parseWhole($("estimate-base").value), risk=$("estimate-risk").value.trim().replace(",",".");
+ const contract=$("estimate-contract").value, gross=parseWhole(state.costs.qwage);
+ const result=base&&gross&&Number(base)<=Number(gross)&&/^\d{1,3}(?:\.\d{1,2})?$/.test(risk)?contributionEstimate(Number(base),contract,Number(risk)):null;
+ if(!result){$("estimate-note").textContent="Revisa el sueldo, la base imponible, el tipo de contrato y la tasa adicional confirmada con tu mutualidad.";return;}
+ $("estimate-breakdown").textContent="Pensión y seguro social "+money(result.pension)+" · Cesantía "+money(result.afc)+" · Accidentes "+money(result.accident)+" · SANNA "+money(result.sanna);
+ state.costs.qcontrib=String(result.total);
+ const input=$("quote-fields").querySelector('[data-cost="qcontrib"]');
+ if(input){input.value=String(result.total);input.setAttribute("aria-invalid","false");const error=input.parentElement.querySelector(".input-error");if(error)error.hidden=true;}
+ $("estimate-note").textContent="Aportes estimados de diciembre de 2026: "+money(result.total)+" por trabajador. Confirma el período y las tasas con PREVIRED.";
+ save();quoteTotal();
+});
 function renderCosts(){
  renderQuote();
  $("cost-profile").replaceChildren();
@@ -452,8 +544,8 @@ function renderCosts(){
  $("cost-rows").replaceChildren();
  costs().forEach(c=>{
   const row=el("div","cost-row");const info=el("span");info.append(el("strong","",c.name),el("small","",c.hint));
-  const input=document.createElement("input");input.type="text";input.inputMode="numeric";input.maxLength=12;input.placeholder="Sin definir";input.setAttribute("aria-label",c.name+" en pesos");input.value=state.costs[c.id]||"";
-  input.addEventListener("input",()=>{input.value=input.value.replace(/[^0-9]/g,"").slice(0,12);state.costs[c.id]=input.value;save();total();});const controls=el("div","cost-controls");controls.append(input);
+  const input=document.createElement("input");input.type="text";input.inputMode="numeric";input.placeholder="Sin definir";input.setAttribute("aria-label",c.name+" en pesos");input.value=state.costs[c.id]||"";
+  const error=el("small","input-error");error.hidden=true;input.addEventListener("input",()=>{const value=parseWhole(input.value);input.setAttribute("aria-invalid",String(value===null));error.hidden=value!==null;error.textContent=value===null?"Ingresa pesos enteros, sin signos ni decimales.":"";if(value===null)delete state.costs[c.id];else state.costs[c.id]=value;save();total();});const controls=el("div","cost-controls");controls.append(input,error);
   if(c.estimate!==undefined){const use=el("button","text-button",(c.id==="firma"?"Ejemplo una firma: ":c.id==="pat"?"Usar mínimo anual: ":"Usar referencia: ")+money(c.estimate));use.type="button";use.addEventListener("click",()=>{input.value=String(c.estimate);input.dispatchEvent(new Event("input"));});controls.append(use);}
   row.append(info,controls);$("cost-rows").append(row);
  });
@@ -540,7 +632,7 @@ function render(){
     if(a.hash==="#"+id)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current");
   }
   if(q)question(Number(id.at(-1))-1);
-  if(section==="ruta")lesson(!configured&&!["pasos","lista"].includes(id)?"pasos":id);
+  if(section==="ruta")lesson(!configured&&!["pasos","lista","negocio","obra"].includes(id)?"pasos":id);
   if(section==="videos")renderLibrary();
   if(section==="costos"){
     $("cost-back").href=configured?"#pasos":"#inicio";
@@ -565,8 +657,8 @@ function printPage(){
   paper.append(el("p","","Obra __________________   Autorizó __________________   Fecha __________"),
     el("p","","Registro personal. Solo el encargado de la obra autoriza el ingreso."),el("h2","","Presupuesto"));
   for(const c of costs())paper.append(el("div","",c.name+" · "+(state.costs[c.id]?money(Number(state.costs[c.id])):"Sin definir")));
-  const q=state.costs.qmode==="1"?quote(state.costs,state.team==="staff"):quote({qmaterials:state.costs.qsimple,qother:"0",qmargin:state.costs.qmargin,qadvance:"0"},false);
-  if(!q.error)paper.append(el("h2","","Cotización estimada (sin IVA)"),el("p","","Costo "+money(q.cost)+" · Precio "+money(q.price)+" · Utilidad antes de impuestos "+money(q.profit)));
+  const q=currentQuote();
+  if(!q.error)paper.append(el("h2","","Costos de trabajadores"),el("p","","Costo del equipo "+money(q.labor)+" por período · Total mínimo para cubrir los gastos ingresados "+money(q.total)));
   total();
   paper.append(el("p","","Inicial "+$("initial").textContent+" · Mensual "+$("monthly").textContent+" · "+$("cost-pending").textContent));
 }

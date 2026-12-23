@@ -24,9 +24,9 @@
     <div class="hero">
       <div>
         <h1 tabindex="-1">Tu primera obra,<br><em>sin complicarte.</em></h1>
-        <p>Te ayudamos a preparar tu negocio, entrar a obra y saber cuánto cobrar.</p>
+        <p>Te ayudamos a preparar tu negocio, entrar a obra y calcular tus gastos.</p>
         <div class="actions"><a class="primary arrow" id="start" href="#pregunta-1">Empezar mi guía</a></div>
-        <small id="start-note">Sin registro. A tu ritmo.</small>
+        <small id="start-note">2 preguntas. Sin registro.</small>
       </div>
       <div class="cover still" role="img" aria-label="Trabajadores de construcción en una obra"></div>
     </div>
@@ -34,7 +34,7 @@
     <div class="home-stages">
       <a href="#negocio" class="home-stage"><span class="stage-icon">1</span><strong>Prepara tu negocio</strong><small>Claves, empresa y SII</small></a>
       <a href="#obra" class="home-stage"><span class="stage-icon">2</span><strong>Prepárate para trabajar</strong><small>Documentos e ingreso</small></a>
-      <a href="#costos" class="home-stage"><span class="stage-icon">3</span><strong>Administra tu dinero</strong><small>Costos y cuánto cobrar</small></a>
+      <a href="#costos" class="home-stage"><span class="stage-icon">3</span><strong>Administra tu dinero</strong><small>Cuánto cuesta tu equipo</small></a>
     </div>
   </section>
 
@@ -77,19 +77,30 @@
 
   <section id="costos" class="narrow" hidden>
     <a id="cost-back" class="back" href="#inicio">Volver</a>
-    <div class="section-title"><h1 tabindex="-1">¿Cuánto debo cobrar?</h1></div>
+    <div class="section-title"><h1 tabindex="-1">¿Cuánto me cuesta mi equipo?</h1></div>
     <div id="cost-profile"></div>
-    <p>Ingresa los costos de tu trabajo. Si algo no corresponde, escribe 0. No incluyas gastos dos veces.</p>
+    <p>Calcula cuánto necesitas para pagar a tus trabajadores y cubrir los gastos del trabajo.</p>
     <div class="panel">
+      <label class="quote-field"><span>¿Cómo quieres calcular?</span><select id="quote-period"><option value="month">Por mes</option><option value="day">Por día</option></select></label>
       <div id="quote-fields"></div>
-      <button id="quote-mode" class="text-button">Desglosar trabajadores y gastos</button>
-      <p class="muted">Incluye el costo de tu propio trabajo y, si contratas, las cotizaciones y otros costos del empleador confirmados con tu asesor. Los resultados no incluyen IVA ni impuestos a la utilidad.</p>
+      <details><summary>Agregar otros gastos o cambiar duración</summary><div id="quote-extras"></div></details>
+      <details id="estimate-details">
+        <summary id="estimate-toggle">No sé cuánto me corresponde pagar en cotizaciones</summary>
+        <p class="muted">Referencia exclusiva para trabajadores dependientes activos afiliados a AFP, remuneraciones de diciembre de 2026. No aplica automáticamente a otros períodos, pensionados ni situaciones especiales. Confirma la tasa de accidentes adicional de tu empresa.</p>
+        <label class="quote-field"><span>Sueldo imponible mensual ($)</span><input id="estimate-base" inputmode="numeric" placeholder="Antes de descuentos"></label>
+        <label class="quote-field"><span>Tipo de contrato</span><select id="estimate-contract"><option value="">Elige una opción</option><option value="fixed">Plazo fijo u obra/faena</option><option value="indefinite">Indefinido (caso general)</option></select></label>
+        <label class="quote-field"><span>Tasa adicional de accidentes (%)</span><input id="estimate-risk" inputmode="decimal" placeholder="Confirma con tu mutualidad"></label>
+        <button id="estimate-apply" class="primary">Estimar aportes del empleador</button>
+        <p id="estimate-note" role="status"></p><p id="estimate-breakdown"></p>
+        <p class="muted">Fuentes: <a href="https://www.spensiones.cl/portal/institucional/594/w3-propertyvalue-10906.html" target="_blank" rel="noopener noreferrer">Superintendencia de Pensiones</a>, <a href="https://www.afc.cl/empleadores/pagos-y-dudas-sobre-cotizaciones/cotizaciones-cuanto-y-como-se-paga/" target="_blank" rel="noopener noreferrer">AFC</a>, <a href="https://www.suseso.cl/613/articles-481018_archivo_24.pdf" target="_blank" rel="noopener noreferrer">SUSESO</a>, <a href="https://www.previred.com/wp-content/uploads/2026/12/Indicadores-Previsionales-Previred-Diciembre-2026.pdf" target="_blank" rel="noopener noreferrer">PREVIRED diciembre 2026</a>.</p>
+      </details>
       <div class="quote-result" aria-live="polite">
-        <div id="quote-worker-row">Costo mensual por trabajador<strong id="quote-worker">—</strong></div>
-        <div>Costo total del trabajo<strong id="quote-cost">—</strong></div>
-        <div class="quote-highlight">Precio estimado sin IVA<strong id="quote-price">—</strong></div>
-        <div>Utilidad estimada antes de impuestos<strong id="quote-profit">—</strong></div>
-        <div id="quote-cash-row">Dinero que falta financiar antes del pago<strong id="quote-cash">—</strong></div>
+        <div><span id="quote-worker-label">Costo por trabajador al mes</span><strong id="quote-worker">—</strong></div>
+        <div>Remuneraciones del equipo<strong id="quote-wages">—</strong></div>
+        <div>Aportes del empleador del equipo<strong id="quote-contributions">—</strong></div>
+        <div><span id="quote-team-label">Costo del equipo al mes</span><strong id="quote-labor">—</strong></div>
+        <div><span id="quote-period-label-text">Gastos totales por mes</span><strong id="quote-periodCost">—</strong></div>
+        <div class="quote-highlight">Necesitas recibir para cubrir estos gastos<strong id="quote-total">—</strong></div>
       </div>
       <p id="quote-status" role="status"></p>
     </div>

@@ -245,3 +245,12 @@ dialog li{margin-bottom:10px}
  .hero .actions .primary{width:100%}
  #lesson .actions{justify-content:flex-start}
 }
+
+/* Errores visibles y controles de cálculo comprensibles. */
+.quote-field select{max-width:100%;font:inherit;padding:11px 14px;border:1px solid #95a3b6;border-radius:9px;background:white;color:var(--ink)}
+.quote-field .input-error{color:#a81022;flex-basis:100%;font-weight:600}
+.quote-field:has(.input-error:not([hidden])){flex-wrap:wrap}
+input[aria-invalid="true"]{border:2px solid #b91226}
+.cost-controls .input-error{color:#a81022}
+#lesson .task-heading{font-size:1rem;margin:18px 0 8px}
+@media(max-width:760px){.quote-field select{width:100%}}

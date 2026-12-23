@@ -13,27 +13,33 @@ def test():
             page.locator("#start").click()
             page.get_by_role("button",name="Quiero crear una empresa").click()
             page.get_by_role("button",name="Contrataré personas").click()
-            page.get_by_role("button",name="Todavía no lo sé").click()
             page.wait_for_url("**/#pasos")
             assert page.locator(".stage-card").count()==3
             page.locator(".stage-card").first.get_by_role("link").click()
-            page.get_by_role("link",name="Hacer ahora").click()
+            page.wait_for_url("**/#claves")
             page.get_by_text("Tengo ClaveÚnica activa",exact=True).click()
             page.get_by_text("Puedo entrar al SII",exact=True).click()
-            page.get_by_role("link",name="Continuar",exact=True).click()
-            page.wait_for_url("**/#negocio")
-            assert page.locator(".next-card h2").inner_text()=="Crea tu empresa"
+            page.get_by_role("link",name="Siguiente trámite").click()
+            page.wait_for_url("**/#empresa")
+            assert page.locator("#lesson h1").inner_text()=="Crea tu empresa"
             page.reload()
-            assert page.locator(".next-card h2").inner_text()=="Crea tu empresa"
+            assert page.locator("#lesson h1").inner_text()=="Crea tu empresa"
             page.get_by_role("link",name="Costos",exact=True).click()
-            page.get_by_role("button",name="Desglosar trabajadores y gastos").click()
-            data=["2","500000","100000","2","400000","200000","25","1000000"]
-            for i,val in enumerate(data):
-                page.locator("#quote-fields input").nth(i).fill(val)
-            assert page.locator("#quote-price").inner_text().replace(".","").replace(" ","")=="$4000000"
-            assert page.locator("#quote-profit").inner_text().replace(".","").replace(" ","")=="$1000000"
+            fields=page.locator("#quote-fields input")
+            assert fields.count()==3
+            for i,val in enumerate(["4","600000","45000"]):
+                fields.nth(i).fill(val)
+            page.get_by_text("Agregar otros gastos o cambiar duración",exact=True).click()
+            page.locator("#quote-extras input").nth(0).fill("2")
+            page.locator("#quote-extras input").nth(1).fill("100000")
+            assert "645.000" in page.locator("#quote-worker").inner_text()
+            assert "5.360.000" in page.locator("#quote-total").inner_text()
+            fields.nth(1).fill("-500")
+            assert page.locator("#quote-total").inner_text()=="—"
+            assert fields.nth(1).get_attribute("aria-invalid")=="true"
+            fields.nth(1).fill("600.000")
             page.reload()
-            assert "4.000.000" in page.locator("#quote-price").inner_text()
+            assert "5.360.000" in page.locator("#quote-total").inner_text()
             page.get_by_role("link",name="Guías",exact=True).click()
             page.locator("#library button").first.click()
             assert page.locator("#player").is_visible()
