@@ -42,28 +42,36 @@ def call(context, base, path, method="GET", data=None, status=200, raw=False):
 
 
 def seed(context, base, suffix):
-    """Create two documentary dossiers of distinct synthetic workers, no operating records."""
+    """Create two synthetic active operational workers with linked documentary copies in isolated QA."""
     site = next(s for s in call(context, base, "/ops/sites") if s["name"] == "Brisas de Junquillar")
     seed_number = int(suffix, 16) % 999999
+    company_name = "QA STUDIO EMPRESA " + suffix
+    association = call(context, base, "/ops/contractors", "POST", {
+        "site_id": site["id"], "name": company_name, "rut": rut(76000000 + seed_number),
+        "nature": "with_workers", "frequency": "fixed", "contract_status": "active",
+        "historical_code": "CT"}, status=201)
     company = call(context, base, LEGACY + "/companies", "POST", {
-        "site_id": site["id"], "origin": "new", "name": "QA STUDIO EMPRESA " + suffix,
-        "rut": rut(76000000 + seed_number), "details": {},
+        "site_id": site["id"], "origin": "operational", "source_id": association["contractor_id"],
+        "active_only": True, "details": {},
     })
     dossiers = []
     role = "QA STUDIO CARGO " + suffix.upper()
     for i, label in enumerate(("ALFA", "BETA")):
         name = "QA STUDIO " + label + " " + suffix
         person_rut = rut(20000000 + seed_number + i)
+        worker = call(context, base, "/ops/workers", "POST", {
+            "site_id": site["id"], "contractor_id": association["contractor_id"],
+            "name": name, "rut": person_rut}, status=201)
         person = call(context, base, LEGACY + "/people", "POST", {
-            "company_id": company["id"], "origin": "new", "name": name,
-            "rut": person_rut, "details": {},
+            "company_id": company["id"], "origin": "operational",
+            "active_only": True, "source_id": worker["worker_id"], "details": {},
         })
         record = call(context, base, LEGACY + "/dossiers", "POST", {
             "site_id": site["id"], "company_id": company["id"], "person_id": person["id"],
             "relationship": "contractor", "selected_codes": ["pts", "induction"],
             "shared": {"role": role}, "document_data": {},
         })
-        dossiers.append({"id": record["id"], "name": name, "rut": person_rut,
+        dossiers.append({"id": record["id"], "name": person["name"], "rut": person_rut, "company": company["name"], "site": site["id"], "role": role,
                          "path": STUDIO + "/dossiers/" + record["id"] + "/drafts"})
     a, b = dossiers
     activity_a = "Actividad ALFA " + suffix
@@ -79,8 +87,8 @@ def studio(page):
     return page.locator(".js-studio")
 
 
-def select_documents(page, activity):
-    studio(page).get_by_role("button", name=re.compile("^No, ya está registrado")).click()
+def select_documents(page, activity, new=False):
+    studio(page).get_by_role("button", name=re.compile("^Trabajador nuevo" if new else "^Trabajador registrado")).click()
     expect(page.locator(".js-doc-grid label")).to_have_count(10)
     for title in ("Procedimiento de trabajo seguro", "Inducción de contratistas"):
         card = page.locator(".js-doc-grid label").filter(has=page.get_by_text(title, exact=True))
@@ -90,25 +98,38 @@ def select_documents(page, activity):
     expect(proceed).to_be_disabled()
     studio(page).get_by_label("¿Qué actividad cubre el PTS?").fill(activity)
     proceed.click()
-    all_sites = studio(page).get_by_label("Todas las obras")
-    if all_sites.count():
-        all_sites.check()
-    expect(studio(page).get_by_role("heading", name="Busca al trabajador", exact=True)).to_be_visible()
+    expect(studio(page).get_by_role("heading", name="Contratista y trabajador", exact=True)).to_be_visible()
+
+
+def select_company(page, dossier):
+    studio(page).get_by_label("Obra", exact=True).select_option(dossier["site"])
+    studio(page).get_by_placeholder("Buscar empresa o RUT").fill(dossier["company"])
+    company = studio(page).locator(".js-roster-list button").filter(has_text=dossier["company"])
+    expect(company).to_have_count(1)
+    company.click()
+    expect(studio(page).get_by_placeholder("Buscar nombre o RUT")).to_be_visible()
 
 
 def person_button(page, dossier):
-    return page.locator(".js-dossier-list button").filter(has_text=dossier["name"])
+    return page.locator(".js-roster-option").filter(has_text=dossier["name"]).get_by_role("radio")
+
+
+def prepare_person(page, dossier):
+    select_company(page, dossier)
+    person_button(page, dossier).check()
+    expect(page.locator(".js-role-grid label").filter(has_text=dossier["role"]).get_by_role("radio")).to_be_checked()
+    return studio(page).get_by_role("button", name="Preparar documentos", exact=True)
 
 
 def open_person(page, dossier):
-    person_button(page, dossier).click()
+    prepare_person(page, dossier).click()
     expect(page.locator(".js-editor")).to_be_visible(timeout=15000)
 
 
 def open_studio(page, base):
     page.goto(base + "/proyecto-javiera", wait_until="domcontentloaded")
     expect(page.locator(".js-studio")).to_be_visible()
-    expect(studio(page).get_by_role("heading", name="¿Es un trabajador nuevo?", exact=True)).to_be_visible()
+    expect(studio(page).get_by_role("heading", name="Genera tus documentos", exact=True)).to_be_visible()
 
 
 def draft_row(page, marker):
@@ -130,7 +151,7 @@ def saved(page, draft_id):
 
 
 def assert_worker(page, name, expected_rut):
-    studio(page).get_by_label("Revisar datos precargados y opcionales").check()
+    studio(page).get_by_label("Ver todos los datos").check()
     expect(field(page, "worker.name")).to_have_value(name)
     # Legacy formats may insert dots; identity is the number and verifier.
     canonical = lambda x: re.sub(r"[^0-9K]", "", x.upper())
@@ -151,10 +172,10 @@ def test_dossier_race(page, context, base, a, b, draft_a, activity):
 
     page.route(target, intercept)
     try:
-        open_button = person_button(page, a)
+        open_button = prepare_person(page, a)
         with page.expect_request(lambda r: r.method == "GET" and urlparse(r.url).path == API_PREFIX + a["path"]):
             open_button.click()
-        expect(open_button).to_be_disabled()
+        expect(studio(page).get_by_text("Preparando documentos…", exact=True)).to_be_visible()
         # The route callback is dispatched by Playwright's event loop.
         # A short bounded poll only waits for the deliberate intercepted request.
         for _ in range(20):
@@ -162,10 +183,9 @@ def test_dossier_race(page, context, base, a, b, draft_a, activity):
                 break
             page.wait_for_timeout(25)
         assert len(held) == 1, "Could not hold the exact dossier A GET; the race was not exercised"
-        other = person_button(page, b)
-        expect(other).to_be_disabled()
-        expect(studio(page).get_by_role("button", name="Atrás", exact=True)).to_be_disabled()
-        expect(studio(page).get_by_role("button", name="Buscar en la obra o registrar trabajador")).to_be_disabled()
+        # The roster is unmounted while loading, so another identity cannot be chosen.
+        expect(person_button(page, b)).to_have_count(0)
+        expect(studio(page).get_by_role("button", name="Preparar documentos", exact=True)).to_have_count(0)
         with page.expect_response(lambda r: r.request.method == "GET" and
                                   urlparse(r.url).path == API_PREFIX + a["path"]) as response:
             held.pop().continue_()
@@ -399,7 +419,7 @@ def main():
 
             studio(page).locator("details").filter(has_text="Borradores anteriores").get_by_role(
                 "button", name=re.compile("Inducción")).click()
-            studio(page).get_by_label("Revisar datos precargados y opcionales").check()
+            studio(page).get_by_label("Ver todos los datos").check()
             expect(studio(page).get_by_role("button", name="Editar documento", exact=True)).to_be_enabled()
             expect(studio(page).get_by_role("button", name="Vista previa", exact=True)).to_be_enabled()
             field(page, "event.date").fill("2026-12-21")
@@ -418,23 +438,22 @@ def main():
             page.screenshot(path=str(args.output / "studio-mobile.png"), full_page=True)
             page.set_viewport_size({"width": 1440, "height": 940})
             studio(page).get_by_role("button", name="Volver al inicio", exact=True).click()
-            select_documents(page, activity_corte)
+            select_documents(page, activity_corte, new=True)
             site = next(s for s in call(context, base, "/ops/sites") if s["name"] == "Brisas de Junquillar")
             site_param = "?site_id=" + site["id"]
             before_contractors = call(context, base, "/ops/contractors" + site_param)
             before_workers = call(context, base, "/ops/workers" + site_param)
-            studio(page).get_by_role("button", name="Buscar en la obra o registrar trabajador", exact=True).click()
-            expect(studio(page).get_by_role("heading", name="¿En qué empresa trabaja?")).to_be_visible()
+            expect(studio(page).get_by_role("heading", name="Selecciona contratista")).to_be_visible()
             studio(page).get_by_label("Obra", exact=True).select_option(site["id"])
             studio(page).get_by_label("Empresa", exact=True).select_option("new")
             studio(page).get_by_label("Razón social", exact=True).fill("QA STUDIO WIZARD EMPRESA " + suffix)
             studio(page).get_by_label("RUT empresa (si falta, se marcará después)", exact=True).fill(rut(77000000 + int(suffix, 16) % 999999))
             studio(page).get_by_role("button", name="Guardar empresa", exact=True).click()
-            studio(page).get_by_label("Trabajador", exact=True).select_option("new")
             wizard_name = "QA STUDIO WIZARD PERSONA " + suffix
             studio(page).get_by_label("Nombre completo", exact=True).fill(wizard_name)
             studio(page).get_by_label("RUT trabajador", exact=True).fill(rut(21000000 + int(suffix, 16) % 999999))
-            studio(page).get_by_label("Cargo", exact=True).fill(role)
+            studio(page).get_by_placeholder("Ej. Carpintero", exact=True).fill(role)
+            studio(page).locator(".js-role-grid label").filter(has_text=role).get_by_role("radio").check()
             with page.expect_response(lambda r: r.request.method == "POST" and
                                       urlparse(r.url).path == API_PREFIX + LEGACY + "/dossiers") as created:
                 studio(page).get_by_role("button", name="Preparar documentos", exact=True).click()

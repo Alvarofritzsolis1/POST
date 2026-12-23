@@ -424,7 +424,9 @@ def guided_defaults(db, dossier, code, content):
         if company and company.org_id == dossier.org_id and company.site_id == dossier.site_id:
             profiles = (company.details or {}).get("javiera_prevention_profiles", {})
             profile = profiles.get(studio_role(values.get("role")), {}) if isinstance(profiles, dict) else {}
-            if isinstance(profile, dict):
+            if (isinstance(profile, dict)
+                    and (not values.get("event.work_front") or
+                         values["event.work_front"] == profile.get("event.work_front"))):
                 for key in PREVENTION_CONTEXT_KEYS:
                     previous = profile.get(key)
                     if key in values and not values[key] and isinstance(previous, str) and previous.strip():

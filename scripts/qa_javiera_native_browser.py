@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from playwright.sync_api import expect, sync_playwright
 
-from qa_javiera_studio_browser import STUDIO, call, seed, studio
+from qa_javiera_studio_browser import STUDIO, call, seed, studio, select_company
 
 
 def login(browser, base, email):
@@ -43,7 +43,7 @@ def check(browser, base, output):
     for width in (1440, 390):
         second.set_viewport_size({"width": width, "height": 844})
         second.goto(base + "/proyecto-javiera?modo=simple", wait_until="domcontentloaded")
-        studio(second).get_by_role("button", name=re.compile("^No, ya está registrado")).click()
+        studio(second).get_by_role("button", name=re.compile("^Trabajador registrado")).click()
         cards = studio(second).locator(".js-doc-grid label")
         expect(cards).to_have_count(10, timeout=15000)
         proceed = studio(second).get_by_role("button", name=re.compile(r"^Continuar"))
@@ -55,10 +55,14 @@ def check(browser, base, output):
         assert second.evaluate("document.documentElement.scrollWidth <= innerWidth")
         second.screenshot(path=output / f"irl-{width}.png", full_page=True)
         proceed.click()
-        second.get_by_placeholder("Buscar trabajador").fill(b["name"])
-        expect(studio(second).locator(".js-person")).to_have_count(1)
-        expect(studio(second).locator(".js-person")).to_have_accessible_name(
-            re.compile(b["name"]))
+        select_company(second, b)
+        second.get_by_placeholder("Buscar nombre o RUT").fill(b["name"])
+        worker = studio(second).locator(".js-roster-option").filter(has_text=b["name"])
+        expect(worker).to_have_count(1)
+        worker.get_by_role("radio").check()
+        expect(second.locator(".js-role-grid label")).to_have_count(25)
+        expect(second.locator(".js-role-grid label").filter(has_text=re.compile("^CARPINTERO$"))).to_be_visible()
+        assert second.evaluate("document.documentElement.scrollWidth <= innerWidth")
     print("PASS JAVIERA: two sessions, revision conflicts, PDF, IRL, keyboard and mobile")
 
 
