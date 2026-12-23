@@ -10,6 +10,8 @@ import time
 import urllib.error
 import urllib.request
 
+from check_contratista import check_guide
+
 
 class Account:
     def __init__(self,base):
@@ -78,6 +80,7 @@ def main():
             time.sleep(3)
     else:
         raise RuntimeError("QA no pasó healthcheck")
+    check_guide(args.url)
     a.login("qa-admin@example.test",args.password)
     b.login("qa-reviewer@example.test",args.password)
     if args.verify_only:

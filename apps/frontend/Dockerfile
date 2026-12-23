@@ -7,7 +7,9 @@ RUN --mount=type=secret,id=proxy_ca,required=false \
       NODE_EXTRA_CA_CERTS=/run/secrets/proxy_ca npm ci --no-audit --no-fund; \
     else npm ci --no-audit --no-fund; fi
 COPY apps/frontend/ ./
-RUN npm run build
+# The VPS checks out sources under umask 077. Vite copies public files
+# with their original modes. Only normalize the compiled public guide.
+RUN npm run build && chmod -R a+rX /code/dist/contratista
 
 FROM nginx:stable-alpine
 COPY infrastructure/nginx.conf /etc/nginx/conf.d/default.conf
