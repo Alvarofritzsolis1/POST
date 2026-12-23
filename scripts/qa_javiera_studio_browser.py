@@ -79,30 +79,36 @@ def studio(page):
     return page.locator(".js-studio")
 
 
-def select_documents(page):
+def select_documents(page, activity):
+    studio(page).get_by_role("button", name=re.compile("^No, ya está registrado")).click()
     expect(page.locator(".js-doc-grid label")).to_have_count(10)
     for title in ("Procedimiento de trabajo seguro", "Inducción de contratistas"):
         card = page.locator(".js-doc-grid label").filter(has=page.get_by_text(title, exact=True))
         expect(card).to_have_count(1)
         card.locator("input[type=checkbox]").check()
-    studio(page).get_by_role("button", name="Continuar", exact=True).click()
-    expect(studio(page).get_by_role("heading", name="¿Para quién?", exact=True)).to_be_visible()
+    proceed = studio(page).get_by_role("button", name="Continuar (2)", exact=True)
+    expect(proceed).to_be_disabled()
+    studio(page).get_by_label("¿Qué actividad cubre el PTS?").fill(activity)
+    proceed.click()
+    all_sites = studio(page).get_by_label("Todas las obras")
+    if all_sites.count():
+        all_sites.check()
+    expect(studio(page).get_by_role("heading", name="Busca al trabajador", exact=True)).to_be_visible()
 
 
-def person_radio(page, dossier):
-    return page.locator(".js-dossier-list label").filter(has_text=dossier["name"]).locator("input[type=radio]")
+def person_button(page, dossier):
+    return page.locator(".js-dossier-list button").filter(has_text=dossier["name"])
 
 
 def open_person(page, dossier):
-    person_radio(page, dossier).check()
-    studio(page).get_by_role("button", name="Abrir centro de edición", exact=True).click()
+    person_button(page, dossier).click()
     expect(page.locator(".js-editor")).to_be_visible(timeout=15000)
 
 
 def open_studio(page, base):
     page.goto(base + "/proyecto-javiera", wait_until="domcontentloaded")
     expect(page.locator(".js-studio")).to_be_visible()
-    expect(studio(page).get_by_role("heading", name="¿Qué documentos necesitas?", exact=True)).to_be_visible()
+    expect(studio(page).get_by_role("heading", name="¿Es un trabajador nuevo?", exact=True)).to_be_visible()
 
 
 def draft_row(page, marker):
@@ -124,13 +130,14 @@ def saved(page, draft_id):
 
 
 def assert_worker(page, name, expected_rut):
+    studio(page).get_by_label("Revisar datos precargados y opcionales").check()
     expect(field(page, "worker.name")).to_have_value(name)
     # Legacy formats may insert dots; identity is the number and verifier.
     canonical = lambda x: re.sub(r"[^0-9K]", "", x.upper())
     assert canonical(field(page, "worker.rut").input_value()) == canonical(expected_rut)
 
 
-def test_dossier_race(page, context, base, a, b, draft_a):
+def test_dossier_race(page, context, base, a, b, draft_a, activity):
     """Hold A GET. Selecting B must be impossible, or A's late response must not render for B."""
     marker = draft_a["content"]["values"]["extra.activity"]
     target = re.compile(re.escape(API_PREFIX + a["path"]) + r"(?:\?.*)?$")
@@ -144,8 +151,7 @@ def test_dossier_race(page, context, base, a, b, draft_a):
 
     page.route(target, intercept)
     try:
-        person_radio(page, a).check()
-        open_button = studio(page).get_by_role("button", name=re.compile("Abrir centro de edición|Abriendo expediente"))
+        open_button = person_button(page, a)
         with page.expect_request(lambda r: r.method == "GET" and urlparse(r.url).path == API_PREFIX + a["path"]):
             open_button.click()
         expect(open_button).to_be_disabled()
@@ -156,41 +162,25 @@ def test_dossier_race(page, context, base, a, b, draft_a):
                 break
             page.wait_for_timeout(25)
         assert len(held) == 1, "Could not hold the exact dossier A GET; the race was not exercised"
-        other = person_radio(page, b)
-        switched = other.is_enabled()
-        if switched:
-            other.check()
-            expect(other).to_be_checked()
-        else:
-            # A racing back/new-expediente action must be locked just like the radios.
-            expect(studio(page).get_by_role("button", name="Atrás", exact=True)).to_be_disabled()
-            expect(studio(page).get_by_role("button", name="Nuevo expediente", exact=True)).to_be_disabled()
+        other = person_button(page, b)
+        expect(other).to_be_disabled()
+        expect(studio(page).get_by_role("button", name="Atrás", exact=True)).to_be_disabled()
+        expect(studio(page).get_by_role("button", name="Buscar en la obra o registrar trabajador")).to_be_disabled()
         with page.expect_response(lambda r: r.request.method == "GET" and
                                   urlparse(r.url).path == API_PREFIX + a["path"]) as response:
             held.pop().continue_()
         assert response.value.status == 200
-        if switched:
-            # A valid non-blocking implementation may keep the selection page and
-            # require explicit opening of B, or already open the correct B view.
-            expect(page.locator(".js-editor").or_(open_button)).to_be_visible(timeout=15000)
-            if open_button.is_visible():
-                expect(other).to_be_checked()
-                expect(open_button).to_be_enabled()
-                open_button.click()
-            expect(page.locator(".js-editor")).to_be_visible(timeout=15000)
-            expect(draft_row(page, marker)).to_have_count(0)
-        else:
-            expect(page.locator(".js-editor")).to_be_visible(timeout=15000)
-            expect(page.locator(".js-context").get_by_text(a["name"], exact=True)).to_be_visible()
-            draft_row(page, marker).click()
-            assert_worker(page, a["name"], a["rut"])
-            studio(page).get_by_role("button", name="Cambiar selección", exact=True).click()
-            select_documents(page)
-            open_person(page, b)
-        expect(draft_row(page, marker)).to_have_count(0)
-        expect(page.locator(".js-context").get_by_text(b["name"], exact=True)).to_be_visible()
-        expect(page.locator(".js-side-list button")).to_have_count(0)
-        assert call(context, base, b["path"]) == [], "The second dossier was unexpectedly mutated"
+        expect(page.locator(".js-editor")).to_be_visible(timeout=15000)
+        expect(page.locator(".js-context strong")).to_have_text(a["name"])
+        studio(page).get_by_text(re.compile("^Borradores anteriores")).click()
+        studio(page).get_by_role("button", name=re.compile(re.escape(marker))).click()
+        assert_worker(page, a["name"], a["rut"])
+        assert call(context, base, b["path"]) == [], "Opening A must not write to B"
+        studio(page).get_by_role("button", name="Volver al inicio", exact=True).click()
+        select_documents(page, activity)
+        open_person(page, b)
+        expect(studio(page).get_by_text(marker, exact=False)).to_have_count(0)
+        expect(page.locator(".js-context strong")).to_have_text(b["name"])
     finally:
         for route in held:
             route.abort()
@@ -262,19 +252,13 @@ def main():
             expect(page.get_by_text("Abrir nuevo centro de edición", exact=True)).to_have_count(0)
             call(context, base, STUDIO + "/export", status=404)
             checks["native_home_and_retired_export"] = "PASS"
-            select_documents(page)
+            select_documents(page, activity_corte)
             checks["guided_document_selection"] = "PASS"
-            test_dossier_race(page, context, base, a, b, draft_a)
+            test_dossier_race(page, context, base, a, b, draft_a, activity_corte)
+            a_records = call(context, base, a["path"])
             checks["wrong_person_late_response_guard"] = "PASS"
 
-            # This uniquely scoped synthetic role has no private preventive matrix.
-            # Opt out rather than inheriting unrelated references or warnings.
-            studio(page).get_by_label("Cargar pauta técnica del cargo para PTS", exact=True).uncheck()
-            activity_input = studio(page).get_by_label("Actividad del PTS", exact=True)
-            pts_create = page.locator(".js-create").get_by_role("button", name="Procedimiento de trabajo seguro", exact=True)
-            expect(pts_create).to_be_disabled()
-            activity_input.fill(activity_corte)
-            studio(page).get_by_role("button", name="Preparar seleccionados", exact=True).click()
+            studio(page).get_by_label("Autoguardar").uncheck()
             expect(page.locator(".js-side-list button")).to_have_count(2, timeout=20000)
             records = call(context, base, b["path"])
             assert {d["code"] for d in records} == {"pts", "induction"}
@@ -355,6 +339,12 @@ def main():
             assert not corte["status"]["errors"]
             checks["invalid_nonempty_value_never_false_green"] = "PASS"
 
+            studio(page).get_by_text("Crear otra copia", exact=True).click()
+            studio(page).get_by_label("Cargar pauta técnica del cargo para PTS", exact=True).uncheck()
+            activity_input = studio(page).get_by_label("Actividad del PTS", exact=True)
+            pts_create = page.locator(".js-create").get_by_role("button", name="Procedimiento de trabajo seguro", exact=True)
+            activity_input.fill("")
+            expect(pts_create).to_be_disabled()
             activity_input.fill(activity_moldaje)
             pts_create.click()
             expect(page.locator(".js-side-list button")).to_have_count(3, timeout=15000)
@@ -362,15 +352,16 @@ def main():
             assert moldaje["content"]["values"]["extra.activity"] == activity_moldaje
             assert moldaje["content"]["title"] != corte["content"]["title"], "Format leaked between PTS activities"
             assert moldaje["content"]["values"]["worker.name"] == b["name"]
-            assert [d["id"] for d in call(context, base, a["path"])] == [draft_a["id"]]
+            assert call(context, base, a["path"]) == a_records
             checks["multiple_pts_distinct_activity_and_worker_isolation"] = "PASS"
 
             # Browser reload must recover the saved revision; verify with stable
             # UI field values and API revision rather than client cache alone.
             open_studio(page, base)
-            select_documents(page)
+            select_documents(page, activity_corte)
             open_person(page, b)
-            draft_row(page, activity_corte).click()
+            studio(page).get_by_text(re.compile("^Borradores anteriores")).click()
+            studio(page).locator("details").filter(has_text="Borradores anteriores").get_by_role("button", name=re.compile(re.escape(activity_corte))).click()
             assert_worker(page, b["name"], b["rut"])
             expect(field(page, "custom.herramienta")).to_have_value("Herramienta sintética " + suffix)
             expect(field(page, "event.date")).to_have_value("2026-12-20")
@@ -406,7 +397,9 @@ def main():
             checks["preview_pins_revision_and_returns_real_pdf"] = "PASS"
 
 
-            draft_row(page, "Inducción").click()
+            studio(page).locator("details").filter(has_text="Borradores anteriores").get_by_role(
+                "button", name=re.compile("Inducción")).click()
+            studio(page).get_by_label("Revisar datos precargados y opcionales").check()
             expect(studio(page).get_by_role("button", name="Editar documento", exact=True)).to_be_enabled()
             expect(studio(page).get_by_role("button", name="Vista previa", exact=True)).to_be_enabled()
             field(page, "event.date").fill("2026-12-21")
@@ -424,19 +417,19 @@ def main():
             expect(page.locator(".js-work")).to_be_visible()
             page.screenshot(path=str(args.output / "studio-mobile.png"), full_page=True)
             page.set_viewport_size({"width": 1440, "height": 940})
-            studio(page).get_by_role("button", name="Cambiar selección", exact=True).click()
-            select_documents(page)
+            studio(page).get_by_role("button", name="Volver al inicio", exact=True).click()
+            select_documents(page, activity_corte)
             site = next(s for s in call(context, base, "/ops/sites") if s["name"] == "Brisas de Junquillar")
             site_param = "?site_id=" + site["id"]
             before_contractors = call(context, base, "/ops/contractors" + site_param)
             before_workers = call(context, base, "/ops/workers" + site_param)
-            studio(page).get_by_role("button", name="Nuevo expediente", exact=True).click()
-            expect(studio(page).get_by_role("heading", name="Nuevo expediente documental")).to_be_visible()
+            studio(page).get_by_role("button", name="Buscar en la obra o registrar trabajador", exact=True).click()
+            expect(studio(page).get_by_role("heading", name="¿En qué empresa trabaja?")).to_be_visible()
             studio(page).get_by_label("Obra", exact=True).select_option(site["id"])
             studio(page).get_by_label("Empresa", exact=True).select_option("new")
             studio(page).get_by_label("Razón social", exact=True).fill("QA STUDIO WIZARD EMPRESA " + suffix)
             studio(page).get_by_label("RUT empresa (si falta, se marcará después)", exact=True).fill(rut(77000000 + int(suffix, 16) % 999999))
-            studio(page).get_by_role("button", name="Continuar con empresa", exact=True).click()
+            studio(page).get_by_role("button", name="Guardar empresa", exact=True).click()
             studio(page).get_by_label("Trabajador", exact=True).select_option("new")
             wizard_name = "QA STUDIO WIZARD PERSONA " + suffix
             studio(page).get_by_label("Nombre completo", exact=True).fill(wizard_name)
@@ -444,7 +437,7 @@ def main():
             studio(page).get_by_label("Cargo", exact=True).fill(role)
             with page.expect_response(lambda r: r.request.method == "POST" and
                                       urlparse(r.url).path == API_PREFIX + LEGACY + "/dossiers") as created:
-                studio(page).get_by_role("button", name="Abrir expediente", exact=True).click()
+                studio(page).get_by_role("button", name="Preparar documentos", exact=True).click()
             assert created.value.status == 200, created.value.text()[:1000]
             expect(page.locator(".js-context").get_by_text(wizard_name, exact=True)).to_be_visible(timeout=15000)
             rec = created.value.json()
