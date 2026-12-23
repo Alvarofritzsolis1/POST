@@ -27,7 +27,7 @@ const urls = {
   tasa:"https://www.isl.gob.cl/cotizaciones/",
   dt:"https://midt.dirtrab.cl/",
   f30:"https://www.dt.gob.cl/portal/1628/w3-article-118004.html",
-  f301:"https://www.chileatiende.gob.cl/fichas/1366/1/pdf",
+  f301:"https://www.dt.gob.cl/portal/1626/w3-article-100359.html",
   contrato:"https://www.dt.gob.cl/portal/1626/w3-article-121013.html",
   representante:"https://www.dt.gob.cl/portal/1628/w3-article-116470.html",
   previred:"https://www.previred.com/",
@@ -36,6 +36,7 @@ const urls = {
   programa:"https://www.isl.gob.cl/wp-content/uploads/2025/01/Art.-8-Programa-de-Trabajo-en-Prevencion-de-Riesgos-Laborales.zip",
   reglamento:"https://www.isl.gob.cl/wp-content/uploads/2025/05/Reglamento-Interno-de-Higiene-y-Seguridad-2025.docx",
   registro:"https://www.dt.gob.cl/portal/1626/w3-article-123555.html",
+  reglamentos:"https://dt.gob.cl/portal/1628/w3-article-99186.html",
   seremi:"https://saludresponde.minsal.cl/oficinas-de-atencion-a-usuarios-seremi-de-salud/",
   capacitacion:"https://www.isl.gob.cl/beneficios/campus-prevencion-capacitacion-en-linea-gratuita/"
 };
@@ -138,7 +139,8 @@ function route(){
     step("f30",staff?"Pide el certificado de la obra":"Pregunta qué documento aceptan","Paso 5 de 5",staff?[
       "Entra en Mi DT con ClaveÚnica. Elige «Empleador» y revisa el RUT. En «Denuncias y solicitudes», busca «Certificados laborales y previsionales».",
       "Descarga el F30. Muestra multas y deudas previsionales. Si hay una deuda, aclárala con la institución que la informa y vuelve a pedir el certificado.",
-      "Si te piden F30-1, confirma la obra y el período. Este documento acredita el cumplimiento de tus obligaciones laborales y previsionales."
+      "Si te piden F30-1, confirma la obra y el período. Acredita el cumplimiento laboral y previsional por uno a tres meses consecutivos por solicitud.",
+      "Si acabas de constituir una persona jurídica, el F30-1 no se emite antes de 30 días y los datos pueden tardar hasta 45 días en actualizarse. Consulta a la obra qué respaldo admite mientras tanto."
     ]:[
       "El F30 informa multas y deudas previsionales de empleadores. Como trabajas sin personal, pregunta primero qué te aceptan.",
       "Pide la declaración jurada para independientes antes de pagar por ayuda. Puedes copiar el mensaje de abajo."
@@ -155,10 +157,11 @@ function route(){
       "Asiste a la inducción, la charla de seguridad de la obra. Ubica las salidas, el punto de encuentro y a quién llamar en una emergencia.",
       ...staff?[
         "Pide apoyo a tu mutualidad o al ISL. Anota los peligros y cómo controlarlos en la matriz de riesgos. En el programa indica quién lo hará y cuándo.",
-        "Comunica el reglamento 30 días antes de que rija. Entrega copias gratis y revisa el registro ante la Dirección del Trabajo y la SEREMI de Salud.",
+        "Si tienes trabajadores, debes preparar el Reglamento Interno de Higiene y Seguridad; con 10 o más trabajadores permanentes corresponde el Reglamento Interno de Orden, Higiene y Seguridad. Consulta con prevención cómo comunicarlo con la anticipación exigida y registrarlo ante la DT.",
+        "El trámite de registro ante la DT se realiza dentro de los 5 días siguientes a su entrada en vigencia. El registro sirve también para el Ministerio de Salud.",
         "Explica el trabajo seguro. Entrega los equipos de protección gratis, enseña a usarlos y registra la entrega y la capacitación."
       ]:["Consulta los riesgos de tu tarea, la protección necesaria y los documentos de seguridad que te piden."]
-    ],staff?[["Formatos del ISL","prevencion"],["Matriz (ZIP)","matriz"],["Programa (ZIP)","programa"],["Reglamento (Word)","reglamento"],["Registro DT","registro"],["SEREMI","seremi"],["Capacitación","capacitacion"]]:[["Orientación del ISL","prevencion"],["Capacitación","capacitacion"]],[
+    ],staff?[["Formatos del ISL","prevencion"],["Matriz (ZIP)","matriz"],["Programa (ZIP)","programa"],["Reglamento (Word)","reglamento"],["Qué reglamento corresponde","reglamentos"],["Registro DT","registro"],["Capacitación","capacitacion"]]:[["Orientación del ISL","prevencion"],["Capacitación","capacitacion"]],[
       ...staff?[task("matriz","Preparé la matriz y el programa"),task("reglamento","Preparé el reglamento y los registros que me piden")]:[],
       task("seguridad-"+state.team,"Revisé los riesgos y la forma segura de trabajar"),
       task("equipo","Verifiqué los equipos de protección personal"),task("induccion","Completé la inducción de la obra")
@@ -229,6 +232,10 @@ function minimumExample(count){
  const worker=gross+contributions.total;
  return {count,base,gratification,gross,contributions,worker,wages:gross*count,employer:contributions.total*count,total:worker*count};
 }
+function isReferenceMonth(date=new Date()){
+ const parts=new Intl.DateTimeFormat("en",{year:"numeric",month:"numeric",timeZone:"America/Santiago"}).formatToParts(date);
+ return parts.find(p=>p.type==="year")?.value==="2026"&&Number(parts.find(p=>p.type==="month")?.value)===12;
+}
 function currentQuote(){return minimumExample(Math.min(100,Math.max(1,Number(state.costs.qcount)||1)))||minimumExample(1);}
 function saveProfile(next){
  const affected=invalidated(next);
@@ -284,6 +291,7 @@ function message(independent=false){
 }
 let draft;
 function question(n){
+  if(n>0&&!configured&&(!draft||n===2)){location.hash="pregunta-1";return;}
   if(n===0 || !draft)draft={person:state.person,team:state.team,address:state.address};
   const [name,title,hint,options]=questions[n];
   $("back").href=n===2?"#domicilio":n?"#pregunta-1":"#"+startPage;
@@ -483,7 +491,8 @@ function renderQuote(){
   "quote-afc":q.contributions.afc*q.count,"quote-accident":q.contributions.accident*q.count,
   "quote-sanna":q.contributions.sanna*q.count
  }))$(id).textContent=money(amount);
- $("quote-status").textContent="Referencia de "+MINIMUM_REFERENCE.period+". Incluye una reserva de gratificación ilustrativa y los aportes patronales de este ejemplo. No es una liquidación ni un presupuesto completo.";
+ $("quote-reference").textContent=isReferenceMonth()?"Referencia de diciembre 2026":"Ejemplo histórico de diciembre 2026 · vigencia no confirmada";
+ $("quote-status").textContent=(isReferenceMonth()?"":"Consulta el sueldo mínimo y aportes vigentes antes de utilizar estas cifras. ")+ "Incluye una reserva ilustrativa de gratificación y aportes del empleador. No es una liquidación ni un presupuesto completo.";
 }
 function setWorkers(count){
  state.costs.qcount=String(Math.min(100,Math.max(1,count)));save();renderQuote();
@@ -569,6 +578,7 @@ let previousPage="inicio", startPage="inicio";
 function render(){
   if(player.open)player.close();
   let id=location.hash.slice(1)||"inicio";
+  if(!configured&&(id==="pregunta-3"||(id==="pregunta-2"&&!draft))){location.hash="pregunta-1";return;}
   const q=/^pregunta-[123]$/.test(id);
   const origin=previousPage;
   previousPage=id;

@@ -120,3 +120,17 @@ test('Chilean peso parser does not silently reinterpret negatives or decimals',(
  assert.equal(run('parseWhole("")'),'');
  assert.equal(run('parseWhole("1.000",false)'),null);
 });
+
+test('minimum wage example is date-scoped to December 2026 in Chile',()=>{
+ assert.equal(run('isReferenceMonth(new Date("2026-12-23T12:00:00Z"))'),true);
+ assert.equal(run('isReferenceMonth(new Date("2027-01-02T12:00:00Z"))'),false);
+ assert.equal(run('isReferenceMonth(new Date("2026-11-30T12:00:00Z"))'),false);
+});
+
+test('critical DT references and no input fields for labor costs',()=>{
+ assert.match(run('urls.f301'),/dt\.gob\.cl.*100359/);
+ assert.match(run('urls.reglamentos'),/dt\.gob\.cl.*99186/);
+ const html=script('index.html');
+ const costs=html.split('<section id="costos"')[1].split('</section>')[0];
+ assert.doesNotMatch(costs,/<(?:input|select|textarea)\b/);
+});

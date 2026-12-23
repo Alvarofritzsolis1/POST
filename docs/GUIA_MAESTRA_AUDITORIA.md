@@ -55,3 +55,12 @@ Actúa como especialista sénior de experiencia de usuario, administración de c
 - https://www.suseso.cl/619/articles-619435_archivo_01.pdf
 - https://www.isl.gob.cl/cotizaciones/
 - https://www.previred.com/wp-content/uploads/2026/12/Indicadores-Previsionales-Previred-Diciembre-2026.pdf
+
+## Revisión prepublicación
+
+- Verificado localmente: 12 pruebas, 30 combinaciones de perfil, cálculo y topes, fecha de referencia, ausencia de formularios en costos, sintaxis JS/Python.
+- Corregida la presentación del período histórico: si el mes no es diciembre de 2026, el cálculo se identifica como referencia histórica de vigencia no confirmada.
+- Consultadas fuentes oficiales de DT para F30-1 (requisitos de antigüedad para persona jurídica nueva, períodos, ruta oficial), reglamentos internos (distinción por número de trabajadores y registro ante DT) y plazo de escrituración/registro de contratos. No se confunde una confirmación personal con autorización de obra.
+- Incorporada la prueba independiente de navegador para recorrer los 30 perfiles, verificar tres tamaños de pantalla, descarga, persistencia, navegación y cantidad de trabajadores. Preserva las capturas como artefacto. No equivale a una prueba con usuarios reales.
+- El entorno local no cuenta con Chromium; la descarga oficial de Playwright fue rechazada con HTTP 403. No afirmar prueba visual aprobada hasta contar con evidencias de CI.
+- Pendientes antes de integración y producción: CI del SHA final, capturas y accesibilidad, prueba de comprensión de usuarios representativos, revisión de la totalidad de enlaces y contenido por responsables de administración/prevención, producción y validación de videos humanos. Los videos anteriores no se anuncian como nuevos; la ayuda escrita está disponible.

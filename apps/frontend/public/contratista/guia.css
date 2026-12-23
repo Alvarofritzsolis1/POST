@@ -270,3 +270,6 @@ input[aria-invalid="true"]{border:2px solid #b91226}
 .brief-costs>div{display:flex;gap:14px;justify-content:space-between;align-items:flex-start;border-bottom:1px solid var(--line);padding:12px 0}
 .brief-costs>div strong{white-space:nowrap}
 @media(max-width:360px){.worker-picker{gap:12px}.brief-costs>div{font-size:.9rem}}
+.startup-costs .cost-row{grid-template-columns:1fr}
+.minimum-result #quote-reference{font-size:.84rem;color:#77101b;margin-bottom:8px}
+.worker-presets button:focus-visible,.worker-picker button:focus-visible{outline-offset:4px}
