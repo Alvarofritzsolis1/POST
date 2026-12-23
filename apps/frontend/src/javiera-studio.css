@@ -57,3 +57,14 @@
 .js-sentence span,.js-studio .js-sentence .js-auto-field{margin:0;background:#e6f2ff;color:#164773;padding:6px 9px;border-radius:7px;font-size:13px;overflow-wrap:anywhere}
 .js-studio .js-sentence textarea{min-width:0;max-width:100%;min-height:38px;field-sizing:content;padding:8px;line-height:1.45;resize:vertical}
 @supports not (field-sizing:content){.js-studio .js-sentence textarea{min-height:78px}}
+
+/* Operational roster and canonical IRL selector */
+.js-roster{min-width:0;width:100%;grid-column:1/-1;margin:10px 0}
+.js-roster-list{display:grid;gap:8px;max-height:350px;overflow:auto;padding:6px 2px}
+.js-roster-option{display:flex;gap:10px;align-items:center;border:1px solid var(--j-line);border-radius:10px;padding:12px;cursor:pointer;min-height:46px;background:#fff;color:var(--j-navy);transition:background .15s,border-color .15s}
+.js-roster-option:hover{border-color:var(--j-blue);background:#f0faf6}
+.js-roster-option.checked{background:#e1f1eb;border-color:var(--j-blue);box-shadow:inset 0 0 0 1px var(--j-blue)}
+.js-roster-option small{display:block;margin-top:4px}
+.js-role-picker{border-top:1px solid var(--j-line);padding:8px 0 16px}
+.js-role-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:8px;margin:12px 0}
+.js-selection{padding:10px;background:#e1f1eb;border-radius:8px;color:var(--j-navy)!important}

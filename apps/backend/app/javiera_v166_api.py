@@ -55,6 +55,7 @@ class Strict(BaseModel):
 
 
 class CompanyInput(Strict):
+    active_only: bool = False
     site_id: str
     origin: str = Field(pattern="^(new|operational|documentary)$")
     source_id: str | None = None
@@ -64,6 +65,7 @@ class CompanyInput(Strict):
 
 
 class PersonInput(Strict):
+    active_only: bool = False
     company_id: str
     origin: str = Field(pattern="^(new|operational|documentary)$")
     source_id: str | None = None
@@ -290,7 +292,7 @@ def _person_dict(row):
 
 
 @router.get("/sources")
-def sources(site_id: str = "", company_id: str = "",
+def sources(site_id: str = "", company_id: str = "", active_only: bool = False,
             user: User = Depends(administrator), db: Session = Depends(get_db)):
     if site_id:
         by_org(db, Worksite, site_id, user.org_id)
@@ -304,27 +306,52 @@ def sources(site_id: str = "", company_id: str = "",
         ContractorWorksite.org_id == user.org_id)
     if site_id:
         operational_q = operational_q.where(ContractorWorksite.worksite_id == site_id)
-    operational = db.execute(operational_q.limit(500)).all()
+    if active_only:
+        operational_q = operational_q.where(ContractorWorksite.contract_status == "active", Contractor.org_id == user.org_id)
+    operational_q = operational_q.order_by(Contractor.name, Contractor.id)
+    operational = db.execute(operational_q if active_only else operational_q.limit(500)).all()
     people, op_people = [], []
     if company_id:
         company = _company(db, user, company_id)
         people = db.scalars(select(JavieraLocalPerson).where(
             JavieraLocalPerson.org_id == user.org_id,
             JavieraLocalPerson.company_id == company.id).order_by(JavieraLocalPerson.name).limit(500)).all()
+        if active_only and (not site_id or company.site_id != site_id):
+            raise HTTPException(422, "La empresa no corresponde a la obra seleccionada")
         if company.source_contractor_id:
-            assignments = db.execute(select(WorkerAssignment, Worker).join(
+            assignment_q = select(WorkerAssignment, Worker).join(
                 Worker, WorkerAssignment.worker_id == Worker.id).where(
                 WorkerAssignment.org_id == user.org_id,
                 WorkerAssignment.worksite_id == company.site_id,
-                WorkerAssignment.contractor_id == company.source_contractor_id).limit(500)).all()
+                WorkerAssignment.contractor_id == company.source_contractor_id)
+            if active_only:
+                assignment_q = assignment_q.where(
+                    WorkerAssignment.active.is_(True), Worker.org_id == user.org_id)
+                if not any(c.id == company.source_contractor_id for a, c in operational):
+                    raise HTTPException(422, "La empresa ya no está activa en esta obra")
+            assignment_q = assignment_q.order_by(Worker.name, Worker.id)
+            assignments = db.execute(assignment_q if active_only else assignment_q.limit(500)).all()
+            hints = {}
+            if active_only:
+                for person, dossier in db.execute(select(JavieraLocalPerson, JavieraLocalDossier)
+                    .join(JavieraLocalDossier, JavieraLocalDossier.person_id == JavieraLocalPerson.id)
+                    .where(JavieraLocalPerson.org_id == user.org_id,
+                           JavieraLocalPerson.company_id == company.id,
+                           JavieraLocalDossier.org_id == user.org_id,
+                           JavieraLocalDossier.site_id == company.site_id,
+                           JavieraLocalDossier.company_id == company.id)
+                    .order_by(JavieraLocalDossier.updated_at.desc())):
+                    role = (dossier.shared or {}).get("role")
+                    if person.source_worker_id and isinstance(role, str) and role.strip():
+                        hints.setdefault(person.source_worker_id, role)
             op_people = [{"id": w.id, "name": w.name, "rut": w.rut or "",
-                          "origin": "operational"} for a, w in assignments]
+                          "role": hints.get(w.id, ""), "origin": "operational"} for a, w in assignments]
     return {"sites": [{"id": s.id, "name": s.name} for s in sites],
-            "companies": [_company_dict(c) for c in local],
+            "companies": [] if active_only else [_company_dict(c) for c in local],
             "operational_companies": [{"id": c.id, "name": c.name, "rut": c.rut or "",
                                        "site_id": a.worksite_id, "origin": "operational"}
                                       for a, c in operational],
-            "people": [_person_dict(p) for p in people], "operational_people": op_people}
+            "people": [] if active_only else [_person_dict(p) for p in people], "operational_people": op_people}
 
 
 
@@ -398,6 +425,8 @@ def documentary_template_status(user: User = Depends(administrator),
 def save_company(payload: CompanyInput, user: User = Depends(administrator), db: Session = Depends(get_db)):
     site = by_org(db, Worksite, payload.site_id, user.org_id)
     _safe_data(payload.details, 9000)
+    if payload.active_only and payload.origin != "operational":
+        raise HTTPException(422, "Selecciona un contratista activo de la obra")
     if payload.origin == "documentary":
         company = _company(db, user, payload.source_id)
         if company.site_id != site.id:
@@ -407,10 +436,13 @@ def save_company(payload: CompanyInput, user: User = Depends(administrator), db:
     name, rut = payload.name.strip(), payload.rut.strip()
     if payload.origin == "operational":
         origin = by_org(db, Contractor, payload.source_id, user.org_id)
-        exists = db.scalar(select(ContractorWorksite.id).where(
+        link_q = select(ContractorWorksite.id).where(
             ContractorWorksite.org_id == user.org_id,
             ContractorWorksite.worksite_id == site.id,
-            ContractorWorksite.contractor_id == origin.id))
+            ContractorWorksite.contractor_id == origin.id)
+        if payload.active_only:
+            link_q = link_q.where(ContractorWorksite.contract_status == "active")
+        exists = db.scalar(link_q)
         if not exists:
             raise HTTPException(422, "Empresa no vinculada a la obra")
         linked_id, name, rut = origin.id, origin.name, origin.rut or ""
@@ -452,6 +484,8 @@ def save_company(payload: CompanyInput, user: User = Depends(administrator), db:
 def save_person(payload: PersonInput, user: User = Depends(administrator), db: Session = Depends(get_db)):
     company = _company(db, user, payload.company_id)
     _safe_data(payload.details, 9000)
+    if payload.active_only and payload.origin != "operational":
+        raise HTTPException(422, "Selecciona un trabajador activo de la obra")
     if payload.origin == "documentary":
         person = _person(db, user, payload.source_id)
         if person.company_id != company.id:
@@ -463,11 +497,20 @@ def save_person(payload: PersonInput, user: User = Depends(administrator), db: S
         worker = by_org(db, Worker, payload.source_id, user.org_id)
         if not company.source_contractor_id:
             raise HTTPException(422, "La empresa documental no tiene un vínculo operativo")
-        assigned = db.scalar(select(WorkerAssignment.id).where(
+        assignment_q = select(WorkerAssignment.id).where(
             WorkerAssignment.org_id == user.org_id,
             WorkerAssignment.worksite_id == company.site_id,
             WorkerAssignment.contractor_id == company.source_contractor_id,
-            WorkerAssignment.worker_id == worker.id))
+            WorkerAssignment.worker_id == worker.id)
+        if payload.active_only:
+            assignment_q = assignment_q.where(WorkerAssignment.active.is_(True))
+            if not db.scalar(select(ContractorWorksite.id).where(
+                    ContractorWorksite.org_id == user.org_id,
+                    ContractorWorksite.worksite_id == company.site_id,
+                    ContractorWorksite.contractor_id == company.source_contractor_id,
+                    ContractorWorksite.contract_status == "active")):
+                raise HTTPException(422, "El contratista ya no está activo en esta obra")
+        assigned = db.scalar(assignment_q)
         if not assigned:
             raise HTTPException(422, "Trabajador fuera de esta empresa y obra")
         source_id, name, rut = worker.id, worker.name, worker.rut or ""

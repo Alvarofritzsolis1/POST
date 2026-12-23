@@ -162,6 +162,20 @@ def serialize(row):
             _, _, rows, _ = components(content)
             source = (row.provenance.get("reference") or {}).get("source_rows", [])
             expected = sum(item["kind"] == "IRL" for item in source)
+            # The existing source explicitly contains a single incomplete risk
+            # row. Offer the checked-in corrective proposal only for the
+            # exact source task; never silently fill or approve it.
+            if studio_role(content.values.get("role")) == "CARPINTERO":
+                from .javiera_irl_corrective_drafts import CARPINTERO_ROW40_DRAFT
+                task = "Inspección, mantención y almacenamiento de EPP y extensiones eléctricas"
+                hazard = "Cables eléctricos en el suelo expuestos al tránsito, enchufes dañados y EPP en mal estado."
+                if any(len(r) == 4 and r[0] == task and r[1] == hazard and not r[2].strip() and not r[3].strip()
+                       for b in content.blocks if b.kind == "table" for r in b.rows[1:]):
+                    result["corrective_suggestion"] = {
+                        "task": task, "hazard": hazard,
+                        "risk": CARPINTERO_ROW40_DRAFT["risk_suggestion"],
+                        "control": CARPINTERO_ROW40_DRAFT["controls_suggestion"],
+                    }
             if len(rows) < expected:
                 result["errors"].append(f"La matriz debe conservar las {expected} actividades del cargo.")
         except ValueError as error:
@@ -314,6 +328,14 @@ def get_catalog(user: User = Depends(document_reviewer), db: Session = Depends(g
         revision.org_id == user.org_id, revision.role_scope != ""
     ).distinct().order_by(revision.role_scope)):
         roles.setdefault(code, []).append(role)
+    # Include every source occupation, even without a custom format.
+    reference = catalog_reference()
+    for kind, code in (("IRL", "irl"), ("PTS", "pts")):
+        canonical = {studio_role(row["cargo"]) for row in reference["matrices"] if row["kind"] == kind}
+        if code == "irl":
+            roles[code] = sorted(canonical)
+        else:
+            roles[code] = sorted(canonical | set(roles.get(code, [])))
     return [dict(item, roles=roles.get(item["code"], [])) for item in catalog()]
 
 
@@ -395,6 +417,18 @@ def guided_defaults(db, dossier, code, content):
         from .javiera_epp import suggested_equipment
         values["event.epp_items"] = ("\n".join("[ ] " + name for name in content.equipment)
                                      or suggested_equipment(studio_role(values.get("role"))))
+    # Reusable prevention context is explicitly saved per company/site/role.
+    # Never reuse an event date, signature, attendance or effective start.
+    if code in {"irl", "pts", "induction", "pts_receipt"}:
+        company = db.get(JavieraLocalCompany, dossier.company_id)
+        if company and company.org_id == dossier.org_id and company.site_id == dossier.site_id:
+            profiles = (company.details or {}).get("javiera_prevention_profiles", {})
+            profile = profiles.get(studio_role(values.get("role")), {}) if isinstance(profiles, dict) else {}
+            if isinstance(profile, dict):
+                for key in PREVENTION_CONTEXT_KEYS:
+                    previous = profile.get(key)
+                    if key in values and not values[key] and isinstance(previous, str) and previous.strip():
+                        values[key] = previous
     common = {"extra.employer_address", "extra.employer_city", "extra.employer_commune",
               "extra.employer_phone", "extra.employer_email", "extra.site_address",
               "extra.representative_name", "extra.representative_rut", "extra.representative_nationality",
@@ -420,6 +454,53 @@ def guided_defaults(db, dossier, code, content):
                     pending.remove(key)
             if not pending:
                 break
+
+
+# These details concern the same worksite, employer and role. The user must
+# explicitly confirm that they are reusable. Event facts are excluded.
+PREVENTION_CONTEXT_KEYS = ("event.risk_matrix", "event.preventive_program",
+                           "event.work_front", "event.emergency_plan",
+                           "event.hds_reference")
+
+
+class PreventionContextInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int = Field(ge=1)
+
+
+@router.post("/drafts/{ident}/prevention-context")
+def save_prevention_context(ident: str, payload: PreventionContextInput,
+                            user: User = Depends(administrator), db: Session = Depends(get_db)):
+    draft = owned(db, JavieraStudioDraft, ident, user)
+    if draft.revision != payload.expected_revision:
+        raise HTTPException(409, "El borrador cambió. Guarda antes de reutilizar datos.")
+    if draft.code != "irl":
+        raise HTTPException(422, "Guarda el contexto preventivo desde un IRL.")
+    dossier = owned(db, JavieraLocalDossier, draft.dossier_id, user)
+    company = db.scalar(select(JavieraLocalCompany).where(
+        JavieraLocalCompany.id == dossier.company_id,
+        JavieraLocalCompany.org_id == user.org_id,
+        JavieraLocalCompany.site_id == dossier.site_id,
+    ).with_for_update())
+    if company is None:
+        raise HTTPException(404, "Empresa de esta obra no encontrada")
+    values = Content.model_validate(draft.content).values
+    role = studio_role(values.get("role"))
+    if not role:
+        raise HTTPException(422, "Selecciona el cargo del IRL.")
+    profile = {key: values[key].strip() for key in PREVENTION_CONTEXT_KEYS if values.get(key, "").strip()}
+    if not profile:
+        raise HTTPException(422, "Completa los datos preventivos que quieras reutilizar.")
+    details = dict(company.details or {})
+    stored = details.get("javiera_prevention_profiles", {})
+    profiles = dict(stored) if isinstance(stored, dict) else {}
+    profiles[role] = profile
+    details["javiera_prevention_profiles"] = profiles
+    company.details = details
+    db.add(AuditEvent(org_id=user.org_id, user_id=user.id,
+                      action="javiera.prevention_context_saved", resource_id=company.id))
+    db.commit()
+    return {"saved": len(profile), "role": role}
 
 
 @router.post("/dossiers/{ident}/drafts")
