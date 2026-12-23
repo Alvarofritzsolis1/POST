@@ -23,7 +23,6 @@ from .javiera_studio import (
 )
 from .javiera_studio_models import JavieraStudioDraft, JavieraStudioFormatRevision
 from .javiera_studio_catalog import catalog_reference, reference_row_provenance
-from .javiera_studio_sources import published_reference
 from .javiera_v166_models import JavieraLocalCompany, JavieraLocalDossier, JavieraLocalIssue, JavieraLocalPerson
 from .models import AuditEvent, User, utcnow
 from .ops_models import Worksite, Contractor, ContractorWorksite, WorkerAssignment
@@ -855,10 +854,12 @@ def create(ident: str, payload: CreateDraft, user: User = Depends(administrator)
         if payload.guided:
             guided_defaults(db, dossier, payload.code, content)
             provenance["guided"] = True
-        ref = (published_reference(db, user.org_id, payload.code, catalog_reference())
-               if payload.code == "irl" or (payload.code == "pts" and payload.include_reference) else None)
-        profile = (technical_profile(base_role) if payload.code == "pts" and payload.include_reference
-                   and ref.get("status") not in {"PUBLISHED_WORKBOOK_REFERENCE", "IMPORTED_WORKBOOK_PENDING_REVIEW"} else None)
+        # JAVIERA's native workflow is self-contained: no Excel upload,
+        # workbook service, LibreOffice or private file is needed to prepare drafts.
+        # Keep original catalog evidence intact; user-edited designs live in the DB.
+        ref = catalog_reference() if payload.code in {"irl", "pts"} else None
+        use_reference = payload.include_reference or payload.guided
+        profile = technical_profile(base_role) if payload.code == "pts" and use_reference else None
         if profile:
             apply_profile(content, profile, custom=bool(format_row))
             content = Content.model_validate(content.model_dump())
@@ -870,7 +871,7 @@ def create(ident: str, payload: CreateDraft, user: User = Depends(administrator)
                 "Pauta técnica del cargo. Define las tareas incluidas y excluidas para este frente "
                 "y adapta las etapas, controles y verificaciones antes de emitir."
             ]
-        elif payload.code == "irl" or (payload.include_reference and payload.code == "pts"):
+        elif payload.code == "irl" or (use_reference and payload.code == "pts"):
             extra = import_reference(payload.code, base_role, ref)
             warnings = reference_warnings(payload.code, base_role, ref)
             if not extra and not warnings:
@@ -892,6 +893,22 @@ def create(ident: str, payload: CreateDraft, user: User = Depends(administrator)
                     provenance["hds_suggestion"] = "\n\n".join(
                         f"{label}:\n{value}" for label, value in zip(PRODUCT, chemicals[0]))
                 if payload.guided:
+                    # Fill the one already-audited gap as an editable technical
+                    # proposal, not as proof of the worksite's actual controls.
+                    if studio_role(base_role) == "CARPINTERO":
+                        from .javiera_irl_corrective_drafts import CARPINTERO_ROW40_DRAFT
+                        task = "Inspección, mantención y almacenamiento de EPP y extensiones eléctricas"
+                        hazard = "Cables eléctricos en el suelo expuestos al tránsito, enchufes dañados y EPP en mal estado."
+                        for block in content.blocks:
+                            if block.kind != "table":
+                                continue
+                            for risk in block.rows[1:]:
+                                if len(risk) == 4 and risk[:2] == [task, hazard] and not risk[2].strip() and not risk[3].strip():
+                                    risk[2] = CARPINTERO_ROW40_DRAFT["risk_suggestion"]
+                                    risk[3] = CARPINTERO_ROW40_DRAFT["controls_suggestion"]
+                                    provenance["reference_warnings"].append(
+                                        "Fila 40 completada con una propuesta técnica editable. Confirma su aplicación a la faena."
+                                    )
                     company = owned(db, JavieraLocalCompany, dossier.company_id, user)
                     saved_hds = (company.details or {}).get("javiera_hds_profiles", {})
                     saved_hds = saved_hds.get(studio_role(base_role), {}) if isinstance(saved_hds, dict) else {}
@@ -908,7 +925,8 @@ def create(ident: str, payload: CreateDraft, user: User = Depends(administrator)
                 provenance["reference"] = {"role": studio_role(base_role), "revision": ref.get("revision"),
                     "sha256": ref.get("source_sha256"), "status": "REFERENCE_PENDING_REVIEW",
                     "imported_sections": len(extra), "source_rows": evidence,
-                    "catalog_sha256": ref.get("catalog_sha256"), "source_status": ref.get("status")}
+                    "catalog_sha256": ref.get("catalog_sha256"), "source_status": ref.get("status"),
+                    "source": "javiera_native_catalog"}
     except (ValueError, OSError) as exc:
         raise HTTPException(422, "No se pudo preparar el contenido de origen; revisa la extensión y fuente.") from exc
     row = JavieraStudioDraft(org_id=user.org_id, dossier_id=dossier.id, code=payload.code,

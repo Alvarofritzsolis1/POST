@@ -287,7 +287,12 @@ def test_role_designs_for_every_document_and_guided_equipment(env):
                 text = " ".join(page.get_text() for page in pdf)
                 assert "Protección" in text and "Firma de recepción" in text
                 assert "Lentes claros" in text
-    assert all(item["roles"] == ["CARPINTERO"] for item in client.get(ROOT + "/catalog").json())
+    for item in client.get(ROOT + "/catalog").json():
+        assert "CARPINTERO" in item["roles"]
+        if item["code"] in {"irl", "pts"}:
+            assert len(item["roles"]) >= 25
+        else:
+            assert item["roles"] == ["CARPINTERO"]
 
 
 def test_edit_contract_preserves_automatic_values(env):

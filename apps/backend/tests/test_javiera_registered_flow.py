@@ -107,7 +107,9 @@ def test_correction_and_hds_are_visible_without_claiming_verification(env):
     response = client.post(path, headers=headers, json={"code": "irl", "guided": True})
     assert response.status_code == 200, response.text
     draft = response.json()
-    assert draft["status"]["corrective_suggestion"]["risk"]
+    assert not draft["status"].get("corrective_suggestion")
+    assert any("propuesta técnica" in warning for warning in draft["status"]["warnings"])
+    assert all(all(cell.strip() for cell in row) for b in draft["content"]["blocks"] if b["kind"] == "table" for row in b["rows"][1:])
     assert draft["status"]["hds_suggestion"]
     assert not draft["status"]["can_issue"]
     response = client.post(path, headers=headers, json={"code": "irl", "guided": True, "role": "PAISAJISTA"})
@@ -146,3 +148,21 @@ def test_bulk_document_defaults_are_scoped_and_revision_checked(env):
     fresh = client.post(path, headers=headers, json={"code": "extension_addendum", "guided": True})
     assert fresh.status_code == 200, fresh.text
     assert fresh.json()["content"]["values"]["extra.representative_name"] == "Representante QA"
+
+
+def test_native_drafts_do_not_need_excel(env, monkeypatch):
+    from app import javiera_studio_sources
+    def unavailable(*args, **kwargs):
+        raise AssertionError("Native drafts must not read a workbook")
+    monkeypatch.setattr(javiera_studio_sources, "reference_source", unavailable)
+    monkeypatch.setattr(javiera_studio_sources, "workbook_matrices", unavailable)
+    client, _ = env
+    headers = login(client, "a@example.cl")
+    _, _, dossier, _ = setup_dossier(client, headers)
+    path = STUDIO + "/dossiers/" + dossier["id"] + "/drafts"
+    for code in ("irl", "pts"):
+        response = client.post(path, headers=headers, json={"code": code, "guided": True})
+        assert response.status_code == 200, response.text
+        result = response.json()
+        assert result["provenance"]["reference"]["source"] in {"javiera_native_catalog", "javiera_pts_por_cargo"}
+        assert result["content"]["blocks"]
