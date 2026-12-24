@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
 from .db import get_db
+from .javiera_contractor_induction_api import router as contractor_induction_router
 from .javiera_logic import DOCUMENT_BY_CODE, field, normalize_cargo
 from .javiera_formats import initial, integrate
 from .javiera_pts_profiles import REVISION as PTS_PROFILE_REVISION, apply_profile, technical_profile
@@ -31,6 +32,7 @@ from .control_models import ContractRegister
 from .security import administrator, document_reviewer
 
 router = APIRouter(prefix="/api/v1/javiera/studio", tags=["Javiera centro nativo"])
+router.include_router(contractor_induction_router)
 
 
 def owned(db, cls, ident, user):
@@ -1040,3 +1042,4 @@ def regulation_pdf(ident: str, payload: RegulationInput, user: User = Depends(ad
         raise HTTPException(422, "Confirma que la empresa tiene menos de diez trabajadores y revisa los datos de portada.") from None
     return Response(raw, media_type="application/pdf", headers={
         "Cache-Control": "no-store", "Content-Disposition": 'attachment; filename="Reglamento_Interno.pdf"'})
+

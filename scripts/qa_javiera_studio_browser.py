@@ -68,7 +68,7 @@ def seed(context, base, suffix):
         })
         record = call(context, base, LEGACY + "/dossiers", "POST", {
             "site_id": site["id"], "company_id": company["id"], "person_id": person["id"],
-            "relationship": "contractor", "selected_codes": ["pts", "induction"],
+            "relationship": "contractor", "selected_codes": ["pts", "ppe_delivery"],
             "shared": {"role": role}, "document_data": {},
         })
         dossiers.append({"id": record["id"], "name": person["name"], "rut": person_rut, "company": company["name"], "site": site["id"], "role": role,
@@ -89,8 +89,8 @@ def studio(page):
 
 def select_documents(page, activity, new=False):
     studio(page).get_by_role("button", name=re.compile("^Trabajador nuevo" if new else "^Trabajador registrado")).click()
-    expect(page.locator(".js-doc-grid label")).to_have_count(10)
-    for title in ("Procedimiento de trabajo seguro", "Inducción de contratistas"):
+    expect(page.locator(".js-doc-grid label")).to_have_count(9)
+    for title in ("Procedimiento de trabajo seguro", "Entrega de equipos de protección personal"):
         card = page.locator(".js-doc-grid label").filter(has=page.get_by_text(title, exact=True))
         expect(card).to_have_count(1)
         card.locator("input[type=checkbox]").check()
@@ -281,9 +281,8 @@ def main():
             studio(page).get_by_label("Autoguardar").uncheck()
             expect(page.locator(".js-side-list button")).to_have_count(2, timeout=20000)
             records = call(context, base, b["path"])
-            assert {d["code"] for d in records} == {"pts", "induction"}
+            assert {d["code"] for d in records} == {"pts", "ppe_delivery"}
             corte = next(d for d in records if d["code"] == "pts")
-            induction = next(d for d in records if d["code"] == "induction")
             assert corte["content"]["title"] == layout["title"]
             assert corte["provenance"]["format"]["revision"] == 2
             draft_row(page, activity_corte).click()
@@ -417,27 +416,41 @@ def main():
             checks["preview_pins_revision_and_returns_real_pdf"] = "PASS"
 
 
-            studio(page).locator("details").filter(has_text="Borradores anteriores").get_by_role(
-                "button", name=re.compile("Inducción")).click()
-            studio(page).get_by_label("Ver todos los datos").check()
-            expect(studio(page).get_by_role("button", name="Editar documento", exact=True)).to_be_enabled()
-            expect(studio(page).get_by_role("button", name="Vista previa", exact=True)).to_be_enabled()
-            field(page, "event.date").fill("2026-12-21")
-            induction = saved(page, induction["id"])
-            item = STUDIO + "/drafts/" + induction["id"]
-            changed = deepcopy(induction["content"])
-            changed["header"] = "INDUCCIÓN QA " + suffix
-            updated = call(context, base, item, "PUT", {"expected_revision": induction["revision"], "content": changed})
-            assert updated["content"]["header"] == changed["header"]
-            assert call(context, base, item + "/pdf", raw=True).body().startswith(b"%PDF")
-            call(context, base, item + "/original-pdf", "POST", {"expected_revision": induction["revision"]}, status=404)
-            checks["native_induction_layout_and_pdf"] = "PASS"
-            page.screenshot(path=str(args.output / "studio-induccion.png"), full_page=True)
             page.set_viewport_size({"width": 390, "height": 844})
             expect(page.locator(".js-work")).to_be_visible()
             page.screenshot(path=str(args.output / "studio-mobile.png"), full_page=True)
             page.set_viewport_size({"width": 1440, "height": 940})
             studio(page).get_by_role("button", name="Volver al inicio", exact=True).click()
+            # The old induction is no longer a worker document. The new
+            # company-only wizard must return the fixed PDF with only eight inputs.
+            studio(page).get_by_role("button", name=re.compile("^Inducción de empresa contratista")).click()
+            site = next(s for s in call(context, base, "/ops/sites") if s["name"] == "Brisas de Junquillar")
+            studio(page).get_by_label("Obra", exact=True).select_option(site["id"])
+            expect(studio(page).get_by_label("Contratista", exact=True)).to_be_enabled()
+            expect(studio(page).locator("form input")).to_have_count(8)
+            for label, value in {
+                "Razón social": "QA Empresa " + suffix,
+                "RUT empresa": rut(76000000 + int(suffix, 16) % 999999),
+                "Nombre del representante legal": "Representante QA",
+                "RUT del representante legal": rep_rut,
+                "Dirección de la empresa": "Dirección QA 123",
+                "Correo electrónico": "qa@example.cl",
+                "Teléfono": "+56 9 1234 5678",
+                "Especialidad": "Carpintería",
+            }.items():
+                studio(page).get_by_label(label, exact=True).fill(value)
+            with page.expect_response(lambda r: r.request.method == "POST" and
+                                      urlparse(r.url).path.endswith("/contractor-induction/pdf")) as generated:
+                studio(page).get_by_role("button", name="Generar inducción", exact=True).click()
+            assert generated.value.status == 200, generated.value.text()[:1000]
+            assert generated.value.headers.get("content-type","").startswith("application/pdf")
+            download = studio(page).get_by_role("link", name="Descargar PDF")
+            expect(download).to_be_visible()
+            assert page.evaluate("""async url => (await (await fetch(url)).blob()).slice(0,4).text()""",
+                                 download.get_attribute("href")) == "%PDF"
+            page.screenshot(path=str(args.output / "studio-induccion-2026.png"), full_page=True)
+            checks["contractor_induction_master_eight_fields_pdf"] = "PASS"
+            studio(page).locator("section").get_by_role("button", name="Volver", exact=True).click()
             select_documents(page, activity_corte, new=True)
             site = next(s for s in call(context, base, "/ops/sites") if s["name"] == "Brisas de Junquillar")
             site_param = "?site_id=" + site["id"]
@@ -484,3 +497,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

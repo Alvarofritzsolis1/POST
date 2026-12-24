@@ -8,6 +8,7 @@ import JavieraRegulation from "./JavieraRegulation";
 import JavieraStudioLayout from "./JavieraStudioLayout";
 import JavieraStudioFormats from "./JavieraStudioFormats";
 import JavieraStudioNewDossier from "./JavieraStudioNewDossier";
+import JavieraContractorInduction from "./JavieraContractorInduction";
 import type {Catalog,Content} from "./javiera-studio-types";
 
 type Draft = {id:string;code:string;revision:number;content:Content;provenance:{format?:{role:string;activity:string;revision:number}|null;historical_template_revision:number|null;reference:null|{imported_sections:number;status:string;role:string}};status:{reusable_count?:number;hds_suggestion?:string;corrective_suggestion?:{task:string;hazard:string;risk:string;control:string};can_issue:boolean;locked_fields?:string[];warnings?:string[];missing_sections?:string[];missing_fields:string[];errors:string[];missing_blocks:number[]}};
@@ -58,7 +59,7 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
   const [drafts,setDrafts]=useState<Draft[]>([]);
   const [current,setCurrent]=useState<Draft|null>(null);
   const [content,setContent]=useState<Content|null>(null);
-  const [step,setStep]=useState<"worker"|"select"|"dossier"|"edit"|"formats">(initialView==="formats"?"formats":"worker");
+  const [step,setStep]=useState<"worker"|"select"|"dossier"|"edit"|"formats"|"induction">(initialCode==="induction"?"induction":initialView==="formats"?"formats":"worker");
   const [newWorker,setNewWorker]=useState(false);
   const [previous,setPrevious]=useState<Draft[]>([]);
   const [equipment,setEquipment]=useState("");
@@ -332,15 +333,16 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
     return()=>{active=false};
   },[dossier,current?.code,issued]);
   return <div className="js-studio">
-    <header className="js-top">{step!=="formats"&&!newDossier&&<button type="button" disabled={busy} onClick={()=>{if(leave())onBack()}}><ArrowLeft size={16}/> Volver</button>}<div><strong>JAVIERA · Documentos</strong><small>Emisión individual y por lote</small></div></header>
+    <header className="js-top">{step!=="formats"&&step!=="induction"&&!newDossier&&<button type="button" disabled={busy} onClick={()=>{if(leave())onBack()}}><ArrowLeft size={16}/> Volver</button>}<div><strong>JAVIERA · Documentos</strong><small>Emisión individual y por lote</small></div></header>
     <div className="js-page">
-    {step==="formats"?<JavieraStudioFormats catalog={catalog} initialCode={initialCode} onBack={initialView==="formats"?onBack:()=>setStep("worker")}/>:<>
+    {step==="induction"?<JavieraContractorInduction siteId={siteId} onBack={()=>setStep("worker")}/>:step==="formats"?<JavieraStudioFormats catalog={catalog.filter(d=>d.code!=="induction")} initialCode={initialCode} onBack={initialView==="formats"?onBack:()=>setStep("worker")}/>:<>
       <div className="js-head">
         <h1>{step==="worker"?"Genera tus documentos":step==="select"?"¿Qué documentos necesitas?":step==="dossier"?(companyOnly?"Elige la empresa":"Contratista y trabajador"):"Revisa y descarga"}</h1>
         <div className="js-steps">{["worker","select","dossier","edit"].map((s,i)=><span aria-current={step===s?"step":undefined} className={step===s?"active":""} key={s}>{i+1}. {["Inicio","Documentos","Datos","PDF"][i]}</span>)}</div>
       </div>
       {step==="worker"&&<section className="js-panel">
         <div className="js-start">
+          <button onClick={()=>setStep("induction")}><FileText size={24}/><span>Inducción de empresa contratista<small>Formato 2026 · nuevo o registrado, sin ficha de trabajador.</small></span></button>
           <button onClick={()=>start(true)}><Plus size={24}/><span>Trabajador nuevo<small>Elige los documentos y completa su primera ficha.</small></span></button>
           <button onClick={()=>start(false)}><FileText size={24}/><span>Trabajador registrado<small>Elige un contratista y trabajador activo de la obra.</small></span></button>
         </div>
@@ -349,9 +351,9 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
       {error&&<div className="js-error" role="alert"><AlertCircle size={17}/>{error}</div>}{message&&<div className="js-success" role="status"><Check size={17}/>{message}</div>}
       {step==="select"&&<section className="js-panel">
         <div className="js-work-head"><p>{newWorker?"Trabajador nuevo":"Trabajador registrado"} · Marca uno o varios documentos.</p>
-          <div className="js-inline"><button onClick={()=>setSelected(catalog.filter(d=>["irl","ppe_delivery","induction","internal_rules_receipt"].includes(d.code)).map(d=>d.code))}>Prevención e ingreso</button>
+          <div className="js-inline"><button onClick={()=>setSelected(catalog.filter(d=>["irl","ppe_delivery","internal_rules_receipt"].includes(d.code)).map(d=>d.code))}>Prevención e ingreso</button>
           <button disabled={!selected.length} onClick={()=>setSelected([])}>Limpiar</button></div></div>
-        <div className="js-doc-grid">{catalog.map(d=><label className={selected.includes(d.code)?"checked":""} key={d.code}><input type="checkbox" checked={selected.includes(d.code)} onChange={e=>setSelected(old=>e.target.checked?(d.code==="sworn_declaration"?[d.code]:[...old.filter(x=>x!=="sworn_declaration"),d.code]):old.filter(x=>x!==d.code))}/><FileText size={20}/><div><strong>{d.title}</strong><small>{d.area}</small></div></label>)}</div>
+        <div className="js-doc-grid">{catalog.filter(d=>d.code!=="induction").map(d=><label className={selected.includes(d.code)?"checked":""} key={d.code}><input type="checkbox" checked={selected.includes(d.code)} onChange={e=>setSelected(old=>e.target.checked?(d.code==="sworn_declaration"?[d.code]:[...old.filter(x=>x!=="sworn_declaration"),d.code]):old.filter(x=>x!==d.code))}/><FileText size={20}/><div><strong>{d.title}</strong><small>{d.area}</small></div></label>)}</div>
       {selected.includes("pts")&&<label className="js-form-label">¿Qué actividad cubre el PTS?
         <input value={activity} maxLength={180} placeholder="Ej. Montaje de moldajes" onChange={e=>setActivity(e.target.value)}/></label>}
       <div className="js-actions"><button onClick={()=>setStep("worker")}>Atrás</button>
@@ -466,3 +468,4 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
     </div>
   </div>
 }
+

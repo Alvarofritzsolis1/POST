@@ -45,7 +45,7 @@ def check(browser, base, output):
         second.goto(base + "/proyecto-javiera?modo=simple", wait_until="domcontentloaded")
         studio(second).get_by_role("button", name=re.compile("^Trabajador registrado")).click()
         cards = studio(second).locator(".js-doc-grid label")
-        expect(cards).to_have_count(10, timeout=15000)
+        expect(cards).to_have_count(9, timeout=15000)
         proceed = studio(second).get_by_role("button", name=re.compile(r"^Continuar"))
         expect(proceed).to_be_disabled()
         irl = cards.filter(has_text="Información de riesgos laborales").get_by_role("checkbox")
@@ -78,3 +78,4 @@ if __name__ == "__main__":
         browser = pw.chromium.launch(executable_path=os.getenv("GALANT_QA_BROWSER_EXECUTABLE") or None)
         check(browser, args.url.rstrip("/"), args.output)
         browser.close()
+

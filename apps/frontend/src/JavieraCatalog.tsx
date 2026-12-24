@@ -15,7 +15,9 @@ export default function JavieraCatalog({onLogout}:{onLogout:()=>void}){
       <h1>Formatos de documentos</h1>
       <p>Consulta de campos y apartados. La emisión es directa desde el expediente.</p>
       {error&&<p role="alert">No se pudo cargar el catálogo.</p>}
-      {formats.map(d=><details className="js-panel" key={d.code}>
+      <details className="js-panel"><summary>Inducción de empresas contratistas · versión 2026</summary>
+        <p>Formato maestro de 13 páginas. Razón social, RUT, representante legal y RUT, dirección, correo, teléfono y especialidad. Los PTS y la evaluación se completan manualmente.</p></details>
+      {formats.filter(d=>d.code!=="induction").map(d=><details className="js-panel" key={d.code}>
         <summary>{d.title}</summary>
         <ul>{d.fields.map(f=><li key={f.key}>{f.label}</li>)}</ul>
         {d.required_sections?.map(name=><p key={name}>{name}</p>)}
@@ -23,3 +25,4 @@ export default function JavieraCatalog({onLogout}:{onLogout:()=>void}){
     </div>
   </main>
 }
+
