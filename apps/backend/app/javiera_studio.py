@@ -789,8 +789,14 @@ def _record_fields(code, values, labels):
         else:
             heading = labels[f"group.{index}"]
         parts.append('<h2>' + _safe(heading) + '</h2>')
-        if code not in {"irl", "induction"} and title not in {"Equipos entregados", "Alcance específico", "Verificaciones previas de la faena"}:
+        if (code == "pts" and title == "Control del procedimiento") or (code not in {"irl", "induction", "pts"} and title not in {"Equipos entregados", "Alcance específico", "Verificaciones previas de la faena"}):
             keys = tuple(key for key in keys if values.get(key, "").strip() or key in required_fields(code) or key in PTS_RECEIPT_DERIVED)
+            full_folio = code == "pts_receipt" and "event.pts_folio" in keys
+            if full_folio:
+                keys = tuple(key for key in keys if key != "event.pts_folio")
+            if full_folio:
+                key = "event.pts_folio"
+                parts.append('<p><b>' + _safe(labels[key]) + '.</b> ' + _print_field(values, key) + '</p>')
             parts.append('<table class="compact">')
             for i in range(0, len(keys), 2):
                 cells = [
@@ -899,7 +905,7 @@ def _render_draft(code: str, content: Content, *, folio: str, fresh_tables: bool
     if content.footer.strip():
         parts.append('<p class="document-footer">'+_safe(content.footer)+'</p>')
     body = '<body class="formal-contract">' if instrument else "<body>"
-    modern = "" if code in {"irl", "induction"} else PROFESSIONAL_CSS
+    modern = ("p {margin:1pt 0 3pt;} h2 {margin:7pt 0 3pt;}" if code == "pts" else "" if code in {"irl", "induction"} else PROFESSIONAL_CSS)
     story = fitz.Story(html="<html>"+body+"".join(parts)+"</body></html>", user_css=PDF_CSS + modern + content.style.css())
     a4 = fitz.paper_rect("a4")
     margin = 54 if instrument else 48
@@ -965,9 +971,15 @@ def _page_frame(page, code, folio, number, total, content, margin):
         page.insert_text((right - width, y), text, fontsize=size, color=gray)
 
     employer = content.values.get("employer.name", "").strip() or "Entidad empleadora"
-    if page.insert_textbox(fitz.Rect(margin, 27, right - (124 if code in {"irl", "induction"} else 0), 56), employer,
+    if page.insert_textbox(fitz.Rect(margin, 27, right - (124 if code in {"irl", "induction", "pts"} else 0), 56), employer,
                            fontname="hebo", fontsize=8.5, color=gray) < 0:
         raise ValueError("La razón social supera el espacio del encabezado.")
+    if code == "pts":
+        # Identification of the actual procedure is not a decorative version.
+        reference = " · ".join(content.values.get(key, "").strip() for key in ("event.pts_code", "event.pts_version")).strip(" ·")
+        if reference and page.insert_textbox(fitz.Rect(right-118, 27, right, 56), reference, align=2,
+                                            fontsize=8, color=gray) < 0:
+            raise ValueError("La identificación del PTS supera el espacio del encabezado.")
     page.draw_line((margin, 59), (right, 59), color=(.72, .72, .72), width=.45)
     y = page.rect.height - 39
     label = ("Folio " + folio + " · Pendiente de firma"

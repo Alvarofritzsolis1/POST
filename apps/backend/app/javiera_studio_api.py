@@ -295,8 +295,8 @@ def format_candidates(role, activity):
 def check_design(code, content):
     try:
         validate_design(code, content)
-    except ValueError as exc:
-        raise HTTPException(422, str(exc)) from exc
+    except ValueError:
+        raise HTTPException(422, "No se pudo validar el documento; revisa los campos y el formato.") from None
 
 
 def latest_format(db, user, code, role, activity):
@@ -359,8 +359,8 @@ def preview_format(code: str, content: Content, user: User = Depends(administrat
             content.values["event.epp_items"] = ("\n".join("[ ] " + item for item in content.equipment)
                                                  or suggested_equipment(""))
         raw = render_draft(code, content)
-    except (ValueError, RuntimeError) as exc:
-        raise HTTPException(422, str(exc)) from exc
+    except (ValueError, RuntimeError):
+        raise HTTPException(422, "No se pudo validar el documento; revisa los campos y el formato.") from None
     return Response(raw, media_type="application/pdf", headers={"Cache-Control": "no-store"})
 
 
