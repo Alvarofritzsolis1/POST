@@ -221,7 +221,7 @@ def serialize(row):
     result["locked_fields"] = row.provenance.get("locked_fields", [])
     result["errors"].extend(party_errors(content, row.provenance.get("relationship")))
     if row.code == "irl":
-        from .javiera_irl_dpr import components, PRODUCT
+        from .javiera_irl_dpr import components_result, PRODUCT
         # The existing source explicitly contains a single incomplete risk
         # row. Offer the checked-in corrective proposal only for the
         # exact source task; never silently fill or approve it.
@@ -248,14 +248,15 @@ def serialize(row):
                 except ValueError:
                     if not section.text.strip().casefold().startswith("sin productos ni sustancias aplicables:"):
                         result["hds_suggestion"] = suggestion
-        try:
-            _, _, rows, _ = components(content)
+        parts, validation_message = components_result(content)
+        if validation_message:
+            result["errors"].append(validation_message)
+        else:
+            _, _, rows, _ = parts
             source = (row.provenance.get("reference") or {}).get("source_rows", [])
             expected = sum(item["kind"] == "IRL" for item in source)
             if len(rows) < expected:
                 result["errors"].append(f"La matriz debe conservar las {expected} actividades del cargo.")
-        except ValueError as error:
-            result["errors"].append(str(error))
     conflict = source_conflict(row.provenance, content)
     if conflict:
         result["errors"].append(conflict)
@@ -1047,4 +1048,5 @@ def regulation_pdf(ident: str, payload: RegulationInput, user: User = Depends(ad
         raise HTTPException(422, "Confirma que la empresa tiene menos de diez trabajadores y revisa los datos de portada.") from None
     return Response(raw, media_type="application/pdf", headers={
         "Cache-Control": "no-store", "Content-Disposition": 'attachment; filename="Reglamento_Interno.pdf"'})
+
 

@@ -412,8 +412,8 @@ def status(code: str, content: Content) -> dict:
                     paper_equipment(values["event.epp_items"])
                 else:
                     native_delivery_items(values["event.epp_items"])
-            except ValueError as exc:
-                errors.append(f"event.epp_items: {exc}")
+            except ValueError:
+                errors.append("event.epp_items: indica cantidades y nombres de equipos válidos, sin repetidos.")
     missing.extend(f.key for f in content.extra_fields if f.required and not values.get(f.key, "").strip())
     for error in _date_errors(code, content):
         if not any(e.startswith(error.partition(":")[0] + ":") for e in errors):
@@ -991,4 +991,5 @@ def _page_frame(page, code, folio, number, total, content, margin):
              if folio else "BORRADOR - NO VALIDADO · Pendiente de firma")
     page.insert_text((margin, y), label, fontsize=8, color=gray)
     align_right(y, f"Página {number} de {total}", 8)
+
 
