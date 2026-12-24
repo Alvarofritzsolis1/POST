@@ -16,3 +16,8 @@
 - La prueba HTTP comprueba generación nueva/registrada, RUT, origen de obra y aislamiento entre organizaciones.
 - Las pruebas de navegador deben verificar acceso independiente, exactamente ocho inputs, ausencia de la opción vieja, documento descargable PDF y que otros documentos sigan accesibles.
 - Pendiente ejecutar CI completo y navegador sobre un checkout con dependencias. No marcar producción/QA completa hasta tener resultados.
+
+## Configuración inteligente de obras (ampliación del PR #294)
+En **Configuración de JAVIERA / Centro de formatos**, la sección «Obras disponibles y datos automáticos» lista las obras operativas de la organización. Permite guardar una vez por obra, de forma opcional, dirección exacta (incluida comuna), razón social y RUT del mandante. La dirección se aplica inmediatamente a nuevas inducciones; los tres datos estables rellenan faltantes de los nuevos borradores donde existan esos campos. No se sobrescriben antecedentes explícitos de expedientes ni documentos emitidos.
+
+La migración aditiva `javiera_worksite_document_defaults_20261224` crea una tabla propia de JAVIERA; no modifica la tabla de obras operativas. Escritura solo por administrador, validación RUT, control de revisión, auditoría y aislamiento por obra y organización. No inferir dirección a partir del área de reclutamiento. El formato de inducción no pide campos adicionales: si los datos de un contratista registrado ya existen, muestra solo los faltantes por defecto y permite desplegar la ficha completa para revisar.

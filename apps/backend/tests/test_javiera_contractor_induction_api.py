@@ -58,3 +58,44 @@ def test_new_and_registered_induction(env):
     outside = login(client, "outside@example.cl")
     assert client.get(ROOT + "/sources", params={"site_id":site}).status_code == 404
     assert client.post(ROOT + "/pdf", headers=outside, json={"site_id":site, **data}).status_code == 404
+
+
+def test_worksite_defaults_configured_once_and_reused(env):
+    from test_javiera_v166 import setup_dossier
+    client, _ = env
+    headers = login(client, "a@example.cl")
+    sites = client.get(ROOT + "/worksites").json()
+    assert len(sites) >= 2
+    site_id, other_site = sites[0]["id"], sites[1]["id"]
+    values = {"address":"Calle de prueba 123, Comuna Ejemplo", "principal_company":"Mandante de prueba",
+              "principal_rut":"12345678-5", "expected_revision":0}
+    saved = client.put(ROOT+"/worksites/"+site_id, headers=headers, json=values)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["revision"] == 1
+    assert client.get(ROOT+"/sources",params={"site_id":site_id}).json()["site_address"] == values["address"]
+    assert client.get(ROOT+"/sources",params={"site_id":other_site}).json()["site_address"] == ""
+    assert client.put(ROOT+"/worksites/"+site_id,headers=headers,json=values).status_code == 409
+    assert client.put(ROOT+"/worksites/"+other_site,headers=headers,
+                      json={**values,"principal_rut":"12345678-0"}).status_code == 422
+    data = dict(name="Empresa prueba",rut="12345678-5",representative_name="Representante QA",
+                representative_rut="12345678-5",address="Av. Empresa 123",email="qa@example.cl",
+                phone="+56 9 1234 5678",specialty="Carpintería")
+    response = client.post(ROOT+"/pdf",headers=headers,json={"site_id":site_id,**data})
+    assert response.status_code == 200, response.text[:500]
+    with fitz.open(stream=response.content,filetype="pdf") as doc:
+        assert next(w.field_value for w in doc[0].widgets() if w.field_name=="obra_direccion") == values["address"]
+    firm, person, dossier, _ = setup_dossier(client, headers)
+    actual_site = client.get("/api/v1/ops/sites").json()[0]["id"]
+    if actual_site != site_id:
+        result = client.put(ROOT+"/worksites/"+actual_site,headers=headers,json=values)
+        assert result.status_code == 200,result.text
+    draft=client.post("/api/v1/javiera/studio/dossiers/"+dossier["id"]+"/drafts",
+                      headers=headers,json={"code":"transfer_addendum","guided":True})
+    assert draft.status_code == 200,draft.text
+    fields=draft.json()["content"]["values"]
+    assert fields["extra.site_address"] == values["address"]
+    assert fields["extra.principal_company"] == values["principal_company"]
+    assert fields["extra.principal_rut"] == values["principal_rut"]
+    outside = login(client,"outside@example.cl")
+    assert client.put(ROOT+"/worksites/"+site_id,headers=outside,
+                      json={**values,"expected_revision":1}).status_code == 404

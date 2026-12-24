@@ -423,10 +423,31 @@ def main():
             studio(page).get_by_role("button", name="Volver al inicio", exact=True).click()
             # The old induction is no longer a worker document. The new
             # company-only wizard must return the fixed PDF with only eight inputs.
-            studio(page).get_by_role("button", name=re.compile("^Inducción de empresa contratista")).click()
             site = next(s for s in call(context, base, "/ops/sites") if s["name"] == "Brisas de Junquillar")
+            studio(page).get_by_role("button", name="Administrar formatos", exact=True).click()
+            studio(page).get_by_label("Obra disponible", exact=True).select_option(site["id"])
+            address = "Calle QA " + suffix + ", Comuna de prueba"
+            studio(page).get_by_label("Dirección exacta (incluye comuna)", exact=True).fill(address)
+            studio(page).get_by_label("Razón social del mandante", exact=True).fill("Mandante QA")
+            studio(page).get_by_label("RUT del mandante", exact=True).fill(rep_rut)
+            with page.expect_response(lambda r: r.request.method=="PUT" and
+                                      urlparse(r.url).path.endswith("/contractor-induction/worksites/"+site["id"])) as configured:
+                studio(page).get_by_role("button", name="Guardar datos de obra", exact=True).click()
+            assert configured.value.status == 200, configured.value.text()[:1000]
+            expect(studio(page).get_by_text("Datos de obra guardados.",exact=True)).to_be_visible()
+            checks["worksite_document_defaults_configuration"] = "PASS"
+            studio(page).get_by_role("button", name="Volver a documentos", exact=True).click()
+            studio(page).get_by_role("button", name=re.compile("^Inducción de empresa contratista")).click()
             studio(page).get_by_label("Obra", exact=True).select_option(site["id"])
             expect(studio(page).get_by_label("Contratista", exact=True)).to_be_enabled()
+            expect(studio(page).get_by_text("Dirección de obra: "+address, exact=True)).to_be_visible()
+            expect(studio(page).locator("form input")).to_have_count(8)
+            registered = studio(page).get_by_label("Contratista", exact=True)
+            registered.select_option(value=registered.locator("option").filter(has_text=a["company"]).get_attribute("value"))
+            expect(studio(page).get_by_text("2 datos recuperados automáticamente.", exact=False)).to_be_visible()
+            expect(studio(page).get_by_label("Razón social",exact=True)).to_have_count(0)
+            expect(studio(page).get_by_label("RUT empresa",exact=True)).to_have_count(0)
+            registered.select_option(value="")
             expect(studio(page).locator("form input")).to_have_count(8)
             for label, value in {
                 "Razón social": "QA Empresa " + suffix,

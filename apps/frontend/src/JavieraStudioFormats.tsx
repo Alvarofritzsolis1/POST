@@ -3,6 +3,7 @@ import {ArrowLeft,Save} from "lucide-react";
 import {request,requestResponse} from "./api";
 import type {Catalog,Content} from "./javiera-studio-types";
 import JavieraStudioLayout from "./JavieraStudioLayout";
+import JavieraWorksiteSettings from "./JavieraWorksiteSettings";
 import {formatReview} from "./javiera-format-review";
 
 type Scope={code:string;role:string;activity:string};
@@ -114,6 +115,7 @@ export default function JavieraStudioFormats({catalog,onBack,initialCode}:{catal
       <h1 style={{marginTop:12}}>Centro de formatos</h1>
       <p>Organiza el contenido, las tablas y los campos que se reutilizarán en nuevos borradores.</p>
     </div></div>
+    <JavieraWorksiteSettings/>
     <div className="js-panel js-format-source" aria-busy={busy}>
       <div className="js-fields">
         <label className="js-form-label">Documento
@@ -171,3 +173,4 @@ export default function JavieraStudioFormats({catalog,onBack,initialCode}:{catal
     </div>}
   </>
 }
+

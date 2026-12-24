@@ -6,13 +6,15 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .db import get_db
 from .javiera_contractor_induction import FIELDS, render_contractor_induction
 from .javiera_logic import rut_valid
 from .javiera_v166_models import JavieraLocalCompany
-from .models import User
+from .models import AuditEvent, User, utcnow
+from .javiera_studio_models import JavieraWorksiteSettings
 from .ops_models import Contractor, ContractorWorksite, Worksite
 from .platform_models import ContractorDetails
 from .security import administrator
@@ -54,7 +56,7 @@ def clean(value):
     return value.strip() if isinstance(value, str) else ""
 
 
-def saved_address(db, user, site):
+def documentary_address(db, user, site):
     # Worksite.public_area is a broad recruitment area, NOT a street address.
     # Reuse only a unique, explicitly saved exact-site document address.
     values = set()
@@ -65,6 +67,91 @@ def saved_address(db, user, site):
             if clean(value):
                 values.add(clean(value))
     return next(iter(values)) if len(values) == 1 else ""
+
+
+def configured_worksite(db, org_id, site_id):
+    return db.scalar(select(JavieraWorksiteSettings).where(
+        JavieraWorksiteSettings.site_id == site_id, JavieraWorksiteSettings.org_id == org_id))
+
+
+def worksite_document_defaults(db, org_id, site_id):
+    row = configured_worksite(db, org_id, site_id)
+    if row is None:
+        return {}
+    return {"site_address": row.address, "principal_company": row.principal_company,
+            "principal_rut": row.principal_rut}
+
+
+def saved_address(db, user, site):
+    row = configured_worksite(db, user.org_id, site.id)
+    # Once explicitly configured, even an empty value is authoritative.
+    return row.address if row is not None else documentary_address(db, user, site)
+
+
+def worksite_settings_dict(db, user, site, row):
+    return {"id": site.id, "name": site.name,
+            "address": row.address if row else "",
+            "principal_company": row.principal_company if row else "",
+            "principal_rut": row.principal_rut if row else "",
+            "suggested_address": documentary_address(db, user, site) if row is None else "",
+            "revision": row.revision if row else 0}
+
+
+@router.get("/worksites")
+def worksites(user: User = Depends(administrator), db: Session = Depends(get_db)):
+    sites = db.scalars(select(Worksite).where(Worksite.org_id == user.org_id)
+                       .order_by(Worksite.name)).all()
+    return [worksite_settings_dict(db, user, site, configured_worksite(db, user.org_id, site.id))
+            for site in sites]
+
+
+class WorksiteSettingsInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    address: str = Field(default="", max_length=240)
+    principal_company: str = Field(default="", max_length=180)
+    principal_rut: str = Field(default="", max_length=14)
+    expected_revision: int = Field(ge=0)
+
+    @field_validator("principal_rut")
+    @classmethod
+    def valid_principal_rut(cls, value):
+        if value and not rut_valid(value):
+            raise ValueError("RUT del mandante inválido.")
+        return value
+
+    @field_validator("address", "principal_company")
+    @classmethod
+    def single_line(cls, value):
+        if any(ch in value for ch in ("\n", "\r", "\t")):
+            raise ValueError("El dato debe ocupar una sola línea.")
+        return value
+
+
+@router.put("/worksites/{site_id}")
+def save_worksite(site_id: str, payload: WorksiteSettingsInput,
+                  user: User = Depends(administrator), db: Session = Depends(get_db)):
+    site = get_site(db, user, site_id)
+    row = db.scalar(select(JavieraWorksiteSettings).where(
+        JavieraWorksiteSettings.site_id == site.id, JavieraWorksiteSettings.org_id == user.org_id
+    ).with_for_update())
+    if (row.revision if row else 0) != payload.expected_revision:
+        raise HTTPException(409, "Otro usuario modificó la obra. Recarga la configuración.")
+    if row is None:
+        row = JavieraWorksiteSettings(site_id=site.id, org_id=user.org_id, revision=1, updated_by=user.id)
+        db.add(row)
+    else:
+        row.revision += 1
+    row.address, row.principal_company, row.principal_rut = (
+        payload.address, payload.principal_company, payload.principal_rut)
+    row.updated_by, row.updated_at = user.id, utcnow()
+    db.add(AuditEvent(org_id=user.org_id, user_id=user.id,
+                      action="javiera.worksite_document_defaults_saved", resource_id=site.id))
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "Otro usuario modificó la obra. Recarga la configuración.") from exc
+    return worksite_settings_dict(db, user, site, row)
 
 
 def contractor_data(db, user, site, contractor):

@@ -24,6 +24,8 @@ export default function JavieraContractorInduction({siteId,onBack}:{siteId:strin
   const [sources,setSources]=useState<Sources>(blankSources);
   const [contractor,setContractor]=useState("");
   const [values,setValues]=useState<Values>(empty);
+  const [recovered,setRecovered]=useState<Values>(empty);
+  const [showAll,setShowAll]=useState(false);
   const [loading,setLoading]=useState(true);
   const [loadingContractor,setLoadingContractor]=useState(false);
   const [busy,setBusy]=useState(false);
@@ -32,6 +34,7 @@ export default function JavieraContractorInduction({siteId,onBack}:{siteId:strin
   const selected=sources.contractors.find(c=>c.id===contractor);
   const currentSite=sources.sites.find(s=>s.id===site);
   const complete=fields.every(([key])=>values[key].trim());
+  const visible=fields.filter(([key])=>!contractor||showAll||!recovered[key].trim());
 
   useEffect(()=>{
     let active=true;
@@ -44,11 +47,11 @@ export default function JavieraContractorInduction({siteId,onBack}:{siteId:strin
   },[site]);
   useEffect(()=>{
     let active=true;
-    setValues(empty());setUrl("");
+    setValues(empty());setRecovered(empty());setShowAll(false);setUrl("");
     if(!site||!contractor){setLoadingContractor(false);return}
     setLoadingContractor(true);setError("");
     request<Values>(endpoint+"/defaults?site_id="+encodeURIComponent(site)+"&contractor_id="+encodeURIComponent(contractor))
-      .then(data=>{if(active)setValues(data)})
+      .then(data=>{if(active){setValues(data);setRecovered(data)}})
       .catch(e=>{if(active)setError(message(e))})
       .finally(()=>{if(active)setLoadingContractor(false)});
     return()=>{active=false};
@@ -89,8 +92,12 @@ export default function JavieraContractorInduction({siteId,onBack}:{siteId:strin
               {sources.contractors.map(c=><option key={c.id} value={c.id}>{c.name} · {c.rut}</option>)}
             </select>
           </label>
+          {contractor&&!loadingContractor&&<div className="js-note">
+            {fields.filter(([key])=>recovered[key].trim()).length} datos recuperados automáticamente.{" "}
+            <button type="button" onClick={()=>setShowAll(v=>!v)}>{showAll?"Mostrar solo faltantes":"Ver datos completos"}</button>
+          </div>}
           <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%, 230px),1fr))",gap:12}}>
-            {fields.map(([key,label,type])=><label className="js-form-label" key={key}>
+            {visible.map(([key,label,type])=><label className="js-form-label" key={key}>
               {label}<input required type={type} value={values[key]} maxLength={key.includes("rut")?14:key==="phone"?35:180}
                 disabled={loading||loadingContractor}
                 readOnly={!!selected&&(key==="name"||(key==="rut"&&!!selected.rut))}
