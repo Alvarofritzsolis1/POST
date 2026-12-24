@@ -104,7 +104,8 @@ def test_worksite_defaults_configured_once_and_reused(env):
     fields=draft.json()["content"]["values"]
     assert fields["extra.site_address"] == values["address"]
     assert fields["extra.principal_company"] == values["principal_company"]
-    assert fields["extra.principal_rut"] == values["principal_rut"]
+    # Documents use the canonical Chilean RUT format, independently of the input spelling.
+    assert fields["extra.principal_rut"] == "12.345.678-5"
     outside = login(client,"outside@example.cl")
     assert client.put(ROOT+"/worksites/"+site_id,headers=outside,
                       json={**values,"expected_revision":1}).status_code == 404
