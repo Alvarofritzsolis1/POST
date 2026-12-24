@@ -64,8 +64,17 @@ def test_worksite_defaults_configured_once_and_reused(env):
     from test_javiera_v166 import setup_dossier
     client, _ = env
     headers = login(client, "a@example.cl")
-    sites = client.get(ROOT + "/worksites").json()
+    # The fixture starts without worksites, just like a fresh organization.
+    # Initialize the canonical operational catalog, then verify JAVIERA reads exactly it.
+    operational = client.get("/api/v1/ops/sites")
+    assert operational.status_code == 200, operational.text
+    settings = client.get(ROOT + "/worksites")
+    assert settings.status_code == 200, settings.text
+    sites = settings.json()
     assert len(sites) >= 2
+    assert {(row["id"], row["name"]) for row in sites} == {
+        (row["id"], row["name"]) for row in operational.json()
+    }
     site_id, other_site = sites[0]["id"], sites[1]["id"]
     values = {"address":"Calle de prueba 123, Comuna Ejemplo", "principal_company":"Mandante de prueba",
               "principal_rut":"12345678-5", "expected_revision":0}
