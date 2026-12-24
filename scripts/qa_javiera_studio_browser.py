@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 from copy import deepcopy
 from datetime import datetime, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -465,10 +466,20 @@ def main():
                 studio(page).get_by_role("button", name="Generar inducción", exact=True).click()
             assert generated.value.status == 200, generated.value.text()[:1000]
             assert generated.value.headers.get("content-type","").startswith("application/pdf")
+            # Retain the actual generated artifact and verify the browser's
+            # download is the same binary validated by the HTTP regression.
+            pdf_bytes = generated.value.body()
+            (args.output / "studio-induccion-2026.pdf").write_bytes(pdf_bytes)
             download = studio(page).get_by_role("link", name="Descargar PDF")
             expect(download).to_be_visible()
             assert page.evaluate("""async url => (await (await fetch(url)).blob()).slice(0,4).text()""",
                                  download.get_attribute("href")) == "%PDF"
+            downloaded_sha = page.evaluate("""async url => {
+              const bytes = await (await fetch(url)).arrayBuffer();
+              const digest = await crypto.subtle.digest("SHA-256", bytes);
+              return Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2,"0")).join("");
+            }""", download.get_attribute("href"))
+            assert downloaded_sha == hashlib.sha256(pdf_bytes).hexdigest()
             page.screenshot(path=str(args.output / "studio-induccion-2026.png"), full_page=True)
             checks["contractor_induction_master_eight_fields_pdf"] = "PASS"
             studio(page).locator("section").get_by_role("button", name="Volver", exact=True).click()

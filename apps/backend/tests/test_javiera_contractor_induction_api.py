@@ -44,11 +44,39 @@ def test_new_and_registered_induction(env):
         assert values["empresa_nombre"] == "Empresa de prueba"
         assert values["contrato_fecha_inicio"] == datetime.now(ZoneInfo("America/Santiago")).strftime("%d-%m-%Y")
         assert values["empresa_mutualidad"] == values["empresa_numero_trabajadores"] == ""
+        today = values["contrato_fecha_inicio"]
+        day, month, year = today.split("-")
+        for index, kind in [(2, "reglamento"), (4, "programa"), (5, "evaluacion")]:
+            fields = {w.field_name: w.field_value for w in doc[index].widgets()}
+            assert fields["fecha_recepcion_" + kind] == today
+        for i in range(1, 6):
+            prefix = f"pts_{i:02d}_"
+            fields = {w.field_name: w.field_value for w in doc[i + 5].widgets()}
+            assert fields[prefix + "trabajador_nombre"] == data["representative_name"]
+            assert fields[prefix + "trabajador_rut"] == data["representative_rut"]
+            assert fields[prefix + "especialidad"] == data["specialty"]
+            assert (fields[prefix + "fecha_dia"], fields[prefix + "fecha_mes"],
+                    fields[prefix + "fecha_anio_ultimo_digito"]) == (day, month, year[-1])
+            assert fields[prefix + "procedimiento_manual"] == ""
+        assessment = {w.field_name: w.field_value for w in doc[11].widgets()}
+        assert assessment["test_nombre"] == data["representative_name"]
+        assert assessment["test_rut"] == data["representative_rut"]
+        assert assessment["test_fecha"] == today
+        assert assessment["test_puntaje_manual"] == ""
+        assert all(not value for key, value in assessment.items() if key.endswith("_manual"))
+        last = {w.field_name: w.field_value for w in doc[12].widgets()}
+        assert last["test_nombre"] == data["representative_name"]
+        assert all(not value for key, value in last.items() if key.endswith("_manual"))
     new = client.post(ROOT + "/pdf", headers=headers,
-                      json={"site_id": site, **data, "name": "Empresa nueva"})
+                      json={"site_id": site, **data, "name": "Empresa nueva",
+                            "representative_name": "Nueva Persona", "representative_rut": "11111111-1"})
     assert new.status_code == 200, new.text[:500]
     with fitz.open(stream=new.content, filetype="pdf") as doc:
         assert next(w.field_value for w in doc[0].widgets() if w.field_name=="empresa_nombre") == "Empresa nueva"
+        fields = {w.field_name: w.field_value for w in doc[6].widgets()}
+        assert fields["pts_01_trabajador_nombre"] == "Nueva Persona"
+        assert fields["pts_01_trabajador_rut"] == "11111111-1"
+        assert next(w.field_value for w in doc[12].widgets() if w.field_name == "test_nombre") == "Nueva Persona"
     assert client.post(ROOT + "/pdf", headers=headers,
                        json={"site_id": site,"contractor_id": contractor_id,**data,"name":"Otra empresa"}).status_code == 409
     assert client.post(ROOT + "/pdf", headers=headers,
