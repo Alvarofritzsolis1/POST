@@ -99,3 +99,16 @@ def test_worksite_defaults_configured_once_and_reused(env):
     outside = login(client,"outside@example.cl")
     assert client.put(ROOT+"/worksites/"+site_id,headers=outside,
                       json={**values,"expected_revision":1}).status_code == 404
+
+
+def test_worksite_migration_id_fits_schema_and_upgrade_is_idempotent(env):
+    from sqlalchemy import inspect
+    from app.migrations import javiera_worksite_settings
+    from app.platform_models import SchemaVersion
+    _, sessions = env
+    column = SchemaVersion.__table__.c.version
+    assert len(javiera_worksite_settings.MIGRATION_ID) <= column.type.length
+    with sessions.begin() as db:
+        javiera_worksite_settings.upgrade(db.connection())
+        javiera_worksite_settings.upgrade(db.connection())
+        assert inspect(db.connection()).has_table("javiera_worksite_settings")

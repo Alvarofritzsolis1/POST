@@ -1,7 +1,7 @@
 """Add reusable site metadata without changing the operational worksite table."""
 from ..javiera_studio_models import JavieraWorksiteSettings
 
-MIGRATION_ID = "javiera_worksite_document_defaults_20261224"
+MIGRATION_ID = "javiera_worksites_20261224"
 
 
 def upgrade(connection):

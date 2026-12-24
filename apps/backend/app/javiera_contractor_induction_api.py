@@ -247,8 +247,8 @@ def pdf(payload: InductionInput, user: User = Depends(administrator), db: Sessio
     try:
         result = render_contractor_induction(company, site.name, saved_address(db, user, site),
                                              datetime.now(ZoneInfo("America/Santiago")).date())
-    except ValueError as exc:
-        raise HTTPException(422, str(exc)) from exc
+    except ValueError:
+        raise HTTPException(422, "Revisa los datos de la inducción; ningún campo puede superar el espacio del recuadro.") from None
     return Response(content=result, media_type="application/pdf", headers={
         "Cache-Control": "no-store",
         "Content-Disposition": 'inline; filename="JAVIERA-Induccion-Contratista-2026.pdf"'})
