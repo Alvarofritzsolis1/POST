@@ -105,7 +105,7 @@ export default function JavieraContractorInduction({siteId,onBack}:{siteId:strin
             </label>)}
           </div>
           {loadingContractor&&<p role="status">Recuperando datos registrados…</p>}
-          <p className="js-note">Fecha automática de Chile. Mutualidad, número de trabajadores, cronograma, PTS, firmas y evaluación se completan manualmente.</p>
+          <p className="js-note">Nombre, RUT, especialidad y fecha de hoy en Chile se reutilizan en los acuses, las hojas PTS y la identificación de la evaluación. Revisa los datos antes de firmar. Solo se completan manualmente los datos no disponibles, el representante especial designado, mutualidad, número de trabajadores, cronograma, procedimiento PTS, respuestas, puntaje y firmas.</p>
           <div className="js-actions"><button type="submit" disabled={!complete||loading||loadingContractor||busy}>
             <FileText size={16}/>{busy?"Generando PDF…":"Generar inducción"}</button></div>
         </>}
