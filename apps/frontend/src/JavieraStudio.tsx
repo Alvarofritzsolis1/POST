@@ -3,6 +3,7 @@ import {ArrowLeft, Check, FileText, Plus, Save, Eye, AlertCircle, Settings2} fro
 import {request} from "./api";
 import "./javiera-studio.css";
 import JavieraHistory from "./JavieraHistory";
+import JavieraRegulation from "./JavieraRegulation";
 
 import JavieraStudioLayout from "./JavieraStudioLayout";
 import JavieraStudioFormats from "./JavieraStudioFormats";
@@ -368,6 +369,7 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
 
       {activeDossier&&<div className="js-context"><strong>{activeDossier.person_name||"Expediente de empresa"}</strong>
         <span>{activeDossier.company_name} · {activeDossier.site_name}{activeDossier.shared?.role?" · "+activeDossier.shared.role:""}</span></div>}
+      {activeDossier&&<JavieraRegulation key={dossier} dossier={dossier} disabled={busy||dirty}/>}
       <div className={"js-editor"+(paper&&!invalid&&!current?.status.warnings?.length?" js-simple-paper":"")} aria-busy={busy}>
         <aside className="js-panel js-docs"><h2>Documentos</h2><small>Para esta selección</small><div className="js-side-list">{drafts.map(d=><button key={d.id} disabled={busy} aria-pressed={current?.id===d.id} className={current?.id===d.id?"active":""} onClick={()=>void openPreparedDocument(d)}><FileText size={16}/><span>{d.content.title}<small>{d.content.values["extra.activity"]|| (d.status.can_issue?"Listo para descargar":"Requiere revisión")}</small></span>{d.status.missing_fields.length>0&&<span className="js-red">{d.status.missing_fields.length}</span>}</button>)}</div>
           {current&&drafts.length>1&&!!current.status.reusable_count&&<details><summary>Editar datos comunes en varios documentos</summary>

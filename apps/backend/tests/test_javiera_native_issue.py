@@ -347,3 +347,29 @@ def test_guided_ppe_prints_empty_boxes_and_manual_signatures(env, tmp_path, monk
         assert "Quien entrega" not in text and "Responsable de la entrega" not in text, text
         assert "Protector de cuello" in text, text
         assert text.count("[ ]") == len(values["event.epp_items"].splitlines()), text
+
+
+def test_full_regulation_uses_company_identity_and_requires_scope_confirmation(env):
+    client, sessions = env
+    headers = login(client, "a@example.cl")
+    firm, _, dossier, _ = setup_dossier(client, headers, "Empresa de ejemplo")
+    url = ROOT + "/dossiers/" + dossier["id"] + "/regulation"
+    defaults = client.get(url, headers=headers)
+    assert defaults.status_code == 200
+    company = defaults.json()
+    assert company["name"] == firm["name"]
+    assert company["rut"]
+    params = {
+        "specialty": "Carpintería", "address": "Pasaje de muestra, Concepción",
+        "email": "empresa@example.invalid", "administrator": "Organismo de ejemplo",
+    }
+    assert client.post(url + "/pdf", headers=headers, json=params).status_code == 422
+    assert client.post(url + "/pdf", headers=headers, json={**params, "fewer_than_ten": True,
+                       "name": "Otra empresa"}).status_code == 422
+    pdf = client.post(url + "/pdf", headers=headers, json={**params, "fewer_than_ten": True})
+    assert pdf.status_code == 200
+    assert pdf.headers["cache-control"] == "no-store"
+    with fitz.open(stream=pdf.content, filetype="pdf") as document:
+        assert len(document) == 109
+        assert company["name"] in document[0].get_text()
+    assert client.get(ROOT + "/dossiers/nonexistent/regulation", headers=headers).status_code == 404

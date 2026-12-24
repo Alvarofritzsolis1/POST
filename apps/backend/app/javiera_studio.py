@@ -20,6 +20,7 @@ from .javiera_epp import native_delivery_items, paper_equipment, PAPER_OPTIONS
 from .javiera_logic import DOCUMENTS, DOCUMENT_BY_CODE, LAYOUT_REQUIRED, field, normalize_cargo, rut_valid, validate_requirements
 
 NATIVE_TITLES = {
+    "labor_contract": "Contrato individual de trabajo",
     "irl": "Información de riesgos laborales",
     "pts": "Procedimiento de trabajo seguro",
     "pts_receipt": "Recepción del procedimiento de trabajo seguro",
@@ -542,6 +543,7 @@ body.formal-contract {font-family:serif;font-size:10.5pt;line-height:1.24;}
 .formal-contract .contract-party {margin:0 0 6pt;}
 .formal-contract .contract-clause {font-family:serif;font-size:11pt;margin:6pt 0 2pt;}
 .formal-contract .contract-text {line-height:1.24;margin-bottom:3pt;}
+.formal-contract .contract-clause-group {page-break-inside:avoid;}
 .header,.table-guide {font-family:sans-serif;font-size:8pt;color:#595959;}
 .document-header {border-bottom:.6pt solid #aaa;margin-bottom:9pt;padding-bottom:5pt;}
 .block-heading {border-bottom:.45pt solid #b0b0b0;padding-bottom:3pt;}
@@ -570,9 +572,9 @@ body {color:#182a32;line-height:1.31;}
 h1 {font-size:22pt;color:#153b43;margin:6pt 0 7pt;}
 h2 {font-size:11pt;color:#174e4a;margin:11pt 0 5pt;}
 .document-header {border-bottom:2pt solid #28786a;padding-bottom:7pt;}
-.formal-contract .document-header {border-bottom:1.2pt solid #28786a;padding-bottom:7pt;}
-.formal-contract h1 {font-size:21pt;color:#123a40;}
-.formal-contract .contract-clause {color:#174e4a;margin:9pt 0 3pt;}
+.formal-contract .document-header {border-bottom:.6pt solid #777;padding-bottom:7pt;}
+.formal-contract h1 {font-size:21pt;color:#171717;}
+.formal-contract .contract-clause {color:#171717;margin:9pt 0 3pt;}
 .formal-contract .contract-party {margin:3pt 0 8pt;}
 .compact td {background:#f5f8f7;border:.45pt solid #d4dfdc;padding:6pt 7pt;}
 .block-heading {border-bottom:.6pt solid #93aea8;}
@@ -750,7 +752,8 @@ def _instrument_body(code, values, wording):
         kind = values.get("contract.kind")
         duration = kind if kind in CHOICES["contract.kind"] else "plazo_fijo"
         keys = ["intro", "employer", "worker", "service", "hours", "pay", duration,
-                "attendance", "safety", "rules"]
+                "attendance", "safety", "tools", "integrity", "loss", "access", "contributions",
+                "rules", "respect", "leave", "termination", "changes"]
         if values.get("contract.additional_terms", "").strip():
             keys.append("additional")
     result = []
@@ -761,11 +764,13 @@ def _instrument_body(code, values, wording):
             text = 'Modalidad <span class="missing">Por completar</span>'
         party = contract and key in ("employer", "worker")
         if title and not party:
-            result.append('<h2 class="contract-clause">' + title + '</h2>')
+            result.append('<div class="contract-clause-group"><h2 class="contract-clause">' + title + '</h2>')
         elif title:
             text = "<b>" + title + "</b> " + text
         style = "contract-party" if party else "contract-text"
         result.append(f'<p class="{style}">' + text + "</p>")
+        if title and not party:
+            result.append("</div>")
     return result
 
 
@@ -789,7 +794,7 @@ def _record_fields(code, values, labels):
         else:
             heading = labels[f"group.{index}"]
         parts.append('<h2>' + _safe(heading) + '</h2>')
-        if (code == "pts" and title == "Control del procedimiento") or (code not in {"irl", "induction", "pts"} and title not in {"Equipos entregados", "Alcance específico", "Verificaciones previas de la faena"}):
+        if (code == "induction" and index < 3) or (code == "pts" and title == "Control del procedimiento") or (code not in {"irl", "induction", "pts"} and title not in {"Equipos entregados", "Alcance específico", "Verificaciones previas de la faena"}):
             keys = tuple(key for key in keys if values.get(key, "").strip() or key in required_fields(code) or key in PTS_RECEIPT_DERIVED)
             full_folio = code == "pts_receipt" and "event.pts_folio" in keys
             if full_folio:
@@ -865,7 +870,7 @@ def _render_draft(code: str, content: Content, *, folio: str, fresh_tables: bool
                 parts.append('<tr><th>' + _safe(extra.label, 20) + '</th><td>' + val + '</td></tr>')
         parts.append('</table>')
     has_pts_stages = code == "pts" and any(block.section.startswith("pts-etapa-") for block in content.blocks)
-    pts_page_sections = {SECTIONS["pts"][3], SECTIONS["pts"][4], "pts-respuesta-referencia"}
+    pts_page_sections = {SECTIONS["pts"][2], SECTIONS["pts"][4], "pts-respuesta-referencia"}
     for block in content.blocks:
         if (code == "pts" and block.section.startswith("pts-etapa-") and block.kind == "text"
                 and 0 < len(block.text) <= 1350):

@@ -540,8 +540,12 @@ def guided_defaults(db, dossier, code, content):
         # A newly assigned unique document ID is metadata, never a technical approval.
         values["event.pts_code"] = "PTS-" + uuid4().hex[:12].upper()
         values["event.pts_version"] = "1"
-    if code == "labor_contract" and not values["employment_type"]:
-        values["employment_type"] = "dependiente"
+    if code == "labor_contract":
+        if not values["employment_type"]:
+            values["employment_type"] = "dependiente"
+        # Default only a new, unknown start date. Do not falsify an existing contract.
+        if not values.get("contract.start"):
+            values["contract.start"] = today
     if code == "pts_receipt":
         for key in ("event.pts_folio", *PTS_RECEIPT_DERIVED):
             values[key] = ""
@@ -993,3 +997,46 @@ def pdf(ident: str, user: User = Depends(administrator), db: Session = Depends(g
         raise HTTPException(422, "No se pudo paginar el borrador; revisa la extensión y las tablas.") from exc
     return Response(content=raw, media_type="application/pdf", headers={
         "Cache-Control": "no-store", "Content-Disposition": 'inline; filename="JAVIERA-borrador.pdf"'})
+
+
+class RegulationInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    specialty: str = Field(default="", max_length=240)
+    address: str = Field(default="", max_length=240)
+    email: str = Field(default="", max_length=240)
+    administrator: str = Field(default="", max_length=240)
+    fewer_than_ten: bool = False
+
+
+def regulation_defaults(db, user, ident):
+    dossier = owned(db, JavieraLocalDossier, ident, user)
+    data = snapshot(db, user, dossier, "internal_rules_receipt")
+    company = owned(db, JavieraLocalCompany, dossier.company_id, user)
+    if company.site_id != dossier.site_id:
+        raise HTTPException(409, "La empresa no corresponde a la obra del expediente.")
+    extra = data.get("extra", {})
+    return {"name": company.name, "rut": company.rut or "",
+            "specialty": extra.get("specialty") or "", "address": extra.get("employer_address") or "",
+            "email": extra.get("employer_email") or "",
+            "administrator": (company.details or {}).get("risk_administrator") or ""}
+
+
+@router.get("/dossiers/{ident}/regulation")
+def get_regulation(ident: str, user: User = Depends(administrator), db: Session = Depends(get_db)):
+    return regulation_defaults(db, user, ident)
+
+
+@router.post("/dossiers/{ident}/regulation/pdf")
+def regulation_pdf(ident: str, payload: RegulationInput, user: User = Depends(administrator),
+                   db: Session = Depends(get_db)):
+    from .javiera_regulation import render_regulation
+    data = regulation_defaults(db, user, ident)
+    for key in ("specialty", "address", "email", "administrator"):
+        if getattr(payload, key).strip():
+            data[key] = getattr(payload, key).strip()
+    try:
+        raw = render_regulation(data, fewer_than_ten=payload.fewer_than_ten)
+    except ValueError:
+        raise HTTPException(422, "Confirma que la empresa tiene menos de diez trabajadores y revisa los datos de portada.") from None
+    return Response(raw, media_type="application/pdf", headers={
+        "Cache-Control": "no-store", "Content-Disposition": 'attachment; filename="Reglamento_Interno.pdf"'})
