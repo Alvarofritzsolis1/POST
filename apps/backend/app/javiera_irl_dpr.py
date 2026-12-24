@@ -34,78 +34,89 @@ PRODUCT = (
 COLUMNS = ["Actividad o tarea", "Peligro", "Riesgo", "Medida preventiva"]
 
 
-def _split(value, labels):
-    # Split by the named boundaries, never by arbitrary paragraph breaks.
+def _split_result(value, labels):
+    # Explicit validation result; never send exception internals to clients.
     pattern = r"(?im)^(" + "|".join(map(re.escape, labels)) + r"):[ \t]*\n"
     pieces = re.split(pattern, value.replace("\r\n", "\n"))
     if pieces[0].strip() or [v.casefold() for v in pieces[1::2]] != [
         v.casefold() for v in labels
     ]:
-        raise ValueError(
-            "Completa los apartados en orden desde "
-            + labels[0]
-            + " hasta "
-            + labels[-1]
-            + "."
+        return None, (
+            "Completa los apartados en orden desde " + labels[0]
+            + " hasta " + labels[-1] + "."
         )
     for label, item in zip(labels, pieces[2::2]):
         if not item.strip():
-            raise ValueError("Falta completar " + label + ".")
-    return pieces[2::2]
+            return None, "Falta completar " + label + "."
+    return pieces[2::2], None
 
 
-def components(content):
+def _split(value, labels):
+    result, message = _split_result(value, labels)
+    if message:
+        raise ValueError(message)
+    return result
+
+
+def components_result(content):
+    """Validate the ordered IRL and return only deliberately constructed messages."""
     from .javiera_studio import SECTIONS
 
     work, _, _, products, _ = SECTIONS["irl"]
 
     def section(key):
         blocks = [b for b in content.blocks if (b.section or b.title) == key]
-        if len(blocks) != 1:
-            raise ValueError("Se requiere un único apartado de " + key + ".")
-        return blocks[0]
+        return blocks[0] if len(blocks) == 1 else None
 
     job = section(work)
+    if job is None:
+        return None, "Se requiere un único apartado de " + work + "."
     hds = section(products)
+    if hds is None:
+        return None, "Se requiere un único apartado de " + products + "."
     tables = [
-        b
-        for b in content.blocks
+        b for b in content.blocks
         if b.kind == "table" and b.rows and b.rows[0] == COLUMNS
     ]
     if not tables:
-        raise ValueError(
-            "Agrega la matriz de actividad, peligro, riesgo y medida preventiva del cargo."
-        )
+        return None, "Agrega la matriz de actividad, peligro, riesgo y medida preventiva del cargo."
     rows = [row for table in tables for row in table.rows[1:]]
     if not rows:
-        raise ValueError("Completa la matriz de riesgos.")
+        return None, "Completa la matriz de riesgos."
     for number, row in enumerate(rows, 1):
         missing = [label for label, value in zip(COLUMNS, row) if not value.strip()]
         if missing:
-            raise ValueError(
+            return None, (
                 f"Fila {number} de la matriz. Falta completar "
-                + " y ".join(missing)
-                + "."
+                + " y ".join(missing) + "."
             )
     if len(rows) > 196:
-        raise ValueError("La matriz supera el límite de impresión.")
-    notes = [
-        (b.title, "") for b in tables if b.title != "Matriz IRL · riesgos y medidas"
-    ]
+        return None, "La matriz supera el límite de impresión."
+    notes = [(b.title, "") for b in tables if b.title != "Matriz IRL · riesgos y medidas"]
     for b in content.blocks:
         if b is job or b is hds or b in tables:
             continue
         if b.kind != "text":
-            raise ValueError(
-                "Usa las cuatro columnas de la matriz IRL para las tablas."
-            )
+            return None, "Usa las cuatro columnas de la matriz IRL para las tablas."
         notes.append((b.title, b.text))
     absent, separator, reason = hds.text.strip().partition(":")
     if separator and absent.casefold() == "sin productos ni sustancias aplicables" and reason.strip():
         substances = [reason.strip()] + ["No aplica"] * (len(PRODUCT) - 1)
     else:
-        substances = _split(hds.text, PRODUCT)
-    return _split(job.text, WORK), substances, rows, notes
+        substances, message = _split_result(hds.text, PRODUCT)
+        if message:
+            return None, message
+    work_fields, message = _split_result(job.text, WORK)
+    if message:
+        return None, message
+    return (work_fields, substances, rows, notes), None
+
+
+def components(content):
+    result, message = components_result(content)
+    if message:
+        raise ValueError(message)
+    return result
 
 
 def _key(text):
@@ -563,3 +574,4 @@ def render(content, folio):
         raw = doc.tobytes(garbage=4, deflate=True)
     verify_irl_print_layout(raw)
     return raw
+

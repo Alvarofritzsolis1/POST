@@ -57,3 +57,19 @@ def test_aliases_resolve_to_the_intended_profiles():
     assert technical_profile("Carpintería en terminaciones") is not technical_profile("Carpintero")
     assert technical_profile("ELETRICO") is technical_profile("Eléctrico")
     assert technical_profile("Cargo personalizado") is None
+
+
+def test_pts_receipt_preserves_complete_source_folio():
+    folio = "3ca8abfc-5a8d-561a-8538-e072f6c7830d"
+    content = initial("pts_receipt", {
+        "role": "GASFITER",
+        "site": {"name": "Obra de prueba"},
+        "employer": {"name": "Empresa de prueba", "rut": "10.000.111-K"},
+        "worker": {"name": "Trabajador de prueba", "rut": "11.111.111-1"},
+        "event": {"date": "2026-12-01", "pts_folio": folio, "pts_code": "PTS-QA-01",
+                  "pts_version": "1", "pts_title": "Procedimiento de trabajo seguro"},
+    })
+    pdf = render_draft("pts_receipt", content)
+    with fitz.open(stream=pdf, filetype="pdf") as proof:
+        assert len(proof) == 1
+        assert folio in proof[0].get_text()

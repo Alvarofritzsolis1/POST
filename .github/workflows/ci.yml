@@ -227,6 +227,8 @@ jobs:
       - name: QA inventario de fórmulas y comparador documental (fuentes sintéticas)
         working-directory: .
         run: python -m unittest -v scripts.test_javiera_verify_parity
+      - name: Verificar 25 IRL y 25 PTS nativos sin dependencia de Excel
+        run: python -m pytest -q tests/test_javiera_native_25_irls.py
       - name: Verificar 10 PDF reales con geometría sintética
         run: python ../../scripts/qa_javiera_v19_print_visual.py --output "$RUNNER_TEMP/javiera-pdf-independiente"
       - name: Guardar evidencias PDF y capturas de cada página

@@ -35,3 +35,17 @@ class JavieraStudioFormatRevision(Base):
     layout: Mapped[dict] = mapped_column(JSON, nullable=False)
     created_by: Mapped[str] = mapped_column(ForeignKey("users.id"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class JavieraWorksiteSettings(Base):
+    """Reusable explicitly confirmed metadata for one operational worksite."""
+    __tablename__ = "javiera_worksite_settings"
+    site_id: Mapped[str] = mapped_column(ForeignKey("worksites.id"), primary_key=True)
+    org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), nullable=False, index=True)
+    address: Mapped[str] = mapped_column(String(240), nullable=False, default="")
+    principal_company: Mapped[str] = mapped_column(String(180), nullable=False, default="")
+    principal_rut: Mapped[str] = mapped_column(String(14), nullable=False, default="")
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    updated_by: Mapped[str] = mapped_column(ForeignKey("users.id"), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+

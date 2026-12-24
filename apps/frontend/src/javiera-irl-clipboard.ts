@@ -68,3 +68,24 @@ export function serializeIRLClipboard(rows:string[][],withHeader=true):string{
   if(body.some(row=>row.length!==4))throw new Error("El IRL requiere cuatro columnas.");
   return body.map(row=>row.map(cell).join("\t")).join("\r\n");
 }
+
+
+/** Strict editable-document TSV: preserve every row, even identical risks.
+ * Accept either the canonical headers or four data columns, never pad cells.
+ */
+export const IRL_TABLE_HEADERS=["Actividad o tarea","Peligro","Riesgo","Medida preventiva"];
+export function parseIRLTable(source:string):string[][]{
+  if(source.length>250_000)throw new Error("El pegado supera 250.000 caracteres.");
+  const rows=splitTsv(source);
+  if(!rows.length)throw new Error("Pega cuatro columnas desde Excel.");
+  const first=rows[0].map(clean);
+  const header=/^(actividad o tarea|actividad|tarea|labor)$/.test(first[0]||"")
+    && /^(peligro|riesgos? detectados?)$/.test(first[1]||"")
+    && /^(riesgo|consecuencias?( potenciales?)?)$/.test(first[2]||"")
+    && /^(medidas?( preventivas?( obligatorias?)?)?)$/.test(first[3]||"");
+  const body=header?rows.slice(1):rows;
+  if(!body.length||body.length>196)throw new Error("Pega entre 1 y 196 actividades.");
+  const invalid=body.findIndex(row=>row.length!==4||row.some(v=>!v.trim()||v.length>5000));
+  if(invalid>=0)throw new Error("Fila "+(invalid+1+(header?1:0))+": completa exactamente las cuatro columnas (máximo 5.000 caracteres por celda).");
+  return [IRL_TABLE_HEADERS.slice(),...body];
+}

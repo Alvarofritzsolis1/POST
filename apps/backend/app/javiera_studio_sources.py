@@ -77,3 +77,4 @@ def reference_source(db, org_id, code, fallback):
         raise ValueError("Fuente documental no disponible.")
     return {"source_sha256": obj.sha256, "revision": obj.revision,
             "matrices": workbook_matrices(raw_for(obj)), "columns": fallback["columns"]}
+

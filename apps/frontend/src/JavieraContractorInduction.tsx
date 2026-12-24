@@ -1,0 +1,119 @@
+import {useEffect, useState} from "react";
+import {ArrowLeft, FileText, Download, Eye} from "lucide-react";
+import {request, requestResponse} from "./api";
+
+const endpoint="/javiera/studio/contractor-induction";
+const fields=[
+  ["name","Razón social","text"],["rut","RUT empresa","text"],
+  ["representative_name","Nombre del representante legal","text"],
+  ["representative_rut","RUT del representante legal","text"],
+  ["address","Dirección de la empresa","text"],["email","Correo electrónico","email"],
+  ["phone","Teléfono","tel"],["specialty","Especialidad","text"],
+] as const;
+type Field=typeof fields[number][0];
+type Values=Record<Field,string>;
+const empty=():Values=>({name:"",rut:"",representative_name:"",representative_rut:"",
+  address:"",email:"",phone:"",specialty:""});
+type Sources={sites:{id:string;name:string}[];site_address:string;
+  contractors:{id:string;name:string;rut:string}[]};
+const blankSources:Sources={sites:[],site_address:"",contractors:[]};
+const message=(e:unknown)=>e instanceof Error?e.message:String(e);
+
+export default function JavieraContractorInduction({siteId,onBack}:{siteId:string;onBack:()=>void}){
+  const [site,setSite]=useState(siteId);
+  const [sources,setSources]=useState<Sources>(blankSources);
+  const [contractor,setContractor]=useState("");
+  const [values,setValues]=useState<Values>(empty);
+  const [recovered,setRecovered]=useState<Values>(empty);
+  const [showAll,setShowAll]=useState(false);
+  const [loading,setLoading]=useState(true);
+  const [loadingContractor,setLoadingContractor]=useState(false);
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState("");
+  const [url,setUrl]=useState("");
+  const selected=sources.contractors.find(c=>c.id===contractor);
+  const currentSite=sources.sites.find(s=>s.id===site);
+  const complete=fields.every(([key])=>values[key].trim());
+  const visible=fields.filter(([key])=>!contractor||showAll||!recovered[key].trim());
+
+  useEffect(()=>{
+    let active=true;
+    setLoading(true);setSources(blankSources);setContractor("");setValues(empty());setUrl("");setError("");
+    request<Sources>(endpoint+"/sources?site_id="+encodeURIComponent(site))
+      .then(data=>{if(active)setSources(data)})
+      .catch(e=>{if(active)setError(message(e))})
+      .finally(()=>{if(active)setLoading(false)});
+    return()=>{active=false};
+  },[site]);
+  useEffect(()=>{
+    let active=true;
+    setValues(empty());setRecovered(empty());setShowAll(false);setUrl("");
+    if(!site||!contractor){setLoadingContractor(false);return}
+    setLoadingContractor(true);setError("");
+    request<Values>(endpoint+"/defaults?site_id="+encodeURIComponent(site)+"&contractor_id="+encodeURIComponent(contractor))
+      .then(data=>{if(active){setValues(data);setRecovered(data)}})
+      .catch(e=>{if(active)setError(message(e))})
+      .finally(()=>{if(active)setLoadingContractor(false)});
+    return()=>{active=false};
+  },[site,contractor]);
+  useEffect(()=>()=>{if(url)URL.revokeObjectURL(url)},[url]);
+
+  async function generate(){
+    if(!site||!complete||loading||loadingContractor||busy)return;
+    setBusy(true);setError("");setUrl("");
+    try{
+      const response=await requestResponse(endpoint+"/pdf",{method:"POST",
+        body:JSON.stringify({site_id:site,contractor_id:contractor||null,...values})});
+      if(!response.headers.get("Content-Type")?.includes("application/pdf"))throw new Error("No se recibió un PDF.");
+      setUrl(URL.createObjectURL(await response.blob()));
+    }catch(e){setError(message(e))}
+    finally{setBusy(false)}
+  }
+
+  return <section className="js-panel">
+    <div className="js-actions"><button disabled={busy} type="button" onClick={onBack}><ArrowLeft size={16}/> Volver</button></div>
+    <h1>Inducción de empresa contratista</h1>
+    <p>Formato 2026 · 13 páginas</p>
+    {error&&<div role="alert" className="js-error">{error}</div>}
+    <form onSubmit={e=>{e.preventDefault();void generate()}}>
+      <fieldset disabled={busy} style={{border:0,padding:0,margin:0,minWidth:0}}>
+        {siteId?<p><strong>Obra:</strong> {currentSite?.name||"Cargando obra…"}</p>:
+          <label className="js-form-label">Obra
+            <select aria-label="Obra" required value={site} onChange={e=>setSite(e.target.value)}>
+              <option value="">Seleccionar obra</option>
+              {sources.sites.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
+            </select>
+          </label>}
+        {site&&currentSite&&<><p className="js-note">{sources.site_address?
+          "Dirección de obra: "+sources.site_address:"Dirección de obra no registrada o no inequívoca; se dejará en blanco."}</p>
+          <label className="js-form-label">Contratista
+            <select aria-label="Contratista" disabled={loading} value={contractor} onChange={e=>setContractor(e.target.value)}>
+              <option value="">Nuevo contratista</option>
+              {sources.contractors.map(c=><option key={c.id} value={c.id}>{c.name} · {c.rut}</option>)}
+            </select>
+          </label>
+          {contractor&&!loadingContractor&&<div className="js-note">
+            {fields.filter(([key])=>recovered[key].trim()).length} datos recuperados automáticamente.{" "}
+            <button type="button" onClick={()=>setShowAll(v=>!v)}>{showAll?"Mostrar solo faltantes":"Ver datos completos"}</button>
+          </div>}
+          <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%, 230px),1fr))",gap:12}}>
+            {visible.map(([key,label,type])=><label className="js-form-label" key={key}>
+              {label}<input aria-label={label} required type={type} value={values[key]} maxLength={key.includes("rut")?14:key==="phone"?35:180}
+                disabled={loading||loadingContractor}
+                readOnly={!!selected&&(key==="name"||(key==="rut"&&!!selected.rut))}
+                onChange={e=>{setValues(v=>({...v,[key]:e.target.value}));setUrl("")}}/>
+            </label>)}
+          </div>
+          {loadingContractor&&<p role="status">Recuperando datos registrados…</p>}
+          <p className="js-note">Fecha automática de Chile. Mutualidad, número de trabajadores, cronograma, PTS, firmas y evaluación se completan manualmente.</p>
+          <div className="js-actions"><button type="submit" disabled={!complete||loading||loadingContractor||busy}>
+            <FileText size={16}/>{busy?"Generando PDF…":"Generar inducción"}</button></div>
+        </>}
+      </fieldset>
+    </form>
+    {url&&<div role="status" className="js-success">PDF generado. <div className="js-actions">
+      <a href={url} target="_blank" rel="noopener noreferrer"><Eye size={16}/> Ver PDF / imprimir</a>
+      <a href={url} download="JAVIERA-Induccion-Contratista-2026.pdf"><Download size={16}/> Descargar PDF</a>
+    </div></div>}
+  </section>;
+}
