@@ -79,7 +79,7 @@ export default function JavieraContractorInduction({siteId,onBack}:{siteId:strin
       <fieldset disabled={busy} style={{border:0,padding:0,margin:0,minWidth:0}}>
         {siteId?<p><strong>Obra:</strong> {currentSite?.name||"Cargando obra…"}</p>:
           <label className="js-form-label">Obra
-            <select required value={site} onChange={e=>setSite(e.target.value)}>
+            <select aria-label="Obra" required value={site} onChange={e=>setSite(e.target.value)}>
               <option value="">Seleccionar obra</option>
               {sources.sites.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
             </select>
@@ -87,7 +87,7 @@ export default function JavieraContractorInduction({siteId,onBack}:{siteId:strin
         {site&&currentSite&&<><p className="js-note">{sources.site_address?
           "Dirección de obra: "+sources.site_address:"Dirección de obra no registrada o no inequívoca; se dejará en blanco."}</p>
           <label className="js-form-label">Contratista
-            <select disabled={loading} value={contractor} onChange={e=>setContractor(e.target.value)}>
+            <select aria-label="Contratista" disabled={loading} value={contractor} onChange={e=>setContractor(e.target.value)}>
               <option value="">Nuevo contratista</option>
               {sources.contractors.map(c=><option key={c.id} value={c.id}>{c.name} · {c.rut}</option>)}
             </select>
@@ -98,7 +98,7 @@ export default function JavieraContractorInduction({siteId,onBack}:{siteId:strin
           </div>}
           <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%, 230px),1fr))",gap:12}}>
             {visible.map(([key,label,type])=><label className="js-form-label" key={key}>
-              {label}<input required type={type} value={values[key]} maxLength={key.includes("rut")?14:key==="phone"?35:180}
+              {label}<input aria-label={label} required type={type} value={values[key]} maxLength={key.includes("rut")?14:key==="phone"?35:180}
                 disabled={loading||loadingContractor}
                 readOnly={!!selected&&(key==="name"||(key==="rut"&&!!selected.rut))}
                 onChange={e=>{setValues(v=>({...v,[key]:e.target.value}));setUrl("")}}/>

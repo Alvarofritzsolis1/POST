@@ -60,7 +60,7 @@ export default function JavieraWorksiteSettings(){
     {error&&<div className="js-error" role="alert">{error}</div>}
     {!loading&&!sites.length&&!error&&<p>No hay obras registradas en el sistema.</p>}
     {!!sites.length&&<><label className="js-form-label">Obra disponible
-      <select disabled={busy} value={id} onChange={e=>choose(e.target.value)}>
+      <select aria-label="Obra disponible" disabled={busy} value={id} onChange={e=>choose(e.target.value)}>
         {sites.map(s=><option key={s.id} value={s.id}>{s.name}{s.address?"":" · Falta dirección"}</option>)}
       </select>
     </label>
@@ -68,13 +68,13 @@ export default function JavieraWorksiteSettings(){
       <fieldset disabled={busy} style={{border:0,margin:0,padding:0,minWidth:0}}>
         <div className="js-fields">
           <label className="js-form-label">Dirección exacta (incluye comuna)
-            <input maxLength={240} value={data.address} onChange={e=>update("address",e.target.value)} placeholder="Calle, número, comuna"/>
+            <input aria-label="Dirección exacta (incluye comuna)" maxLength={240} value={data.address} onChange={e=>update("address",e.target.value)} placeholder="Calle, número, comuna"/>
           </label>
           <label className="js-form-label">Razón social del mandante
-            <input maxLength={180} value={data.principal_company} onChange={e=>update("principal_company",e.target.value)} placeholder="Opcional"/>
+            <input aria-label="Razón social del mandante" maxLength={180} value={data.principal_company} onChange={e=>update("principal_company",e.target.value)} placeholder="Opcional"/>
           </label>
           <label className="js-form-label">RUT del mandante
-            <input maxLength={14} value={data.principal_rut} onChange={e=>update("principal_rut",e.target.value)} placeholder="Opcional"/>
+            <input aria-label="RUT del mandante" maxLength={14} value={data.principal_rut} onChange={e=>update("principal_rut",e.target.value)} placeholder="Opcional"/>
           </label>
         </div>
         {site?.suggested_address&&!data.address&&<div className="js-note">Dirección documental anterior: {site.suggested_address}
