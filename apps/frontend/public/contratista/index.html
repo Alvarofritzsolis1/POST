@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#ffffff">
-  <meta name="description" content="Aprende a trabajar como contratista en Chile. Videos cortos, trámites, costos y una lista para tu primera obra.">
+  <meta name="description" content="Aprende a trabajar como contratista en Chile. Trámites, ingreso a obra y costos en una guía sencilla.">
   <title>Galilea · Guía de contratistas</title>
   <link rel="icon" href="/favicon.svg">
   <link rel="stylesheet" href="/contratista/guia.css">
@@ -12,32 +12,30 @@
   <script defer src="/contratista/guia.js"></script>
 </head>
 <body>
+<a class="skip-link" href="#contenido">Ir al contenido</a>
 <header>
   <div class="shell bar">
     <a class="brand" href="#inicio" aria-label="Galilea, inicio de la guía"><img src="/contratista/galilea.png" width="110" height="40" alt="Galilea"><span>Guía de contratistas</span></a>
-    <nav aria-label="Menú principal"><a href="#inicio">Inicio</a><a href="#videos">Videos</a><a href="#costos">Costos</a><a href="#ayuda">Ayuda</a></nav>
+    <nav aria-label="Menú principal"><a href="#inicio">Inicio</a><a href="#videos">Guías</a><a href="#costos">Costos</a><a href="#ayuda">Ayuda</a></nav>
     <a class="my-list" href="#lista"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5H5v16h14V5h-3M9 3h6v4H9zM9 14l2 2 4-5"/></svg> Mi lista</a>
   </div>
 </header>
-<main class="shell">
+<main class="shell" id="contenido" tabindex="-1">
   <section id="inicio">
     <div class="hero">
       <div>
-        <span class="eyebrow">Guía gratuita para contratistas</span>
-        <h1 tabindex="-1">Tu primera obra,<br><em>paso a paso.</em></h1>
-        <p>Descubre qué trámites hacer, cuánto cuestan y qué documentos llevar para trabajar en una obra en Chile.</p>
-        <div class="actions"><a class="primary arrow" id="start" href="#pregunta-1">Empezar la guía</a><a id="shortcut" href="#pasos">Ver los pasos</a></div>
-        <small id="start-note">Solo 3 preguntas. Sin registro ni contraseñas.</small>
+        <h1 tabindex="-1">Tu primera obra,<br><em>sin complicarte.</em></h1>
+        <p>Te ayudamos a preparar tu negocio, entrar a obra y calcular tus gastos.</p>
+        <div class="actions"><a class="primary arrow" id="start" href="#pregunta-1">Empezar mi guía</a></div>
+        <small id="start-note">2 preguntas. Sin registro.</small>
       </div>
-      <button class="cover" data-video="inicio" aria-label="Ver video de introducción, 20 segundos">
-        <span class="play"></span><strong>¿Cómo empiezo?</strong><span class="duration">0:20</span>
-      </button>
+      <div class="cover still" role="img" aria-label="Trabajadores de construcción en una obra"></div>
     </div>
-    <div class="section-title"><h2>Aprende con videos cortos</h2><a href="#videos" class="arrow">Ver todos</a></div>
-    <div class="featured">
-      <button data-video="claves"><span><img src="/contratista/videos/claves.webp" alt=""></span><strong>Cómo obtener tus claves<small>Ver video · 20 s</small></strong></button>
-      <button data-video="sii"><span><img src="/contratista/videos/sii.webp" alt=""></span><strong>Cómo iniciar actividades<small>Ver video · 20 s</small></strong></button>
-      <button data-video="ingreso"><span><img src="/contratista/videos/ingreso.webp" alt=""></span><strong>Qué llevar a la obra<small>Ver video · 20 s</small></strong></button>
+    <h2>Lo que necesitas hacer</h2>
+    <div class="home-stages">
+      <a href="#negocio" class="home-stage"><span class="stage-icon">1</span><strong>Prepara tu negocio</strong><small>Claves, empresa y SII</small></a>
+      <a href="#obra" class="home-stage"><span class="stage-icon">2</span><strong>Prepárate para trabajar</strong><small>Documentos e ingreso</small></a>
+      <a href="#costos" class="home-stage"><span class="stage-icon">3</span><strong>Calcula tus costos</strong><small>Cuánto cuesta tu equipo</small></a>
     </div>
   </section>
 
@@ -73,24 +71,61 @@
 
   <section id="videos" class="narrow" hidden>
     <a class="back" href="#inicio">Inicio</a>
-    <h1 tabindex="-1">Videos paso a paso</h1>
-    <p>Cada video dura 20 segundos. Puedes pausarlo, repetirlo o leer la explicación.</p>
+    <h1 tabindex="-1">Ayuda paso a paso</h1>
+    <p>Consulta una explicación breve. Puedes leerla o usar la voz de tu dispositivo.</p>
     <div id="library" class="panel"></div>
   </section>
 
   <section id="costos" class="narrow" hidden>
     <a id="cost-back" class="back" href="#inicio">Volver</a>
-    <div class="section-title"><h1 tabindex="-1">¿Cuánto debo reservar?</h1><button class="watch" data-video="costos">Ver ejemplo</button></div>
-    <div id="cost-profile"></div>
-    <p>Escribe tus gastos en pesos chilenos. Si un gasto no corresponde, anota 0. Si aún no sabes cuánto cuesta, déjalo vacío.</p>
-    <p class="muted">Las claves y el inicio de actividades en los portales oficiales son gratis. Los precios del manual son ejemplos del 23 de diciembre de 2026. Confirma el valor antes de pagar.</p>
+    <div class="section-title"><h1 tabindex="-1">¿Cuánto me cuesta mi equipo?</h1></div>
+    <p>Elige cuántos trabajadores tendrás. No necesitas escribir ningún monto.</p>
     <div class="panel">
-      <div id="cost-rows"></div>
-      <div class="totals"><div>Para empezar<strong id="initial"></strong></div><div>Cada mes<strong id="monthly"></strong></div></div>
-      <p id="cost-pending" role="status"></p>
-      <details><summary>Dónde revisar precios</summary><div id="prices"></div></details>
+      <div class="worker-picker">
+        <button id="workers-minus" aria-label="Quitar un trabajador">−</button>
+        <div><strong id="worker-count" role="status">1</strong><span>Trabajadores</span></div>
+        <button id="workers-plus" aria-label="Agregar un trabajador">+</button>
+      </div>
+      <div id="worker-presets" class="worker-presets" role="group" aria-label="Cantidad rápida de trabajadores">
+        <button data-count="1" aria-pressed="true">1</button><button data-count="2" aria-pressed="false">2</button><button data-count="3" aria-pressed="false">3</button><button data-count="4" aria-pressed="false">4</button><button data-count="5" aria-pressed="false">5</button><button data-count="10" aria-pressed="false">10</button>
+      </div>
+      <div class="minimum-result" aria-live="polite">
+        <small id="quote-reference">Referencia de diciembre 2026</small>
+        <span>Cuánto necesitas cubrir al mes por tu equipo</span><strong id="quote-total">—</strong>
+        <small>Costo por trabajador: <b id="quote-worker">—</b></small>
+        <small>Sueldo base por persona: <b id="quote-minimum">—</b></small>
+      </div>
+      <div class="brief-costs">
+        <div><span>Sueldos base del equipo</span><strong id="quote-base">—</strong></div>
+        <div><span>Gratificación estimada</span><strong id="quote-gratification">—</strong></div>
+        <div><span>Total de sueldos y gratificación</span><strong id="quote-wages">—</strong></div>
+        <div><span>Cotizaciones que pagas como empleador</span><strong id="quote-contributions">—</strong></div>
+      </div>
+      <p id="quote-status" class="muted" role="status"></p>
+      <details>
+        <summary>¿Qué cotizaciones paga el empleador?</summary>
+        <div class="brief-costs">
+          <div><span>Pensión y seguro social</span><strong id="quote-pension">—</strong></div>
+          <div><span>Seguro de cesantía</span><strong id="quote-afc">—</strong></div>
+          <div><span>Seguro de accidentes</span><strong id="quote-accident">—</strong></div>
+          <div><span>SANNA</span><strong id="quote-sanna">—</strong></div>
+        </div>
+        <p>Las cotizaciones descontadas al trabajador forman parte de sus haberes; no se suman otra vez al costo del empleador. El sueldo líquido depende de su AFP, salud y otros descuentos.</p>
+      </details>
+      <details>
+        <summary>¿Cómo se calculó este ejemplo?</summary>
+        <p>Trabajadores de 18 a 65 años, jornada completa, contrato por obra o plazo fijo, afiliados activos a AFP, sueldo base mínimo de $553.553 (diciembre de 2026). Para presupuestar se considera una reserva de gratificación de 25% del sueldo con tope anual equivalente mensual; solo corresponde cuando aplique. La tasa adicional de accidentes de referencia es 2,55% para construcción de edificios residenciales en el caso de una empresa nueva. La tasa de cada empresa puede ser distinta.</p>
+        <p>Faltan otros gastos reales, como herramientas, EPP, transporte, horas extra y provisiones por vacaciones o término de contrato. Verifica tu liquidación y PREVIRED antes de pagar. Valores históricos si consultas después de diciembre de 2026: deben actualizarse.</p>
+        <p class="muted">Fuentes: <a href="https://www.dt.gob.cl/portal/1628/w3-article-60141.html" target="_blank" rel="noopener noreferrer">Ingreso mínimo DT</a>, <a href="https://dt.gob.cl/portal/1626/w3-article-99034.html" target="_blank" rel="noopener noreferrer">Gratificación DT</a>, <a href="https://www.spensiones.cl/portal/institucional/594/w3-propertyvalue-10906.html" target="_blank" rel="noopener noreferrer">Superintendencia de Pensiones</a>, <a href="https://www.afc.cl/empleadores/pagos-y-dudas-sobre-cotizaciones/cotizaciones-cuanto-y-como-se-paga/" target="_blank" rel="noopener noreferrer">AFC</a>, <a href="https://www.suseso.cl/619/articles-619435_archivo_01.pdf" target="_blank" rel="noopener noreferrer">SUSESO</a>, <a href="https://www.isl.gob.cl/cotizaciones/" target="_blank" rel="noopener noreferrer">ISL</a> y <a href="https://www.previred.com/wp-content/uploads/2026/12/Indicadores-Previsionales-Previred-Diciembre-2026.pdf" target="_blank" rel="noopener noreferrer">PREVIRED diciembre 2026</a>.</p>
+      </details>
     </div>
-    <div class="actions"><a href="#pasos" class="primary">Ver mis pasos</a><a href="#pregunta-1">Cambiar respuestas</a></div>
+    <details class="panel startup-costs">
+      <summary>¿Cuánto cuestan los trámites para iniciar el negocio?</summary>
+      <p class="muted">Algunos trámites son gratis y otros tienen un costo variable. Confirma el precio antes de pagar.</p>
+      <div id="cost-rows"></div>
+      <details><summary>Dónde revisar precios</summary><div id="prices"></div></details>
+    </details>
+    <div class="actions"><a href="#pasos" class="primary">Ir a mi guía</a></div>
   </section>
 
   <section id="ayuda" class="narrow" hidden>
@@ -98,7 +133,7 @@
     <h1 tabindex="-1">¿Necesitas ayuda?</h1>
     <div class="panel help">
       <details open><summary>¿Qué le pregunto al encargado?</summary><div id="message"></div></details>
-      <details><summary>¿Qué hago si no entiendo un trámite?</summary><p>Abre los enlaces de cada paso y consulta con la institución. Pide al encargado de Subcontratos de tu obra la lista de ingreso vigente. Nunca compartas tus claves ni envíes documentos personales por canales que no hayan autorizado.</p></details><details><summary>¿Qué debo hacer todos los meses?</summary><p>Revisa tus cobros y el calendario del SII. Si estás afecto a IVA, declara el F29 incluso sin movimiento. Si eres empleador, paga sueldos y cotizaciones y guarda sus respaldos.</p><p><a href="https://www.sii.cl/servicios_online/1042-3264.html" target="_blank" rel="noopener noreferrer">Declarar F29</a> · <a href="https://misiir.sii.cl/cgi_calendario/calendario.cgi" target="_blank" rel="noopener noreferrer">Calendario SII</a></p></details><details><summary>¿Qué hago ante un accidente laboral?</summary><p>Detén la tarea y activa la atención de urgencia. Avisa al encargado y al organismo administrador. El empleador debe presentar la DIAT en 24 horas desde que conoció el accidente. Si es grave o fatal, suspende la faena afectada, informa inmediatamente a la DT y SEREMI y reanuda solo con autorización.</p><a href="https://www.dt.gob.cl/portal/1626/w3-article-94375.html" target="_blank" rel="noopener noreferrer">Información oficial DT</a></details>
+      <details><summary>¿Qué hago si no entiendo un trámite?</summary><p>Abre los enlaces de cada paso y consulta con la institución. Pide al encargado de Subcontratos de tu obra la lista de ingreso vigente. Nunca compartas tus claves ni envíes documentos personales por canales que no hayan autorizado.</p></details><details><summary>¿Qué debo hacer todos los meses?</summary><p>Revisa tus cobros y el calendario del SII. Si estás afecto a IVA, declara el F29 incluso sin movimiento. Si tienes trabajadores, paga sueldos y cotizaciones y guarda las liquidaciones y los comprobantes. Pregunta a la obra si exige un F30-1 del período, registro de asistencia u otros respaldos para el estado de pago.</p><p><a href="https://www.sii.cl/servicios_online/1042-3264.html" target="_blank" rel="noopener noreferrer">Declarar F29</a> · <a href="https://www.previred.com/" target="_blank" rel="noopener noreferrer">Pagar cotizaciones</a> · <a href="https://misiir.sii.cl/cgi_calendario/calendario.cgi" target="_blank" rel="noopener noreferrer">Calendario SII</a></p></details><details><summary>¿Qué hago ante un accidente laboral?</summary><p>Detén la tarea y activa la atención de urgencia. Avisa al encargado y al organismo administrador. El empleador debe presentar la DIAT en 24 horas desde que conoció el accidente. Si es grave o fatal, suspende la faena afectada, informa inmediatamente a la DT y SEREMI y reanuda solo con autorización.</p><a href="https://www.dt.gob.cl/portal/1626/w3-article-94375.html" target="_blank" rel="noopener noreferrer">Información oficial DT</a></details>
       <details><summary>¿Cómo guardo o recupero mi avance?</summary>
         <p>La guía guarda las tareas y los montos en este navegador. Para cambiar de teléfono, guarda una copia y ábrela en el otro dispositivo.</p>
         <div class="actions"><button id="backup">Guardar copia</button><button id="restore">Recuperar copia</button><input id="restore-file" type="file" accept=".json,application/json" hidden></div>
@@ -122,12 +157,13 @@
   <a href="/">Acceso GALANT ↗</a>
 </footer>
 <dialog id="player" aria-labelledby="video-title">
-  <div class="section-title"><h2 id="video-title"></h2><button id="close" aria-label="Cerrar video">✕</button></div>
-  <video controls playsinline preload="none" aria-describedby="transcript"></video>
+  <div class="section-title"><h2 id="video-title"></h2><button id="close" aria-label="Cerrar explicación">✕</button></div>
+  <video controls playsinline preload="none" aria-describedby="transcript" hidden></video>
   <p id="caption"></p>
   <div id="player-note" role="status"></div>
-  <div class="actions"><button id="listen">Escuchar explicación</button><button id="replay">Volver a ver</button></div>
+  <div class="actions"><button id="listen">Leer con voz del dispositivo</button><button id="replay" hidden>Volver a ver</button></div>
   <details id="reading"><summary>Leer la explicación</summary><ol id="transcript"></ol></details>
 </dialog>
 </body>
 </html>
+
