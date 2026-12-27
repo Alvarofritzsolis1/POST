@@ -45,6 +45,7 @@ from .galancito_knowledge import retrieve, exact_answer
 from .galancito_runtime import infer, record_run
 from .galancito_local import generate_local_text, last_timings, MAX_CONTEXT_CHARS
 from .galancito_escalation import flag_for_human
+from .galancito_continuity import continuity_reply
 from .ai_defect_learning import approved_coaching
 from .galancito_qwen_only import verified_qwen_reply, qwen_reply_rejections
 from .galancito_reasoning_policy import can_repair
@@ -770,7 +771,13 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                 source, intent, failed_ai = "local", "question", False
                 trace["verified_guidance"] = "unverified_payment_terms"
             else:
-                failed_ai = True
+                recovery = continuity_reply(focus.body, facts, prior_question) if focus else None
+                if recovery:
+                    trace["model_error"] = bool(failed_ai or trace.get("model_error"))
+                    body, source, failed_ai = recovery, "local_recovery", False
+                else:
+                    failed_ai = True
+                trace["verified_guidance"] = "unverified_worksite_details"
                 trace["fallback_reason"] = "unverified_worksite_details"
         if automated_reply and retired_permission_prompt(body):
             failed_ai, source = True, "fallback"
@@ -869,6 +876,13 @@ def process_chat_next(session_factory=SessionLocal, *, simulation_config=None, n
                         trace["model_error"] = True
                 if requested_handoff:
                     flag_for_human(db, current, "Solicitó atención humana")
+            if (not strict and state == "ai_pending" and failed_ai and not requested_handoff and not requires_verified_details
+                    and focus and not current.needs_support):
+                recovery = continuity_reply(focus.body, profile_facts(current), prior_question)
+                if recovery:
+                    body, source, failed_ai = recovery, "local_recovery", False
+                    trace["model_error"] = True
+                    trace["verified_guidance"] = "conversation_clarification"
             if strict and (not strict_verified or body != selected_draft):
                 # Last gate AFTER all intake/recovery branches, before any network send.
                 failed_ai = True

@@ -25,6 +25,12 @@ def assistance_signal(message: str, is_audio: bool = False,
     if is_audio:
         return "Solicitó comunicación por audio; requiere atención humana para escucharlo"
     text = _normal(message)
+    if text in {"no cacho", "no entiendo", "no entendi", "no comprendo", "como asi",
+                "no se", "nose", "no recuerdo", "no me acuerdo", "no entiendo la pregunta"}:
+        return None  # A short clarification is not a request to stop the chat.
+    if (len(text.split()) <= 12 and re.match(r"^(?:no cacho|no entiendo|no entendi|no comprendo)\b", text)
+            and not re.search(r"\b(?:f30|f30.?1|papeles|documentos?|mutualidad|certificados?)\b", text)):
+        return None
     # A basic clarification about an advert or a known interview question
     # can be answered locally in simpler words.
     # Explicit requests for a person are handled independently.

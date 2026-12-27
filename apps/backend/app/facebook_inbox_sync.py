@@ -27,6 +27,7 @@ from .facebook_contact_removal import removed_contact
 from .facebook_lead_insights import trace_unique_requirement
 from .galancito_flow import apply_permission_reply, messenger_model_authorized, explain_permission, wants_human
 from .galancito_escalation import flag_for_human
+from .galancito_continuity import continuity_reply
 from .galancito_intake import (
     GALILEA_QUESTION, contact_followup_reply, contact_pending_questions, declared_relative_start,
     identity_reply, model_intake_candidate, needs_deeper_response, next_intake_reply, small_talk_reply,
@@ -326,9 +327,11 @@ def sync_page_inbox(*, page_id: str, page_token: str, org_id: str,
                         reply = intake or quick_reply(body, known=facts)
                     state = "pending"
                 if state == "pending" and not reply:
-                    flag_for_human(db, lead,
-                                   "Galancito no encontró una respuesta confirmada; revisión humana pendiente")
-                    continue
+                    reply = continuity_reply(body, facts, prior)
+                    if not reply:
+                        flag_for_human(db, lead,
+                                       "Galancito no encontró una respuesta confirmada; revisión humana pendiente")
+                        continue
                 db.add(FacebookChatMessage(
                     org_id=org_id, lead_id=lead.id, page_id=page_id,
                     direction="outbound", state=state, body=reply,

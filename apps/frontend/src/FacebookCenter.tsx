@@ -463,11 +463,17 @@ export default function FacebookCenter({ catalog, onReviewPublication, onOpenReq
       return;
     }
     const contactId = selectedId;
-    // A single persisted update clears BOTH human handoff flags. It never
-    // changes or manufactures the sender's provider-specific AI consent.
-    void mutate("resume-ai", () => change("/facebook/leads/" + contactId,
-      { ai_paused: false, needs_support: false }, "PATCH"),
-      "Se reactivaron las respuestas automáticas para los próximos mensajes.");
+    void mutate("resume-ai", async () => {
+      const result = await change("/facebook/leads/" + contactId + "/resume-ai", null) as
+        { queued: boolean; reason: string };
+      setNotice(result.queued
+        ? "Conversación reactivada. Se preparará una respuesta al mensaje pendiente."
+        : result.reason === "human_review_required"
+          ? "Esta consulta requiere revisión humana y sigue pausada."
+        : result.reason === "outside_reply_window"
+          ? "Conversación reactivada. La ventana de respuesta venció; se necesita un nuevo mensaje de la persona."
+          : "Conversación reactivada para los próximos mensajes. No hay una consulta pendiente que se pueda retomar.");
+    }, "");
   }
   function openSourceMessage(id: string) {
     setShowProfile(false);

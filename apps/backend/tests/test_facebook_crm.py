@@ -266,8 +266,9 @@ def test_galancito_conversation_auto_reply_only_after_messenger_consent(network,
     lead = n["admin"].get("/api/v1/network/facebook/center").json()["leads"][0]
     assert lead["ai_consent"] is False and lead["ai_consent_state"] == "not_requested"
     pending = n["admin"].get("/api/v1/network/facebook/leads/" + lead["id"]).json()["messages"]
-    assert len(pending) == 1 and pending[0]["direction"] == "inbound"
-    assert lead["needs_support"] and lead["ai_paused"]
+    assert len(pending) == 2 and pending[0]["direction"] == "inbound"
+    assert pending[-1]["state"] == "pending" and not pending[-1]["ai_generated"]
+    assert not lead["needs_support"] and not lead["ai_paused"]
     calls, ai_calls = [], []
 
     def send_mock(page_id, psid, msg, token):
@@ -279,10 +280,12 @@ def test_galancito_conversation_auto_reply_only_after_messenger_consent(network,
         return "¡Hola! ¿Qué oficio haces?"
     monkeypatch.setattr("app.facebook_chat_worker.graph_send", send_mock)
     monkeypatch.setattr("app.facebook_chat_worker.generate_text", generate_mock)
-    assert not process_chat_next(n["Session"])
-    assert not calls and not ai_calls
+    assert process_chat_next(n["Session"])
+    assert len(calls) == 1 and not ai_calls
     assert incoming(n, text="Sí", mid="consent-yes").status_code == 200
     assert not n["admin"].get("/api/v1/network/facebook/center").json()["leads"][0]["ai_consent"]
+    assert n["send"](n["admin"], "/facebook/leads/" + lead["id"],
+                     {"needs_support": True, "ai_paused": True}, method="PATCH").status_code == 200
     seed_previous_consent(n)
     # A verified provider grant does not lift a pending human handoff.
     resumed = n["send"](n["admin"], "/facebook/leads/" + lead["id"],
@@ -292,7 +295,7 @@ def test_galancito_conversation_auto_reply_only_after_messenger_consent(network,
     assert resumed.json()["needs_support"] is False
     assert incoming(n, text="¿Cuáles son los requisitos para postular?", mid="consented-request").status_code == 200
     assert process_chat_next(n["Session"]) is True
-    assert len(calls) == len(ai_calls) == 1
+    assert len(calls) == 2 and len(ai_calls) == 1
     assert "¿Qué oficio haces?" in calls[-1]
     assert "asistente virtual" not in calls[-1].lower()
     assert n["admin"].get("/api/v1/network/facebook/center").json()["leads"][0]["ai_consent_state"] == "accepted"
@@ -413,7 +416,7 @@ def test_explicit_human_request_notifies_administration(network, monkeypatch):
     ("¿Se necesita llevar casco?", "¿Qué trabajo realizas?"),
     ("¿Sigue vigente el aviso?", "¿En qué comuna puedes trabajar?"),
 ])
-def test_model_failure_notifies_human_without_sending_a_reply(network, monkeypatch, question, draft):
+def test_model_failure_sends_safe_clarification_and_keeps_chat_open(network, monkeypatch, question, draft):
     from app.network_models import NetworkNotification
 
     n = network
@@ -441,21 +444,25 @@ def test_model_failure_notifies_human_without_sending_a_reply(network, monkeypat
     monkeypatch.setattr("app.facebook_chat_worker.generate_text", generate)
     sent = []
     monkeypatch.setattr("app.facebook_chat_worker.graph_send",
-                        lambda page, psid, body, token: sent.append(body) or "mid-complex-fallback")
+                        lambda page, psid, body, token: sent.append(body) or f"mid-complex-fallback-{len(sent)}")
     assert process_chat_next(n["Session"])
-    assert not sent
+    assert len(sent) == 1 and sent[0].strip()
+    assert sent[0] != draft
+    assert "autorizas" not in sent[0].lower()
+    assert sent[0].count("?") <= 1
     detail = n["admin"].get("/api/v1/network/facebook/leads/" + lead_id).json()
-    assert detail["lead"]["needs_support"] and detail["lead"]["ai_paused"]
+    assert not detail["lead"]["needs_support"] and not detail["lead"]["ai_paused"]
     with n["Session"]() as db:
-        assert db.scalar(select(NetworkNotification.id).where(
+        assert not db.scalar(select(NetworkNotification.id).where(
             NetworkNotification.resource_id == lead_id))
     assert incoming(n, text="Sigo esperando el dato", mid="complex-follow-up").status_code == 200
-    assert not process_chat_next(n["Session"])
+    assert process_chat_next(n["Session"])
+    assert len(sent) == 2
     manual = n["send"](n["admin"], f"/facebook/leads/{lead_id}/reply",
                        {"message": "Hola. Soy del equipo de Red de Obras."})
     assert manual.status_code == 202
     assert process_chat_next(n["Session"])
-    assert sent == ["Hola. Soy del equipo de Red de Obras."]
+    assert sent[-1] == "Hola. Soy del equipo de Red de Obras."
 
 
 def test_automatic_reply_limit_alerts_instead_of_failing_silently(network, monkeypatch):
@@ -565,11 +572,13 @@ def test_verified_ai_team_answers_messenger_only_with_previously_verified_consen
     assert incoming(n, text="Necesito orientación para preparar una oferta", mid="team-1").status_code == 200
     lead = n["admin"].get("/api/v1/network/facebook/center").json()["leads"][0]
     assert lead["ai_consent_state"] == "not_requested"
-    assert not process_chat_next(n["Session"])
-    assert not sent and lead["needs_support"]
+    assert process_chat_next(n["Session"])
+    assert len(sent) == 1 and not lead["needs_support"]
     assert calls == []
     assert incoming(n, text="sí", mid="team-consent").status_code == 200
     assert not n["admin"].get("/api/v1/network/facebook/center").json()["leads"][0]["ai_consent"]
+    assert n["send"](n["admin"], "/facebook/leads/" + lead["id"],
+                     {"needs_support": True, "ai_paused": True}, method="PATCH").status_code == 200
     seed_previous_consent(n, "team")
     # A verified provider grant does not lift a pending human handoff.
     resumed = n["send"](n["admin"], "/facebook/leads/" + lead["id"],
@@ -1487,7 +1496,7 @@ def test_webhook_captures_number_after_ai_handoff(network, monkeypatch):
     assert lead["ai_paused"] is True
 
 
-def test_inbox_recovery_pauses_unconfirmed_worksite_payment(network, monkeypatch):
+def test_inbox_recovery_clarifies_unconfirmed_worksite_payment_without_pause(network, monkeypatch):
     from datetime import datetime, timezone
     from app import facebook_inbox_sync as recovery
 
@@ -1503,9 +1512,11 @@ def test_inbox_recovery_pauses_unconfirmed_worksite_payment(network, monkeypatch
 
     result = recovery.sync_page_inbox(page_id="1489275590928529", page_token="synthetic-page-token",
                                       org_id=org_id, session_factory=n["Session"])
-    assert result["messages_imported"] == 1 and result["replies_queued"] == 0
+    assert result["messages_imported"] == 1 and result["replies_queued"] == 1
     lead = n["admin"].get("/api/v1/network/facebook/center").json()["leads"][0]
-    assert lead["needs_support"] and lead["ai_paused"]
+    assert not lead["needs_support"] and not lead["ai_paused"]
+    detail = n["admin"].get("/api/v1/network/facebook/leads/" + lead["id"]).json()
+    assert "aún no está confirmada" in detail["messages"][-1]["body"]
 
 
 def test_operator_suggests_contact_ack_during_human_attention(network, monkeypatch):

@@ -8,6 +8,7 @@ import hashlib
 import hmac
 import json
 import re
+from types import SimpleNamespace
 from uuid import uuid4
 from datetime import date, datetime, timedelta, timezone
 from urllib.error import HTTPError, URLError
@@ -57,6 +58,7 @@ from .galancito_memory import (
     prior_delivered_prompt, professional_message, profile_facts, messenger_context, recover_missing_contact,
     iter_recovery_messages, recovery_scope,
 )
+from .galancito_continuity import continuity_reply
 from .galancito_contact_profile import contact_profile
 from .galancito_conversation_summary import (
     summarize_conversation, safe_model_input, validate_ai_brief, brief_contains_private_data,
@@ -463,6 +465,13 @@ def ingest_facebook_payload(db, payload, cfg, *, notices=None):
                                consent is True or bool(earlier and earlier[6]),
                                phone_saved or bool(earlier and earlier[7]), phone_ack)
 
+    queue_messenger_turns(db, cfg, reply_turns, received_at, notices=notices)
+    db.commit()
+    return {"received": True}
+
+
+def queue_messenger_turns(db, cfg, reply_turns, received_at, *, notices=None):
+    """Shared routing for a new inbound turn and an explicit operator resume."""
     for lead, body, previous_question, changed, signal, mid, consent_reply, phone_saved, phone_ack in reply_turns.values():
         if changed and not signal:
             trace_unique_requirement(db, lead, today=today(), remote_id=mid)
@@ -634,8 +643,10 @@ def ingest_facebook_payload(db, payload, cfg, *, notices=None):
                     else:
                         reply = "Gracias, recibí la información y podemos continuar por aquí."
                 else:
-                    flag_for_human(db, lead,
-                                   "Galancito no encontró una respuesta confirmada; revisión humana pendiente")
+                    reply = continuity_reply(body, facts, previous_question)
+                    if not reply:
+                        flag_for_human(db, lead,
+                                       "Galancito no encontró una respuesta confirmada; revisión humana pendiente")
             if use_ai and recent < 30 and ai_source != "disabled":
                 # Persist one queued model turn per contact. The worker owns
                 # execution capacity; a full *temporary* queue is not a reason
@@ -662,8 +673,6 @@ def ingest_facebook_payload(db, payload, cfg, *, notices=None):
                     db.add(FacebookChatMessage(org_id=lead.org_id, lead_id=lead.id, page_id=lead.page_id,
                         direction="outbound", state="pending", ai_generated=False,
                         body="Ya avisé al equipo para que te atienda una persona. Podemos retomar por aquí."))
-    db.commit()
-    return {"received": True}
 
 
 @router.get("/galancito/seguimiento")
@@ -968,6 +977,12 @@ def center(user: User = Depends(administrator), db: Session = Depends(get_db)):
         reply_blockers.append("Webhook de Meta incompleto")
     if not cfg.facebook_ai_enabled:
         reply_blockers.append("Asistente de Facebook deshabilitado en el VPS")
+    if qwen_only_messenger(cfg):
+        if not local_first_messenger(cfg):
+            reply_blockers.append("Qwen exclusivo requiere el modelo local habilitado")
+        if not cfg.facebook_local_processing_authorized:
+            reply_blockers.append("Qwen exclusivo no responderá a contactos nuevos sin autorización individual: "
+                                  "FACEBOOK_LOCAL_PROCESSING_AUTHORIZED está desactivado")
     # Token is only exposed to the sender container. Its actual permission
     # and delivery must still be verified against Meta from an external account.
     auto_reply = {
@@ -1361,6 +1376,80 @@ def update_lead(lead_id: str, body: LeadEdit, user: User = Depends(administrator
     apply_lead_edit(db, user, lead, body)
     db.commit()
     return _lead_view(db, lead)
+
+
+@router.post("/leads/{lead_id}/resume-ai")
+def resume_ai(lead_id: str, user: User = Depends(administrator),
+              db: Session = Depends(get_db)):
+    """Resume explicitly and route an unanswered turn once, without replaying delivery."""
+    lead = _lead(db, user, lead_id, lock=True)
+    cfg = settings()
+    if not (cfg.facebook_messaging_enabled and cfg.facebook_ai_enabled
+            and cfg.facebook_org_id == user.org_id and cfg.facebook_page_id == lead.page_id):
+        raise HTTPException(409, "Configura y habilita las respuestas de Messenger para esta página")
+    if lead.ai_consent_state == "declined":
+        raise HTTPException(409, "La persona rechazó el uso de IA. Debe autorizarlo nuevamente en Messenger.")
+    # Check the prospective unpaused state before writing anything. Resuming
+    # never grants consent or changes the deployment's local processing policy.
+    active = SimpleNamespace(**{field: getattr(lead, field) for field in (
+        "ai_consent", "ai_consent_provider", "ai_consent_state", "org_id", "page_id")},
+        ai_paused=False, needs_support=False)
+    if qwen_only_messenger(cfg) and not (local_first_messenger(cfg)
+            and messenger_model_authorized(cfg, active, "ollama")):
+        raise HTTPException(409, "Qwen exclusivo no puede responder: verifica el modelo local y "
+                            "FACEBOOK_LOCAL_PROCESSING_AUTHORIZED en el servidor, o la autorización individual.")
+    lead.ai_paused, lead.needs_support, lead.support_reason = False, False, ""
+    lead.updated_at = utcnow()
+    if not qwen_only_messenger(cfg):
+        _replay_declared_profile(db, lead)
+    inbound = db.scalar(select(FacebookChatMessage).where(
+        FacebookChatMessage.lead_id == lead.id,
+        FacebookChatMessage.direction == "inbound",
+    ).order_by(FacebookChatMessage.created_at.desc(), FacebookChatMessage.id.desc()).limit(1))
+    queued = False
+    reason = "no_pending_message"
+    if inbound is not None and _in_window(lead):
+        later = db.scalar(select(FacebookChatMessage.id).where(
+            FacebookChatMessage.lead_id == lead.id,
+            FacebookChatMessage.direction == "outbound",
+            ((FacebookChatMessage.created_at >= inbound.created_at) |
+             (FacebookChatMessage.updated_at >= inbound.created_at)),
+            FacebookChatMessage.state.in_([
+                "pending", "pending_human", "ai_pending", "drafting", "sending", "sent", "uncertain"]),
+        ).limit(1))
+        if later is None and inbound.consent_decision is not False:
+            prior = prior_delivered_prompt(db, lead, at=inbound.created_at)
+            signal = ("Solicitó atención humana" if wants_human(inbound.body) else
+                      assistance_signal(inbound.body, prior_prompt=prior))
+            # A handoff request cannot be undone by silently replaying it.
+            if signal:
+                reason = "waiting_for_new_message"
+            else:
+                body = professional_message(inbound.body)
+                changed = False
+                if (inbound.consent_decision is None and not qwen_only_messenger(cfg)
+                        and not private_data(body)):
+                    changed = apply_messenger_message(db, lead, body, prior,
+                        remote_id=inbound.remote_id, at=inbound.created_at,
+                        aliases=approved_trade_aliases(db, lead.org_id))
+                queue_messenger_turns(db, cfg, {lead.id: (
+                    lead, body, prior, changed, None, inbound.remote_id,
+                    inbound.consent_decision is True, False, None,
+                )}, utcnow())
+                db.flush()
+                queued = bool(db.scalar(select(FacebookChatMessage.id).where(
+                    FacebookChatMessage.lead_id == lead.id,
+                    FacebookChatMessage.direction == "outbound",
+                    FacebookChatMessage.state.in_(["pending", "ai_pending"]),
+                ).limit(1)))
+                reason = ("queued" if queued else "human_review_required" if lead.ai_paused
+                          else "waiting_for_new_message")
+        else:
+            reason = "already_answered_or_queued"
+    elif inbound is not None:
+        reason = "outside_reply_window"
+    db.commit()
+    return {"lead": _lead_view(db, lead), "queued": queued, "reason": reason}
 
 
 def apply_lead_edit(db: Session, user: User, lead: FacebookLead, body: LeadEdit):
