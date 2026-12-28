@@ -45,3 +45,20 @@ El documento galancito-local-qwen17.md describe 6 CPU y 11 GiB. Los límites de 
 ## Primera calibración
 
 El [run 52381307834](https://github.com/Alvarofritzsolis1/POST/actions/runs/52381307834) terminó en 767 s con fallo de identidad al cargar el backend en la QA de Ubuntu 26.04. El mismo archivo superó las comprobaciones en los siete ejecutores Ubuntu 24.04. El backend consolidado fue satisfactorio con 2311 aprobados, 160 subpruebas y las tres omisiones previstas. Se registraron 33000 de 39840 líneas ejecutables (82,8313 %). Esta es la primera referencia de cobertura, posterior a la partición. El siguiente ensayo unifica los ejecutores, exige ese mínimo, usa los tiempos medidos de los 161 módulos y distribuye la carga en ocho grupos.
+
+## Ensayo con ocho grupos
+
+El [run 52383624883](https://github.com/Alvarofritzsolis1/POST/actions/runs/52383624883) aprobó los 24 trabajos del candidato de integración `cac813f0cfe84ba90aec3f684655b5bdd6c9397f` con JAVIERA #297. Tardó 785 s, incluidas las colas. La mediana de las cinco CI de PR aprobadas al primer intento inmediatamente anteriores a esta rama fue 1522 s. El ahorro observado de 737 s equivale al 48,4 %. Las revisiones de aplicación difieren entre muestras.
+
+| CI histórica de PR | Segundos | Minutos de ejecutor redondeados por trabajo |
+|---|---:|---:|
+| [52378814136](https://github.com/Alvarofritzsolis1/POST/actions/runs/52378814136) | 1522 | 50 |
+| [52368976148](https://github.com/Alvarofritzsolis1/POST/actions/runs/52368976148) | 1485 | 49 |
+| [52367497625](https://github.com/Alvarofritzsolis1/POST/actions/runs/52367497625) | 1480 | 54 |
+| [52333101497](https://github.com/Alvarofritzsolis1/POST/actions/runs/52333101497) | 2272 | 65 |
+| [51647688902](https://github.com/Alvarofritzsolis1/POST/actions/runs/51647688902) | 2237 | 63 |
+
+- La ejecución sumó 86 minutos redondeados por trabajo, frente a una mediana anterior de 54. Las cuatro imágenes comprimidas ocuparon 960291123 bytes. Revaluar el volumen de caché y almacenamiento antes de activar el registro privado.
+- Backend y frontend pasaron de 141 y 79 s en la calibración a 71 y 64 s con reutilización de capas. El último grupo esperó 287 s después de completar las imágenes. El grupo de mayor duración ocupó 374 s con preparación incluida.
+- El inventario reconcilió 2315 casos, con 2312 aprobados, tres omisiones previstas, cero fallos y 160 subpruebas. La cobertura fue de 33106 sobre 39957 líneas (82,85 %). La memoria máxima de los procesos pytest varió entre 297484 y 613192 KiB. La suma de tiempo de CPU de esos procesos fue 2688 s.
+- La [QA de navegador](https://github.com/Alvarofritzsolis1/POST/actions/runs/52383624883/job/162031434871) terminó en 339 s. Recuperar la API local y comprobar la persistencia tomó 5 s. El paso completo, con migración rechazada y comprobación posterior en Chromium, tomó 14 s. La prueba usa la misma imagen estable con un comando de inicio deliberadamente defectuoso. No se ha ejercitado la promoción real a GHCR ni el rollback entre versiones del VPS.
