@@ -12,6 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .db import get_db
+from .javiera_filenames import document_filename, inline_disposition
 from .javiera_contractor_induction import FIELDS, InductionDataError, render_contractor_induction
 from .javiera_logic import rut_valid
 from .javiera_v166_models import JavieraLocalCompany
@@ -270,9 +271,11 @@ def sources(site_id: str = "", user: User = Depends(administrator), db: Session 
     site = get_site(db, user, site_id) if site_id else None
     contractors = db.scalars(linked_contractors(db, user, site).order_by(Contractor.name)).all() if site else []
     context = site_document_context(db, user, site) if site else {}
+    setting = configured_worksite(db, user.org_id, site.id) if site else None
     return {"sites": [{"id": s.id, "name": s.name} for s in sites],
             "site_address": context.get("site_address", ""),
             "site_context": context, "induction_issue": induction_issue(context) if site else "",
+            "worksite_settings": worksite_settings_dict(db, user, site, setting) if site else None,
             "contractors": [{"id": c.id, "name": c.name, "rut": c.rut or ""} for c in contractors]}
 
 
@@ -364,7 +367,7 @@ def contractor_regulation(payload: ContractorRegulationInput, user: User = Depen
         raise HTTPException(422, str(exc)) from None
     return Response(content=result, media_type="application/pdf", headers={
         "Cache-Control": "no-store",
-        "Content-Disposition": 'attachment; filename="Reglamento_Interno.pdf"'})
+        "Content-Disposition": inline_disposition(document_filename("", {"title": "Reglamento interno", "values": {"employer.name": company["name"]}}), "attachment")})
 
 
 @router.post("/pdf")
@@ -396,5 +399,6 @@ def pdf(payload: InductionInput, user: User = Depends(administrator), db: Sessio
         raise HTTPException(422, str(exc)) from None
     return Response(content=result, media_type="application/pdf", headers={
         "Cache-Control": "no-store",
-        "Content-Disposition": 'inline; filename="JAVIERA-Induccion-Contratista-2026.pdf"'})
+        "Content-Disposition": inline_disposition(document_filename("induction", {"title": "Inducción de empresa contratista", "values": {"employer.name": company["name"]}}))})
+
 

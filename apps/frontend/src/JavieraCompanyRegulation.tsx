@@ -1,0 +1,89 @@
+import {useEffect,useState} from "react";
+import {ArrowLeft,Download,FileText} from "lucide-react";
+import {request,requestResponse} from "./api";
+import {filterContractors,inductionFieldProblem} from "./javiera-induction-state";
+import type {InductionContractor,InductionValues} from "./javiera-induction-state";
+import {pdfName} from "./javiera-pdf-name";
+
+const endpoint="/javiera/studio/contractor-induction";
+const fields=[["name","Razón social"],["rut","RUT empresa"],["specialty","Especialidad"],
+  ["address","Dirección de la empresa"],["email","Correo electrónico"],["administrator","Organismo administrador Ley 16.744"]] as const;
+type Values=Record<typeof fields[number][0],string>;
+type Sources={sites:{id:string;name:string}[];contractors:InductionContractor[]};
+const empty=():Values=>({name:"",rut:"",specialty:"",address:"",email:"",administrator:""});
+const message=(e:unknown)=>e instanceof Error?e.message:String(e);
+
+export default function JavieraCompanyRegulation({siteId,onBack}:{siteId:string;onBack:()=>void}){
+  const [site,setSite]=useState(siteId);
+  const [sources,setSources]=useState<Sources>({sites:[],contractors:[]});
+  const [contractor,setContractor]=useState("");
+  const [query,setQuery]=useState("");
+  const [values,setValues]=useState<Values>(empty);
+  const [confirmed,setConfirmed]=useState(false);
+  const [loading,setLoading]=useState(true);
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState("");
+  const [url,setUrl]=useState("");
+  const selected=sources.contractors.find(c=>c.id===contractor);
+  const ready=!!site&&confirmed&&values.administrator.trim()&&fields.every(([key])=>
+    key==="administrator"||!inductionFieldProblem(key,values[key]));
+  useEffect(()=>{
+    let active=true;setLoading(true);setError("");setContractor("");setQuery("");setValues(empty());setConfirmed(false);setUrl("");
+    request<Sources>(endpoint+"/sources?site_id="+encodeURIComponent(site))
+      .then(data=>{if(active)setSources(data)})
+      .catch(e=>{if(active)setError(message(e))})
+      .finally(()=>{if(active)setLoading(false)});
+    return()=>{active=false};
+  },[site]);
+  useEffect(()=>{
+    let active=true;setValues(empty());setConfirmed(false);setUrl("");
+    if(!site||!contractor)return;
+    setLoading(true);setError("");
+    request<Partial<InductionValues>>(endpoint+"/defaults?site_id="+encodeURIComponent(site)+"&contractor_id="+encodeURIComponent(contractor))
+      .then(data=>{if(active)setValues({name:data.name||selected?.name||"",rut:data.rut||selected?.rut||"",specialty:data.specialty||"",address:data.address||"",email:data.email||"",administrator:""})})
+      .catch(e=>{if(active){setValues({...empty(),name:selected?.name||"",rut:selected?.rut||""});setError(message(e))}})
+      .finally(()=>{if(active)setLoading(false)});
+    return()=>{active=false};
+  },[site,contractor]); 
+  useEffect(()=>()=>{if(url)URL.revokeObjectURL(url)},[url]);
+  async function generate(){
+    if(!ready||busy||loading)return;
+    setBusy(true);setError("");setUrl("");
+    try{
+      const response=await requestResponse(endpoint+"/regulation/pdf",{method:"POST",body:JSON.stringify({
+        site_id:site,contractor_id:contractor||null,...values,fewer_than_ten:confirmed})});
+      if(!response.headers.get("content-type")?.includes("application/pdf"))throw new Error("No se recibió el PDF.");
+      setUrl(URL.createObjectURL(await response.blob()));
+    }catch(e){setError(message(e))}
+    finally{setBusy(false)}
+  }
+  return <section className="js-panel js-induction">
+    <div className="js-work-head"><h1>Reglamento interno de empresa</h1><button disabled={busy} onClick={onBack}><ArrowLeft size={16}/> Volver</button></div>
+    {error&&<div role="alert" className="js-error">{error}</div>}
+    <form noValidate onSubmit={e=>{e.preventDefault();void generate()}}>
+      <fieldset className="js-fieldset" disabled={busy||loading}>
+        <label className="js-form-label">Obra<select aria-label="Obra" value={site} onChange={e=>setSite(e.target.value)}>
+          <option value="">Seleccionar obra</option>{sources.sites.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
+        </select></label>
+        {!!site&&<>
+          {sources.contractors.length>0&&<label className="js-form-label">Buscar contratista<input type="search" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Nombre o RUT"/></label>}
+          <label className="js-form-label">Contratista<select value={contractor} onChange={e=>{setContractor(e.target.value);setQuery("")}}>
+            <option value="">Nuevo contratista</option>{filterContractors(sources.contractors,query,contractor).map(c=><option key={c.id} value={c.id}>{c.name} · {c.rut}</option>)}
+          </select></label>
+          <div className="js-fields">{fields.map(([key,label])=><label className="js-form-label" key={key}>{label}
+            <input value={values[key]} maxLength={key==="rut"?14:240} type={key==="email"?"email":"text"}
+              readOnly={!!selected&&(key==="name"||(key==="rut"&&!!selected.rut))}
+              onChange={e=>{setValues(v=>({...v,[key]:e.target.value}));setUrl("")}}/>
+          </label>)}</div>
+          <label className="js-checkbox"><input type="checkbox" checked={confirmed} onChange={e=>{setConfirmed(e.target.checked);setUrl("")}}/>
+            Confirmo que la empresa tiene menos de diez trabajadores y que este reglamento le corresponde.</label>
+          <div className="js-actions"><button className="primary" disabled={!ready} type="submit"><FileText size={16}/> Generar reglamento completo</button></div>
+        </>}
+      </fieldset>
+    </form>
+    {loading&&<p role="status">Cargando…</p>}
+    {url&&<section className="js-induction-preview"><div className="js-work-head"><h2>Reglamento listo</h2>
+      <a className="js-induction-download" href={url} download={pdfName("Reglamento interno",values.name)}><Download size={16}/> Descargar reglamento completo</a></div>
+      <iframe title="Vista previa del reglamento" src={url}/></section>}
+  </section>
+}

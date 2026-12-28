@@ -213,6 +213,14 @@ def test_native_ten_documents_and_batch(env, tmp_path, monkeypatch):
             declaration = (doc["id"], changed.json()["content"], selection["revision"], path)
         raw = client.get(url)
         assert raw.status_code == 200
+        from urllib.parse import unquote
+        filename = res.json()["filename"]
+        assert filename.endswith(".pdf")
+        assert ("Empresa de ejemplo" if code == "sworn_declaration" else dossier["person_name"]) in filename
+        assert filename in unquote(raw.headers["content-disposition"])
+        assert client.delete(ROOT + "/drafts/" + doc["id"] +
+            f"?expected_revision={selection['revision']}", headers=headers).status_code == 409
+        assert client.delete(path + f"?expected_revision={record['revision']}", headers=headers).status_code == 409
         with fitz.open(stream=raw.content, filetype="pdf") as pdf:
             all_text = normalize("NFKC", "".join(page.get_text() for page in pdf))
             assert "GALANT" not in all_text and "Empresa de ejemplo" in all_text
@@ -278,7 +286,12 @@ def test_native_ten_documents_and_batch(env, tmp_path, monkeypatch):
     response = client.post(path, headers=headers, json={"documents": batch})
     assert response.status_code == 200, response.text
     url = response.json()["url"]
-    with fitz.open(stream=client.get(url).content, filetype="pdf") as pdf:
+    from urllib.parse import unquote
+    packet = client.get(url)
+    assert packet.status_code == 200
+    assert response.json()["filename"] == "Paquete de documentos - " + dossier["person_name"] + ".pdf"
+    assert response.json()["filename"] in unquote(packet.headers["content-disposition"])
+    with fitz.open(stream=packet.content, filetype="pdf") as pdf:
         assert len(pdf) == pages
     assert len(list(tmp_path.rglob("*.pdf"))) == 11
     declaration_id, declaration_content, declaration_revision, declaration_path = declaration

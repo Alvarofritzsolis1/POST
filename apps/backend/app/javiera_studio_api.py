@@ -23,8 +23,10 @@ from .javiera_studio import (
     seed_content, status, studio_role, validate_design,
 )
 from .javiera_studio_models import JavieraStudioDraft, JavieraStudioFormatRevision
+from .javiera_filenames import document_filename, inline_disposition
 from .javiera_studio_catalog import catalog_reference, reference_row_provenance
-from .javiera_v166_models import JavieraLocalCompany, JavieraLocalDossier, JavieraLocalIssue, JavieraLocalPerson
+from .javiera_v166_models import (JavieraLocalCompany, JavieraLocalDossier, JavieraLocalIssue,
+                                 JavieraLocalPerson, JavieraLocalBatch, JavieraQualityCheck)
 from .models import AuditEvent, User, utcnow
 from .ops_models import Worksite, Contractor, ContractorWorksite, WorkerAssignment
 from .platform_models import ContractorDetails
@@ -257,6 +259,9 @@ def serialize(row):
             result["errors"].append(validation_message)
         else:
             _, _, rows, _ = parts
+            if content.values.get("event.hds_reference", "").strip():
+                result["warnings"] = [w for w in result["warnings"]
+                                      if not w.startswith("HDS pendiente de validación:")]
             source = (row.provenance.get("reference") or {}).get("source_rows", [])
             expected = sum(item["kind"] == "IRL" for item in source)
             if len(rows) < expected:
@@ -509,7 +514,16 @@ def get_drafts(ident: str, user: User = Depends(administrator), db: Session = De
         JavieraStudioDraft.org_id == user.org_id, JavieraStudioDraft.dossier_id == ident
     ).order_by(JavieraStudioDraft.updated_at.desc(), JavieraStudioDraft.id.desc())
       .offset(offset).limit(limit)).all()
-    return [serialize(row) for row in rows]
+    issued_draft_ids = {
+        (issue.snapshot or {}).get("draft") for issue in db.scalars(select(JavieraLocalIssue).where(
+            JavieraLocalIssue.org_id == user.org_id, JavieraLocalIssue.dossier_id == ident))
+    }
+    result = []
+    for row in rows:
+        document = serialize(row)
+        document["status"]["is_issued"] = row.id in issued_draft_ids
+        result.append(document)
+    return result
 
 
 def guided_document_links(db, dossier, code, values):
@@ -548,6 +562,10 @@ def guided_defaults(db, dossier, code, content):
     today = datetime.now(ZoneInfo("America/Santiago")).date().isoformat()
     values = content.values
     values["event.date"] = today
+    # Suggested planned date for a new IRL; a real date already recorded is
+    # preserved, and the existing chronological validation remains in force.
+    if code == "irl" and not values.get("event.effective_start_date"):
+        values["event.effective_start_date"] = today
     if code == "pts" and not values.get("event.pts_code"):
         # A newly assigned unique document ID is metadata, never a technical approval.
         values["event.pts_code"] = "PTS-" + uuid4().hex[:12].upper()
@@ -570,6 +588,7 @@ def guided_defaults(db, dossier, code, content):
                                      or suggested_equipment(studio_role(values.get("role"))))
     # Reusable prevention context is explicitly saved per company/site/role.
     # Never reuse an event date, signature, attendance or effective start.
+    # An explicitly configured instructor is a suggested responsible person, not proof of attendance.
     if code in {"irl", "pts", "induction", "pts_receipt"}:
         company = db.get(JavieraLocalCompany, dossier.company_id)
         if company and company.org_id == dossier.org_id and company.site_id == dossier.site_id:
@@ -582,6 +601,18 @@ def guided_defaults(db, dossier, code, content):
                     previous = profile.get(key)
                     if key in values and not values[key] and isinstance(previous, str) and previous.strip():
                         values[key] = previous
+                if code == "irl" and not values.get("event.instructor"):
+                    instructor = profile.get("event.instructor")
+                    if isinstance(instructor, str) and instructor.strip():
+                        values["event.instructor"] = instructor
+            if code == "irl" and not values.get("event.instructor"):
+                instructor = (company.details or {}).get("javiera_irl_instructor")
+                if isinstance(instructor, str) and instructor.strip():
+                    values["event.instructor"] = instructor
+    # The worksite is the broad area, not an invented floor or sector. A
+    # saved specific front (or explicit dossier value) always takes precedence.
+    if code == "irl" and not values.get("event.work_front"):
+        values["event.work_front"] = values.get("site.name", "")
     common = {"extra.employer_address", "extra.employer_city", "extra.employer_commune",
               "extra.employer_phone", "extra.employer_email", "extra.site_address",
               "extra.representative_name", "extra.representative_rut", "extra.representative_nationality",
@@ -779,7 +810,11 @@ def save_document_defaults(ident: str, payload: PreventionContextInput,
 @router.post("/drafts/{ident}/prevention-context")
 def save_prevention_context(ident: str, payload: PreventionContextInput,
                             user: User = Depends(administrator), db: Session = Depends(get_db)):
-    draft = owned(db, JavieraStudioDraft, ident, user)
+    draft = db.scalar(select(JavieraStudioDraft).where(
+        JavieraStudioDraft.id == ident, JavieraStudioDraft.org_id == user.org_id
+    ).with_for_update().execution_options(populate_existing=True))
+    if draft is None:
+        raise HTTPException(404, "Borrador no encontrado")
     if draft.revision != payload.expected_revision:
         raise HTTPException(409, "El borrador cambió. Guarda antes de reutilizar datos.")
     if draft.code != "irl":
@@ -797,7 +832,8 @@ def save_prevention_context(ident: str, payload: PreventionContextInput,
     role = studio_role(values.get("role"))
     if not role:
         raise HTTPException(422, "Selecciona el cargo del IRL.")
-    profile = {key: values[key].strip() for key in PREVENTION_CONTEXT_KEYS if values.get(key, "").strip()}
+    profile = {key: values[key].strip() for key in (*PREVENTION_CONTEXT_KEYS, "event.instructor")
+               if values.get(key, "").strip()}
     if not profile:
         raise HTTPException(422, "Completa los datos preventivos que quieras reutilizar.")
     details = dict(company.details or {})
@@ -805,10 +841,13 @@ def save_prevention_context(ident: str, payload: PreventionContextInput,
     profiles = dict(stored) if isinstance(stored, dict) else {}
     profiles[role] = profile
     details["javiera_prevention_profiles"] = profiles
+    if profile.get("event.instructor"):
+        details["javiera_irl_instructor"] = profile["event.instructor"]
     from .javiera_irl_dpr import PRODUCT, _split
     from .javiera_studio import SECTIONS
     section = next((b for b in content.blocks if b.section == SECTIONS["irl"][3]), None)
     hds_profiles = dict(details.get("javiera_hds_profiles") or {})
+    hds_profiles.pop(role, None)
     if section and values.get("event.hds_reference","").strip() and values.get("event.work_front","").strip():
         valid = False
         try:
@@ -821,6 +860,8 @@ def save_prevention_context(ident: str, payload: PreventionContextInput,
             hds_profiles[role] = {"text": section.text, "front": values["event.work_front"],
                                   "reference": values["event.hds_reference"],
                                   "sha256": (draft.provenance.get("reference") or {}).get("sha256")}
+    if role not in hds_profiles:
+        profile.pop("event.hds_reference", None)
     details["javiera_hds_profiles"] = hds_profiles
     company.details = details
     db.add(AuditEvent(org_id=user.org_id, user_id=user.id,
@@ -829,11 +870,76 @@ def save_prevention_context(ident: str, payload: PreventionContextInput,
     return {"saved": len(profile), "role": role}
 
 
+def locked_dossier(db, user, ident):
+    row = db.scalar(select(JavieraLocalDossier).where(
+        JavieraLocalDossier.id == ident, JavieraLocalDossier.org_id == user.org_id
+    ).with_for_update().execution_options(populate_existing=True))
+    if row is None:
+        raise HTTPException(404, "Ingreso no encontrado")
+    return row
+
+
+@router.delete("/drafts/{ident}")
+def delete_draft(ident: str, expected_revision: int = Query(..., ge=1),
+                 user: User = Depends(administrator), db: Session = Depends(get_db)):
+    row = owned(db, JavieraStudioDraft, ident, user)
+    locked_dossier(db, user, row.dossier_id)
+    row = db.scalar(select(JavieraStudioDraft).where(
+        JavieraStudioDraft.id == ident, JavieraStudioDraft.org_id == user.org_id
+    ).with_for_update().execution_options(populate_existing=True))
+    if row is None:
+        raise HTTPException(404, "Borrador no encontrado")
+    if row.revision != expected_revision:
+        raise HTTPException(409, "El borrador cambió. Recarga antes de eliminar.")
+    issues = db.scalars(select(JavieraLocalIssue).where(
+        JavieraLocalIssue.org_id == user.org_id, JavieraLocalIssue.dossier_id == row.dossier_id))
+    if any((issue.snapshot or {}).get("draft") == row.id for issue in issues):
+        raise HTTPException(409, "Este documento ya tiene una emisión. Se conserva su historial.")
+    db.delete(row)
+    db.add(AuditEvent(org_id=user.org_id, user_id=user.id, action="javiera.studio.deleted", resource_id=ident))
+    db.commit()
+    return {"deleted": True}
+
+
+@router.delete("/dossiers/{ident}")
+def delete_dossier(ident: str, expected_revision: int = Query(..., ge=1),
+                   user: User = Depends(administrator), db: Session = Depends(get_db)):
+    dossier = locked_dossier(db, user, ident)
+    if dossier.revision != expected_revision:
+        raise HTTPException(409, "El ingreso cambió. Recarga antes de eliminar.")
+    # Do not erase immutable issues, packages, quality history or operational identities.
+    for model in (JavieraLocalIssue, JavieraLocalBatch, JavieraQualityCheck):
+        if db.scalar(select(model.id).where(model.org_id == user.org_id,
+                     model.dossier_id == ident).limit(1)):
+            raise HTTPException(409, "Este ingreso tiene historial. No se puede eliminar.")
+    drafts = db.scalars(select(JavieraStudioDraft).where(
+        JavieraStudioDraft.org_id == user.org_id, JavieraStudioDraft.dossier_id == ident
+    ).order_by(JavieraStudioDraft.id).with_for_update()).all()
+    for row in drafts:
+        db.delete(row)
+    person_id = dossier.person_id
+    db.delete(dossier)
+    db.flush()
+    # A newly created documentary person with no other dossier can be removed.
+    # An imported worker is never removed and no operational table is written.
+    if person_id:
+        person = db.scalar(select(JavieraLocalPerson).where(
+            JavieraLocalPerson.id == person_id, JavieraLocalPerson.org_id == user.org_id
+        ).with_for_update())
+        if person and not person.source_worker_id and not db.scalar(
+            select(JavieraLocalDossier.id).where(JavieraLocalDossier.org_id == user.org_id,
+                JavieraLocalDossier.person_id == person_id).limit(1)):
+            db.delete(person)
+    db.add(AuditEvent(org_id=user.org_id, user_id=user.id, action="javiera.studio.dossier_deleted", resource_id=ident))
+    db.commit()
+    return {"deleted": True}
+
+
 @router.post("/dossiers/{ident}/drafts")
 def create(ident: str, payload: CreateDraft, user: User = Depends(administrator), db: Session = Depends(get_db)):
     if payload.code not in DOCUMENT_BY_CODE:
         raise HTTPException(422, "Tipo documental desconocido")
-    dossier = owned(db, JavieraLocalDossier, ident, user)
+    dossier = locked_dossier(db, user, ident)
     if payload.code == "sworn_declaration" and dossier.person_id:
         raise HTTPException(422, "La declaración de empresa sin trabajador exige un expediente de empresa separado")
     if payload.code != "sworn_declaration" and not dossier.person_id:
@@ -936,6 +1042,9 @@ def create(ident: str, payload: CreateDraft, user: User = Depends(administrator)
                         section = next((b for b in content.blocks if b.section == SECTIONS["irl"][3]), None)
                         if section:
                             section.text = saved_hds["text"]
+                            provenance["prevention_reused"] = all(
+                                content.values.get(key, "").strip()
+                                for key in (*PREVENTION_CONTEXT_KEYS, "event.instructor"))
             evidence = reference_row_provenance(payload.code, base_role, ref)
             if extra or evidence:
                 provenance["reference"] = {"role": studio_role(base_role), "revision": ref.get("revision"),
@@ -1008,7 +1117,7 @@ def pdf(ident: str, user: User = Depends(administrator), db: Session = Depends(g
     except (RuntimeError, ValueError) as exc:
         raise HTTPException(422, "No se pudo paginar el borrador; revisa la extensión y las tablas.") from exc
     return Response(content=raw, media_type="application/pdf", headers={
-        "Cache-Control": "no-store", "Content-Disposition": 'inline; filename="JAVIERA-borrador.pdf"'})
+        "Cache-Control": "no-store", "Content-Disposition": inline_disposition(document_filename(row.code, content.model_dump()))})
 
 
 class RegulationInput(BaseModel):
@@ -1051,7 +1160,7 @@ def regulation_pdf(ident: str, payload: RegulationInput, user: User = Depends(ad
     except ValueError:
         raise HTTPException(422, "Confirma que la empresa tiene menos de diez trabajadores y revisa los datos de portada.") from None
     return Response(raw, media_type="application/pdf", headers={
-        "Cache-Control": "no-store", "Content-Disposition": 'attachment; filename="Reglamento_Interno.pdf"'})
+        "Cache-Control": "no-store", "Content-Disposition": inline_disposition(document_filename("", {"title": "Reglamento interno", "values": {"employer.name": data["name"]}}), "attachment")})
 
 
 
