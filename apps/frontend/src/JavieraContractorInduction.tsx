@@ -326,7 +326,7 @@ export default function JavieraContractorInduction({siteId,onBack}:{siteId:strin
           <FileText size={16}/> Generar reglamento completo</button>
         {regulationUrl&&<div className="js-actions" role="status">
           <a href={regulationUrl} target="_blank" rel="noopener noreferrer"><Eye size={16}/> Abrir reglamento</a>
-          <a href={regulationUrl} download="Reglamento_Interno.pdf"><Download size={16}/> Descargar PDF</a>
+          <a href={regulationUrl} download="Reglamento_Interno.pdf"><Download size={16}/> Descargar reglamento completo</a>
         </div>}
       </fieldset>}
     </details>}
