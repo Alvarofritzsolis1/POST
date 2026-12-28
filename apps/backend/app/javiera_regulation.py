@@ -67,9 +67,9 @@ def _block(page, text, x, y, right, *, max_lines, size=11, fontname="helv", alig
 
 
 def _header(page, name):
-    _line(page, "CONTRATISTA", 85, 17, 527, size=9, fontname="tiro", align="right")
-    _block(page, name, 85, 29, 527, max_lines=5, size=11,
-           fontname="tiro", align="right")
+    _line(page, "CONTRATISTA", 85, 29, 527, size=9, fontname="tiro", align="right")
+    _block(page, name, 85, 42, 527, max_lines=5, size=11,
+           fontname="tiro", align="right", max_height=40)
 
 
 def _body_value(value, width, inline):

@@ -36,6 +36,7 @@ def test_regulation_preserves_every_body_page(values):
             assert not any(token in text for token in FIELDS)
             assert "XXXXX" not in text
             assert compact(values["name"]) in compact(text),index+1
+            assert compact(values["name"]) in compact(after.get_textbox(fitz.Rect(0, 18, after.rect.width, 90))), index+1
             if index:
                 area = fitz.Rect(0, 90, before.rect.width, before.rect.height)
                 expected = before.get_textbox(area).replace("[RAZON SOCIAL]", "")
