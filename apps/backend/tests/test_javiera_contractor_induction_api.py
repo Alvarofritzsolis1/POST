@@ -286,7 +286,8 @@ def test_full_regulation_from_contractor_without_worker(env):
     assert client.post(route, headers=headers, json={**payload, "site_id":"no-existe"}).status_code == 404
     response = client.post(route, headers=headers, json=payload)
     assert response.status_code == 200, response.text[:500]
-    assert response.headers["content-disposition"] == 'attachment; filename="Reglamento_Interno.pdf"'
+    from urllib.parse import unquote
+    assert unquote(response.headers["content-disposition"]).endswith("Reglamento interno - Empresa QA Reglamento.pdf")
     with fitz.open(stream=response.content,filetype="pdf") as doc:
         assert len(doc)==109
         assert all(payload["name"] in p.get_text() for p in doc)

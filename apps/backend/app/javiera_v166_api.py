@@ -24,6 +24,7 @@ from .config import settings
 from .db import get_db
 from .javiera_api import audit, by_org, pdf_for, template_data
 from .javiera_layout_api import latest_layout, make_pdf
+from .javiera_filenames import document_filename, inline_disposition
 from .javiera_logic import DOCUMENTS, DOCUMENT_BY_CODE, eligibility, normalize_cargo, render_tokens
 from .javiera_excel import DOC_SHEETS, LayoutError
 from .javiera_document_quality import QUALITY_REVISION, inspect_pdf, verify_irl_print_layout
@@ -1160,8 +1161,14 @@ def batch_pdf(ident: str, user: User = Depends(administrator), db: Session = Dep
                     raise LayoutError("El paquete histórico difiere de sus documentos originales")
     except (LayoutError, OSError, RuntimeError, ValueError, KeyError, HTTPException):
         raise HTTPException(409, "No se pudo comprobar la integridad del paquete. Revisa los documentos individuales.") from None
+    first = next((r.get("id") for r in row.results if r.get("ok") and r.get("id")), None)
+    individual = db.get(JavieraLocalIssue, first) if first else None
+    content = (individual.snapshot or {}).get("content") if individual and individual.org_id == user.org_id else {}
+    dossier = _dossier(db, user, row.dossier_id)
+    name = _dossier_dict(dossier, db, user)
+    filename = document_filename("", content, batch=True, fallback=name["person_name"] or name["company_name"])
     return Response(content=raw, media_type="application/pdf",
-                    headers={"Content-Disposition": 'inline; filename="JAVIERA-paquete.pdf"',
+                    headers={"Content-Disposition": inline_disposition(filename),
                              "Cache-Control": "no-store"})
 
 
@@ -1173,8 +1180,10 @@ def issued_pdf(ident: str, user: User = Depends(administrator), db: Session = De
             verify_irl_print_layout(path.read_bytes())
         except LayoutError as error:
             raise HTTPException(409, "El IRL histórico necesita regenerarse. " + str(error)) from None
+    doc = (row.snapshot or {}).get("content") or {}
+    name = _dossier_dict(_dossier(db, user, row.dossier_id), db, user)
     return FileResponse(path, media_type="application/pdf",
-                        filename="JAVIERA-" + row.code + ".pdf",
+                        filename=document_filename(row.code, doc, fallback=name["person_name"] or name["company_name"]),
                         content_disposition_type="inline", headers={"Cache-Control": "no-store"})
 
 

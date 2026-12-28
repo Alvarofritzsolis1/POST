@@ -340,3 +340,78 @@ def test_preview_before_save_and_role_override(env):
         assert bool(draft["provenance"]["format"]) == bool(role)
     content["style"]["accent"] = "red;background:url(x)"
     assert client.post(path + "/preview", headers=headers, json=content).status_code == 422
+
+
+def test_irl_automated_context_and_documentary_delete(env):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from sqlalchemy import select
+    from app.javiera_studio import SECTIONS
+    from app.javiera_v166_models import JavieraLocalPerson
+    from app.ops_models import Worker, WorkerAssignment
+    from test_platform import rut
+
+    client, sessions = env
+    headers = login(client, "a@example.cl")
+    firm, person, dossier, payload = setup_dossier(client, headers)
+    base = "/api/v1/javiera/v166"
+    path = ROOT + "/dossiers/" + dossier["id"] + "/drafts"
+    draft = client.post(path, headers=headers, json={"code": "irl", "guided": True}).json()
+    values = draft["content"]["values"]
+    today = datetime.now(ZoneInfo("America/Santiago")).date().isoformat()
+    assert values["event.date"] == values["event.effective_start_date"] == today
+    assert values["event.work_front"] == dossier["site_name"]
+    # No false compliance or invented instructor when configuration is absent.
+    for field in ("event.risk_matrix", "event.preventive_program", "event.instructor",
+                  "event.emergency_plan", "event.hds_reference"):
+        assert not values[field]
+    assert not draft["status"]["can_issue"]
+    values.update({
+        "event.instructor": "Persona QA, supervisión",
+        "event.risk_matrix": "MIPER QA rev. 1",
+        "event.preventive_program": "Programa QA rev. 2",
+        "event.emergency_plan": "Plan QA, alarma A, ruta A, punto A, contacto QA",
+        "event.hds_reference": "No aplica: ausencia confirmada en la faena sintética QA",
+    })
+    section = next(b for b in draft["content"]["blocks"] if b["section"] == SECTIONS["irl"][3])
+    section["text"] = "Sin productos ni sustancias aplicables: confirmado para tareas sintéticas QA."
+    saved = client.put(ROOT + "/drafts/" + draft["id"], headers=headers,
+                       json={"expected_revision": draft["revision"], "content": draft["content"]})
+    assert saved.status_code == 200, saved.text
+    saved = saved.json()
+    config = client.post(ROOT + "/drafts/" + draft["id"] + "/prevention-context",
+                         headers=headers, json={"expected_revision": saved["revision"]})
+    assert config.status_code == 200, config.text
+    assert config.json()["saved"] == 6
+    second = client.post(base + "/people", headers=headers, json={
+        "company_id": firm["id"], "origin": "new", "name": "Otra Persona QA", "rut": rut(10000123)})
+    assert second.status_code == 200, second.text
+    second = second.json()
+    payload["person_id"] = second["id"]
+    other = client.post(base + "/dossiers", headers=headers, json=payload)
+    assert other.status_code == 200, other.text
+    other = other.json()
+    other_path = ROOT + "/dossiers/" + other["id"]
+    added = client.post(other_path + "/drafts", headers=headers, json={"code": "irl", "guided": True})
+    assert added.status_code == 200, added.text
+    added = added.json()
+    for field in ("event.instructor", "event.work_front", "event.risk_matrix", "event.preventive_program",
+                  "event.emergency_plan", "event.hds_reference"):
+        assert added["content"]["values"][field] == values[field]
+    assert added["content"]["values"]["worker.name"] == second["name"]
+    assert not added["status"]["missing_fields"], added["status"]
+    assert any(b["text"] == section["text"] for b in added["content"]["blocks"] if b["kind"] == "text")
+    assert client.delete(ROOT + "/drafts/" + added["id"] + "?expected_revision=999", headers=headers).status_code == 409
+    outside = login(client, "outside@example.cl")
+    assert client.delete(other_path + "?expected_revision=1", headers=outside).status_code == 404
+    headers = login(client, "a@example.cl")
+    with sessions() as db:
+        counts = [len(db.scalars(select(x)).all()) for x in (Worker, WorkerAssignment)]
+    assert client.delete(ROOT + "/drafts/" + added["id"] + "?expected_revision=1", headers=headers).status_code == 200
+    assert client.get(other_path + "/drafts", headers=headers).json() == []
+    assert client.delete(other_path + "?expected_revision=1", headers=headers).status_code == 200
+    assert client.get(base + "/dossiers/" + other["id"], headers=headers).status_code == 404
+    with sessions() as db:
+        assert db.get(JavieraLocalPerson, second["id"]) is None
+        assert db.get(JavieraLocalPerson, person["id"]) is not None
+        assert [len(db.scalars(select(x)).all()) for x in (Worker, WorkerAssignment)] == counts

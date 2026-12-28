@@ -607,13 +607,27 @@ def main():
             expect(download).to_be_visible()
             with page.expect_download() as actual:
                 download.click()
+            assert actual.value.suggested_filename.startswith("Inducción de empresa contratista - ")
+            assert "CONSTRUCTORA SERVICIOS" in actual.value.suggested_filename
             actual.value.save_as(args.output/"studio-induccion-2026-descarga.pdf")
             assert (args.output/"studio-induccion-2026-descarga.pdf").read_bytes()==long_bytes
             checks["native_induction_long_values_download"] = "PASS"
-            studio(page).locator(".js-induction-regulation summary").click()
+            expect(studio(page).get_by_role("button",name="Generar reglamento completo")).to_have_count(0)
+            studio(page).get_by_role("button",name="Volver",exact=True).click()
+            studio(page).get_by_role("button",name=re.compile("^Reglamento interno de empresa")).click()
+            expect(studio(page).get_by_role("heading",name="Reglamento interno de empresa",exact=True)).to_be_visible()
+            studio(page).get_by_label("Obra",exact=True).select_option(site["id"])
             button=studio(page).get_by_role("button",name="Generar reglamento completo")
             expect(button).to_be_disabled()
-            studio(page).get_by_label("Organismo administrador Ley 16.744",exact=True).fill("Organismo QA")
+            for label,value in {
+                "Razón social":long_company,
+                "RUT empresa":company_inputs["RUT empresa"],
+                "Especialidad":long_specialty,
+                "Dirección de la empresa":company_inputs["Dirección de la empresa"],
+                "Correo electrónico":company_inputs["Correo electrónico"],
+                "Organismo administrador Ley 16.744":"Organismo QA",
+            }.items():
+                studio(page).get_by_label(label,exact=True).fill(value)
             studio(page).get_by_label(re.compile("Confirmo que la empresa tiene menos de diez")).check()
             with page.expect_response(lambda r:r.request.method=="POST" and
                                       urlparse(r.url).path.endswith("/contractor-induction/regulation/pdf")) as regulation:
@@ -627,6 +641,7 @@ def main():
                 rules[0].get_pixmap(matrix=fitz.Matrix(1.5,1.5)).save(args.output/"studio-reglamento-portada.png")
             with page.expect_download() as rules_download:
                 studio(page).get_by_role("link",name="Descargar reglamento completo").click()
+            assert rules_download.value.suggested_filename.startswith("Reglamento interno - ")
             rules_download.value.save_as(args.output/"studio-reglamento-interno.pdf")
             assert (args.output/"studio-reglamento-interno.pdf").read_bytes()==regulation_bytes
             checks["contractor_regulation_complete_109_pages_download"]="PASS"
@@ -655,6 +670,7 @@ def main():
                 studio(page).get_by_role("button", name="Preparar documentos", exact=True).click()
             assert created.value.status == 200, created.value.text()[:1000]
             expect(page.locator(".js-context").get_by_text(wizard_name, exact=True)).to_be_visible(timeout=15000)
+            expect(studio(page).get_by_role("button",name="Preparar reglamento",exact=True)).to_have_count(0)
             rec = created.value.json()
             assert rec["person_name"] == wizard_name
             # All prepared formats use the selected worksite's saved profile.
@@ -670,6 +686,85 @@ def main():
             assert call(context, base, "/ops/contractors" + site_param) == before_contractors
             assert call(context, base, "/ops/workers" + site_param) == before_workers
             checks["actual_new_documentary_wizard_no_operational_writes"] = "PASS"
+            # Discard only private drafts / documentary intake, never the roster.
+            page.once("dialog",lambda dialog:dialog.accept())
+            with page.expect_response(lambda r:r.request.method=="DELETE" and "/studio/drafts/" in r.url) as removed:
+                studio(page).get_by_role("button",name="Eliminar borrador",exact=True).click()
+            assert removed.value.status==200,removed.value.text()
+            expect(studio(page).get_by_role("button",name="Eliminar ingreso",exact=True)).to_be_enabled()
+            page.once("dialog",lambda dialog:dialog.accept())
+            with page.expect_response(lambda r:r.request.method=="DELETE" and "/studio/dossiers/" in r.url) as removed_intake:
+                studio(page).get_by_role("button",name="Eliminar ingreso",exact=True).click()
+            assert removed_intake.value.status==200,removed_intake.value.text()
+            expect(studio(page).get_by_role("heading",name="Genera tus documentos",exact=True)).to_be_visible()
+            call(context,base,LEGACY+"/dossiers/"+rec["id"],status=404)
+            people=call(context,base,LEGACY+"/sources?site_id="+site["id"]+"&company_id="+rec["company_id"])["people"]
+            assert not any(person["id"]==rec["person_id"] for person in people)
+            assert call(context,base,"/ops/workers"+site_param)==before_workers
+            checks["delete_unissued_draft_and_local_intake_without_operational_writes"]="PASS"
+
+            # Prepare the one-time configuration for a synthetic company/site/role.
+            role_irl="CARPINTERO"
+            initial_person=call(context,base,LEGACY+"/people","POST",{
+                "company_id":rec["company_id"],"origin":"new","name":"QA CONFIG "+suffix,
+                "rut":rut(22000000+int(suffix,16)%999999)})
+            initial_dossier=call(context,base,LEGACY+"/dossiers","POST",{
+                "site_id":site["id"],"company_id":rec["company_id"],"person_id":initial_person["id"],
+                "relationship":"contractor","selected_codes":["irl"],"shared":{"role":role_irl},"document_data":{}})
+            initial_irl=call(context,base,STUDIO+"/dossiers/"+initial_dossier["id"]+"/drafts","POST",{"code":"irl","guided":True})
+            auto=initial_irl["content"]["values"]
+            today=datetime.now(ZoneInfo("America/Santiago")).date().isoformat()
+            assert auto["event.effective_start_date"]==today and auto["event.work_front"]==site["name"]
+            assert not auto["event.risk_matrix"] and not auto["event.instructor"]
+            initial_irl["content"]["values"].update({
+                "event.instructor":"Responsable QA, supervisión",
+                "event.risk_matrix":"MIPER sintética QA rev. 1",
+                "event.preventive_program":"Programa sintético QA rev. 1",
+                "event.emergency_plan":"Plan sintético QA, alarma A, ruta A, punto de encuentro A, contacto QA",
+                "event.hds_reference":"No aplica: ausencia confirmada para tareas sintéticas QA"})
+            for block in initial_irl["content"]["blocks"]:
+                if block["section"]=="Productos, sustancias y fichas de seguridad":
+                    block["text"]="Sin productos ni sustancias aplicables: confirmado para tareas sintéticas QA."
+            initial_saved=call(context,base,STUDIO+"/drafts/"+initial_irl["id"],"PUT",{
+                "expected_revision":initial_irl["revision"],"content":initial_irl["content"]})
+            call(context,base,STUDIO+"/drafts/"+initial_irl["id"]+"/prevention-context","POST",{"expected_revision":initial_saved["revision"]})
+
+            # Real browser: new worker, same company/site/role, no repeated preventive fields.
+            studio(page).get_by_role("button",name=re.compile("^Trabajador nuevo")).click()
+            studio(page).locator(".js-doc-grid label").filter(has=page.get_by_text("Información de riesgos laborales",exact=True)).locator("input[type=checkbox]").check()
+            studio(page).get_by_role("button",name="Continuar (1)",exact=True).click()
+            studio(page).get_by_label("Obra",exact=True).select_option(site["id"])
+            studio(page).get_by_label("Empresa",exact=True).select_option("documentary:"+rec["company_id"])
+            worker_name="QA IRL AUTO "+suffix
+            studio(page).get_by_label("Nombre completo",exact=True).fill(worker_name)
+            studio(page).get_by_label("RUT trabajador",exact=True).fill(rut(23000000+int(suffix,16)%999999))
+            studio(page).get_by_placeholder("Ej. Carpintero",exact=True).fill("CARPINTERO")
+            studio(page).locator(".js-role-grid label").filter(has=page.get_by_text(role_irl,exact=True)).get_by_role("radio").check()
+            with page.expect_response(lambda r:r.request.method=="POST" and urlparse(r.url).path==API_PREFIX+LEGACY+"/dossiers") as irl_dossier:
+                studio(page).get_by_role("button",name="Preparar documentos",exact=True).click()
+            assert irl_dossier.value.status==200,irl_dossier.value.text()
+            irl_id=irl_dossier.value.json()["id"]
+            expect(studio(page).get_by_role("heading",name="Información de riesgos laborales",exact=True)).to_be_visible()
+            expect(studio(page).get_by_role("heading",name="Reglamento interno de higiene y seguridad",exact=True)).to_have_count(0)
+            expect(studio(page).get_by_role("button",name="Preparar reglamento",exact=True)).to_have_count(0)
+            irl_drafts=call(context,base,STUDIO+"/dossiers/"+irl_id+"/drafts")
+            assert len(irl_drafts)==1
+            actual_irl=irl_drafts[0]
+            assert not actual_irl["status"]["missing_fields"],actual_irl["status"]
+            assert actual_irl["status"]["can_issue"],actual_irl["status"]
+            assert actual_irl["content"]["values"]["event.instructor"]=="Responsable QA, supervisión"
+            assert not studio(page).locator(".js-work .js-form-label.pending").count()
+            page.screenshot(path=str(args.output/"studio-irl-automatico.png"),full_page=True)
+            with page.expect_download() as irl_download:
+                studio(page).get_by_role("button",name="Emitir y descargar PDF",exact=True).click()
+            assert irl_download.value.suggested_filename=="IRL - CARPINTERO - "+worker_name+".pdf"
+            irl_download.value.save_as(args.output/"studio-irl-automatico.pdf")
+            with fitz.open(args.output/"studio-irl-automatico.pdf") as output:
+                assert len(output)>1 and worker_name in "".join(p.get_text() for p in output)
+            expect(studio(page).get_by_role("button",name="Eliminar ingreso",exact=True)).to_have_count(0)
+            call(context,base,STUDIO+"/drafts/"+actual_irl["id"]+"?expected_revision="+str(actual_irl["revision"]),"DELETE",status=409)
+            call(context,base,STUDIO+"/dossiers/"+irl_id+"?expected_revision=1","DELETE",status=409)
+            checks["irl_automatic_context_and_named_pdf_protected_history"]="PASS"
             assert not report["console_errors"], report["console_errors"]
             assert not report["server_errors"], report["server_errors"]
             report["status"] = "PASS"

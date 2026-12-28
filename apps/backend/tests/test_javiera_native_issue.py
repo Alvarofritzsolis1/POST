@@ -213,6 +213,14 @@ def test_native_ten_documents_and_batch(env, tmp_path, monkeypatch):
             declaration = (doc["id"], changed.json()["content"], selection["revision"], path)
         raw = client.get(url)
         assert raw.status_code == 200
+        from urllib.parse import unquote
+        filename = res.json()["filename"]
+        assert filename.endswith(".pdf")
+        assert ("Empresa de ejemplo" if code == "sworn_declaration" else dossier["person_name"]) in filename
+        assert filename in unquote(raw.headers["content-disposition"])
+        assert client.delete(ROOT + "/drafts/" + doc["id"] +
+            f"?expected_revision={selection['revision']}", headers=headers).status_code == 409
+        assert client.delete(path + f"?expected_revision={record['revision']}", headers=headers).status_code == 409
         with fitz.open(stream=raw.content, filetype="pdf") as pdf:
             all_text = normalize("NFKC", "".join(page.get_text() for page in pdf))
             assert "GALANT" not in all_text and "Empresa de ejemplo" in all_text

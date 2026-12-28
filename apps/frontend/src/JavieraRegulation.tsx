@@ -1,3 +1,4 @@
+import {pdfName} from "./javiera-pdf-name";
 import {useState} from "react";
 import {request,requestResponse} from "./api";
 
@@ -28,7 +29,7 @@ export default function JavieraRegulation({dossier,disabled}:{dossier:string;dis
       })});
       if(!response.headers.get("Content-Type")?.includes("application/pdf"))throw new Error("La respuesta no contiene el PDF.");
       const url=URL.createObjectURL(await response.blob());
-      const a=document.createElement("a");a.href=url;a.download="Reglamento_Interno.pdf";a.click();
+      const a=document.createElement("a");a.href=url;a.download=pdfName("Reglamento interno",data.name);a.click();
       window.setTimeout(()=>URL.revokeObjectURL(url),60000);
     }catch(e){setError(e instanceof Error?e.message:"No se pudo generar el reglamento.")}
     finally{setBusy(false)}

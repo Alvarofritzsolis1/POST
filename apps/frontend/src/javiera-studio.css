@@ -98,7 +98,12 @@
 .js-induction-preview a{font-size:13px;font-weight:650;padding:9px 12px;border-radius:7px;text-decoration:none}
 .js-induction-preview a.js-induction-download{color:white;background:#126852}
 .js-induction-preview iframe{display:block;width:100%;height:min(72vh,850px);min-height:420px;border:1px solid var(--j-line);border-radius:8px;margin-top:12px;background:white}
-.js-induction-regulation{margin-top:14px;box-shadow:none}
-.js-induction-regulation .js-fieldset{display:grid;gap:10px}
-.js-induction-regulation .js-fieldset>button{justify-self:start}
 @media(max-width:760px){.js-induction-head h1{max-width:100%;font-size:21px}.js-induction-head{align-items:flex-start}.js-induction-action{position:static}.js-induction-action button{width:100%}.js-induction-preview iframe{height:65vh;min-height:300px}}
+
+/* Unfinished data are not failures. Destructive actions are explicit. */
+.js-studio .js-pending:not(.invalid){color:#805512;background:#fffaf0;border-color:#e5cb94}
+.js-studio .js-count.amber{color:#805512;background:#fff4dd}
+.js-studio button.js-delete-draft{color:#9d2837;border-color:#e8cdd1;margin-block:4px}
+.js-irl-config{flex-wrap:wrap;align-items:center;gap:8px}
+.js-irl-config>span{font-size:12px;color:var(--j-muted)}
+.js-studio .js-pending-count{color:#805512;background:#fff4dd}

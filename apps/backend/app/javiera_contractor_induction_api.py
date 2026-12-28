@@ -12,6 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .db import get_db
+from .javiera_filenames import document_filename, inline_disposition
 from .javiera_contractor_induction import FIELDS, InductionDataError, render_contractor_induction
 from .javiera_logic import rut_valid
 from .javiera_v166_models import JavieraLocalCompany
@@ -366,7 +367,7 @@ def contractor_regulation(payload: ContractorRegulationInput, user: User = Depen
         raise HTTPException(422, str(exc)) from None
     return Response(content=result, media_type="application/pdf", headers={
         "Cache-Control": "no-store",
-        "Content-Disposition": 'attachment; filename="Reglamento_Interno.pdf"'})
+        "Content-Disposition": inline_disposition(document_filename("", {"title": "Reglamento interno", "values": {"employer.name": company["name"]}}), "attachment")})
 
 
 @router.post("/pdf")
@@ -398,6 +399,6 @@ def pdf(payload: InductionInput, user: User = Depends(administrator), db: Sessio
         raise HTTPException(422, str(exc)) from None
     return Response(content=result, media_type="application/pdf", headers={
         "Cache-Control": "no-store",
-        "Content-Disposition": 'inline; filename="JAVIERA-Induccion-Contratista-2026.pdf"'})
+        "Content-Disposition": inline_disposition(document_filename("induction", {"title": "Inducción de empresa contratista", "values": {"employer.name": company["name"]}}))})
 
 

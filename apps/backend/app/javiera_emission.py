@@ -16,6 +16,7 @@ from .javiera_records import _file, _locked_dossier, audit
 from .javiera_studio import Content, render_document, studio_role
 from .javiera_studio_api import check_identity, party_errors, pts_receipt_values, serialize, snapshot
 from .javiera_studio_models import JavieraStudioDraft
+from .javiera_filenames import document_filename
 from .javiera_v166_models import JavieraLocalCompany, JavieraLocalDossier, JavieraLocalIssue, JavieraLocalBatch
 from .ops_models import WorkerAssignment
 from .models import User
@@ -111,6 +112,7 @@ def issue(ident: str, order: Order, user: User = Depends(administrator), db: Ses
     folder = settings().document_dir / user.org_id / "javiera-v166" / dossier.id
     created = []
     results = []
+    filename = ""
 
     def store(raw):
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -128,6 +130,8 @@ def issue(ident: str, order: Order, user: User = Depends(administrator), db: Ses
                 if row.revision != revision:
                     raise HTTPException(409, "El documento cambió. Actualiza antes de emitir.")
                 content = validate(db, user, row, dossier)
+                if not filename:
+                    filename = document_filename(row.code, content.model_dump(), batch=len(wanted) > 1)
                 # Preserve prior PDF snapshots. The updated renderer gets a distinct folio.
                 edition = "/formatos-faena-2"
                 uid = str(uuid5(NAMESPACE_URL, f"javiera/{user.org_id}/{key}/{revision}{edition}"))
@@ -168,4 +172,4 @@ def issue(ident: str, order: Order, user: User = Depends(administrator), db: Ses
         if isinstance(exc, (RuntimeError, ValueError)):
             raise HTTPException(422, "No se pudo imprimir el contenido completo. Comprueba las tablas y los textos.") from exc
         raise
-    return {"url": "/api/v1/javiera/v166/" + target + "/pdf", "documents": results}
+    return {"url": "/api/v1/javiera/v166/" + target + "/pdf", "documents": results, "filename": filename}

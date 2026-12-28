@@ -1,3 +1,4 @@
+import {pdfName} from "./javiera-pdf-name";
 import {useEffect, useId, useState} from "react";
 import {ArrowLeft, FileText, Download, Eye, Pencil, Save, CheckCircle2} from "lucide-react";
 import {ApiError, request, requestResponse} from "./api";
@@ -45,10 +46,6 @@ export default function JavieraContractorInduction({siteId,onBack}:{siteId:strin
   const [specialMode,setSpecialMode]=useState<SpecialMode>("manual");
   const [specialName,setSpecialName]=useState("");
   const [specialRut,setSpecialRut]=useState("");
-  const [regulationOpen,setRegulationOpen]=useState(false);
-  const [regulationAdministrator,setRegulationAdministrator]=useState("");
-  const [regulationConfirmed,setRegulationConfirmed]=useState(false);
-  const [regulationUrl,setRegulationUrl]=useState("");
 
   const selected=sources.contractors.find(c=>c.id===contractor);
   const companyDirty=!url&&fields.some(([key])=>values[key]!==recovered[key]);
@@ -74,8 +71,6 @@ export default function JavieraContractorInduction({siteId,onBack}:{siteId:strin
     ...(dateInvalid?["contract_start"]:[]),...specialPending];
   const requiresSiteSave=siteFormOpen&&siteDirty;
   const ready=pending.length===0&&(siteReady||canSaveSite)&&!siteConflict;
-  const regulationComplete=!!site&&(["name","rut","specialty","address","email"] as Field[])
-    .every(key=>!inductionFieldProblem(key,values[key]));
   const filtered=filterContractors(sources.contractors,query,contractor);
 
   function clearResult(){setUrl("");setError("");}
@@ -103,7 +98,6 @@ export default function JavieraContractorInduction({siteId,onBack}:{siteId:strin
     let active=true;
     setValues(empty());setRecovered(empty());setShowAll(false);setPaste(null);setUrl("");setAttempted(false);
     setSpecialMode("manual");setSpecialName("");setSpecialRut("");setContractStart(formatChileDate(todayChile()));
-    setRegulationOpen(false);setRegulationAdministrator("");setRegulationConfirmed(false);setRegulationUrl("");
     if(!site||!contractor){setLoadingContractor(false);return}
     setLoadingContractor(true);setError("");
     request<Defaults>(endpoint+"/defaults?site_id="+encodeURIComponent(site)+"&contractor_id="+encodeURIComponent(contractor))
@@ -124,8 +118,6 @@ export default function JavieraContractorInduction({siteId,onBack}:{siteId:strin
   },[site,contractor]);
 
   useEffect(()=>()=>{if(url)URL.revokeObjectURL(url)},[url]);
-  useEffect(()=>()=>{if(regulationUrl)URL.revokeObjectURL(regulationUrl)},[regulationUrl]);
-  useEffect(()=>{setRegulationUrl("")},[values,regulationAdministrator,regulationConfirmed]);
 
   function focusPending(key:string){
     setAttempted(true);
@@ -189,19 +181,6 @@ export default function JavieraContractorInduction({siteId,onBack}:{siteId:strin
     finally{setBusy(false)}
   }
 
-  async function generateRegulation(){
-    if(!regulationComplete||!regulationAdministrator.trim()||!regulationConfirmed||busy||loading||loadingContractor)return;
-    setBusy(true);setError("");setRegulationUrl("");
-    try{
-      const {name,rut,specialty,address,email}=values;
-      const response=await requestResponse(endpoint+"/regulation/pdf",{method:"POST",
-        body:JSON.stringify({site_id:site,contractor_id:contractor||null,name,rut,specialty,address,email,
-          administrator:regulationAdministrator,fewer_than_ten:regulationConfirmed})});
-      if(!response.headers.get("Content-Type")?.includes("application/pdf"))throw new Error("No se recibió el reglamento PDF.");
-      setRegulationUrl(URL.createObjectURL(await response.blob()));
-    }catch(e){setError(message(e))}
-    finally{setBusy(false)}
-  }
   const setWorksite=(key:keyof SiteData,value:string)=>{setSiteDraft(old=>({...old,[key]:value}));clearResult()};
   const changeField=(key:Field,value:string)=>{setValues(old=>({...old,[key]:value}));clearResult()};
   function applyPaste(){
@@ -315,26 +294,9 @@ export default function JavieraContractorInduction({siteId,onBack}:{siteId:strin
     {url&&<section className="js-induction-preview">
       <div className="js-work-head"><h2><CheckCircle2 size={18}/> Inducción lista</h2><div className="js-inline">
         <a href={url} target="_blank" rel="noopener noreferrer"><Eye size={16}/> Abrir PDF</a>
-        <a className="js-induction-download" href={url} download="JAVIERA-Induccion-Contratista-2026.pdf"><Download size={16}/> Descargar PDF</a>
+        <a className="js-induction-download" href={url} download={pdfName("Inducción de empresa contratista",values.name)}><Download size={16}/> Descargar PDF</a>
       </div></div>
       <iframe title="Vista previa de inducción" src={url}/>
     </section>}
-    {currentSite&&!loading&&<details className="js-panel js-induction-regulation" open={regulationOpen}
-      onToggle={e=>setRegulationOpen(e.currentTarget.open)}>
-      <summary>Reglamento interno (empresas con menos de 10 trabajadores)</summary>
-      {regulationOpen&&<fieldset className="js-fieldset" disabled={busy||loadingContractor}>
-        {!regulationComplete&&<p className="js-pending-note">Completa los datos de empresa.</p>}
-        <label className="js-form-label">Organismo administrador Ley 16.744
-          <input value={regulationAdministrator} maxLength={240} onChange={e=>setRegulationAdministrator(e.target.value)}/></label>
-        <label className="js-checkbox"><input type="checkbox" checked={regulationConfirmed} onChange={e=>setRegulationConfirmed(e.target.checked)}/>
-          Confirmo que la empresa tiene menos de diez trabajadores y que este reglamento le corresponde.</label>
-        <button type="button" className="primary" disabled={!regulationComplete||!regulationAdministrator.trim()||!regulationConfirmed} onClick={()=>void generateRegulation()}>
-          <FileText size={16}/> Generar reglamento completo</button>
-        {regulationUrl&&<div className="js-actions" role="status">
-          <a href={regulationUrl} target="_blank" rel="noopener noreferrer"><Eye size={16}/> Abrir reglamento</a>
-          <a href={regulationUrl} download="Reglamento_Interno.pdf"><Download size={16}/> Descargar reglamento completo</a>
-        </div>}
-      </fieldset>}
-    </details>}
   </section>;
 }

@@ -3,7 +3,7 @@ import {request} from "./api";
 
 type Identity={id:string;name:string;rut:string;role?:string;origin:"operational"|"documentary"};
 type Sources={sites:{id:string;name:string}[];site_context?:{site_address?:string;principal_company?:string;principal_rut?:string};companies:Identity[];operational_companies:Identity[];people:Identity[];operational_people:Identity[]};
-type Dossier={id:string;company_name:string;person_name:string|null;site_name:string;shared?:{role?:string}};
+type Dossier={id:string;revision:number;company_name:string;person_name:string|null;site_name:string;shared?:{role?:string}};
 const path="/javiera/v166";
 const empty:Sources={sites:[],companies:[],operational_companies:[],people:[],operational_people:[]};
 const post=<T,>(endpoint:string,data:unknown)=>request<T>(path+endpoint,{method:"POST",body:JSON.stringify(data)});
@@ -75,7 +75,7 @@ export default function JavieraStudioNewDossier({selected,needsRole,roles,onOpen
       if(existing.found&&existing.dossier){
         const d=existing.dossier;
         if(registered){if((parent||principal||parentRut||principalRut||relationship==="subcontractor")&&!window.confirm("La ficha existente conserva su relación contractual y mandante. ¿Continuar con esos datos?"))return;onOpen(d,role);return;}
-        if(window.confirm("Ya existe una ficha para este trabajador. ¿Reutilizarla con sus datos guardados?"))onOpen(d,role);
+        onOpen(d,role);
         return;
       }
       const created=await post<Dossier>("/dossiers",{site_id:site,company_id:company.id,person_id:person?.id||null,relationship,
