@@ -19,6 +19,7 @@ class Evidence(unittest.TestCase):
         nodes = [f"{i}.py::case" for i in range(COUNT)]
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp)
+            (folder / "inventory.json").write_text(json.dumps(nodes))
             for i, node in enumerate(nodes):
                 data = dict(index=i, inventory=nodes, finished=[node], sha="abc", subtests=0,
                             status=0, results={node: "passed"}, seconds={})

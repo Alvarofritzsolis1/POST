@@ -7,6 +7,9 @@ for image in "$@"; do
     sha256sum -c "$image.sha256"
     zstd -dc "$image.tar.zst" | docker load
     tag="galant-ci-$image"
-    test "$(docker image inspect "$tag" --format '{{.Id}}')" = "$(cat "$image.id")"
-    test "$(docker image inspect "$tag" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$GITHUB_SHA"
+    actual="$(docker image inspect "$tag" --format '{{.Id}}')"
+    expected="$(cat "$image.id")"
+    [[ "$actual" == "$expected" ]] || { echo "Image ID mismatch for $image, $actual != $expected" >&2; exit 1; }
+    revision="$(docker image inspect "$tag" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')"
+    [[ "$revision" == "$GITHUB_SHA" ]] || { echo "Wrong revision for $image" >&2; exit 1; }
 done

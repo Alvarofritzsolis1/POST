@@ -60,8 +60,8 @@ jobs:
     name: Desplegar GALANT con respaldo y rollback
     needs: [comprobar_version, pruebas]
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.comprobar_version.outputs.deploy == 'true' && needs.pruebas.result == 'success' && needs.comprobar_version.outputs.manual_required == 'false' }}
-    runs-on: ubuntu-latest
-    # Builds, model downloads, restore validation and rollback need time on CPU VPS.
+    runs-on: ubuntu-24.04
+    # Preserve headroom for transfers, restore verification and recovery.
     timeout-minutes: 90
 
     # Configure aquí los revisores obligatorios si el plan de GitHub lo permite.
@@ -72,12 +72,13 @@ jobs:
       VPS_HOST: ${{ secrets.VPS_HOST || vars.VPS_HOST || '89.117.144.140' }}
       VPS_USER: ${{ secrets.VPS_USER || vars.VPS_USER || 'root' }}
       VPS_PORT: ${{ secrets.VPS_PORT || vars.VPS_PORT || '22' }}
-      VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
-      VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
       DEPLOY_SHA: ${{ github.sha }}
 
     steps:
       - name: Comprobar autorización y configuración SSH
+        env:
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -102,7 +103,30 @@ jobs:
           }
           exit "$missing"
 
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {persist-credentials: false}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: candidate-*
+          path: ${{ runner.temp }}/candidate
+          merge-multiple: true
+      - name: Comprobar el SHA de integración y cargar candidatos verificados
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          test "$(git rev-parse HEAD)" = "$DEPLOY_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$DEPLOY_SHA"
+          bash scripts/load_candidate.sh backend frontend cpu-lora cpu-2b
+      - name: Promover por digest solo a paquetes privados existentes
+        id: images
+        env:
+          GH_TOKEN: ${{ secrets.GALANT_REGISTRY_TOKEN }}
+        run: bash scripts/publish_candidate.sh
       - name: Preparar clave SSH y host conocido
+        env:
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -113,9 +137,12 @@ jobs:
           ssh-keygen -y -f "$RUNNER_TEMP/galant_vps_key" > /dev/null
 
       - name: Actualizar VPS usando commit exacto y respaldo verificado
+        env:
+          MANIFEST: ${{ steps.images.outputs.manifest }}
         shell: bash
         run: |
           set -Eeuo pipefail
+          [[ "$MANIFEST" =~ ^[a-zA-Z0-9+/]+={0,2}$ ]]
           ssh_port="${VPS_PORT:-22}"
           ssh -i "$RUNNER_TEMP/galant_vps_key" \
             -o BatchMode=yes \
@@ -127,9 +154,10 @@ jobs:
             -o ServerAliveCountMax=6 \
             -p "$ssh_port" \
             "$VPS_USER@$VPS_HOST" \
-            "bash -s -- '$DEPLOY_SHA'" <<'REMOTE'
+            "bash -s -- '$DEPLOY_SHA' '$MANIFEST'" <<'REMOTE'
           set -Eeuo pipefail
           target_ref="$1"
+          export GALANT_IMAGE_MANIFEST="$2"
           [[ "$target_ref" =~ ^[0-9a-f]{40}$ ]] || exit 64
           cd /opt/galant-post
           # Si main cambió después del clic, detener antes de modificar el VPS.
@@ -144,7 +172,7 @@ jobs:
           trap 'rm -f -- "$bootstrap_script"' EXIT
           git show "${target_ref}:scripts/update-preview.sh" > "$bootstrap_script"
           # Incluye respaldo PostgreSQL + PDF, restauración aislada, migraciones,
-          # reconstrucción de contenedores, health check y rollback de código.
+          # descarga por digest, health check y rollback de código.
           export GALANT_REQUIRE_MAIN_SHA=yes
           GALANT_DEPLOY_DIR=/opt/galant-post bash "$bootstrap_script" "$target_ref"
           REMOTE

@@ -71,41 +71,26 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with: {persist-credentials: false}
-      - name: Reproducir permisos del checkout restringido del VPS
-        run: chmod -R go-rwx apps/backend/app
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
-      - name: Compilar una vez por candidato
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8
-        env:
-          DOCKER_BUILD_RECORD_UPLOAD: false
+      - uses: ./.github/actions/candidate
         with:
-          context: .
+          image: ${{ matrix.image }}
           file: ${{ matrix.file }}
-          load: true
-          tags: galant-ci-${{ matrix.image }}
-          labels: org.opencontainers.image.revision=${{ github.sha }}
-          build-args: SOURCE_COMMIT=${{ github.sha }}
-          cache-from: type=gha,scope=galant-${{ matrix.image }}
-          cache-to: type=gha,scope=galant-${{ matrix.image }},mode=max
-          pull: true
-      - name: Identificar y comprimir candidato
-        env:
-          IMAGE: ${{ matrix.image }}
-        run: |
-          set -Eeuo pipefail
-          mkdir "$RUNNER_TEMP/candidate"
-          cd "$RUNNER_TEMP/candidate"
-          docker image inspect "galant-ci-$IMAGE" --format '{{.Id}}' | tee "$IMAGE.id"
-          docker save "galant-ci-$IMAGE" | zstd -T2 -3 > "$IMAGE.tar.zst"
-          sha256sum "$IMAGE.tar.zst" > "$IMAGE.sha256"
-          docker system df
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+  supervisors:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {image: cpu-lora, file: infrastructure/Dockerfile.cpu-lora}
+          - {image: cpu-2b, file: infrastructure/Dockerfile.cpu-2b-probe}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {persist-credentials: false}
+      - uses: ./.github/actions/candidate
         with:
-          name: candidate-${{ matrix.image }}
-          path: ${{ runner.temp }}/candidate/
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 1
+          image: ${{ matrix.image }}
+          file: ${{ matrix.file }}
   backend_shard:
     needs: images
     runs-on: ubuntu-24.04
@@ -113,7 +98,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
     services:
       postgres:
         # GitHub starts service containers before the job's shell steps.
@@ -191,11 +176,13 @@ jobs:
           path: ${{ runner.temp }}/candidate
       - run: bash scripts/load_candidate.sh backend
         working-directory: .
-      - name: Regresiones rápidas y binarios del candidato
+      - name: Regresiones rápidas e inventario independiente sin partición
         working-directory: .
         run: |
           set -Eeuo pipefail
+          mkdir "$RUNNER_TEMP/inventory"
           docker run --rm --network host --user 0 \
+            -v "$RUNNER_TEMP/inventory:/evidence" \
             -e TEST_DATABASE_URL="$TEST_DATABASE_URL" \
             -e PYTHONDONTWRITEBYTECODE=1 \
             -v "$GITHUB_WORKSPACE:/srv/ci" \
@@ -206,10 +193,16 @@ jobs:
               command -v libreoffice
               tesseract --list-langs | grep -Eq "(^|[[:space:]])spa([[:space:]]|$)"
               python -m compileall -q app
+              PYTHONPATH=/srv/ci:. python -m scripts.ci_shards inventory /evidence/inventory.json
               # Rapid targeted regression before the full suite; never replaces it.
               python -m pytest -q tests/test_cyber_shield_validation_errors.py tests/test_cyber_shield_master.py
               python -m pytest -q tests/test_configuration.py -k transcribed_gate_movements_detect_reviewable_differences_only_with_evidence
             '
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: group-inventory
+          path: ${{ runner.temp }}/inventory/inventory.json
+          if-no-files-found: error
       - name: QA de los diez PDF A4 nativos (sin datos reales)
         working-directory: .
         run: |
@@ -273,11 +266,18 @@ jobs:
           python -m pip install coverage==7.18.1
           export COVERAGE_FILE="$RUNNER_TEMP/report/coverage.data"
           export COVERAGE_RCFILE=../../scripts/ci.coveragerc
-          test "$(find "$RUNNER_TEMP/report" -name 'coverage.data.*' -type f -size +0c | wc -l)" -eq 6
+          test "$(find "$RUNNER_TEMP/report" -name 'coverage.data.*' -type f -size +0c | wc -l)" -eq 8
           python -m coverage combine "$RUNNER_TEMP/report"
           python -m coverage json -o "$RUNNER_TEMP/report/coverage.json"
           python -m coverage report | tail -1 | tee -a "$GITHUB_STEP_SUMMARY"
           python ../../scripts/ci_shards.py combine "$RUNNER_TEMP/report" | tee -a "$GITHUB_STEP_SUMMARY"
+          # First measured complete backend on this branch, run 52381307834.
+          python - "$RUNNER_TEMP/report/coverage.json" <<'PY'
+          import json, sys
+          t = json.load(open(sys.argv[1]))["totals"]
+          if t["num_statements"] <= 0 or t["covered_lines"] * 39840 < 33000 * t["num_statements"]:
+              raise SystemExit("La cobertura ha disminuido respecto a 33000/39840")
+          PY
           test "${{ needs.backend_shard.result }}" = success
           test "${{ needs.backend_smoke.result }}" = success
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -404,7 +404,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - run: for script in scripts/*.sh; do bash -n "$script" || exit 1; done
       - run: python3 -m py_compile scripts/soak_24h.py scripts/qa_stack_smoke.py scripts/qa_operational_smoke.py scripts/qa_network_browser.py scripts/qa_v1010_browser.py scripts/qa_ux_2026_browser.py scripts/qa_galant_premium_motion_browser.py scripts/qa_v1501_focus_browser.py scripts/qa_v1502_scroll_browser.py scripts/qa_v1504_creator_browser.py scripts/qa_javiera_native_browser.py scripts/qa_javiera_studio_browser.py scripts/qa_javiera_ux_bot.py scripts/qa_javiera_v196_simple_browser.py scripts/qa_javiera_v201_browser.py scripts/qa_javiera_documentary_irl_browser.py scripts/qa_configuration_browser.py scripts/qa_max_power_button_browser.py
-      - run: python3 -m unittest scripts.test_ci_shards
+      - run: python3 -m unittest scripts.test_ci_shards scripts.test_candidate_images scripts.test_deploy_recovery scripts.test_ci_metrics
       - name: Validate manual/automatic VPS deployment security contracts
         run: python3 scripts/qa_manual_deploy_contract.py
       - name: Validate the independent Javiera release scope
@@ -541,17 +541,20 @@ jobs:
   qa-stack-smoke:
     needs: images
     name: QA isolated stack - two users and restart
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
       QA_SMOKE_PASSWORD: "qa-synthetic-only-2026-unique-no-real-users"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - name: Load the official PostgreSQL and Caddy images from the CI mirror
+      - name: Preparar las dependencias aisladas en paralelo
         run: |
-          docker pull "$CI_POSTGRES_IMAGE"
+          set -Eeuo pipefail
+          docker pull "$CI_POSTGRES_IMAGE" & db=$!
+          docker pull "$CI_CADDY_IMAGE" & proxy=$!
+          wait "$db"
+          wait "$proxy"
           docker image tag "$CI_POSTGRES_IMAGE" postgres:16-alpine
-          docker pull "$CI_CADDY_IMAGE"
           docker image tag "$CI_CADDY_IMAGE" caddy:2-alpine
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
@@ -584,13 +587,12 @@ jobs:
           # igual que preview-storage en install-preview.sh.
           sudo install -d -o 10001 -g 10001 -m 0700 qa-storage
           docker compose -p galant-post-qa --env-file .env.qa -f docker-compose.preview.yml -f docker-compose.qa.yml config --quiet
-      - name: Build and start isolated QA services (restricted source file permissions)
+      - name: Arrancar QA sin reconstruir y comprobar permisos del candidato
         run: |
           set -Eeuo pipefail
-          # Reproduce the VPS checkout under umask 077 (0600 files/0700 dirs).
-          # Previously this made /srv/app/main.py and cli.py unreadable by UID 10001.
-          chmod -R go-rwx apps/backend/app
+          docker pull ollama/ollama:latest & training=$!
           COMPOSE_PARALLEL_LIMIT=1 docker compose -p galant-post-qa --env-file .env.qa -f docker-compose.preview.yml -f docker-compose.qa.yml up -d --no-build db api worker frontend proxy
+          wait "$training"
           docker compose -p galant-post-qa --env-file .env.qa -f docker-compose.preview.yml -f docker-compose.qa.yml exec -T api python -m app.cli init-db
           docker compose -p galant-post-qa --env-file .env.qa -f docker-compose.preview.yml -f docker-compose.qa.yml exec -T api sh -c 'test -r /srv/app/main.py && test -r /srv/app/cli.py'
       - name: Verify private document storage as application user
@@ -849,6 +851,14 @@ jobs:
           name: galant-ux-2026-browser
           path: ${{ runner.temp }}/ux-2026-browser
           if-no-files-found: warn
+      - name: Simular migración rechazada y arranque fallido, comprobar recuperación en Chromium
+        env:
+          GALANT_NETWORK_QA_EMAIL: qa-admin@example.test
+        run: |
+          set -Eeuo pipefail
+          bash scripts/qa_recovery.sh
+          export GALANT_NETWORK_QA_PASSWORD="$QA_SMOKE_PASSWORD"
+          python3 scripts/qa_network_browser.py --url http://127.0.0.1:18612 --output "$RUNNER_TEMP/red-de-obras-browser" --verify-only
       - name: Collect QA diagnostics on failure
         if: failure()
         run: |
