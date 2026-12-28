@@ -134,8 +134,8 @@ def _person_dict(row):
 @router.get("/sources")
 def sources(site_id: str = "", company_id: str = "", active_only: bool = False,
             user: User = Depends(administrator), db: Session = Depends(get_db)):
-    if site_id:
-        by_org(db, Worksite, site_id, user.org_id)
+    from .javiera_contractor_induction_api import site_document_context
+    site = by_org(db, Worksite, site_id, user.org_id) if site_id else None
     sites = db.scalars(select(Worksite).where(Worksite.org_id == user.org_id).order_by(Worksite.name)).all()
     local_q = select(JavieraLocalCompany).where(JavieraLocalCompany.org_id == user.org_id)
     if site_id:
@@ -187,6 +187,7 @@ def sources(site_id: str = "", company_id: str = "", active_only: bool = False,
             op_people = [{"id": w.id, "name": w.name, "rut": w.rut or "",
                           "role": hints.get(w.id, ""), "origin": "operational"} for a, w in assignments]
     return {"sites": [{"id": s.id, "name": s.name} for s in sites],
+            "site_context": site_document_context(db, user, site) if site else {},
             "companies": [] if active_only else [_company_dict(c) for c in local],
             "operational_companies": [{"id": c.id, "name": c.name, "rut": c.rut or "",
                                        "site_id": a.worksite_id, "origin": "operational"}
@@ -754,3 +755,4 @@ def quality_history(ident: str, limit: int = 20, offset: int = 0,
                          "created_at": item.created_at.replace(tzinfo=item.created_at.tzinfo or timezone.utc).isoformat(),
                          "documents": item.documents}
                         for item in checks]}
+

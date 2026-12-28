@@ -2,7 +2,7 @@ import {useEffect,useId,useState} from "react";
 import {request} from "./api";
 
 type Identity={id:string;name:string;rut:string;role?:string;origin:"operational"|"documentary"};
-type Sources={sites:{id:string;name:string}[];companies:Identity[];operational_companies:Identity[];people:Identity[];operational_people:Identity[]};
+type Sources={sites:{id:string;name:string}[];site_context?:{site_address?:string;principal_company?:string;principal_rut?:string};companies:Identity[];operational_companies:Identity[];people:Identity[];operational_people:Identity[]};
 type Dossier={id:string;company_name:string;person_name:string|null;site_name:string;shared?:{role?:string}};
 const path="/javiera/v166";
 const empty:Sources={sites:[],companies:[],operational_companies:[],people:[],operational_people:[]};
@@ -46,6 +46,7 @@ export default function JavieraStudioNewDossier({selected,needsRole,roles,onOpen
     return()=>window.removeEventListener("beforeunload",warn);
   },[dirty]);
   const declaration=selected.includes("sworn_declaration");
+  const siteContext=sources.site_context||{};
   useEffect(()=>{let active=true;setBusy(true);setSourceReady(false);setError("");request<Sources>(path+"/sources?active_only="+registered+(site?"&site_id="+encodeURIComponent(site):"")).then(d=>{if(active){if(!site&&d.sites.length===1){setSite(d.sites[0].id);return}
       setSources(d);setSourceReady(true)}}).catch(e=>{if(active)setError(err(e))}).finally(()=>{if(active)setBusy(false)});return()=>{active=false}},[site,retry,registered]);
   const resetCompany=()=>{setRole("");setRoleSearch("");setCompanySearch("");setPersonSearch("");setRelationship("contractor");setParent("");setParentRut("");setPrincipal("");setPrincipalRut("");setError("");setCompany(null);setCompanyChoice("");setCompanyName("");setCompanyRut("");setPeople([]);setPersonChoice("");setPersonName("");setPersonRut("")};
@@ -97,6 +98,7 @@ export default function JavieraStudioNewDossier({selected,needsRole,roles,onOpen
           {sources.sites.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}
         </select>
       </div>
+      {site&&sourceReady&&<p className="js-note">{siteContext.site_address?"Dirección de obra: "+siteContext.site_address:"Dirección pendiente en Configuración de JAVIERA → Obras disponibles."}</p>}
       {site&&sourceReady&&!registered&&<div className="js-form-label">
         <label htmlFor={formId+"-company"}>Empresa</label>
         <select id={formId+"-company"} disabled={busy} value={companyChoice} onChange={e=>{
@@ -135,8 +137,9 @@ export default function JavieraStudioNewDossier({selected,needsRole,roles,onOpen
           <option value="subcontractor">Subcontratista</option>
         </select>
       </div>
-      <label className="js-form-label">Empresa principal (mandante)<input value={principal} onChange={e=>setPrincipal(e.target.value)}/></label>
-      <label className="js-form-label">RUT de la empresa principal<input value={principalRut} onChange={e=>setPrincipalRut(e.target.value)}/></label>
+      <label className="js-form-label">Empresa principal (mandante)<input value={siteContext.principal_company||principal} readOnly={!!siteContext.principal_company} onChange={e=>setPrincipal(e.target.value)}/></label>
+      <label className="js-form-label">RUT de la empresa principal<input value={siteContext.principal_rut||principalRut} readOnly={!!siteContext.principal_rut} onChange={e=>setPrincipalRut(e.target.value)}/></label>
+      {(siteContext.principal_company||siteContext.principal_rut)&&<p className="js-note">Datos recuperados de la configuración de la obra. No necesitas volver a ingresarlos.</p>}
       {relationship==="subcontractor"&&<>
         <label className="js-form-label">Contratista que encarga la subcontrata<input value={parent} onChange={e=>setParent(e.target.value)}/></label>
         <label className="js-form-label">RUT de ese contratista<input value={parentRut} onChange={e=>setParentRut(e.target.value)}/></label>

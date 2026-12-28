@@ -1,19 +1,21 @@
 """Contractor-only induction; never create or infer a worker or signed event."""
-from datetime import datetime
+from datetime import date, datetime
+import re
+from typing import Literal
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .db import get_db
-from .javiera_contractor_induction import FIELDS, render_contractor_induction
+from .javiera_contractor_induction import FIELDS, InductionDataError, render_contractor_induction
 from .javiera_logic import rut_valid
 from .javiera_v166_models import JavieraLocalCompany
-from .models import AuditEvent, User, utcnow
+from .models import AuditEvent, Organization, User, utcnow
 from .javiera_studio_models import JavieraWorksiteSettings
 from .ops_models import Contractor, ContractorWorksite, Worksite
 from .platform_models import ContractorDetails
@@ -82,10 +84,33 @@ def worksite_document_defaults(db, org_id, site_id):
             "principal_rut": row.principal_rut}
 
 
-def saved_address(db, user, site):
+def site_document_context(db, user, site):
+    """Canonical, organization-scoped context for every new JAVIERA document."""
     row = configured_worksite(db, user.org_id, site.id)
-    # Once explicitly configured, even an empty value is authoritative.
-    return row.address if row is not None else documentary_address(db, user, site)
+    return {"site_address": row.address if row is not None else documentary_address(db, user, site),
+            "principal_company": row.principal_company if row is not None else "",
+            "principal_rut": row.principal_rut if row is not None else ""}
+
+
+def saved_address(db, user, site):
+    return site_document_context(db, user, site)["site_address"]
+
+def induction_issue(context):
+    if not context.get("site_address"):
+        return "Configura la dirección exacta de la obra en JAVIERA antes de generar la inducción."
+    principal = context.get("principal_company", "")
+    # The approved 13-page master identifies PEHUENCHE as the mandante in
+    # its legal wording and logo. A different mandante requires its own master.
+    normalized = re.sub(r"[^a-z0-9]+", "", principal.lower())
+    if not normalized:
+        return "Confirma el mandante en Configuración de JAVIERA antes de emitir la inducción."
+    if normalized not in {
+        "constructorapehuenchelimitada", "constructorapehuencheltda",
+        "pehuenchelimitada", "pehuencheltda", "constructorapehuenche", "pehuenche"
+    }:
+        return "El formato de inducción 2026 corresponde a Constructora Pehuenche. Revisa el mandante configurado de la obra."
+    return ""
+
 
 
 def worksite_settings_dict(db, user, site, row):
@@ -105,12 +130,11 @@ def worksites(user: User = Depends(administrator), db: Session = Depends(get_db)
             for site in sites]
 
 
-class WorksiteSettingsInput(BaseModel):
+class WorksiteDetailsInput(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     address: str = Field(default="", max_length=240)
     principal_company: str = Field(default="", max_length=180)
     principal_rut: str = Field(default="", max_length=14)
-    expected_revision: int = Field(ge=0)
 
     @field_validator("principal_rut")
     @classmethod
@@ -125,6 +149,52 @@ class WorksiteSettingsInput(BaseModel):
         if any(ch in value for ch in ("\n", "\r", "\t")):
             raise ValueError("El dato debe ocupar una sola línea.")
         return value
+
+
+class WorksiteSettingsInput(WorksiteDetailsInput):
+    expected_revision: int = Field(ge=0)
+
+
+class WorksiteCreateInput(WorksiteDetailsInput):
+    name: str = Field(min_length=2, max_length=180)
+
+    @field_validator("name")
+    @classmethod
+    def normalize_name(cls, value):
+        if any(ch in value for ch in ("\n", "\r", "\t")):
+            raise ValueError("El nombre de la obra debe ocupar una sola línea.")
+        value = " ".join(value.split())
+        if len(value) < 2:
+            raise ValueError("Indica un nombre de obra.")
+        return value
+
+
+@router.post("/worksites", status_code=201)
+def create_worksite(payload: WorksiteCreateInput, user: User = Depends(administrator),
+                    db: Session = Depends(get_db)):
+    # Create one canonical operational worksite, never a parallel JAVIERA catalog.
+    # Serialize registrations in this organization (PostgreSQL) so names that
+    # differ only by capitalization cannot race the duplicate check.
+    db.scalar(select(Organization.id).where(Organization.id == user.org_id).with_for_update())
+    if db.scalar(select(Worksite.id).where(Worksite.org_id == user.org_id,
+                                          func.lower(Worksite.name) == payload.name.lower())):
+        raise HTTPException(409, "Ya existe una obra con este nombre. Selecciónala para editar sus datos.")
+    try:
+        site = Worksite(org_id=user.org_id, name=payload.name)
+        db.add(site)
+        db.flush()
+        row = JavieraWorksiteSettings(site_id=site.id, org_id=user.org_id, revision=1,
+                                      updated_by=user.id, address=payload.address,
+                                      principal_company=payload.principal_company,
+                                      principal_rut=payload.principal_rut)
+        db.add(row)
+        db.add(AuditEvent(org_id=user.org_id, user_id=user.id,
+                          action="javiera.worksite_created", resource_id=site.id))
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "La obra ya existe o fue creada por otro usuario. Recarga la configuración.") from exc
+    return worksite_settings_dict(db, user, site, row)
 
 
 @router.put("/worksites/{site_id}")
@@ -175,6 +245,21 @@ def contractor_data(db, user, site, contractor):
     for field, (key, local_key) in aliases.items():
         values[field] = (clean(scoped.get(key)) or clean(raw.get(key)) or
                          clean(details.get(local_key)) or clean(defaults.get("extra." + local_key)))
+    # Only an explicitly recorded date/designation for this contractor and
+    # exact worksite is authoritative; creation timestamps and worker dates
+    # are not a contractor's start date. Missing data remains manual.
+    for source in (scoped, details):
+        raw_start = clean(source.get("contract_start_date"))
+        if raw_start and "contract_start_date" not in values:
+            try:
+                values["contract_start_date"] = date.fromisoformat(raw_start).isoformat()
+            except ValueError:
+                pass
+        special_name=clean(source.get("special_representative_name"))
+        special_rut=clean(source.get("special_representative_rut"))
+        if special_name and rut_valid(special_rut) and "special_representative" not in values:
+            values.update(special_representative="different",special_name=special_name,
+                          special_rut=special_rut)
     return values
 
 
@@ -184,8 +269,10 @@ def sources(site_id: str = "", user: User = Depends(administrator), db: Session 
                        .order_by(Worksite.name)).all()
     site = get_site(db, user, site_id) if site_id else None
     contractors = db.scalars(linked_contractors(db, user, site).order_by(Contractor.name)).all() if site else []
+    context = site_document_context(db, user, site) if site else {}
     return {"sites": [{"id": s.id, "name": s.name} for s in sites],
-            "site_address": saved_address(db, user, site) if site else "",
+            "site_address": context.get("site_address", ""),
+            "site_context": context, "induction_issue": induction_issue(context) if site else "",
             "contractors": [{"id": c.id, "name": c.name, "rut": c.rut or ""} for c in contractors]}
 
 
@@ -208,6 +295,11 @@ class InductionInput(BaseModel):
     email: str = Field(min_length=3, max_length=180)
     phone: str = Field(min_length=5, max_length=35)
     specialty: str = Field(min_length=2, max_length=180)
+    contract_start_date: date | None = None
+    special_representative: Literal["same", "different", "manual"] = "manual"
+    special_name: str = Field(default="", max_length=180)
+    special_rut: str = Field(default="", max_length=14)
+
 
     @field_validator("rut", "representative_rut")
     @classmethod
@@ -234,21 +326,75 @@ class InductionInput(BaseModel):
         return value
 
 
-@router.post("/pdf")
-def pdf(payload: InductionInput, user: User = Depends(administrator), db: Session = Depends(get_db)):
-    site = get_site(db, user, payload.site_id)
-    company = {key: getattr(payload, key) for key in FIELDS}
-    if payload.contractor_id:
-        contractor = get_contractor(db, user, site, payload.contractor_id)
+class ContractorRegulationInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    site_id: str = Field(min_length=1, max_length=36)
+    contractor_id: str | None = Field(default=None, max_length=36)
+    name: str = Field(min_length=2, max_length=240)
+    rut: str = Field(min_length=1, max_length=14)
+    specialty: str = Field(min_length=2, max_length=240)
+    address: str = Field(min_length=2, max_length=240)
+    email: str = Field(min_length=3, max_length=240)
+    administrator: str = Field(min_length=2, max_length=240)
+    fewer_than_ten: bool = False
+
+
+def assert_contractor_identity(db, user, site, contractor_id, company):
+    if contractor_id:
+        contractor = get_contractor(db, user, site, contractor_id)
         if company["name"] != contractor.name.strip() or (contractor.rut and
                 company["rut"].replace(".", "").replace("-", "").upper() !=
                 contractor.rut.replace(".", "").replace("-", "").upper()):
             raise HTTPException(409, "Los datos de identidad del contratista cambiaron. Vuelve a seleccionarlo.")
+        return contractor
+    return None
+
+
+@router.post("/regulation/pdf")
+def contractor_regulation(payload: ContractorRegulationInput, user: User = Depends(administrator),
+                          db: Session = Depends(get_db)):
+    from .javiera_regulation import render_regulation
+    site = get_site(db, user, payload.site_id)
+    company = {key: getattr(payload, key) for key in
+               ("name", "rut", "specialty", "address", "email", "administrator")}
+    assert_contractor_identity(db, user, site, payload.contractor_id, company)
     try:
-        result = render_contractor_induction(company, site.name, saved_address(db, user, site),
-                                             datetime.now(ZoneInfo("America/Santiago")).date())
-    except ValueError:
-        raise HTTPException(422, "Revisa los datos de la inducción; ningún campo puede superar el espacio del recuadro.") from None
+        result = render_regulation(company, fewer_than_ten=payload.fewer_than_ten)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    return Response(content=result, media_type="application/pdf", headers={
+        "Cache-Control": "no-store",
+        "Content-Disposition": 'attachment; filename="Reglamento_Interno.pdf"'})
+
+
+@router.post("/pdf")
+def pdf(payload: InductionInput, user: User = Depends(administrator), db: Session = Depends(get_db)):
+    site = get_site(db, user, payload.site_id)
+    company = {key: getattr(payload, key) for key in FIELDS}
+    contractor = assert_contractor_identity(db, user, site, payload.contractor_id, company)
+    saved = contractor_data(db, user, site, contractor) if contractor else {}
+    contract_start = payload.contract_start_date
+    if "contract_start_date" not in payload.model_fields_set and saved.get("contract_start_date"):
+        contract_start = date.fromisoformat(saved["contract_start_date"])
+    context = site_document_context(db, user, site)
+    issue = induction_issue(context)
+    if issue:
+        raise HTTPException(422, issue)
+    special_name, special_rut = "", ""
+    if payload.special_representative == "same":
+        special_name, special_rut = company["representative_name"], company["representative_rut"]
+    elif payload.special_representative == "different":
+        special_name, special_rut = payload.special_name, payload.special_rut
+        if not special_name or not rut_valid(special_rut):
+            raise HTTPException(422, "Indica el nombre y RUT válido del representante especial designado.")
+    try:
+        result = render_contractor_induction(company, site.name, context["site_address"],
+                                             datetime.now(ZoneInfo("America/Santiago")).date(),
+                                             special_name=special_name, special_rut=special_rut,
+                                             contract_start=contract_start)
+    except InductionDataError as exc:
+        raise HTTPException(422, str(exc)) from None
     return Response(content=result, media_type="application/pdf", headers={
         "Cache-Control": "no-store",
         "Content-Disposition": 'inline; filename="JAVIERA-Induccion-Contratista-2026.pdf"'})
+

@@ -19,19 +19,72 @@ FIELDS = {"[RAZON SOCIAL]": "name", "[RUBRO]": "specialty",
           "[CORREO ELECTRONICO]": "email"}
 FONT = fitz.Font("helv")
 BOLD = fitz.Font("hebo")
+SERIF = fitz.Font("tiro")
+SERIF_BOLD = fitz.Font("tibo")
+BODY_REFERENCE = "(identificada en portada)"
+INLINE_REFERENCE = "contratista identificada en portada"
 
 
-def _line(page, text, x, y, right, *, size=11, bold=False, color=(.13, .17, .19), align_right=False):
-    font = BOLD if bold else FONT
+def _wrapped(text, font, size, width):
+    """Break at word boundaries, and split only words wider than the row."""
+    lines, current = [], ""
+    for word in text.split():
+        if current and font.text_length(current + " " + word, fontsize=size) <= width:
+            current += " " + word
+            continue
+        if current:
+            lines.append(current)
+        current = ""
+        for char in word:
+            if current and font.text_length(current + char, fontsize=size) > width:
+                lines.append(current)
+                current = ""
+            current += char
+    if current:
+        lines.append(current)
+    return lines
+
+
+def _line(page, text, x, y, right, *, size=11, fontname="helv", align="left"):
+    font = fitz.Font(fontname)
     width = font.text_length(text, fontsize=size)
-    if width > right - x:
-        size *= (right - x) / width
-    if size < 8:
-        raise ValueError("Un dato de empresa es demasiado extenso para imprimirlo con legibilidad.")
-    width = font.text_length(text, fontsize=size)
-    page.insert_text((right-width if align_right else x, y), text,
-                     fontname="hebo" if bold else "helv", fontsize=size, color=color)
+    if width > right - x + .01:
+        raise ValueError("Un dato excede el área de impresión.")
+    left = x if align == "left" else right-width if align == "right" else (x+right-width)/2
+    page.insert_text((left, y), text, fontname=fontname, fontsize=size, color=(0, 0, 0))
 
+
+def _block(page, text, x, y, right, *, max_lines, size=11, fontname="helv", align="left", max_height=50):
+    font = fitz.Font(fontname)
+    for point in range(size, 8, -1):
+        lines = _wrapped(text, font, point, right-x)
+        if len(lines) <= max_lines and (len(lines)-1)*(point+1) <= max_height:
+            for i, line in enumerate(lines):
+                _line(page, line, x, y+i*(point+1), right, size=point,
+                      fontname=fontname, align=align)
+            return
+    raise ValueError("Un dato excede el área de impresión.")
+
+
+def _header(page, name):
+    _line(page, "CONTRATISTA", 85, 29, 527, size=9, fontname="tiro", align="right")
+    _block(page, name, 85, 42, 527, max_lines=5, size=11,
+           fontname="tiro", align="right", max_height=40)
+
+
+def _body_value(value, width, inline):
+    # The full legal identity appears on the cover and every header. Where
+    # an inline placeholder is too short, identify the same entity by an
+    # explicit reference rather than shrink, truncate, or obscure an article.
+    if FONT.text_length(value, fontsize=11) <= width:
+        return value, 11
+    if FONT.text_length(value, fontsize=9) <= width:
+        return value, 9
+    reference = INLINE_REFERENCE if inline else BODY_REFERENCE
+    for size in (11, 10, 9):
+        if FONT.text_length(reference, fontsize=size) <= width:
+            return reference, size
+    raise ValueError("No se pudo identificar la empresa en el texto del reglamento.")
 
 def _identity(values):
     names = ("name", "rut", "specialty", "address", "email", "administrator")
@@ -67,10 +120,15 @@ def render_regulation(values, *, fewer_than_ten: bool):
                 for rect in page.search_for(token):
                     page.add_redact_annot(rect, fill=None)
                     if rect.y0 >= 90:
-                        changes.append((rect, data[key], 527))
+                        # The source name markers are on a dedicated line.
+                        right = 527
+                        for word in page.get_text("words"):
+                            if word[0] >= rect.x1 + .5 and word[1] < rect.y1 and word[3] > rect.y0:
+                                right = min(right, word[0]-.5)
+                        changes.append((rect, data[key], right, False))
             for rect in page.search_for("EMPRESA CONTRATISTA XXXXX"):
                 page.add_redact_annot(rect, fill=None)
-                changes.append((rect, data["name"], rect.x1))
+                changes.append((rect, data["name"], rect.x1, True))
             for rect in page.search_for("CONTRATISTA"):
                 if rect.y0 < 90:
                     page.add_redact_annot(rect, fill=None)
@@ -79,29 +137,29 @@ def render_regulation(values, *, fewer_than_ten: bool):
         source_bytes = original.tobytes(garbage=4, deflate=True)
     with fitz.open(stream=source_bytes, filetype="pdf") as source, fitz.open() as output:
         page = output.new_page(width=612, height=792)
-        page.draw_line((72, 91), (540, 91), color=(.13,.35,.33), width=1)
-        _line(page, "CONTRATISTA", 72, 54, 200, size=10, bold=True)
-        _line(page, data["name"], 205, 54, 540, size=11, bold=True, align_right=True)
-        _line(page, "REGLAMENTO INTERNO DE", 72, 183, 540, size=25, bold=True)
-        _line(page, "HIGIENE Y SEGURIDAD", 72, 216, 540, size=25, bold=True)
-        _line(page, "(PARA EMPRESAS CON MENOS DE 10 TRABAJADORES)", 72, 249, 540, size=11, bold=True)
+        _header(page, data["name"])
+        _line(page, "REGLAMENTO INTERNO DE", 72, 170, 540, size=25, fontname="tiro", align="center")
+        _line(page, "HIGIENE Y SEGURIDAD", 72, 202, 540, size=25, fontname="tiro", align="center")
+        _line(page, "(PARA EMPRESAS CON MENOS DE 10 TRABAJADORES)", 72, 234, 540, size=11, fontname="hebo", align="center")
         labels = (("EMPRESA CONTRATISTA:", "name"), ("RUBRO:", "specialty"),
-                  ("RUT EMPRESA.", "rut"), ("DIRECCION:", "address"),
+                  ("RUT EMPRESA:", "rut"), ("DIRECCIÓN:", "address"),
                   ("ORGANISMO ADMINISTRADOR LEY 16.744", "administrator"),
-                  ("CORREO ELECTRONICO:", "email"))
+                  ("CORREO ELECTRÓNICO:", "email"))
         for i, (label, key) in enumerate(labels):
-            y = 326+i*57
-            _line(page, label, 72, y, 540, size=10, bold=True, color=(.13,.35,.33))
-            _line(page, data[key], 72, y+21, 540, size=13)
-        _line(page, "1", 72, 773, 540, size=10, align_right=True)
+            y = 275+i*69
+            _line(page, label, 85, y, 527, size=10, fontname="tiro")
+            _block(page, data[key], 85, y+13, 527, max_lines=5, size=12, fontname="tibo", max_height=44)
+        _line(page, "Las referencias a la contratista identificada en portada corresponden a esta empresa.",
+              85, 727, 527, size=9)
+        _line(page, "1", 85, 773, 527, size=10, align="right")
         for index in range(1, len(source)):
             source_page = source[index]
             page = output.new_page(width=source_page.rect.width, height=source_page.rect.height)
             page.show_pdf_page(page.rect, source, index)
-            _line(page, "CONTRATISTA", 85, 48, 200, size=9, bold=True)
-            _line(page, data["name"], 205, 48, 527, size=11, bold=True, align_right=True)
-            page.draw_line((85, 61), (527, 61), color=(.13,.35,.33), width=.5)
-            for rect, val, right in replacements[index]:
-                _line(page, val, rect.x0, rect.y1-2.7, right, size=11)
+            _header(page, data["name"])
+            for rect, val, right, inline in replacements[index]:
+                printed, size = _body_value(val, right-rect.x0, inline)
+                _line(page, printed, rect.x0, rect.y1-2.7, right, size=size)
         output.set_metadata({"title": "Reglamento interno de higiene y seguridad"})
         return output.tobytes(garbage=4, deflate=True)
+
