@@ -1,7 +1,7 @@
 import {useEffect, useId, useState} from "react";
-import {ArrowLeft, FileText, Download, Eye, Pencil, Save, Search, CheckCircle2} from "lucide-react";
+import {ArrowLeft, FileText, Download, Eye, Pencil, Save, CheckCircle2} from "lucide-react";
 import {ApiError, request, requestResponse} from "./api";
-import {compatiblePrincipal, filterContractors, inductionFields as fields, inductionFieldProblem, parseInductionPaste, rutValid, todayChile} from "./javiera-induction-state";
+import {compatiblePrincipal, filterContractors, formatChileDate, inductionFields as fields, inductionFieldProblem, parseChileDate, parseInductionPaste, rutValid, todayChile} from "./javiera-induction-state";
 import type {InductionContractor, InductionField as Field, InductionValues as Values} from "./javiera-induction-state";
 
 const endpoint = "/javiera/studio/contractor-induction";
@@ -41,7 +41,7 @@ export default function JavieraContractorInduction({siteId,onBack}:{siteId:strin
   const [siteConflict,setSiteConflict]=useState(false);
   const [attempted,setAttempted]=useState(false);
   const [url,setUrl]=useState("");
-  const [contractStart,setContractStart]=useState(todayChile);
+  const [contractStart,setContractStart]=useState(()=>formatChileDate(todayChile()));
   const [specialMode,setSpecialMode]=useState<SpecialMode>("manual");
   const [specialName,setSpecialName]=useState("");
   const [specialRut,setSpecialRut]=useState("");
@@ -51,7 +51,7 @@ export default function JavieraContractorInduction({siteId,onBack}:{siteId:strin
   const [regulationUrl,setRegulationUrl]=useState("");
 
   const selected=sources.contractors.find(c=>c.id===contractor);
-  const companyDirty=fields.some(([key])=>values[key]!==recovered[key]);
+  const companyDirty=!url&&fields.some(([key])=>values[key]!==recovered[key]);
   const currentSite=sources.sites.find(s=>s.id===site);
   const siteReady=!!sources.site_address&&!sources.induction_issue;
   const siteDirty=JSON.stringify(siteDraft)!==JSON.stringify(siteData(sources));
@@ -68,7 +68,10 @@ export default function JavieraContractorInduction({siteId,onBack}:{siteId:strin
   const visible=fields.filter(([key])=>!contractor||showAll||!recovered[key].trim()||!!inductionFieldProblem(key,values[key]));
   const specialPending=specialMode==="different"?
     [...(!specialName.trim()?["special_name"]:[]),...(!specialRut.trim()||!rutValid(specialRut)?["special_rut"]:[])]:[];
-  const pending=[...(!currentSite?["site"]:[]),...sitePending,...fieldProblems.map(x=>x.key),...specialPending];
+  const dateIso=parseChileDate(contractStart);
+  const dateInvalid=dateIso===null;
+  const pending=[...(!currentSite?["site"]:[]),...sitePending,...fieldProblems.map(x=>x.key),
+    ...(dateInvalid?["contract_start"]:[]),...specialPending];
   const requiresSiteSave=siteFormOpen&&siteDirty;
   const ready=pending.length===0&&(siteReady||canSaveSite)&&!siteConflict;
   const regulationComplete=!!site&&(["name","rut","specialty","address","email"] as Field[])
@@ -99,7 +102,7 @@ export default function JavieraContractorInduction({siteId,onBack}:{siteId:strin
   useEffect(()=>{
     let active=true;
     setValues(empty());setRecovered(empty());setShowAll(false);setPaste(null);setUrl("");setAttempted(false);
-    setSpecialMode("manual");setSpecialName("");setSpecialRut("");setContractStart(todayChile());
+    setSpecialMode("manual");setSpecialName("");setSpecialRut("");setContractStart(formatChileDate(todayChile()));
     setRegulationOpen(false);setRegulationAdministrator("");setRegulationConfirmed(false);setRegulationUrl("");
     if(!site||!contractor){setLoadingContractor(false);return}
     setLoadingContractor(true);setError("");
@@ -108,7 +111,7 @@ export default function JavieraContractorInduction({siteId,onBack}:{siteId:strin
         const known=empty();for(const [key] of fields)known[key]=data[key]||"";
         setValues(known);setRecovered(known);
         // Do not overwrite a real date already registered for this exact worksite.
-        setContractStart(data.contract_start_date||todayChile());
+        setContractStart(formatChileDate(data.contract_start_date||todayChile()));
         if(data.special_representative){setSpecialMode(data.special_representative);setSpecialName(data.special_name||"");setSpecialRut(data.special_rut||"")}
       }})
       .catch(e=>{if(active){
@@ -178,7 +181,7 @@ export default function JavieraContractorInduction({siteId,onBack}:{siteId:strin
       }
       const response=await requestResponse(endpoint+"/pdf",{method:"POST",
         body:JSON.stringify({site_id:site,contractor_id:contractor||null,...values,
-          contract_start_date:contractStart||null,special_representative:specialMode,
+          contract_start_date:dateIso||null,special_representative:specialMode,
           special_name:specialMode==="different"?specialName:"",special_rut:specialMode==="different"?specialRut:""})});
       if(!response.headers.get("Content-Type")?.includes("application/pdf"))throw new Error("No se recibió un PDF.");
       setUrl(URL.createObjectURL(await response.blob()));
@@ -250,7 +253,7 @@ export default function JavieraContractorInduction({siteId,onBack}:{siteId:strin
               {!loadingContractor&&<button type="button" disabled={paste!==null} onClick={()=>setPaste("")}>Pegar datos</button>}
             </div></div>
             {sources.contractors.length>0&&<label className="js-form-label">Buscar contratista
-              <div className="js-induction-search"><Search size={16}/><input type="search" aria-label="Buscar contratista" placeholder="Nombre o RUT" value={query} onChange={e=>setQuery(e.target.value)}/></div></label>}
+              <input type="search" aria-label="Buscar contratista" placeholder="Nombre o RUT" value={query} onChange={e=>setQuery(e.target.value)}/></label>}
             <label className="js-form-label">Contratista
               <select aria-label="Contratista" value={contractor} onChange={e=>{if(companyDirty&&!window.confirm("¿Descartar los datos de empresa sin guardar?"))return;setContractor(e.target.value);setQuery("");setError("")}}>
                 <option value="">Nuevo contratista</option>
@@ -279,9 +282,12 @@ export default function JavieraContractorInduction({siteId,onBack}:{siteId:strin
             </div>}
           </div>
           <div className="js-fields js-induction-section">
-            <label className="js-form-label">Fecha de inicio en la obra
-              <input aria-label="Fecha real de inicio en la obra" lang="es-CL" type="date" value={contractStart}
-                onChange={e=>{setContractStart(e.target.value);clearResult()}}/>
+            <label className={"js-form-label "+(attempted&&dateInvalid?"invalid":"")}>Fecha de inicio en la obra
+              <input id={id("contract_start")} aria-label="Fecha real de inicio en la obra" aria-invalid={attempted&&dateInvalid||undefined}
+                lang="es-CL" type="text" inputMode="numeric" placeholder="DD/MM/AAAA" maxLength={10} value={contractStart}
+                onChange={e=>{setContractStart(e.target.value);clearResult()}}
+                onBlur={()=>{if(dateIso!==null)setContractStart(formatChileDate(dateIso))}}/>
+              {attempted&&dateInvalid&&<small>Fecha inválida. Usa DD/MM/AAAA.</small>}
             </label>
             <label className="js-form-label">Representante especial
               <select aria-label="Representante especial designado" value={specialMode} onChange={e=>{setSpecialMode(e.target.value as SpecialMode);clearResult()}}>

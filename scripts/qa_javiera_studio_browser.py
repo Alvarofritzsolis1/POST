@@ -467,21 +467,53 @@ def main():
             inline_address=studio(page).get_by_label("Dirección exacta (incluye comuna)",exact=True)
             expect(inline_address).to_be_visible()
             expect(studio(page).get_by_label("Fecha real de inicio en la obra",exact=True)).to_have_value(
-                datetime.now(ZoneInfo("America/Santiago")).date().isoformat())
+                datetime.now(ZoneInfo("America/Santiago")).strftime("%d/%m/%Y"))
             pending_button=studio(page).get_by_role("button",name="Completar datos",exact=True)
             expect(pending_button).to_be_enabled()
             pending_button.click()
             expect(inline_address).to_be_focused()
             expect(studio(page).locator(".js-induction .js-form-label.invalid")).to_have_count(0)
-            inline_address.fill("Calle prueba integrada "+suffix+", Comuna de prueba")
+            page.set_viewport_size({"width": 390, "height": 844})
+            expect(inline_address).to_be_visible()
+            assert studio(page).locator(".js-induction").evaluate(
+                "(el) => el.scrollWidth <= el.clientWidth + 1")
+            page.screenshot(path=str(args.output / "studio-induccion-movil-pendiente.png"), full_page=True)
+            page.set_viewport_size({"width": 1440, "height": 940})
+            checks["induction_mobile_pending_layout"] = "PASS"
+            integrated_address="Calle prueba integrada "+suffix+", Comuna de prueba"
+            inline_address.fill(integrated_address)
             studio(page).get_by_label("Mandante",exact=True).fill("Constructora Pehuenche Limitada")
             studio(page).get_by_label("RUT del mandante (opcional)",exact=True).fill(rep_rut)
+            company_inputs = {
+                "Razón social": "QA Empresa " + suffix,
+                "RUT empresa": rut(76000000 + int(suffix, 16) % 999999),
+                "Nombre del representante legal": "Representante QA",
+                "RUT del representante legal": rep_rut,
+                "Dirección de la empresa": "Dirección QA 123",
+                "Correo electrónico": "qa@example.cl",
+                "Teléfono": "+56 9 1234 5678",
+                "Especialidad": "Carpintería",
+            }
+            for label,value in company_inputs.items():
+                studio(page).get_by_label(label,exact=True).fill(value)
+            studio(page).get_by_label("Representante especial designado",exact=True).select_option("same")
             with page.expect_response(lambda r:r.request.method=="PUT" and
-                                      urlparse(r.url).path.endswith("/contractor-induction/worksites/"+pending_site["id"])) as inline_saved:
-                studio(page).get_by_role("button",name="Guardar datos de obra",exact=True).click()
+                                      urlparse(r.url).path.endswith("/contractor-induction/worksites/"+pending_site["id"])) as inline_saved, \
+                 page.expect_response(lambda r:r.request.method=="POST" and
+                                      urlparse(r.url).path.endswith("/contractor-induction/pdf")) as integrated:
+                studio(page).get_by_role("button",name="Guardar obra y generar inducción",exact=True).click()
             assert inline_saved.value.status==200,inline_saved.value.text()[:1000]
-            expect(studio(page).locator(".js-induction-site-summary")).to_contain_text("Calle prueba integrada")
+            assert integrated.value.status==200,integrated.value.text()[:1000]
+            expect(studio(page).locator(".js-induction-site-summary")).to_contain_text(integrated_address)
+            expect(studio(page).get_by_role("link",name="Descargar PDF",exact=True)).to_be_visible()
+            integrated_pdf=integrated.value.body()
+            (args.output/"studio-induccion-obra-pendiente.pdf").write_bytes(integrated_pdf)
+            with fitz.open(stream=integrated_pdf,filetype="pdf") as induction:
+                assert len(induction)==13
+                assert integrated_address in induction[0].get_text()
+                assert datetime.now(ZoneInfo("America/Santiago")).strftime("%d-%m-%Y") in induction[0].get_text()
             checks["induction_inline_worksite_today_and_pending"] = "PASS"
+            checks["induction_save_and_generate_from_unconfigured_worksite"] = "PASS"
             studio(page).get_by_label("Obra", exact=True).select_option(site["id"])
             expect(studio(page).get_by_label("Contratista", exact=True)).to_be_enabled()
             expect(studio(page).locator(".js-induction-site-summary")).to_contain_text(address)
@@ -498,20 +530,18 @@ def main():
             registered.select_option(value="")
             expect(studio(page).get_by_label("Razón social",exact=True)).to_be_visible()
             expect(studio(page).get_by_label("Fecha real de inicio en la obra",exact=True)).to_have_value(
-                datetime.now(ZoneInfo("America/Santiago")).date().isoformat())
-            for label, value in {
-                "Razón social": "QA Empresa " + suffix,
-                "RUT empresa": rut(76000000 + int(suffix, 16) % 999999),
-                "Nombre del representante legal": "Representante QA",
-                "RUT del representante legal": rep_rut,
-                "Dirección de la empresa": "Dirección QA 123",
-                "Correo electrónico": "qa@example.cl",
-                "Teléfono": "+56 9 1234 5678",
-                "Especialidad": "Carpintería",
-            }.items():
-                studio(page).get_by_label(label, exact=True).fill(value)
-            studio(page).get_by_label("Fecha real de inicio en la obra",exact=True).fill("2026-10-01")
+                datetime.now(ZoneInfo("America/Santiago")).strftime("%d/%m/%Y"))
+            for label,value in company_inputs.items():
+                studio(page).get_by_label(label,exact=True).fill(value)
+            date_input=studio(page).get_by_label("Fecha real de inicio en la obra",exact=True)
             studio(page).get_by_label("Representante especial designado",exact=True).select_option("same")
+            date_input.fill("31/02/2026")
+            studio(page).get_by_role("button",name="Completar datos",exact=True).click()
+            expect(date_input).to_be_focused()
+            expect(date_input).to_have_attribute("aria-invalid","true")
+            date_input.fill("01/10/2026")
+            expect(date_input).not_to_have_attribute("aria-invalid","true")
+            checks["induction_invalid_calendar_date_focus_and_correction"] = "PASS"
             with page.expect_response(lambda r: r.request.method == "POST" and
                                       urlparse(r.url).path.endswith("/contractor-induction/pdf")) as generated:
                 studio(page).get_by_role("button", name="Generar inducción", exact=True).click()

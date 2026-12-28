@@ -86,9 +86,6 @@
 .js-induction-site-summary{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;flex-wrap:wrap}
 .js-induction-site-summary>span{display:flex;align-items:center;gap:7px;color:#17664e;font-size:13px;overflow-wrap:anywhere}
 .js-induction-site-summary svg{flex-shrink:0}
-.js-induction-search{position:relative}
-.js-induction-search svg{position:absolute;top:50%;left:12px;transform:translateY(-50%);color:var(--j-muted);pointer-events:none}
-.js-studio .js-induction-search input{padding-left:36px}
 .js-induction-action{position:sticky;bottom:0;z-index:2;background:#fff;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:14px;
   margin-top:18px;padding:13px 0;border-top:1px solid var(--j-line)}
 .js-induction-pending,.js-induction-ready{font-size:13px;font-weight:650}

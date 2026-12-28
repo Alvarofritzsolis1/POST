@@ -7,6 +7,29 @@ export function todayChile(now = new Date()): string {
   return [part("year"), part("month"), part("day")].join("-");
 }
 
+// Stable DD/MM/YYYY regardless of the browser's native date locale. The
+// backend still receives ISO YYYY-MM-DD. Empty is intentionally manual.
+export function formatChileDate(iso: string): string {
+  const parts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  return parts ? parts[3]+"/"+parts[2]+"/"+parts[1] : iso;
+}
+
+export function parseChileDate(raw: string): string | null {
+  const value = raw.trim();
+  if (!value) return "";
+  const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  const local = /^(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{4})$/.exec(value);
+  const digits = /^(\d{2})(\d{2})(\d{4})$/.exec(value);
+  const parts = iso ? [iso[1],iso[2],iso[3]] : local ? [local[3],local[2],local[1]] :
+    digits ? [digits[3],digits[2],digits[1]] : null;
+  if (!parts) return null;
+  const [year,month,day] = parts.map(Number);
+  const leap = year%4===0 && (year%100!==0 || year%400===0);
+  const days = [31,leap?29:28,31,30,31,30,31,31,30,31,30,31];
+  if (year<1 || month<1 || month>12 || day<1 || day>days[month-1]) return null;
+  return String(year).padStart(4,"0")+"-"+String(month).padStart(2,"0")+"-"+String(day).padStart(2,"0");
+}
+
 export const inductionFields = [
   ["name", "Razón social", "text"], ["rut", "RUT empresa", "text"],
   ["representative_name", "Nombre del representante legal", "text"],

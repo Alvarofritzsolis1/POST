@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {todayChile, rutValid, filterContractors, inductionFieldProblem, inductionFields,
-  compatiblePrincipal, parseInductionPaste} from "../apps/frontend/src/javiera-induction-state.ts";
+  compatiblePrincipal, parseChileDate, formatChileDate, parseInductionPaste} from "../apps/frontend/src/javiera-induction-state.ts";
 
 test("fecha de Chile: verano, invierno y rollover UTC", () => {
   assert.equal(todayChile(new Date("2026-12-29T02:59:59Z")), "2026-12-28");
@@ -41,4 +41,16 @@ test("pegado masivo reconoce etiquetas, rechaza duplicados e identidad protegida
   const rejected=parseInductionPaste("RUT empresa\t12345678-5\nemail\tx@y.cl\nemail\ta@b.cl\nAutor\tQA",["rut"]);
   assert.deepEqual(rejected.invalid,["RUT empresa","email","Autor"]);
   assert.equal(rejected.updates.rut,undefined);
+});
+
+test("fecha chilena inequívoca y validación del calendario", () => {
+  assert.equal(formatChileDate("2026-10-01"),"01/10/2026");
+  assert.equal(parseChileDate("01/10/2026"),"2026-10-01");
+  assert.equal(parseChileDate("2026-10-01"),"2026-10-01");
+  assert.equal(parseChileDate("28122026"),"2026-12-28");
+  assert.equal(parseChileDate(""),"");
+  assert.equal(parseChileDate("31/02/2026"),null);
+  assert.equal(parseChileDate("29/02/2026"),null);
+  assert.equal(parseChileDate("29/02/2028"),"2028-02-29");
+  assert.equal(parseChileDate("2026-13-01"),null);
 });
