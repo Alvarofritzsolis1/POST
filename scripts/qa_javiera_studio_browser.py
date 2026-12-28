@@ -19,6 +19,8 @@ from pathlib import Path
 import re
 from urllib.parse import urlencode, urlparse
 from uuid import uuid4
+from zoneinfo import ZoneInfo
+import fitz
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -429,7 +431,7 @@ def main():
             studio(page).get_by_label("Obra disponible", exact=True).select_option(site["id"])
             address = "Calle QA " + suffix + ", Comuna de prueba"
             studio(page).get_by_label("Dirección exacta (incluye comuna)", exact=True).fill(address)
-            studio(page).get_by_label("Razón social del mandante", exact=True).fill("Mandante QA")
+            studio(page).get_by_label("Razón social del mandante", exact=True).fill("Constructora Pehuenche Limitada")
             studio(page).get_by_label("RUT del mandante", exact=True).fill(rep_rut)
             with page.expect_response(lambda r: r.request.method=="PUT" and
                                       urlparse(r.url).path.endswith("/contractor-induction/worksites/"+site["id"])) as configured:
@@ -437,8 +439,28 @@ def main():
             assert configured.value.status == 200, configured.value.text()[:1000]
             expect(studio(page).get_by_text("Datos de obra guardados.",exact=True)).to_be_visible()
             checks["worksite_document_defaults_configuration"] = "PASS"
+            # Create a future worksite directly from global configuration and
+            # verify it is the same canonical worksite in both generators.
+            future_name = "QA OBRA FUTURA " + suffix
+            future_address = "Calle futura " + suffix + ", Comuna de prueba"
+            studio(page).get_by_role("button",name="Agregar obra",exact=True).click()
+            studio(page).get_by_label("Nombre de la obra",exact=True).fill(future_name)
+            studio(page).get_by_label("Dirección exacta (incluye comuna)",exact=True).fill(future_address)
+            studio(page).get_by_label("Razón social del mandante",exact=True).fill("Constructora Pehuenche Limitada")
+            studio(page).get_by_label("RUT del mandante",exact=True).fill(rep_rut)
+            with page.expect_response(lambda r:r.request.method=="POST" and
+                                      urlparse(r.url).path.endswith("/contractor-induction/worksites")) as new_site:
+                studio(page).get_by_role("button",name="Crear obra",exact=True).click()
+            assert new_site.value.status == 201,new_site.value.text()[:1000]
+            future_id=new_site.value.json()["id"]
+            expect(studio(page).get_by_text("Obra creada y disponible para todos los documentos.",exact=True)).to_be_visible()
+            assert any(s["id"]==future_id for s in call(context,base,"/ops/sites"))
+            assert call(context,base,LEGACY+"/sources?site_id="+future_id)["site_context"]["site_address"]==future_address
+            checks["new_canonical_worksite_reused"] = "PASS"
             studio(page).get_by_role("button", name="Volver a documentos", exact=True).click()
             studio(page).get_by_role("button", name=re.compile("^Inducción de empresa contratista")).click()
+            studio(page).get_by_label("Obra", exact=True).select_option(future_id)
+            expect(studio(page).get_by_text("Dirección de obra: "+future_address,exact=True)).to_be_visible()
             studio(page).get_by_label("Obra", exact=True).select_option(site["id"])
             expect(studio(page).get_by_label("Contratista", exact=True)).to_be_enabled()
             expect(studio(page).get_by_text("Dirección de obra: "+address, exact=True)).to_be_visible()
@@ -461,6 +483,7 @@ def main():
                 "Especialidad": "Carpintería",
             }.items():
                 studio(page).get_by_label(label, exact=True).fill(value)
+            studio(page).get_by_label("Representante especial designado",exact=True).select_option("same")
             with page.expect_response(lambda r: r.request.method == "POST" and
                                       urlparse(r.url).path.endswith("/contractor-induction/pdf")) as generated:
                 studio(page).get_by_role("button", name="Generar inducción", exact=True).click()
@@ -470,6 +493,20 @@ def main():
             # download is the same binary validated by the HTTP regression.
             pdf_bytes = generated.value.body()
             (args.output / "studio-induccion-2026.pdf").write_bytes(pdf_bytes)
+            current_date=datetime.now(ZoneInfo("America/Santiago")).strftime("%d-%m-%Y")
+            with fitz.open(stream=pdf_bytes,filetype="pdf") as induction:
+                assert len(induction)==13
+                assert address in induction[0].get_text()
+                assert "REPRESENTANTE LEGAL" in induction[1].get_text()
+                for i in (2,4,5,6,7,8,9,10,11):
+                    assert current_date in induction[i].get_text(),i+1
+                for i in range(6,11):
+                    assert all(value in induction[i].get_text() for value in ("Representante QA",rep_rut,"Carpintería"))
+                    assert [w.field_name for w in induction[i].widgets()]==[f"pts_{i-5:02d}_procedimiento_manual"]
+                assert "Representante QA" in induction[12].get_text()
+                assert all(w.field_name.endswith("_manual") for w in induction[11].widgets())
+            checks["native_induction_content_all_13_pages"] = "PASS"
+
             download = studio(page).get_by_role("link", name="Descargar PDF")
             expect(download).to_be_visible()
             assert page.evaluate("""async url => (await (await fetch(url)).blob()).slice(0,4).text()""",
@@ -489,7 +526,10 @@ def main():
             before_contractors = call(context, base, "/ops/contractors" + site_param)
             before_workers = call(context, base, "/ops/workers" + site_param)
             expect(studio(page).get_by_role("heading", name="Selecciona contratista")).to_be_visible()
+            studio(page).get_by_label("Obra", exact=True).select_option(future_id)
+            expect(studio(page).get_by_text("Dirección de obra: "+future_address,exact=True)).to_be_visible()
             studio(page).get_by_label("Obra", exact=True).select_option(site["id"])
+            expect(studio(page).get_by_text("Dirección de obra: "+address,exact=True)).to_be_visible()
             studio(page).get_by_label("Empresa", exact=True).select_option("new")
             studio(page).get_by_label("Razón social", exact=True).fill("QA STUDIO WIZARD EMPRESA " + suffix)
             studio(page).get_by_label("RUT empresa (si falta, se marcará después)", exact=True).fill(rut(77000000 + int(suffix, 16) % 999999))
@@ -506,6 +546,15 @@ def main():
             expect(page.locator(".js-context").get_by_text(wizard_name, exact=True)).to_be_visible(timeout=15000)
             rec = created.value.json()
             assert rec["person_name"] == wizard_name
+            # All prepared formats use the selected worksite's saved profile.
+            prepared = call(context,base,STUDIO+"/dossiers/"+rec["id"]+"/drafts")
+            assert prepared
+            for d in prepared:
+                values=d["content"]["values"]
+                assert values["site.name"]==site["name"]
+                assert values["extra.principal_company"]=="Constructora Pehuenche Limitada"
+                if "extra.site_address" in values:
+                    assert values["extra.site_address"]==address
             assert rec["shared"]["role"] == role
             assert call(context, base, "/ops/contractors" + site_param) == before_contractors
             assert call(context, base, "/ops/workers" + site_param) == before_workers

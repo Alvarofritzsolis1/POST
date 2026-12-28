@@ -14,7 +14,7 @@ type Field=typeof fields[number][0];
 type Values=Record<Field,string>;
 const empty=():Values=>({name:"",rut:"",representative_name:"",representative_rut:"",
   address:"",email:"",phone:"",specialty:""});
-type Sources={sites:{id:string;name:string}[];site_address:string;
+type Sources={sites:{id:string;name:string}[];site_address:string;induction_issue?:string;site_context?:{principal_company?:string;principal_rut?:string};
   contractors:{id:string;name:string;rut:string}[]};
 const blankSources:Sources={sites:[],site_address:"",contractors:[]};
 const message=(e:unknown)=>e instanceof Error?e.message:String(e);
@@ -31,6 +31,10 @@ export default function JavieraContractorInduction({siteId,onBack}:{siteId:strin
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const [url,setUrl]=useState("");
+  const [specialMode,setSpecialMode]=useState<""|"same"|"different"|"manual">("");
+  const [specialName,setSpecialName]=useState("");
+  const [specialRut,setSpecialRut]=useState("");
+  const specialComplete=!!specialMode&&(specialMode!=="different"||!!(specialName.trim()&&specialRut.trim()));
   const selected=sources.contractors.find(c=>c.id===contractor);
   const currentSite=sources.sites.find(s=>s.id===site);
   const complete=fields.every(([key])=>values[key].trim());
@@ -38,7 +42,7 @@ export default function JavieraContractorInduction({siteId,onBack}:{siteId:strin
 
   useEffect(()=>{
     let active=true;
-    setLoading(true);setSources(blankSources);setContractor("");setValues(empty());setUrl("");setError("");
+    setLoading(true);setSources(old=>({...blankSources,sites:old.sites}));setContractor("");setValues(empty());setUrl("");setError("");
     request<Sources>(endpoint+"/sources?site_id="+encodeURIComponent(site))
       .then(data=>{if(active)setSources(data)})
       .catch(e=>{if(active)setError(message(e))})
@@ -47,7 +51,7 @@ export default function JavieraContractorInduction({siteId,onBack}:{siteId:strin
   },[site]);
   useEffect(()=>{
     let active=true;
-    setValues(empty());setRecovered(empty());setShowAll(false);setUrl("");
+    setValues(empty());setRecovered(empty());setShowAll(false);setUrl("");setSpecialMode("");setSpecialName("");setSpecialRut("");
     if(!site||!contractor){setLoadingContractor(false);return}
     setLoadingContractor(true);setError("");
     request<Values>(endpoint+"/defaults?site_id="+encodeURIComponent(site)+"&contractor_id="+encodeURIComponent(contractor))
@@ -59,11 +63,12 @@ export default function JavieraContractorInduction({siteId,onBack}:{siteId:strin
   useEffect(()=>()=>{if(url)URL.revokeObjectURL(url)},[url]);
 
   async function generate(){
-    if(!site||!complete||loading||loadingContractor||busy)return;
+    if(!site||!sources.site_address||sources.induction_issue||!complete||!specialComplete||loading||loadingContractor||busy)return;
     setBusy(true);setError("");setUrl("");
     try{
       const response=await requestResponse(endpoint+"/pdf",{method:"POST",
-        body:JSON.stringify({site_id:site,contractor_id:contractor||null,...values})});
+        body:JSON.stringify({site_id:site,contractor_id:contractor||null,...values,special_representative:specialMode,
+          special_name:specialMode==="different"?specialName:"",special_rut:specialMode==="different"?specialRut:""})});
       if(!response.headers.get("Content-Type")?.includes("application/pdf"))throw new Error("No se recibió un PDF.");
       setUrl(URL.createObjectURL(await response.blob()));
     }catch(e){setError(message(e))}
@@ -77,15 +82,17 @@ export default function JavieraContractorInduction({siteId,onBack}:{siteId:strin
     {error&&<div role="alert" className="js-error">{error}</div>}
     <form onSubmit={e=>{e.preventDefault();void generate()}}>
       <fieldset disabled={busy} style={{border:0,padding:0,margin:0,minWidth:0}}>
-        {siteId?<p><strong>Obra:</strong> {currentSite?.name||"Cargando obra…"}</p>:
-          <label className="js-form-label">Obra
-            <select aria-label="Obra" required value={site} onChange={e=>setSite(e.target.value)}>
-              <option value="">Seleccionar obra</option>
-              {sources.sites.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
-            </select>
-          </label>}
+        <label className="js-form-label">Obra
+          <select aria-label="Obra" required value={site} disabled={loading}
+            onChange={e=>setSite(e.target.value)}>
+            <option value="">Seleccionar obra</option>
+            {sources.sites.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
+          </select>
+        </label>
         {site&&currentSite&&<><p className="js-note">{sources.site_address?
-          "Dirección de obra: "+sources.site_address:"Dirección de obra no registrada o no inequívoca; se dejará en blanco."}</p>
+          "Dirección de obra: "+sources.site_address:"Falta la dirección de la obra. Guárdala una sola vez en Configuración de JAVIERA → Obras disponibles."}</p>
+          {sources.site_address&&sources.induction_issue&&<p role="alert" className="js-error">{sources.induction_issue}</p>}
+          {sources.site_context?.principal_company&&<p className="js-note">Mandante configurado: {sources.site_context.principal_company}{sources.site_context.principal_rut?" · "+sources.site_context.principal_rut:""}</p>}
           <label className="js-form-label">Contratista
             <select aria-label="Contratista" disabled={loading} value={contractor} onChange={e=>setContractor(e.target.value)}>
               <option value="">Nuevo contratista</option>
@@ -105,8 +112,21 @@ export default function JavieraContractorInduction({siteId,onBack}:{siteId:strin
             </label>)}
           </div>
           {loadingContractor&&<p role="status">Recuperando datos registrados…</p>}
-          <p className="js-note">Nombre, RUT, especialidad y fecha de hoy en Chile se reutilizan en los acuses, las hojas PTS y la identificación de la evaluación. Revisa los datos antes de firmar. Solo se completan manualmente los datos no disponibles, el representante especial designado, mutualidad, número de trabajadores, cronograma, procedimiento PTS, respuestas, puntaje y firmas.</p>
-          <div className="js-actions"><button type="submit" disabled={!complete||loading||loadingContractor||busy}>
+          <label className="js-form-label">Representante especial designado
+            <select aria-label="Representante especial designado" required value={specialMode}
+              onChange={e=>{setSpecialMode(e.target.value as ""|"same"|"different"|"manual");setUrl("")}}>
+              <option value="">Seleccionar designación</option>
+              <option value="same">Mismo representante legal</option>
+              <option value="different">Otra persona designada</option>
+              <option value="manual">Por definir (completar manualmente)</option>
+            </select>
+          </label>
+          {specialMode==="different"&&<div className="js-fields">
+            <label className="js-form-label">Nombre del representante especial<input required maxLength={180} value={specialName} onChange={e=>{setSpecialName(e.target.value);setUrl("")}}/></label>
+            <label className="js-form-label">RUT del representante especial<input required maxLength={14} value={specialRut} onChange={e=>{setSpecialRut(e.target.value);setUrl("")}}/></label>
+          </div>}
+          <p className="js-note">Los datos conocidos se imprimen con la fecha de hoy en Chile en las 13 páginas. Se dejan manuales el procedimiento PTS, las firmas, las respuestas, el puntaje, la mutualidad, el número de trabajadores y los datos de planificación aún no definidos.</p>
+          <div className="js-actions"><button type="submit" disabled={!sources.site_address||!!sources.induction_issue||!complete||!specialComplete||loading||loadingContractor||busy}>
             <FileText size={16}/>{busy?"Generando PDF…":"Generar inducción"}</button></div>
         </>}
       </fieldset>

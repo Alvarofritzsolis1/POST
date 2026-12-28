@@ -15,6 +15,8 @@ def test_new_and_registered_induction(env):
     headers = login(client, "a@example.cl")
     sites = client.get("/api/v1/ops/sites").json()
     site = sites[0]["id"]
+    configured = client.put(ROOT + "/worksites/" + site, headers=headers, json={"address":"Calle QA 100","principal_company":"Constructora Pehuenche Limitada","expected_revision":0})
+    assert configured.status_code == 200, configured.text
     linked = create_company(client, headers, site, "CT", "Empresa de prueba")
     with sessions.begin() as db:
         link = db.get(ContractorWorksite, linked["id"])
@@ -35,53 +37,48 @@ def test_new_and_registered_induction(env):
     assert data["representative_name"] == "Juan Pérez"
     assert data["specialty"] == "Carpintería"
     registered = client.post(ROOT + "/pdf", headers=headers,
-                             json={"site_id": site, "contractor_id": contractor_id, **data})
+                             json={"site_id": site, "contractor_id": contractor_id, **data, "special_representative":"same"})
     assert registered.status_code == 200, registered.text[:500]
     assert registered.headers["content-type"].startswith("application/pdf")
     with fitz.open(stream=registered.content, filetype="pdf") as doc:
         assert len(doc) == 13
-        values = {w.field_name: w.field_value for w in doc[0].widgets()}
-        assert values["empresa_nombre"] == "Empresa de prueba"
-        assert values["contrato_fecha_inicio"] == datetime.now(ZoneInfo("America/Santiago")).strftime("%d-%m-%Y")
+        values = {w.field_name: w.field_value or "" for w in doc[0].widgets()}
+        today = datetime.now(ZoneInfo("America/Santiago")).strftime("%d-%m-%Y")
+        assert "Empresa de prueba" in doc[0].get_text()
+        assert today in doc[0].get_text()
         assert values["empresa_mutualidad"] == values["empresa_numero_trabajadores"] == ""
-        today = values["contrato_fecha_inicio"]
-        day, month, year = today.split("-")
-        for index, kind in [(2, "reglamento"), (4, "programa"), (5, "evaluacion")]:
-            fields = {w.field_name: w.field_value for w in doc[index].widgets()}
-            assert fields["fecha_recepcion_" + kind] == today
+        for index in (2, 4, 5):
+            assert today in doc[index].get_text()
         for i in range(1, 6):
             prefix = f"pts_{i:02d}_"
-            fields = {w.field_name: w.field_value for w in doc[i + 5].widgets()}
-            assert fields[prefix + "trabajador_nombre"] == data["representative_name"]
-            assert fields[prefix + "trabajador_rut"] == data["representative_rut"]
-            assert fields[prefix + "especialidad"] == data["specialty"]
-            assert (fields[prefix + "fecha_dia"], fields[prefix + "fecha_mes"],
-                    fields[prefix + "fecha_anio_ultimo_digito"]) == (day, month, year[-1])
-            assert fields[prefix + "procedimiento_manual"] == ""
-        assessment = {w.field_name: w.field_value for w in doc[11].widgets()}
-        assert assessment["test_nombre"] == data["representative_name"]
-        assert assessment["test_rut"] == data["representative_rut"]
-        assert assessment["test_fecha"] == today
+            page = doc[i + 5]
+            assert all(x in page.get_text() for x in (data["representative_name"],data["representative_rut"],data["specialty"],today))
+            assert {w.field_name: w.field_value or "" for w in page.widgets()} == {prefix + "procedimiento_manual":""}
+        assert data["representative_name"] in doc[11].get_text()
+        assert data["representative_rut"] in doc[11].get_text()
+        assert today in doc[11].get_text()
+        assessment = {w.field_name: w.field_value or "" for w in doc[11].widgets()}
         assert assessment["test_puntaje_manual"] == ""
-        assert all(not value for key, value in assessment.items() if key.endswith("_manual"))
-        last = {w.field_name: w.field_value for w in doc[12].widgets()}
-        assert last["test_nombre"] == data["representative_name"]
-        assert all(not value for key, value in last.items() if key.endswith("_manual"))
+        assert all(name.endswith("_manual") and not value for name, value in assessment.items())
+        assert data["representative_name"] in doc[12].get_text()
+        assert all(w.field_name.endswith("_manual") and not w.field_value for w in doc[12].widgets())
+        assert not list(doc[3].widgets()) # explicit same representative; no manual designations remain
     new = client.post(ROOT + "/pdf", headers=headers,
                       json={"site_id": site, **data, "name": "Empresa nueva",
                             "representative_name": "Nueva Persona", "representative_rut": "11111111-1"})
     assert new.status_code == 200, new.text[:500]
     with fitz.open(stream=new.content, filetype="pdf") as doc:
-        assert next(w.field_value for w in doc[0].widgets() if w.field_name=="empresa_nombre") == "Empresa nueva"
-        fields = {w.field_name: w.field_value for w in doc[6].widgets()}
-        assert fields["pts_01_trabajador_nombre"] == "Nueva Persona"
-        assert fields["pts_01_trabajador_rut"] == "11111111-1"
-        assert next(w.field_value for w in doc[12].widgets() if w.field_name == "test_nombre") == "Nueva Persona"
+        assert "Empresa nueva" in doc[0].get_text()
+        assert "Nueva Persona" in doc[6].get_text()
+        assert "11111111-1" in doc[6].get_text()
+        assert "Nueva Persona" in doc[12].get_text()
+        assert {w.field_name for w in doc[3].widgets()} == {"representante_especial_nombre","representante_especial_rut"}
     assert client.post(ROOT + "/pdf", headers=headers,
                        json={"site_id": site,"contractor_id": contractor_id,**data,"name":"Otra empresa"}).status_code == 409
     assert client.post(ROOT + "/pdf", headers=headers,
                        json={"site_id": site, **data, "rut": "12345678-0"}).status_code == 422
     other_site = sites[1]["id"]
+    assert client.post(ROOT + "/pdf", headers=headers, json={"site_id":other_site,**data}).status_code == 422
     assert client.get(ROOT + "/defaults", params={"site_id":other_site,"contractor_id":contractor_id}).status_code == 404
     outside = login(client, "outside@example.cl")
     assert client.get(ROOT + "/sources", params={"site_id":site}).status_code == 404
@@ -104,7 +101,7 @@ def test_worksite_defaults_configured_once_and_reused(env):
         (row["id"], row["name"]) for row in operational.json()
     }
     site_id, other_site = sites[0]["id"], sites[1]["id"]
-    values = {"address":"Calle de prueba 123, Comuna Ejemplo", "principal_company":"Mandante de prueba",
+    values = {"address":"Calle de prueba 123, Comuna Ejemplo", "principal_company":"Constructora Pehuenche Limitada",
               "principal_rut":"12345678-5", "expected_revision":0}
     saved = client.put(ROOT+"/worksites/"+site_id, headers=headers, json=values)
     assert saved.status_code == 200, saved.text
@@ -120,7 +117,7 @@ def test_worksite_defaults_configured_once_and_reused(env):
     response = client.post(ROOT+"/pdf",headers=headers,json={"site_id":site_id,**data})
     assert response.status_code == 200, response.text[:500]
     with fitz.open(stream=response.content,filetype="pdf") as doc:
-        assert next(w.field_value for w in doc[0].widgets() if w.field_name=="obra_direccion") == values["address"]
+        assert values["address"] in doc[0].get_text()
     firm, person, dossier, _ = setup_dossier(client, headers)
     actual_site = client.get("/api/v1/ops/sites").json()[0]["id"]
     if actual_site != site_id:
@@ -137,6 +134,75 @@ def test_worksite_defaults_configured_once_and_reused(env):
     outside = login(client,"outside@example.cl")
     assert client.put(ROOT+"/worksites/"+site_id,headers=outside,
                       json={**values,"expected_revision":1}).status_code == 404
+
+
+def test_create_worksite_and_reuse_across_entire_document_catalog(env):
+    from sqlalchemy import select
+    from app.models import User
+    from app.javiera_logic import DOCUMENTS
+    from app.javiera_studio import document_fields, seed_content
+    from app.javiera_studio_api import snapshot
+    from app.javiera_v166_models import JavieraLocalDossier, JavieraLocalCompany
+
+    client, sessions = env
+    headers = login(client,"a@example.cl")
+    client.get("/api/v1/ops/sites")
+    new_settings = {"name":"Obra documental futura", "address":"Calle Nueva 321, Comuna Ejemplo",
+                    "principal_company":"Constructora Pehuenche Limitada", "principal_rut":"12345678-5"}
+    created = client.post(ROOT+"/worksites",headers=headers,json=new_settings)
+    assert created.status_code == 201, created.text
+    site_id = created.json()["id"]
+    assert {r["id"]:r["name"] for r in client.get("/api/v1/ops/sites").json()}[site_id] == new_settings["name"]
+    assert client.post(ROOT+"/worksites",headers=headers,json={**new_settings,"name":"OBRA DOCUMENTAL FUTURA"}).status_code == 409
+    expected = {"site_address":new_settings["address"], "principal_company":new_settings["principal_company"],
+                "principal_rut":new_settings["principal_rut"]}
+    assert client.get(ROOT+"/sources",params={"site_id":site_id}).json()["site_context"] == expected
+    assert client.get("/api/v1/javiera/v166/sources",params={"site_id":site_id}).json()["site_context"] == expected
+
+    # Create a documentary dossier explicitly tied to the newly configured canonical site.
+    base="/api/v1/javiera/v166"
+    company=client.post(base+"/companies",headers=headers,json={"site_id":site_id,"origin":"new",
+                         "name":"Empresa futura","rut":"11111111-1"}).json()
+    person=client.post(base+"/people",headers=headers,json={"company_id":company["id"],"origin":"new",
+                        "name":"Persona futura","rut":"12345678-5"}).json()
+    record=client.post(base+"/dossiers",headers=headers,json={"site_id":site_id,"company_id":company["id"],
+                       "person_id":person["id"],"relationship":"contractor","selected_codes":["labor_contract","transfer_addendum"],
+                       "shared":{"role":"CARPINTERO"},"document_data":{}})
+    assert record.status_code == 200,record.text
+    with sessions.begin() as db:
+        user=db.scalar(select(User).where(User.email=="a@example.cl"))
+        dossier=db.get(JavieraLocalDossier,record.json()["id"])
+        # An old company-level cached address must not replace the current central profile.
+        firm_record=db.get(JavieraLocalCompany,company["id"])
+        firm_record.details={**(firm_record.details or {}),"site_address":"Dirección antigua"}
+        for code, *_ in DOCUMENTS:
+            data=snapshot(db,user,dossier,code)
+            assert data["site"]["name"] == new_settings["name"], code
+            assert {k:data["extra"][k] for k in expected} == expected, code
+            content=seed_content(code,data,activity="Montaje de moldajes")
+            for key,value in {"site.name":new_settings["name"],"extra.site_address":new_settings["address"],
+                              "extra.principal_company":new_settings["principal_company"],"extra.principal_rut":"12.345.678-5"}.items():
+                if key in document_fields(code):
+                    assert content.values[key] == value, (code,key,content.values[key])
+        # A deliberate dossier-specific exception is not overwritten.
+        dossier.shared={**(dossier.shared or {}),"extra":{"site_address":"Dirección específica autorizada"}}
+        assert snapshot(db,user,dossier,"transfer_addendum")["extra"]["site_address"] == "Dirección específica autorizada"
+    data=dict(name="Empresa futura",rut="11111111-1",representative_name="Persona futura",
+              representative_rut="12345678-5",address="Av. Empresa 123",email="qa@example.cl",
+              phone="+56 9 1234 5678",specialty="Carpintería")
+    pdf=client.post(ROOT+"/pdf",headers=headers,json={"site_id":site_id,**data,"special_representative":"same"})
+    assert pdf.status_code==200,pdf.text[:500]
+    with fitz.open(stream=pdf.content,filetype="pdf") as doc:
+        assert new_settings["name"] in doc[0].get_text()
+        assert new_settings["address"] in doc[0].get_text()
+    incompatible=client.put(ROOT+"/worksites/"+site_id,headers=headers,json={
+        "address":new_settings["address"],"principal_company":"Otro mandante","expected_revision":1})
+    assert incompatible.status_code==200,incompatible.text
+    assert client.post(ROOT+"/pdf",headers=headers,json={"site_id":site_id,**data}).status_code==422
+    login(client,"outside@example.cl")
+    assert client.get(ROOT+"/sources",params={"site_id":site_id}).status_code==404
+    assert client.get(base+"/sources",params={"site_id":site_id}).status_code==404
+    assert all(row["id"] != site_id for row in client.get(ROOT+"/worksites").json())
 
 
 def test_worksite_migration_id_fits_schema_and_upgrade_is_idempotent(env):

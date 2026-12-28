@@ -26,8 +26,26 @@ Corrección QA PostgreSQL: el identificador de la migración debe caber en `sche
 
 Corrección de seguridad durante QA: la validación del comprobante de EPP y del IRL ya no inserta texto de excepciones internas en la respuesta de borradores. El IRL conserva los mensajes específicos de apartado y fila a través de un resultado de validación deliberado. La generación de inducción también responde con mensajes públicos controlados. Se añadió prueba de regresión de exposición y de equivalencia de la validación IRL.
 
-## Corrección de autocompletado solicitada el 24-12-2026
+## Corrección de autocompletado del 24-12-2026 (histórica; sustituida por la revisión del 28-12)
 - Páginas 3, 5 y 6: las tres fechas de recepción se inicializan con la fecha de Chile en el momento de generar el PDF (DD-MM-AAAA).
 - Páginas 7 a 11: nombre y RUT del representante legal, especialidad del contratista y día/mes/último dígito del año en los cinco PTS. El formato fijo tiene el prefijo 202; no emitir un año incorrecto fuera de esa década. El procedimiento técnico de cada PTS y firmas permanecen en blanco.
 - Páginas 12 y 13: nombre y RUT del representante legal y fecha de hoy en la identificación de la evaluación, nombre repetido en el cuadro final. Nunca contestar ni puntuar la evaluación por el usuario.
 - El PDF sigue siendo borrador editable para revisión y firma: las fechas son valores iniciales requeridos, no hechos registrados. Si otro trabajador recibe un PTS, modificar su identidad en el documento antes de la firma. No se crea un trabajador ni se registra una recepción. No cambia la plantilla, ni los ocho campos de entrada.
+
+## Revisión nativa y catálogo único de obras (PR #296 · 28-12-2026)
+
+La obra se selecciona **en el asistente de generación**, incluso si se accedió a JAVIERA desde una obra preseleccionada. La misma obra se usa para elegir el contratista y, cuando corresponde, el trabajador y los documentos individuales o en lote. En Configuración de JAVIERA / Centro de formatos / Obras disponibles se puede crear una obra operativa real (nombre único por organización), configurar dirección exacta incluida comuna, mandante y RUT, y editar esos antecedentes con control de revisión. No se crea un padrón paralelo; las obras nuevas se incorporan inmediatamente a los selectores existentes. No se mezclan datos entre obras u organizaciones.
+
+Los nuevos borradores de todos los códigos del catálogo comparten el contexto documental de la obra: nombre, dirección y mandante/RUT donde el formato contempla esos campos. La configuración vigente tiene prioridad sobre cachés antiguos de empresa/persona; se conservan las excepciones explícitas del expediente o del documento y los PDF ya emitidos. El asistente muestra los datos recuperados y no obliga a escribir nuevamente un mandante que está configurado. No se deduce la dirección del empleador, lugar de celebración de contrato, frente específico, matriz de riesgos o hechos de asistencia a partir de la dirección de obra. Estos son datos diferentes.
+
+El catálogo técnico enumera diez códigos (incluida la inducción histórica retirada para nueva emisión), y la interfaz ofrece los nueve tipos de trabajador/empresa restantes más el nuevo paquete de inducción de 13 páginas. La fuente común se aplica también al código histórico si se prepara un documento mediante sus rutas autorizadas; no se agrega un tipo ficticio para satisfacer un conteo.
+
+### PDF validado visualmente
+
+- Se conserva el maestro de 13 páginas. Los datos conocidos se imprimen como texto seleccionable con Liberation Sans/Serif embebidas (incluidas en el Dockerfile), mismo estilo, línea base, caja y márgenes que el original, no como campos flotantes destacados por el visor. Se retiran únicamente sus widgets y sus entradas en el árbol AcroForm; permanecen todos los campos realmente manuales.
+- La página 2 añade la identificación del representante legal que el propio párrafo declaraba incluida en el encabezado. En la página 4 se completa el representante especial solo mediante designación explícita (mismo representante legal, otra persona con RUT válido, o manual si aún no se ha designado).
+- Páginas 7–11: nombre, RUT, especialidad y fecha de recepción completos. Solo el procedimiento técnico PTS y las firmas quedan manuales. Se sustituye la zona de fecha fragmentada; ya no hay límite artificial de año 2029.
+- Páginas 12–13: exclusivamente identificación personal automática; respuestas, firma y puntaje manuales. El documento no registra una recepción o asistencia.
+- La dirección exacta debe estar disponible en la obra antes de emitir la inducción, sin repreguntar al contratista. El formato corporativo identifica expresamente a Constructora Pehuenche como mandante: si la configuración indica otro mandante, se requiere su formato autorizado y se bloquea la emisión de este maestro, en lugar de afirmar una identidad incorrecta.
+- Los datos largos no se truncan: se ajusta tipografía a su espacio con tamaño legible y compresión horizontal limitada; si un dato supera la capacidad del maestro, se indica el campo en un mensaje controlado.
+- Pruebas: manuales y árbol del formulario invariantes; render por página comparado fuera de las zonas autorizadas, fuentes y línea base, cinco PTS, identificación final, fechas futuras, nombres compuestos largos, aislamiento y nueva obra, contexto de todos los códigos de catálogo, y QA navegador desde la configuración hasta el PDF real. No fusionar ni desplegar sin CI completa y revisión visual.

@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
 from .db import get_db
-from .javiera_contractor_induction_api import router as contractor_induction_router, worksite_document_defaults
+from .javiera_contractor_induction_api import router as contractor_induction_router, site_document_context
 from .javiera_logic import DOCUMENT_BY_CODE, field, normalize_cargo
 from .javiera_formats import initial, integrate
 from .javiera_pts_profiles import REVISION as PTS_PROFILE_REVISION, apply_profile, technical_profile
@@ -57,6 +57,7 @@ def snapshot(db, user, dossier, code):
     data["employer"] = {"name": company.name, "rut": company.rut or ""}
     data["worker"] = {"name": person.name, "rut": person.rut or ""} if person else {}
     data["site"] = {"name": site.name}
+    explicit_extra = dict(data.get("extra")) if isinstance(data.get("extra"), dict) else {}
     data["extra"] = {**(company.details or {}), **(person.details or {} if person else {}),
                      **(data.get("extra") if isinstance(data.get("extra"), dict) else {})}
     # Recover imported contractor records and exact active employment episode.
@@ -115,8 +116,8 @@ def snapshot(db, user, dossier, code):
                         data["contract"] = contract
     # Reuse only explicitly configured, stable details of the exact worksite.
     # Never overwrite explicit dossier details or infer event facts.
-    for key, value in worksite_document_defaults(db, user.org_id, site.id).items():
-        if value and not data["extra"].get(key):
+    for key, value in site_document_context(db, user, site).items():
+        if value and not explicit_extra.get(key):
             data["extra"][key] = value
     if person and not str(data.get("role") or "").strip():
         role = (person.details or {}).get("role")
