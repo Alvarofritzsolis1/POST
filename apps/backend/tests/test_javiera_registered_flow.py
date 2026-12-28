@@ -67,6 +67,9 @@ def test_catalog_exposes_25_irl_roles_without_custom_formats(env):
 
 
 def test_prevention_context_reuse_is_explicit_and_does_not_copy_event_facts(env):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
     client, _ = env
     headers = login(client, "a@example.cl")
     _, _, dossier, _ = setup_dossier(client, headers)
@@ -81,7 +84,8 @@ def test_prevention_context_reuse_is_explicit_and_does_not_copy_event_facts(env)
                        "event.emergency_plan": "Plan QA",
                        "event.hds_reference": "HDS QA",
                        "event.instructor": "Instructor QA",
-                       "event.effective_start_date": "2031-01-01"}.items():
+                       "event.effective_start_date": "2031-01-01",
+                       "event.date": "2030-12-31"}.items():
         content["values"][key] = value
     url = STUDIO + "/drafts/" + draft["id"]
     updated = client.put(url, headers=headers, json={"expected_revision": draft["revision"], "content": content})
@@ -93,9 +97,19 @@ def test_prevention_context_reuse_is_explicit_and_does_not_copy_event_facts(env)
     next_draft = client.post(path, headers=headers, json={"code": "irl", "guided": True}).json()
     values = next_draft["content"]["values"]
     assert values["event.risk_matrix"] == "MIPER QA r1"
-    assert values["event.hds_reference"] == "HDS QA"
-    assert not values["event.instructor"]
-    assert not values["event.effective_start_date"]
+    assert values["event.preventive_program"] == "Programa QA r1"
+    assert values["event.work_front"] == "Frente QA"
+    assert values["event.emergency_plan"] == "Plan QA"
+    # A reference label alone is not a valid HDS. It must not become
+    # reusable or make a new IRL eligible for emission.
+    assert not values["event.hds_reference"]
+    assert not next_draft["status"]["can_issue"]
+    assert "event.hds_reference" in next_draft["status"]["missing_fields"]
+    # Explicitly saved instructor is a reusable proposed identity, not
+    # a recorded act of instruction. Dates always start fresh in Chile.
+    assert values["event.instructor"] == "Instructor QA"
+    today = datetime.now(ZoneInfo("America/Santiago")).date().isoformat()
+    assert values["event.effective_start_date"] == values["event.date"] == today
 
 
 

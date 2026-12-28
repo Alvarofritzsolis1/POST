@@ -286,7 +286,12 @@ def test_native_ten_documents_and_batch(env, tmp_path, monkeypatch):
     response = client.post(path, headers=headers, json={"documents": batch})
     assert response.status_code == 200, response.text
     url = response.json()["url"]
-    with fitz.open(stream=client.get(url).content, filetype="pdf") as pdf:
+    from urllib.parse import unquote
+    packet = client.get(url)
+    assert packet.status_code == 200
+    assert response.json()["filename"] == "Paquete de documentos - " + dossier["person_name"] + ".pdf"
+    assert response.json()["filename"] in unquote(packet.headers["content-disposition"])
+    with fitz.open(stream=packet.content, filetype="pdf") as pdf:
         assert len(pdf) == pages
     assert len(list(tmp_path.rglob("*.pdf"))) == 11
     declaration_id, declaration_content, declaration_revision, declaration_path = declaration

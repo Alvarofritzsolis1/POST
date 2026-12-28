@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 
 from .config import settings
 from .javiera_logic import DOCUMENT_BY_CODE
+from .javiera_filenames import snapshot_filename, inline_disposition
 from .javiera_models import JavieraIssue, JavieraDossier
 from .models import AuditEvent
 from .db import get_db
@@ -614,8 +615,14 @@ def batch_pdf(ident: str, user: User = Depends(administrator), db: Session = Dep
                     raise ValueError("El paquete histórico difiere de sus documentos originales")
     except (ValueError, OSError, RuntimeError, KeyError, HTTPException):
         raise HTTPException(409, "No se pudo comprobar la integridad del paquete. Revisa los documentos individuales.") from None
+    first = next((r for r in row.results if r.get("ok") and r.get("id")), None)
+    individual = db.scalar(select(JavieraLocalIssue).where(
+        JavieraLocalIssue.id == first["id"], JavieraLocalIssue.org_id == user.org_id,
+        JavieraLocalIssue.dossier_id == row.dossier_id, JavieraLocalIssue.code == first.get("code")
+    )) if first else None
+    filename = snapshot_filename("", individual.snapshot if individual else {}, batch=True)
     return Response(content=raw, media_type="application/pdf",
-                    headers={"Content-Disposition": 'inline; filename="JAVIERA-paquete.pdf"',
+                    headers={"Content-Disposition": inline_disposition(filename),
                              "Cache-Control": "no-store"})
 
 
@@ -628,7 +635,7 @@ def issued_pdf(ident: str, user: User = Depends(administrator), db: Session = De
         except LayoutError as error:
             raise HTTPException(409, "El IRL histórico necesita regenerarse. " + str(error)) from None
     return FileResponse(path, media_type="application/pdf",
-                        filename="JAVIERA-" + row.code + ".pdf",
+                        filename=snapshot_filename(row.code, row.snapshot),
                         content_disposition_type="inline", headers={"Cache-Control": "no-store"})
 
 

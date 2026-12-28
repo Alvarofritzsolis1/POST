@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from urllib.parse import quote
 
-from .javiera_logic import DOCUMENT_BY_CODE
+from .javiera_logic import DOCUMENT_BY_CODE, field
 
 
 def _clean(value, limit=90):
@@ -30,3 +30,15 @@ def document_filename(code, content, *, fallback="", batch=False):
 def inline_disposition(filename, kind="inline"):
     # RFC 5987 permits accents without raw non-ASCII or header injection.
     return kind + "; filename*=UTF-8''" + quote(filename, safe="")
+
+
+def snapshot_filename(code, snapshot, *, batch=False):
+    """Name the actual issued PDF, never a later edited worker or company."""
+    snapshot = snapshot if isinstance(snapshot, dict) else {}
+    content = snapshot.get("content")
+    if not isinstance(content, dict):
+        data = snapshot.get("data")
+        data = data if isinstance(data, dict) else snapshot
+        content = {"values": {key: field(data, key) for key in
+                              ("worker.name", "employer.name", "role", "extra.activity")}}
+    return document_filename(code, content, batch=batch)
