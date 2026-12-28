@@ -550,7 +550,7 @@ jobs:
       - name: Install Chromium without a second system-wide apt upgrade
         run: |
           set -Eeuo pipefail
-          python3 -m pip install 'playwright>=1.50,<2'
+          python3 -m pip install 'playwright>=1.50,<2' 'PyMuPDF>=1.25,<2'
           # GitHub-hosted Ubuntu runners already provide Chromium shared
           # libraries. --with-deps invokes apt and previously failed during
           # a temporary DNS outage, masking the application QA results.
@@ -720,3 +720,4 @@ jobs:
           fi
           sudo rm -rf -- qa-storage
           rm -f .env.qa
+

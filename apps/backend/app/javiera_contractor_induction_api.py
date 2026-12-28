@@ -1,5 +1,5 @@
 """Contractor-only induction; never create or infer a worker or signed event."""
-from datetime import datetime
+from datetime import date, datetime
 import re
 from typing import Literal
 from zoneinfo import ZoneInfo
@@ -102,7 +102,9 @@ def induction_issue(context):
     # The approved 13-page master identifies PEHUENCHE as the mandante in
     # its legal wording and logo. A different mandante requires its own master.
     normalized = re.sub(r"[^a-z0-9]+", "", principal.lower())
-    if normalized and normalized not in {
+    if not normalized:
+        return "Confirma el mandante en Configuración de JAVIERA antes de emitir la inducción."
+    if normalized not in {
         "constructorapehuenchelimitada", "constructorapehuencheltda",
         "pehuenchelimitada", "pehuencheltda", "constructorapehuenche", "pehuenche"
     }:
@@ -243,6 +245,21 @@ def contractor_data(db, user, site, contractor):
     for field, (key, local_key) in aliases.items():
         values[field] = (clean(scoped.get(key)) or clean(raw.get(key)) or
                          clean(details.get(local_key)) or clean(defaults.get("extra." + local_key)))
+    # Only an explicitly recorded date/designation for this contractor and
+    # exact worksite is authoritative; creation timestamps and worker dates
+    # are not a contractor's start date. Missing data remains manual.
+    for source in (scoped, details):
+        raw_start = clean(source.get("contract_start_date"))
+        if raw_start and "contract_start_date" not in values:
+            try:
+                values["contract_start_date"] = date.fromisoformat(raw_start).isoformat()
+            except ValueError:
+                pass
+        special_name=clean(source.get("special_representative_name"))
+        special_rut=clean(source.get("special_representative_rut"))
+        if special_name and rut_valid(special_rut) and "special_representative" not in values:
+            values.update(special_representative="different",special_name=special_name,
+                          special_rut=special_rut)
     return values
 
 
@@ -278,6 +295,7 @@ class InductionInput(BaseModel):
     email: str = Field(min_length=3, max_length=180)
     phone: str = Field(min_length=5, max_length=35)
     specialty: str = Field(min_length=2, max_length=180)
+    contract_start_date: date | None = None
     special_representative: Literal["same", "different", "manual"] = "manual"
     special_name: str = Field(default="", max_length=180)
     special_rut: str = Field(default="", max_length=14)
@@ -332,9 +350,11 @@ def pdf(payload: InductionInput, user: User = Depends(administrator), db: Sessio
     try:
         result = render_contractor_induction(company, site.name, context["site_address"],
                                              datetime.now(ZoneInfo("America/Santiago")).date(),
-                                             special_name=special_name, special_rut=special_rut)
+                                             special_name=special_name, special_rut=special_rut,
+                                             contract_start=payload.contract_start_date)
     except InductionDataError as exc:
         raise HTTPException(422, str(exc)) from None
     return Response(content=result, media_type="application/pdf", headers={
         "Cache-Control": "no-store",
         "Content-Disposition": 'inline; filename="JAVIERA-Induccion-Contratista-2026.pdf"'})
+

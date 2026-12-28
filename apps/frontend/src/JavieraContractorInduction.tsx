@@ -12,6 +12,7 @@ const fields=[
 ] as const;
 type Field=typeof fields[number][0];
 type Values=Record<Field,string>;
+type Defaults=Values & {contract_start_date?:string;special_representative?:"same"|"different"|"manual";special_name?:string;special_rut?:string};
 const empty=():Values=>({name:"",rut:"",representative_name:"",representative_rut:"",
   address:"",email:"",phone:"",specialty:""});
 type Sources={sites:{id:string;name:string}[];site_address:string;induction_issue?:string;site_context?:{principal_company?:string;principal_rut?:string};
@@ -31,6 +32,7 @@ export default function JavieraContractorInduction({siteId,onBack}:{siteId:strin
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const [url,setUrl]=useState("");
+  const [contractStart,setContractStart]=useState("");
   const [specialMode,setSpecialMode]=useState<""|"same"|"different"|"manual">("");
   const [specialName,setSpecialName]=useState("");
   const [specialRut,setSpecialRut]=useState("");
@@ -51,11 +53,16 @@ export default function JavieraContractorInduction({siteId,onBack}:{siteId:strin
   },[site]);
   useEffect(()=>{
     let active=true;
-    setValues(empty());setRecovered(empty());setShowAll(false);setUrl("");setSpecialMode("");setSpecialName("");setSpecialRut("");
+    setValues(empty());setRecovered(empty());setShowAll(false);setUrl("");setSpecialMode("");setSpecialName("");setSpecialRut("");setContractStart("");
     if(!site||!contractor){setLoadingContractor(false);return}
     setLoadingContractor(true);setError("");
-    request<Values>(endpoint+"/defaults?site_id="+encodeURIComponent(site)+"&contractor_id="+encodeURIComponent(contractor))
-      .then(data=>{if(active){setValues(data);setRecovered(data)}})
+    request<Defaults>(endpoint+"/defaults?site_id="+encodeURIComponent(site)+"&contractor_id="+encodeURIComponent(contractor))
+      .then(data=>{if(active){
+        const known=empty();for(const [key] of fields)known[key]=data[key]||"";
+        setValues(known);setRecovered(known);
+        setContractStart(data.contract_start_date||"");
+        if(data.special_representative){setSpecialMode(data.special_representative);setSpecialName(data.special_name||"");setSpecialRut(data.special_rut||"")}
+      }})
       .catch(e=>{if(active)setError(message(e))})
       .finally(()=>{if(active)setLoadingContractor(false)});
     return()=>{active=false};
@@ -67,7 +74,7 @@ export default function JavieraContractorInduction({siteId,onBack}:{siteId:strin
     setBusy(true);setError("");setUrl("");
     try{
       const response=await requestResponse(endpoint+"/pdf",{method:"POST",
-        body:JSON.stringify({site_id:site,contractor_id:contractor||null,...values,special_representative:specialMode,
+        body:JSON.stringify({site_id:site,contractor_id:contractor||null,...values,contract_start_date:contractStart||null,special_representative:specialMode,
           special_name:specialMode==="different"?specialName:"",special_rut:specialMode==="different"?specialRut:""})});
       if(!response.headers.get("Content-Type")?.includes("application/pdf"))throw new Error("No se recibió un PDF.");
       setUrl(URL.createObjectURL(await response.blob()));
@@ -105,13 +112,17 @@ export default function JavieraContractorInduction({siteId,onBack}:{siteId:strin
           </div>}
           <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%, 230px),1fr))",gap:12}}>
             {visible.map(([key,label,type])=><label className="js-form-label" key={key}>
-              {label}<input aria-label={label} required type={type} value={values[key]} maxLength={key.includes("rut")?14:key==="phone"?35:180}
+              {label}<input aria-label={label} required type={type} value={values[key]} maxLength={key.includes("rut")?14:key==="phone"?35:key==="name"||key==="address"?240:180}
                 disabled={loading||loadingContractor}
                 readOnly={!!selected&&(key==="name"||(key==="rut"&&!!selected.rut))}
                 onChange={e=>{setValues(v=>({...v,[key]:e.target.value}));setUrl("")}}/>
             </label>)}
           </div>
           {loadingContractor&&<p role="status">Recuperando datos registrados…</p>}
+          <label className="js-form-label">Fecha real de inicio en la obra
+            <input aria-label="Fecha real de inicio en la obra" type="date" value={contractStart} onChange={e=>{setContractStart(e.target.value);setUrl("")}}/>
+            <small>Si no está confirmada, queda editable en el PDF. No se utiliza la fecha de generación como inicio.</small>
+          </label>
           <label className="js-form-label">Representante especial designado
             <select aria-label="Representante especial designado" required value={specialMode}
               onChange={e=>{setSpecialMode(e.target.value as ""|"same"|"different"|"manual");setUrl("")}}>
@@ -125,7 +136,7 @@ export default function JavieraContractorInduction({siteId,onBack}:{siteId:strin
             <label className="js-form-label">Nombre del representante especial<input required maxLength={180} value={specialName} onChange={e=>{setSpecialName(e.target.value);setUrl("")}}/></label>
             <label className="js-form-label">RUT del representante especial<input required maxLength={14} value={specialRut} onChange={e=>{setSpecialRut(e.target.value);setUrl("")}}/></label>
           </div>}
-          <p className="js-note">Los datos conocidos se imprimen con la fecha de hoy en Chile en las 13 páginas. Se dejan manuales el procedimiento PTS, las firmas, las respuestas, el puntaje, la mutualidad, el número de trabajadores y los datos de planificación aún no definidos.</p>
+          <p className="js-note">Los datos conocidos se imprimen en las 13 páginas; las fechas de recepción corresponden a hoy en Chile. Las firmas son manuales. Se dejan manuales el procedimiento PTS, las firmas, las respuestas, el puntaje, la mutualidad, el número de trabajadores y los datos de planificación aún no definidos.</p>
           <div className="js-actions"><button type="submit" disabled={!sources.site_address||!!sources.induction_issue||!complete||!specialComplete||loading||loadingContractor||busy}>
             <FileText size={16}/>{busy?"Generando PDF…":"Generar inducción"}</button></div>
         </>}
@@ -137,3 +148,4 @@ export default function JavieraContractorInduction({siteId,onBack}:{siteId:strin
     </div></div>}
   </section>;
 }
+

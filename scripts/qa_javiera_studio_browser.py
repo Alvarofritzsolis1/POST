@@ -464,14 +464,14 @@ def main():
             studio(page).get_by_label("Obra", exact=True).select_option(site["id"])
             expect(studio(page).get_by_label("Contratista", exact=True)).to_be_enabled()
             expect(studio(page).get_by_text("Dirección de obra: "+address, exact=True)).to_be_visible()
-            expect(studio(page).locator("form input")).to_have_count(8)
+            expect(studio(page).locator("form input")).to_have_count(9)
             registered = studio(page).get_by_label("Contratista", exact=True)
             registered.select_option(value=registered.locator("option").filter(has_text=a["company"]).get_attribute("value"))
             expect(studio(page).get_by_text("2 datos recuperados automáticamente.", exact=False)).to_be_visible()
             expect(studio(page).get_by_label("Razón social",exact=True)).to_have_count(0)
             expect(studio(page).get_by_label("RUT empresa",exact=True)).to_have_count(0)
             registered.select_option(value="")
-            expect(studio(page).locator("form input")).to_have_count(8)
+            expect(studio(page).locator("form input")).to_have_count(9)
             for label, value in {
                 "Razón social": "QA Empresa " + suffix,
                 "RUT empresa": rut(76000000 + int(suffix, 16) % 999999),
@@ -483,6 +483,7 @@ def main():
                 "Especialidad": "Carpintería",
             }.items():
                 studio(page).get_by_label(label, exact=True).fill(value)
+            studio(page).get_by_label("Fecha real de inicio en la obra",exact=True).fill("2026-10-01")
             studio(page).get_by_label("Representante especial designado",exact=True).select_option("same")
             with page.expect_response(lambda r: r.request.method == "POST" and
                                       urlparse(r.url).path.endswith("/contractor-induction/pdf")) as generated:
@@ -497,6 +498,7 @@ def main():
             with fitz.open(stream=pdf_bytes,filetype="pdf") as induction:
                 assert len(induction)==13
                 assert address in induction[0].get_text()
+                assert "01-10-2026" in induction[0].get_text()
                 assert "REPRESENTANTE LEGAL" in induction[1].get_text()
                 for i in (2,4,5,6,7,8,9,10,11):
                     assert current_date in induction[i].get_text(),i+1
@@ -519,6 +521,37 @@ def main():
             assert downloaded_sha == hashlib.sha256(pdf_bytes).hexdigest()
             page.screenshot(path=str(args.output / "studio-induccion-2026.png"), full_page=True)
             checks["contractor_induction_master_eight_fields_pdf"] = "PASS"
+            long_company="CONSTRUCTORA SERVICIOS INTEGRALES DE INGENIERÍA Y MONTAJES INDUSTRIALES DEL SUR LIMITADA"
+            long_rep="MARÍA DEL CARMEN DE LOS ÁNGELES GONZÁLEZ FERNÁNDEZ"
+            long_specialty="INSTALACIONES ELÉCTRICAS Y SISTEMAS DE BAJA TENSIÓN"
+            for label,value in (("Razón social",long_company),("Nombre del representante legal",long_rep),("Especialidad",long_specialty)):
+                studio(page).get_by_label(label,exact=True).fill(value)
+            studio(page).get_by_label("Fecha real de inicio en la obra",exact=True).fill("")
+            with page.expect_response(lambda r:r.request.method=="POST" and
+                                      urlparse(r.url).path.endswith("/contractor-induction/pdf")) as generated_long:
+                studio(page).get_by_role("button",name="Generar inducción",exact=True).click()
+            assert generated_long.value.status==200,generated_long.value.text()[:1000]
+            long_bytes=generated_long.value.body()
+            (args.output/"studio-induccion-2026-extensa.pdf").write_bytes(long_bytes)
+            compact=lambda s:"".join(s.split())
+            with fitz.open(stream=long_bytes,filetype="pdf") as induction:
+                assert len(induction)==13
+                for i in range(13):
+                    assert compact(long_rep) in compact(induction[i].get_text()),i+1
+                for i in (0,1,2,3,5):
+                    assert compact(long_company) in compact(induction[i].get_text()),i+1
+                for i in range(6,11):
+                    assert compact(long_specialty) in compact(induction[i].get_text()),i+1
+                assert not next(w.field_value for w in induction[0].widgets() if w.field_name=="contrato_fecha_inicio")
+                for i,p in enumerate(induction):
+                    p.get_pixmap(matrix=fitz.Matrix(1.5,1.5)).save(args.output/f"studio-induccion-extensa-{i+1:02d}.png")
+            download=studio(page).get_by_role("link",name="Descargar PDF")
+            expect(download).to_be_visible()
+            with page.expect_download() as actual:
+                download.click()
+            actual.value.save_as(args.output/"studio-induccion-2026-descarga.pdf")
+            assert (args.output/"studio-induccion-2026-descarga.pdf").read_bytes()==long_bytes
+            checks["native_induction_long_values_download"] = "PASS"
             studio(page).locator("section").get_by_role("button", name="Volver", exact=True).click()
             select_documents(page, activity_corte, new=True)
             site = next(s for s in call(context, base, "/ops/sites") if s["name"] == "Brisas de Junquillar")
@@ -578,4 +611,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+
 

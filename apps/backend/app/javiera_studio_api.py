@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
 from .db import get_db
-from .javiera_contractor_induction_api import router as contractor_induction_router, site_document_context
+from .javiera_contractor_induction_api import router as contractor_induction_router, site_document_context, configured_worksite
 from .javiera_logic import DOCUMENT_BY_CODE, field, normalize_cargo
 from .javiera_formats import initial, integrate
 from .javiera_pts_profiles import REVISION as PTS_PROFILE_REVISION, apply_profile, technical_profile
@@ -116,8 +116,11 @@ def snapshot(db, user, dossier, code):
                         data["contract"] = contract
     # Reuse only explicitly configured, stable details of the exact worksite.
     # Never overwrite explicit dossier details or infer event facts.
+    central = configured_worksite(db, user.org_id, site.id)
     for key, value in site_document_context(db, user, site).items():
-        if value and not explicit_extra.get(key):
+        # An explicitly configured empty value also supersedes inherited stale
+        # company/person defaults. An explicit dossier override is distinct.
+        if not explicit_extra.get(key) and (central is not None or value):
             data["extra"][key] = value
     if person and not str(data.get("role") or "").strip():
         role = (person.details or {}).get("role")
@@ -1049,5 +1052,6 @@ def regulation_pdf(ident: str, payload: RegulationInput, user: User = Depends(ad
         raise HTTPException(422, "Confirma que la empresa tiene menos de diez trabajadores y revisa los datos de portada.") from None
     return Response(raw, media_type="application/pdf", headers={
         "Cache-Control": "no-store", "Content-Disposition": 'attachment; filename="Reglamento_Interno.pdf"'})
+
 
 

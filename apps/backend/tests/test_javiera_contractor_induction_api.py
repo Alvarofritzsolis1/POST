@@ -26,7 +26,10 @@ def test_new_and_registered_induction(env):
         db.add(ContractorDetails(contractor_id=company.id, values={
             "legal_representative": "Juan Pérez", "legal_representative_rut": "12345678-5",
             "address": "Av. Ejemplo 120", "email": "qa@example.cl",
-            "phone": "+56 9 1234 5678", "specialty": "Carpintería"}))
+            "phone": "+56 9 1234 5678", "specialty": "Carpintería",
+            "worksites": {site: {"contract_start_date":"2026-10-01",
+                                  "special_representative_name":"María González",
+                                  "special_representative_rut":"11111111-1"}}}))
     response = client.get(ROOT + "/sources", params={"site_id": site})
     assert response.status_code == 200, response.text
     assert contractor_id in [row["id"] for row in response.json()["contractors"]]
@@ -36,6 +39,8 @@ def test_new_and_registered_induction(env):
     assert data["name"] == "Empresa de prueba"
     assert data["representative_name"] == "Juan Pérez"
     assert data["specialty"] == "Carpintería"
+    assert data["contract_start_date"] == "2026-10-01"
+    assert data["special_name"] == "María González"
     registered = client.post(ROOT + "/pdf", headers=headers,
                              json={"site_id": site, "contractor_id": contractor_id, **data, "special_representative":"same"})
     assert registered.status_code == 200, registered.text[:500]
@@ -45,7 +50,8 @@ def test_new_and_registered_induction(env):
         values = {w.field_name: w.field_value or "" for w in doc[0].widgets()}
         today = datetime.now(ZoneInfo("America/Santiago")).strftime("%d-%m-%Y")
         assert "Empresa de prueba" in doc[0].get_text()
-        assert today in doc[0].get_text()
+        assert "01-10-2026" in doc[0].get_text()
+        assert today not in doc[0].get_text()
         assert values["empresa_mutualidad"] == values["empresa_numero_trabajadores"] == ""
         for index in (2, 4, 5):
             assert today in doc[index].get_text()
@@ -65,10 +71,12 @@ def test_new_and_registered_induction(env):
         assert not list(doc[3].widgets()) # explicit same representative; no manual designations remain
     new = client.post(ROOT + "/pdf", headers=headers,
                       json={"site_id": site, **data, "name": "Empresa nueva",
-                            "representative_name": "Nueva Persona", "representative_rut": "11111111-1"})
+                            "representative_name": "Nueva Persona", "representative_rut": "11111111-1",
+                            "contract_start_date":None,"special_representative":"manual","special_name":"","special_rut":""})
     assert new.status_code == 200, new.text[:500]
     with fitz.open(stream=new.content, filetype="pdf") as doc:
         assert "Empresa nueva" in doc[0].get_text()
+        assert not next(w.field_value for w in doc[0].widgets() if w.field_name=="contrato_fecha_inicio")
         assert "Nueva Persona" in doc[6].get_text()
         assert "11111111-1" in doc[6].get_text()
         assert "Nueva Persona" in doc[12].get_text()
@@ -77,6 +85,18 @@ def test_new_and_registered_induction(env):
                        json={"site_id": site,"contractor_id": contractor_id,**data,"name":"Otra empresa"}).status_code == 409
     assert client.post(ROOT + "/pdf", headers=headers,
                        json={"site_id": site, **data, "rut": "12345678-0"}).status_code == 422
+    long_name="CONSTRUCTORA SERVICIOS INTEGRALES DE INGENIERÍA Y MONTAJES INDUSTRIALES DEL SUR LIMITADA"
+    long_rep="MARÍA DEL CARMEN DE LOS ÁNGELES GONZÁLEZ FERNÁNDEZ"
+    long_specialty="INSTALACIONES ELÉCTRICAS Y SISTEMAS DE BAJA TENSIÓN"
+    long_pdf=client.post(ROOT+"/pdf",headers=headers,json={"site_id":site,**data,
+        "name":long_name,"representative_name":long_rep,"specialty":long_specialty,
+        "special_representative":"same","contract_start_date":None})
+    assert long_pdf.status_code==200,long_pdf.text[:500]
+    with fitz.open(stream=long_pdf.content,filetype="pdf") as doc:
+        compact=lambda x:"".join(x.split())
+        for i in (0,1,2,3,5): assert compact(long_name) in compact(doc[i].get_text()),i
+        for i in range(13): assert compact(long_rep) in compact(doc[i].get_text()),i
+        for i in range(6,11): assert compact(long_specialty) in compact(doc[i].get_text()),i
     other_site = sites[1]["id"]
     assert client.post(ROOT + "/pdf", headers=headers, json={"site_id":other_site,**data}).status_code == 422
     assert client.get(ROOT + "/defaults", params={"site_id":other_site,"contractor_id":contractor_id}).status_code == 404
@@ -199,6 +219,24 @@ def test_create_worksite_and_reuse_across_entire_document_catalog(env):
         "address":new_settings["address"],"principal_company":"Otro mandante","expected_revision":1})
     assert incompatible.status_code==200,incompatible.text
     assert client.post(ROOT+"/pdf",headers=headers,json={"site_id":site_id,**data}).status_code==422
+    cleared=client.put(ROOT+"/worksites/"+site_id,headers=headers,json={
+        "address":"","principal_company":"","principal_rut":"","expected_revision":2})
+    assert cleared.status_code==200,cleared.text
+    assert client.post(ROOT+"/pdf",headers=headers,json={"site_id":site_id,**data}).status_code==422
+    with sessions.begin() as db:
+        user=db.scalar(select(User).where(User.email=="a@example.cl"))
+        dossier=db.get(JavieraLocalDossier,record.json()["id"])
+        dossier.shared={"role":"CARPINTERO"}
+        firm_record=db.get(JavieraLocalCompany,company["id"])
+        firm_record.details={"site_address":"Dirección antigua","principal_company":"Mandante antiguo"}
+        for code,*_ in DOCUMENTS:
+            ctx=snapshot(db,user,dossier,code)["extra"]
+            assert ctx["site_address"]==ctx["principal_company"]==ctx["principal_rut"]=="",code
+    address_only=client.put(ROOT+"/worksites/"+site_id,headers=headers,json={
+        "address":new_settings["address"],"principal_company":"","expected_revision":3})
+    assert address_only.status_code==200,address_only.text
+    assert client.post(ROOT+"/pdf",headers=headers,json={"site_id":site_id,**data}).status_code==422
+    assert client.get(ROOT+"/sources",params={"site_id":site_id}).json()["induction_issue"]
     login(client,"outside@example.cl")
     assert client.get(ROOT+"/sources",params={"site_id":site_id}).status_code==404
     assert client.get(base+"/sources",params={"site_id":site_id}).status_code==404
@@ -216,3 +254,4 @@ def test_worksite_migration_id_fits_schema_and_upgrade_is_idempotent(env):
         javiera_worksite_settings.upgrade(db.connection())
         javiera_worksite_settings.upgrade(db.connection())
         assert inspect(db.connection()).has_table("javiera_worksite_settings")
+
