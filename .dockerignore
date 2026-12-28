@@ -29,3 +29,11 @@ backups
 work
 storage
 data
+
+# CI evidence and test fixtures are never runtime inputs.
+.github
+apps/backend/tests
+docs
+**/.coverage*
+**/coverage
+**/*.tsbuildinfo
