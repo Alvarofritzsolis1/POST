@@ -121,13 +121,21 @@ def test_worksite_defaults_configured_once_and_reused(env):
         (row["id"], row["name"]) for row in operational.json()
     }
     site_id, other_site = sites[0]["id"], sites[1]["id"]
+    initial = client.get(ROOT+"/sources",params={"site_id":site_id}).json()["worksite_settings"]
+    assert initial["id"] == site_id and initial["revision"] == 0
+    assert client.get(ROOT+"/sources").json()["worksite_settings"] is None
     values = {"address":"Calle de prueba 123, Comuna Ejemplo", "principal_company":"Constructora Pehuenche Limitada",
               "principal_rut":"12345678-5", "expected_revision":0}
     saved = client.put(ROOT+"/worksites/"+site_id, headers=headers, json=values)
     assert saved.status_code == 200, saved.text
     assert saved.json()["revision"] == 1
-    assert client.get(ROOT+"/sources",params={"site_id":site_id}).json()["site_address"] == values["address"]
-    assert client.get(ROOT+"/sources",params={"site_id":other_site}).json()["site_address"] == ""
+    source = client.get(ROOT+"/sources",params={"site_id":site_id}).json()
+    assert source["site_address"] == values["address"]
+    assert source["worksite_settings"] == saved.json()
+    assert not source["induction_issue"]
+    other_source = client.get(ROOT+"/sources",params={"site_id":other_site}).json()
+    assert other_source["site_address"] == ""
+    assert other_source["worksite_settings"]["revision"] == 0
     assert client.put(ROOT+"/worksites/"+site_id,headers=headers,json=values).status_code == 409
     assert client.put(ROOT+"/worksites/"+other_site,headers=headers,
                       json={**values,"principal_rut":"12345678-0"}).status_code == 422
@@ -285,3 +293,4 @@ def test_full_regulation_from_contractor_without_worker(env):
         assert payload["administrator"] in doc[0].get_text()
     response = client.post(route, headers=headers, json={**payload, "contractor_id":None})
     assert response.status_code==200
+

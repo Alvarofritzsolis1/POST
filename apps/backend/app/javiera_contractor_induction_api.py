@@ -270,9 +270,11 @@ def sources(site_id: str = "", user: User = Depends(administrator), db: Session 
     site = get_site(db, user, site_id) if site_id else None
     contractors = db.scalars(linked_contractors(db, user, site).order_by(Contractor.name)).all() if site else []
     context = site_document_context(db, user, site) if site else {}
+    setting = configured_worksite(db, user.org_id, site.id) if site else None
     return {"sites": [{"id": s.id, "name": s.name} for s in sites],
             "site_address": context.get("site_address", ""),
             "site_context": context, "induction_issue": induction_issue(context) if site else "",
+            "worksite_settings": worksite_settings_dict(db, user, site, setting) if site else None,
             "contractors": [{"id": c.id, "name": c.name, "rut": c.rut or ""} for c in contractors]}
 
 
@@ -397,4 +399,5 @@ def pdf(payload: InductionInput, user: User = Depends(administrator), db: Sessio
     return Response(content=result, media_type="application/pdf", headers={
         "Cache-Control": "no-store",
         "Content-Disposition": 'inline; filename="JAVIERA-Induccion-Contratista-2026.pdf"'})
+
 

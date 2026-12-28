@@ -457,21 +457,48 @@ def main():
             assert any(s["id"]==future_id for s in call(context,base,"/ops/sites"))
             assert call(context,base,LEGACY+"/sources?site_id="+future_id)["site_context"]["site_address"]==future_address
             checks["new_canonical_worksite_reused"] = "PASS"
+            pending_site=call(context,base,STUDIO+"/contractor-induction/worksites","POST",
+                              {"name":"QA OBRA PENDIENTE "+suffix,"address":"","principal_company":"","principal_rut":""},status=201)
             studio(page).get_by_role("button", name="Volver a documentos", exact=True).click()
             studio(page).get_by_role("button", name=re.compile("^Inducción de empresa contratista")).click()
             studio(page).get_by_label("Obra", exact=True).select_option(future_id)
-            expect(studio(page).get_by_text("Dirección de obra: "+future_address,exact=True)).to_be_visible()
+            expect(studio(page).locator(".js-induction-site-summary")).to_contain_text(future_address)
+            studio(page).get_by_label("Obra", exact=True).select_option(pending_site["id"])
+            inline_address=studio(page).get_by_label("Dirección exacta (incluye comuna)",exact=True)
+            expect(inline_address).to_be_visible()
+            expect(studio(page).get_by_label("Fecha real de inicio en la obra",exact=True)).to_have_value(
+                datetime.now(ZoneInfo("America/Santiago")).date().isoformat())
+            pending_button=studio(page).get_by_role("button",name="Completar datos",exact=True)
+            expect(pending_button).to_be_enabled()
+            pending_button.click()
+            expect(inline_address).to_be_focused()
+            expect(studio(page).locator(".js-induction .js-form-label.invalid")).to_have_count(0)
+            inline_address.fill("Calle prueba integrada "+suffix+", Comuna de prueba")
+            studio(page).get_by_label("Mandante",exact=True).fill("Constructora Pehuenche Limitada")
+            studio(page).get_by_label("RUT del mandante (opcional)",exact=True).fill(rep_rut)
+            with page.expect_response(lambda r:r.request.method=="PUT" and
+                                      urlparse(r.url).path.endswith("/contractor-induction/worksites/"+pending_site["id"])) as inline_saved:
+                studio(page).get_by_role("button",name="Guardar datos de obra",exact=True).click()
+            assert inline_saved.value.status==200,inline_saved.value.text()[:1000]
+            expect(studio(page).locator(".js-induction-site-summary")).to_contain_text("Calle prueba integrada")
+            checks["induction_inline_worksite_today_and_pending"] = "PASS"
             studio(page).get_by_label("Obra", exact=True).select_option(site["id"])
             expect(studio(page).get_by_label("Contratista", exact=True)).to_be_enabled()
-            expect(studio(page).get_by_text("Dirección de obra: "+address, exact=True)).to_be_visible()
-            expect(studio(page).locator("form input")).to_have_count(9)
+            expect(studio(page).locator(".js-induction-site-summary")).to_contain_text(address)
+            expect(studio(page).get_by_label("Razón social",exact=True)).to_be_visible()
             registered = studio(page).get_by_label("Contratista", exact=True)
+            search=studio(page).get_by_label("Buscar contratista",exact=True)
+            search.fill(a["company"])
             registered.select_option(value=registered.locator("option").filter(has_text=a["company"]).get_attribute("value"))
-            expect(studio(page).get_by_text("2 datos recuperados automáticamente.", exact=False)).to_be_visible()
+            expect(studio(page).get_by_role("button",name="Ver todos los datos",exact=True)).to_be_visible()
             expect(studio(page).get_by_label("Razón social",exact=True)).to_have_count(0)
             expect(studio(page).get_by_label("RUT empresa",exact=True)).to_have_count(0)
+            studio(page).get_by_role("button",name="Ver todos los datos",exact=True).click()
+            expect(studio(page).get_by_label("Razón social",exact=True)).to_have_value(a["company"])
             registered.select_option(value="")
-            expect(studio(page).locator("form input")).to_have_count(9)
+            expect(studio(page).get_by_label("Razón social",exact=True)).to_be_visible()
+            expect(studio(page).get_by_label("Fecha real de inicio en la obra",exact=True)).to_have_value(
+                datetime.now(ZoneInfo("America/Santiago")).date().isoformat())
             for label, value in {
                 "Razón social": "QA Empresa " + suffix,
                 "RUT empresa": rut(76000000 + int(suffix, 16) % 999999),
@@ -511,6 +538,7 @@ def main():
 
             download = studio(page).get_by_role("link", name="Descargar PDF")
             expect(download).to_be_visible()
+            expect(studio(page).locator("iframe[title='Vista previa de inducción']")).to_be_visible()
             assert page.evaluate("""async url => (await (await fetch(url)).blob()).slice(0,4).text()""",
                                  download.get_attribute("href")) == "%PDF"
             downloaded_sha = page.evaluate("""async url => {
@@ -552,7 +580,7 @@ def main():
             actual.value.save_as(args.output/"studio-induccion-2026-descarga.pdf")
             assert (args.output/"studio-induccion-2026-descarga.pdf").read_bytes()==long_bytes
             checks["native_induction_long_values_download"] = "PASS"
-            studio(page).get_by_role("button",name="Preparar reglamento",exact=True).click()
+            studio(page).locator(".js-induction-regulation summary").click()
             button=studio(page).get_by_role("button",name="Generar reglamento completo")
             expect(button).to_be_disabled()
             studio(page).get_by_label("Organismo administrador Ley 16.744",exact=True).fill("Organismo QA")
@@ -631,5 +659,6 @@ def main():
 
 if __name__ == "__main__":
     main()
+
 
 

@@ -121,6 +121,7 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
   };
   const missing=fields.filter(f=>(required(f)&&blank(content?.values[f.key]))||errorsFor(f.key,f.type).length>0);
   const generalErrors=(current?.status.errors||[]).filter(e=>!fields.some(f=>e.startsWith(f.key+":")));
+  const actualErrors=generalErrors.length>0||fields.some(f=>!blank(content?.values[f.key])&&errorsFor(f.key,f.type).length>0);
   const editable=!!current;
   const missingSections=editable?(config?.required_sections||current?.status.missing_sections||[]).filter(
     name=>!content?.blocks.some(b=>(b.section||b.title).trim()===name)
@@ -342,9 +343,9 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
       </div>
       {step==="worker"&&<section className="js-panel">
         <div className="js-start">
-          <button onClick={()=>setStep("induction")}><FileText size={24}/><span>Inducción de empresa contratista<small>Formato 2026 · nuevo o registrado, sin ficha de trabajador.</small></span></button>
-          <button onClick={()=>start(true)}><Plus size={24}/><span>Trabajador nuevo<small>Elige los documentos y completa su primera ficha.</small></span></button>
-          <button onClick={()=>start(false)}><FileText size={24}/><span>Trabajador registrado<small>Elige un contratista y trabajador activo de la obra.</small></span></button>
+          <button onClick={()=>setStep("induction")}><FileText size={24}/><span>Inducción de empresa contratista<small>Nuevo o registrado</small></span></button>
+          <button onClick={()=>start(true)}><Plus size={24}/><span>Trabajador nuevo<small>Crear ficha y documentos</small></span></button>
+          <button onClick={()=>start(false)}><FileText size={24}/><span>Trabajador registrado<small>Seleccionar trabajador activo</small></span></button>
         </div>
         <div className="js-actions"><JavieraHistory/><button disabled={!catalog.length} onClick={()=>setStep("formats")}><Settings2 size={16}/> Administrar formatos</button></div>
       </section>}
@@ -373,7 +374,7 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
         <span>{activeDossier.company_name} · {activeDossier.site_name}{activeDossier.shared?.role?" · "+activeDossier.shared.role:""}</span></div>}
       {activeDossier&&<JavieraRegulation key={dossier} dossier={dossier} disabled={busy||dirty}/>}
       <div className={"js-editor"+(paper&&!invalid&&!current?.status.warnings?.length?" js-simple-paper":"")} aria-busy={busy}>
-        <aside className="js-panel js-docs"><h2>Documentos</h2><small>Para esta selección</small><div className="js-side-list">{drafts.map(d=><button key={d.id} disabled={busy} aria-pressed={current?.id===d.id} className={current?.id===d.id?"active":""} onClick={()=>void openPreparedDocument(d)}><FileText size={16}/><span>{d.content.title}<small>{d.content.values["extra.activity"]|| (d.status.can_issue?"Listo para descargar":"Requiere revisión")}</small></span>{d.status.missing_fields.length>0&&<span className="js-red">{d.status.missing_fields.length}</span>}</button>)}</div>
+        <aside className="js-panel js-docs"><h2>Documentos</h2><small>Para esta selección</small><div className="js-side-list">{drafts.map(d=><button key={d.id} disabled={busy} aria-pressed={current?.id===d.id} className={current?.id===d.id?"active":""} onClick={()=>void openPreparedDocument(d)}><FileText size={16}/><span>{d.content.title}<small>{d.content.values["extra.activity"]|| (d.status.can_issue?"Listo para descargar":"Requiere revisión")}</small></span>{d.status.missing_fields.length>0&&<span className="js-pending-count">{d.status.missing_fields.length}</span>}</button>)}</div>
           {current&&drafts.length>1&&!!current.status.reusable_count&&<details><summary>Editar datos comunes en varios documentos</summary>
             {drafts.filter(d=>d.id!==current.id).map(d=><label key={d.id} className="js-checkbox"><input type="checkbox" checked={commonTargets.includes(d.id)} disabled={busy||(!commonTargets.includes(d.id)&&commonTargets.length>=9)} onChange={e=>setCommonTargets(old=>e.target.checked?[...old,d.id]:old.filter(id=>id!==d.id))}/>{d.content.title}</label>)}
             <button disabled={busy||dirty||!commonTargets.length} onClick={()=>void applyShared()}>Aplicar datos del documento actual ({commonTargets.length})</button>
@@ -383,14 +384,14 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
               <input type="checkbox" checked={batch.includes(d.id)}
                 disabled={busy||dirty||!d.status.can_issue||(!batch.includes(d.id)&&chosen.length>=10)}
                 onChange={e=>setBatch(e.target.checked?[...batch,d.id]:batch.filter(id=>id!==d.id))}/>
-              {d.content.title} · {d.content.values["extra.activity"]} v{d.revision}
+              {d.content.title}{d.content.values["extra.activity"]?" · "+d.content.values["extra.activity"]:""}
               {!d.status.can_issue&&" · Incompleto"}</label>)}
             <button className="primary" disabled={busy||!!equipment.trim()||dirty||fieldPaste!==null||chosen.length<2||chosen.some(d=>!d.status.can_issue)}
               onClick={()=>void emit(chosen)}>Emitir paquete ({chosen.length})</button>
           </details>}
           {previous.length>0&&<details><summary>Borradores anteriores ({previous.length})</summary>
             {previous.map(d=><button key={d.id} disabled={busy} onClick={()=>{if(leave()){choose(d);setAutoSave(false)}}}>{d.content.title}{d.code==="pts"&&d.content.values["extra.activity"]?" · "+d.content.values["extra.activity"]:""} · {d.content.values["event.date"]}</button>)}</details>}
-          <details open={!current||undefined}><summary>Crear otra copia</summary>{selected.includes("irl")&&<p className="js-note">IRL · DPR-IRL-03 v9.1 · Carta. Verifica la matriz y completa los datos del frente y de las sustancias.</p>}{selected.includes("pts")&&<label className="js-checkbox"><input type="checkbox" disabled={busy} checked={reference} onChange={e=>setReference(e.target.checked)}/> Cargar pauta técnica del cargo para PTS</label>}{selected.map(code=><div className="js-create" key={code}>{code==="pts"&&<label className="js-form-label">Actividad del PTS<input maxLength={180} disabled={busy} value={activity} onChange={e=>setActivity(e.target.value)} placeholder="Ej. Montaje de moldajes"/></label>}<button disabled={busy||(code==="pts"&&!activity.trim())} onClick={()=>void create(code)}><Plus size={15}/> {catalog.find(x=>x.code===code)?.title||code}</button></div>)}
+          <details open={!current||undefined}><summary>Crear otra copia</summary>{selected.includes("irl")&&<p className="js-note">Verifica la matriz y completa los datos del frente y sustancias.</p>}{selected.includes("pts")&&<label className="js-checkbox"><input type="checkbox" disabled={busy} checked={reference} onChange={e=>setReference(e.target.checked)}/> Cargar pauta técnica del cargo para PTS</label>}{selected.map(code=><div className="js-create" key={code}>{code==="pts"&&<label className="js-form-label">Actividad del PTS<input maxLength={180} disabled={busy} value={activity} onChange={e=>setActivity(e.target.value)} placeholder="Ej. Montaje de moldajes"/></label>}<button disabled={busy||(code==="pts"&&!activity.trim())} onClick={()=>void create(code)}><Plus size={15}/> {catalog.find(x=>x.code===code)?.title||code}</button></div>)}
           <button className="primary" disabled={busy} onClick={()=>void prepareSelected()} style={{width:"100%"}}>Preparar seleccionados</button></details>
           <JavieraHistory key={dossier+issued} dossier={dossier}/>
           <button className="js-back" disabled={busy} onClick={()=>{if(leave()){setStep("worker");setDossier("");setCurrent(null);setContent(null);setEquipment("");setFieldPaste(null);setMessage("");setError("")}}}>Volver al inicio</button>
@@ -430,13 +431,13 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
                     if(keep.length+additions.length>0&&keep.length+additions.length<=30)updateItems([...keep,...additions]);
                   }
                   change(old=>({...old,values:{...old.values,[f.key]:value}}))
-                }};return <label key={f.key} className={"js-form-label "+(bad||errors.length?"invalid":"")}>{f.label}{f.key==="event.pts_folio"?<select id={"studio-"+f.key} value={v} onChange={e=>changeValue(e.target.value)}>
+                }};return <label key={f.key} className={"js-form-label "+(bad?"pending":errors.length?"invalid":"")}>{f.label}{f.key==="event.pts_folio"?<select id={"studio-"+f.key} value={v} onChange={e=>changeValue(e.target.value)}>
                 <option value="">{issuedPts.length?"Seleccionar PTS emitido":"Emite primero el PTS de este expediente"}</option>
                 {v&&!issuedPts.some(pts=>pts.folio===v)&&<option value={v}>{v}</option>}
                 {issuedPts.map(pts=><option key={pts.folio} value={pts.folio}>{pts.label}</option>)}
               </select>:f.type==="textarea"?<textarea id={"studio-"+f.key} value={v} onChange={e=>changeValue(e.target.value)}/>:f.type==="select"?<select id={"studio-"+f.key} value={v} onChange={e=>changeValue(e.target.value)}>
                 <option value="">Seleccionar</option>{Object.entries("options" in f?(f.options||{}):{}).map(([key,label])=><option key={key} value={key}>{label}</option>)}
-              </select>:<input id={"studio-"+f.key} aria-invalid={bad||!!errors.length} aria-required={required(f)} readOnly={locked(f.key)} placeholder={f.key==="event.work_front"?"Ej. Torre B, piso 2":f.key==="contract.schedule"?"Ej. Lunes a viernes de 8:00 a 17:00":undefined} type={["date","month"].includes(f.type)&&!invalidDate(f.type,v)?f.type:"text"} value={v} onChange={e=>changeValue(e.target.value)}/>} {locked(f.key)&&<small>{f.key==="role"?"Cargo vinculado al contenido.":f.key==="extra.activity"?"Actividad vinculada al formato.":"Dato del expediente."}</small>}{errors.map(e=><small key={e}>{e}</small>)}</label>})}</div>{(missingSections.length>0||missingBlocks.length>0||noBlocks)&&<div className="js-actions"><button disabled={!!fieldPaste} onClick={()=>setMode("design")}>Completar apartados pendientes →</button></div>}</>:<>
+              </select>:<input id={"studio-"+f.key} aria-invalid={!bad&&!!errors.length} aria-required={required(f)} readOnly={locked(f.key)} placeholder={f.key==="event.work_front"?"Ej. Torre B, piso 2":f.key==="contract.schedule"?"Ej. Lunes a viernes de 8:00 a 17:00":undefined} type={["date","month"].includes(f.type)&&!invalidDate(f.type,v)?f.type:"text"} value={v} onChange={e=>changeValue(e.target.value)}/>} {locked(f.key)&&<small>{f.key==="role"?"Cargo vinculado al contenido.":f.key==="extra.activity"?"Actividad vinculada al formato.":"Dato del expediente."}</small>}{!bad&&errors.map(e=><small key={e}>{e}</small>)}</label>})}</div>{(missingSections.length>0||missingBlocks.length>0||noBlocks)&&<div className="js-actions"><button disabled={!!fieldPaste} onClick={()=>setMode("design")}>Completar apartados pendientes →</button></div>}</>:<>
             {structuredInstrument&&<p className="js-note">Puedes cambiar la redacción de las cláusulas y añadir pactos. Los cambios se aplican solo a este borrador.</p>}
             <JavieraStudioLayout onField={inspect} config={config} key={current.id} content={content} onChange={next=>{setMessage("");setContent(next)}} requiredSections={config?.required_sections} allowFields/></>}</fieldset>
             <div className="js-issue">
@@ -447,10 +448,10 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
 
           </>}
         </main>
-        {(!paper||invalid||!!current?.status.warnings?.length)&&<aside className="js-panel js-control"><h2>Estado del documento</h2>{content&&current?<><div role="status" className={"js-count "+(invalid?"red":dirty||!editable?"neutral":"green")}>
-            {invalid?"Datos pendientes":dirty?"Guarda para validar los cambios":"Listo para emitir"}
+        {(!paper||invalid||!!current?.status.warnings?.length)&&<aside className="js-panel js-control"><h2>Estado del documento</h2>{content&&current?<><div role="status" className={"js-count "+(actualErrors?"red":invalid?"amber":dirty||!editable?"neutral":"green")}>
+            {actualErrors?"Revisa los errores":invalid?"Datos pendientes":dirty?"Cambios sin guardar":"Listo para emitir"}
           </div>
-          {missing.map(f=><button key={f.key} disabled={busy} className="js-pending" onClick={()=>inspect(f.key)}>
+          {missing.map(f=><button key={f.key} disabled={busy} className={"js-pending "+(!blank(content.values[f.key])&&errorsFor(f.key,f.type).length?"invalid":"")} onClick={()=>inspect(f.key)}>
             <AlertCircle size={15}/>{f.label}{blank(content.values[f.key])?"": " · "+errorsFor(f.key,f.type).join(" ")}
           </button>)}
           {current.status.warnings?.map((w,i)=><p key={i} className="js-note">{w}</p>)}
@@ -462,10 +463,11 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
             onClick={()=>{change(old=>({...old,blocks:[...old.blocks,{kind:"text",section,title:section,text:"",rows:[]}]}));setMode("design")}}>
             <Plus size={15}/>Agregar apartado obligatorio · {section}
           </button>)}
-          <div className="js-note">La emisión no acredita firma ni entrega.</div>{current.provenance.reference&&<div className="js-note">Datos del cargo {current.provenance.reference.role}. Comprueba que correspondan al cargo y actividad actuales.</div>}{current.provenance.historical_template_revision&&<div className="js-note">Texto histórico recuperado · revisión {current.provenance.historical_template_revision}.</div>}</>:<p>Los faltantes aparecerán al seleccionar un documento.</p>}</aside>}
+          <div className="js-note">La emisión no acredita firma ni entrega.</div>{current.provenance.reference&&<div className="js-note">Datos del cargo {current.provenance.reference.role}. Comprueba que correspondan al cargo y actividad actuales.</div>}{current.provenance.historical_template_revision&&<div className="js-note">Texto histórico recuperado.</div>}</>:<p>Los faltantes aparecerán al seleccionar un documento.</p>}</aside>}
       </div></>}
     </>}
     </div>
   </div>
 }
+
 
