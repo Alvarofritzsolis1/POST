@@ -255,3 +255,33 @@ def test_worksite_migration_id_fits_schema_and_upgrade_is_idempotent(env):
         javiera_worksite_settings.upgrade(db.connection())
         assert inspect(db.connection()).has_table("javiera_worksite_settings")
 
+
+
+def test_full_regulation_from_contractor_without_worker(env):
+    client, sessions = env
+    headers = login(client, "a@example.cl")
+    site = client.get("/api/v1/ops/sites").json()[0]["id"]
+    linked = create_company(client, headers, site, "CT", "Empresa QA Reglamento")
+    with sessions.begin() as db:
+        link = db.get(ContractorWorksite, linked["id"])
+        company = db.get(Contractor, link.contractor_id)
+        company.rut = "12345678-5"
+        contractor_id = company.id
+    payload = {"site_id": site, "contractor_id": contractor_id,
+               "name": "Empresa QA Reglamento", "rut": "12.345.678-5",
+               "specialty": "Carpintería", "address": "Calle Modelo 123",
+               "email": "qa@example.cl", "administrator": "Organismo QA",
+               "fewer_than_ten": True}
+    route = ROOT + "/regulation/pdf"
+    assert client.post(route, headers=headers, json={**payload, "fewer_than_ten":False}).status_code == 422
+    assert client.post(route, headers=headers, json={**payload, "name":"Otra empresa"}).status_code == 409
+    assert client.post(route, headers=headers, json={**payload, "site_id":"no-existe"}).status_code == 404
+    response = client.post(route, headers=headers, json=payload)
+    assert response.status_code == 200, response.text[:500]
+    assert response.headers["content-disposition"] == 'attachment; filename="Reglamento_Interno.pdf"'
+    with fitz.open(stream=response.content,filetype="pdf") as doc:
+        assert len(doc)==109
+        assert all(payload["name"] in p.get_text() for p in doc)
+        assert payload["administrator"] in doc[0].get_text()
+    response = client.post(route, headers=headers, json={**payload, "contractor_id":None})
+    assert response.status_code==200

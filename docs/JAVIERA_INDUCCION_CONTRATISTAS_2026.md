@@ -58,3 +58,10 @@ El catálogo técnico enumera diez códigos (incluida la inducción histórica r
 - La designación especial registrada se recupera si existe; de lo contrario se selecciona misma, diferente o por definir. Firmas, procedimiento y evaluación no se completan artificialmente.
 - La numeración de páginas del test se distingue 1 de 2 y 2 de 2. El salto de sección 5 a 7 del maestro se preserva hasta confirmar si existe una sección omitida; no se inventan contenidos preventivos.
 - QA local verifica contenido, geometría, fuentes, campos editables tras guardar/reabrir, imágenes inalteradas fuera de zonas adaptadas, 13 páginas y casos largos. QA navegador guarda el PDF de respuesta, descarga real y render de todas las páginas de los datos largos. La publicación requiere verificar ese artefacto y toda la CI.
+
+
+## Reglamento interno completo (RIHS)
+
+La pantalla de inducción ofrece el RIHS íntegro como descarga independiente (109 páginas), sin crear un trabajador ni exigir representante, teléfono, designación o firma para esa descarga. Reutiliza razón social, RUT, especialidad, domicilio y correo de la empresa. Solicita organismo administrador y confirmación explícita de que corresponde el maestro para menos de diez trabajadores. El acuse de recibo no sustituye al reglamento y la generación no registra una entrega efectiva.
+
+Se conserva el PDF maestro del repositorio (SHA-256 1f89f3904e1bb9e85828c33106d20b688df603ff1e9bcba41b41a11b649c0fec). Portada e identificación con líneas nativas, sin cortes ni reducción horizontal. En las menciones del cuerpo cuyo hueco no permite imprimir el nombre cómodamente, se usa una referencia explícita a la empresa identificada con razón social completa en cada página y portada. No se modifica ningún artículo. Las pruebas comparan todas las 108 páginas del cuerpo, verifican 109 páginas, identidad completa, portada sin colisiones, autorización por obra y descarga real del navegador.

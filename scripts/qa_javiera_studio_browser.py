@@ -552,6 +552,26 @@ def main():
             actual.value.save_as(args.output/"studio-induccion-2026-descarga.pdf")
             assert (args.output/"studio-induccion-2026-descarga.pdf").read_bytes()==long_bytes
             checks["native_induction_long_values_download"] = "PASS"
+            studio(page).get_by_role("button",name="Preparar reglamento",exact=True).click()
+            button=studio(page).get_by_role("button",name="Generar reglamento completo")
+            expect(button).to_be_disabled()
+            studio(page).get_by_label("Organismo administrador Ley 16.744",exact=True).fill("Organismo QA")
+            studio(page).get_by_label(re.compile("Confirmo que la empresa tiene menos de diez")).check()
+            with page.expect_response(lambda r:r.request.method=="POST" and
+                                      urlparse(r.url).path.endswith("/contractor-induction/regulation/pdf")) as regulation:
+                button.click()
+            assert regulation.value.status==200,regulation.value.text()[:1000]
+            regulation_bytes=regulation.value.body()
+            with fitz.open(stream=regulation_bytes,filetype="pdf") as rules:
+                assert len(rules)==109
+                assert all(compact(long_company) in compact(p.get_text()) for p in rules)
+                assert "Organismo QA" in rules[0].get_text()
+                rules[0].get_pixmap(matrix=fitz.Matrix(1.5,1.5)).save(args.output/"studio-reglamento-portada.png")
+            with page.expect_download() as rules_download:
+                studio(page).get_by_role("link",name="Descargar reglamento completo").click()
+            rules_download.value.save_as(args.output/"studio-reglamento-interno.pdf")
+            assert (args.output/"studio-reglamento-interno.pdf").read_bytes()==regulation_bytes
+            checks["contractor_regulation_complete_109_pages_download"]="PASS"
             studio(page).locator("section").get_by_role("button", name="Volver", exact=True).click()
             select_documents(page, activity_corte, new=True)
             site = next(s for s in call(context, base, "/ops/sites") if s["name"] == "Brisas de Junquillar")

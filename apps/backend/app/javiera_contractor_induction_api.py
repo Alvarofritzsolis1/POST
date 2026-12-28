@@ -326,16 +326,56 @@ class InductionInput(BaseModel):
         return value
 
 
-@router.post("/pdf")
-def pdf(payload: InductionInput, user: User = Depends(administrator), db: Session = Depends(get_db)):
-    site = get_site(db, user, payload.site_id)
-    company = {key: getattr(payload, key) for key in FIELDS}
-    if payload.contractor_id:
-        contractor = get_contractor(db, user, site, payload.contractor_id)
+class ContractorRegulationInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    site_id: str = Field(min_length=1, max_length=36)
+    contractor_id: str | None = Field(default=None, max_length=36)
+    name: str = Field(min_length=2, max_length=240)
+    rut: str = Field(min_length=1, max_length=14)
+    specialty: str = Field(min_length=2, max_length=240)
+    address: str = Field(min_length=2, max_length=240)
+    email: str = Field(min_length=3, max_length=240)
+    administrator: str = Field(min_length=2, max_length=240)
+    fewer_than_ten: bool = False
+
+
+def assert_contractor_identity(db, user, site, contractor_id, company):
+    if contractor_id:
+        contractor = get_contractor(db, user, site, contractor_id)
         if company["name"] != contractor.name.strip() or (contractor.rut and
                 company["rut"].replace(".", "").replace("-", "").upper() !=
                 contractor.rut.replace(".", "").replace("-", "").upper()):
             raise HTTPException(409, "Los datos de identidad del contratista cambiaron. Vuelve a seleccionarlo.")
+        return contractor
+    return None
+
+
+@router.post("/regulation/pdf")
+def contractor_regulation(payload: ContractorRegulationInput, user: User = Depends(administrator),
+                          db: Session = Depends(get_db)):
+    from .javiera_regulation import render_regulation
+    site = get_site(db, user, payload.site_id)
+    company = {key: getattr(payload, key) for key in
+               ("name", "rut", "specialty", "address", "email", "administrator")}
+    assert_contractor_identity(db, user, site, payload.contractor_id, company)
+    try:
+        result = render_regulation(company, fewer_than_ten=payload.fewer_than_ten)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    return Response(content=result, media_type="application/pdf", headers={
+        "Cache-Control": "no-store",
+        "Content-Disposition": 'attachment; filename="Reglamento_Interno.pdf"'})
+
+
+@router.post("/pdf")
+def pdf(payload: InductionInput, user: User = Depends(administrator), db: Session = Depends(get_db)):
+    site = get_site(db, user, payload.site_id)
+    company = {key: getattr(payload, key) for key in FIELDS}
+    contractor = assert_contractor_identity(db, user, site, payload.contractor_id, company)
+    saved = contractor_data(db, user, site, contractor) if contractor else {}
+    contract_start = payload.contract_start_date
+    if "contract_start_date" not in payload.model_fields_set and saved.get("contract_start_date"):
+        contract_start = date.fromisoformat(saved["contract_start_date"])
     context = site_document_context(db, user, site)
     issue = induction_issue(context)
     if issue:
@@ -351,7 +391,7 @@ def pdf(payload: InductionInput, user: User = Depends(administrator), db: Sessio
         result = render_contractor_induction(company, site.name, context["site_address"],
                                              datetime.now(ZoneInfo("America/Santiago")).date(),
                                              special_name=special_name, special_rut=special_rut,
-                                             contract_start=payload.contract_start_date)
+                                             contract_start=contract_start)
     except InductionDataError as exc:
         raise HTTPException(422, str(exc)) from None
     return Response(content=result, media_type="application/pdf", headers={

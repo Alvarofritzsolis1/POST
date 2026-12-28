@@ -36,6 +36,11 @@ export default function JavieraContractorInduction({siteId,onBack}:{siteId:strin
   const [specialMode,setSpecialMode]=useState<""|"same"|"different"|"manual">("");
   const [specialName,setSpecialName]=useState("");
   const [specialRut,setSpecialRut]=useState("");
+  const [regulationOpen,setRegulationOpen]=useState(false);
+  const [regulationAdministrator,setRegulationAdministrator]=useState("");
+  const [regulationConfirmed,setRegulationConfirmed]=useState(false);
+  const [regulationUrl,setRegulationUrl]=useState("");
+  const regulationComplete=!!site&&[values.name,values.rut,values.specialty,values.address,values.email].every(v=>v.trim());
   const specialComplete=!!specialMode&&(specialMode!=="different"||!!(specialName.trim()&&specialRut.trim()));
   const selected=sources.contractors.find(c=>c.id===contractor);
   const currentSite=sources.sites.find(s=>s.id===site);
@@ -53,7 +58,7 @@ export default function JavieraContractorInduction({siteId,onBack}:{siteId:strin
   },[site]);
   useEffect(()=>{
     let active=true;
-    setValues(empty());setRecovered(empty());setShowAll(false);setUrl("");setSpecialMode("");setSpecialName("");setSpecialRut("");setContractStart("");
+    setValues(empty());setRecovered(empty());setShowAll(false);setUrl("");setSpecialMode("");setSpecialName("");setSpecialRut("");setContractStart("");setRegulationOpen(false);setRegulationAdministrator("");setRegulationConfirmed(false);setRegulationUrl("");
     if(!site||!contractor){setLoadingContractor(false);return}
     setLoadingContractor(true);setError("");
     request<Defaults>(endpoint+"/defaults?site_id="+encodeURIComponent(site)+"&contractor_id="+encodeURIComponent(contractor))
@@ -68,6 +73,22 @@ export default function JavieraContractorInduction({siteId,onBack}:{siteId:strin
     return()=>{active=false};
   },[site,contractor]);
   useEffect(()=>()=>{if(url)URL.revokeObjectURL(url)},[url]);
+
+  useEffect(()=>()=>{if(regulationUrl)URL.revokeObjectURL(regulationUrl)},[regulationUrl]);
+  useEffect(()=>{setRegulationUrl("")},[values,regulationAdministrator,regulationConfirmed]);
+  async function generateRegulation(){
+    if(!regulationComplete||!regulationAdministrator.trim()||!regulationConfirmed||busy||loading||loadingContractor)return;
+    setBusy(true);setError("");setRegulationUrl("");
+    try{
+      const {name,rut,specialty,address,email}=values;
+      const response=await requestResponse(endpoint+"/regulation/pdf",{method:"POST",
+        body:JSON.stringify({site_id:site,contractor_id:contractor||null,name,rut,specialty,address,email,
+          administrator:regulationAdministrator,fewer_than_ten:regulationConfirmed})});
+      if(!response.headers.get("Content-Type")?.includes("application/pdf"))throw new Error("No se recibió el reglamento PDF.");
+      setRegulationUrl(URL.createObjectURL(await response.blob()));
+    }catch(e){setError(message(e))}
+    finally{setBusy(false)}
+  }
 
   async function generate(){
     if(!site||!sources.site_address||sources.induction_issue||!complete||!specialComplete||loading||loadingContractor||busy)return;
@@ -142,6 +163,26 @@ export default function JavieraContractorInduction({siteId,onBack}:{siteId:strin
         </>}
       </fieldset>
     </form>
+    {site&&currentSite&&<div className="js-panel" style={{marginTop:16}}>
+      <div className="js-work-head"><div><h2>Reglamento interno de higiene y seguridad</h2>
+        <small>Documento completo · 109 páginas · para empresas con menos de 10 trabajadores</small></div>
+        <button type="button" disabled={busy||loading||loadingContractor} onClick={()=>setRegulationOpen(v=>!v)}>{regulationOpen?"Cerrar":"Preparar reglamento"}</button>
+      </div>
+      {regulationOpen&&<fieldset className="js-fieldset" disabled={busy||loading||loadingContractor}>
+        {!regulationComplete&&<p className="js-note">Completa razón social, RUT, especialidad, dirección y correo en los datos de empresa.</p>}
+        <label className="js-form-label">Organismo administrador Ley 16.744
+          <input value={regulationAdministrator} maxLength={240} onChange={e=>setRegulationAdministrator(e.target.value)}/></label>
+        <label className="js-checkbox"><input type="checkbox" checked={regulationConfirmed} onChange={e=>setRegulationConfirmed(e.target.checked)}/>
+          Confirmo que la empresa tiene menos de diez trabajadores y que este reglamento le corresponde.</label>
+        <button type="button" className="primary" disabled={!regulationComplete||!regulationAdministrator.trim()||!regulationConfirmed} onClick={()=>void generateRegulation()}>
+          <FileText size={16}/> Generar reglamento completo</button>
+        {regulationUrl&&<div className="js-actions" role="status">
+          <a href={regulationUrl} target="_blank" rel="noopener noreferrer"><Eye size={16}/> Ver reglamento / imprimir</a>
+          <a href={regulationUrl} download="Reglamento_Interno.pdf"><Download size={16}/> Descargar reglamento completo</a>
+        </div>}
+        <p className="js-note">La generación no acredita entrega, firma ni aprobación del reglamento.</p>
+      </fieldset>}
+    </div>}
     {url&&<div role="status" className="js-success">PDF generado. <div className="js-actions">
       <a href={url} target="_blank" rel="noopener noreferrer"><Eye size={16}/> Ver PDF / imprimir</a>
       <a href={url} download="JAVIERA-Induccion-Contratista-2026.pdf"><Download size={16}/> Descargar PDF</a>
