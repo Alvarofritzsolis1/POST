@@ -1,5 +1,7 @@
 """Contractor-only induction; never create or infer a worker or signed event."""
 from datetime import date, datetime
+from hashlib import sha256
+from uuid import uuid4
 import re
 from typing import Literal
 from zoneinfo import ZoneInfo
@@ -12,10 +14,11 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .db import get_db
+from .config import settings
 from .javiera_filenames import document_filename, inline_disposition
 from .javiera_contractor_induction import FIELDS, InductionDataError, render_contractor_induction
 from .javiera_logic import rut_valid
-from .javiera_v166_models import JavieraLocalCompany
+from .javiera_v166_models import JavieraLocalCompany, JavieraLocalDossier, JavieraLocalIssue
 from .models import AuditEvent, Organization, User, utcnow
 from .javiera_studio_models import JavieraWorksiteSettings
 from .ops_models import Contractor, ContractorWorksite, Worksite
@@ -290,6 +293,7 @@ class InductionInput(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     site_id: str = Field(min_length=1, max_length=36)
     contractor_id: str | None = Field(default=None, max_length=36)
+    documentary_company_id: str | None = Field(default=None, max_length=36)
     name: str = Field(min_length=2, max_length=240)
     rut: str = Field(min_length=1, max_length=14)
     representative_name: str = Field(min_length=2, max_length=180)
@@ -333,6 +337,7 @@ class ContractorRegulationInput(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     site_id: str = Field(min_length=1, max_length=36)
     contractor_id: str | None = Field(default=None, max_length=36)
+    documentary_company_id: str | None = Field(default=None, max_length=36)
     name: str = Field(min_length=2, max_length=240)
     rut: str = Field(min_length=1, max_length=14)
     specialty: str = Field(min_length=2, max_length=240)
@@ -353,6 +358,59 @@ def assert_contractor_identity(db, user, site, contractor_id, company):
     return None
 
 
+def archive_company_pdf(db, user, site, company, company_id, contractor_id, code, title, raw):
+    """Persist only an explicit documentary company selection, never a worker or operational record."""
+    if not company_id:
+        return None
+    local = db.scalar(select(JavieraLocalCompany).where(
+        JavieraLocalCompany.id == company_id, JavieraLocalCompany.org_id == user.org_id,
+        JavieraLocalCompany.site_id == site.id).with_for_update())
+    if local is None:
+        raise HTTPException(404, "Empresa documental no encontrada en la obra.")
+    normalize_rut = lambda value: (value or "").replace(".", "").replace("-", "").upper().strip()
+    if (company["name"].strip() != local.name.strip() or
+        (local.rut and normalize_rut(local.rut) != normalize_rut(company["rut"])) or
+        (local.source_contractor_id or None) != (contractor_id or None)):
+        raise HTTPException(409, "La identidad de empresa cambió. Selecciónala nuevamente.")
+    dossier = db.scalar(select(JavieraLocalDossier).where(
+        JavieraLocalDossier.org_id == user.org_id, JavieraLocalDossier.site_id == site.id,
+        JavieraLocalDossier.company_id == local.id, JavieraLocalDossier.person_id.is_(None),
+        JavieraLocalDossier.relationship == "contractor"
+    ).order_by(JavieraLocalDossier.updated_at.desc()).limit(1).with_for_update())
+    path = None
+    created = False
+    try:
+        if dossier is None:
+            dossier = JavieraLocalDossier(org_id=user.org_id, site_id=site.id, company_id=local.id,
+                person_id=None, relationship="contractor", shared={}, document_data={},
+                selected_codes=[], updated_by=user.id)
+            db.add(dossier)
+            db.flush()
+        folder = settings().document_dir / user.org_id / "javiera-v166" / dossier.id
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        ident = str(uuid4())
+        path = folder / (ident + ".pdf")
+        with path.open("xb") as target:
+            created = True
+            path.chmod(0o600)
+            target.write(raw)
+        db.add(JavieraLocalIssue(id=ident, org_id=user.org_id, dossier_id=dossier.id,
+            code=code, dossier_revision=dossier.revision, template_revision=1,
+            snapshot={"source":"company-native","content":{"title":title,"values":{
+                "employer.name":company["name"],"employer.rut":company["rut"],"site.name":site.name}}},
+            sha256=sha256(raw).hexdigest(), storage_path=str(path), issued_by=user.id))
+        db.add(AuditEvent(org_id=user.org_id,user_id=user.id,action="javiera.company_pdf_issued",resource_id=ident))
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        if created and path is not None:
+            path.unlink(missing_ok=True)
+        if isinstance(exc, OSError):
+            raise HTTPException(503, "No se pudo guardar el PDF privado.") from exc
+        raise
+    return ident
+
+
 @router.post("/regulation/pdf")
 def contractor_regulation(payload: ContractorRegulationInput, user: User = Depends(javiera_access),
                           db: Session = Depends(get_db)):
@@ -365,9 +423,13 @@ def contractor_regulation(payload: ContractorRegulationInput, user: User = Depen
         result = render_regulation(company, fewer_than_ten=payload.fewer_than_ten)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
-    return Response(content=result, media_type="application/pdf", headers={
-        "Cache-Control": "no-store",
-        "Content-Disposition": inline_disposition(document_filename("", {"title": "Reglamento interno", "values": {"employer.name": company["name"]}}), "attachment")})
+    ident = archive_company_pdf(db, user, site, company, payload.documentary_company_id,
+                               payload.contractor_id, "company_regulation", "Reglamento interno", result)
+    headers = {"Cache-Control": "no-store",
+        "Content-Disposition": inline_disposition(document_filename("", {"title": "Reglamento interno", "values": {"employer.name": company["name"]}}), "attachment")}
+    if ident:
+        headers["X-Javiera-Issue-Id"] = ident
+    return Response(content=result, media_type="application/pdf", headers=headers)
 
 
 @router.post("/pdf")
@@ -397,8 +459,12 @@ def pdf(payload: InductionInput, user: User = Depends(javiera_access), db: Sessi
                                              contract_start=contract_start)
     except InductionDataError as exc:
         raise HTTPException(422, str(exc)) from None
-    return Response(content=result, media_type="application/pdf", headers={
-        "Cache-Control": "no-store",
-        "Content-Disposition": inline_disposition(document_filename("induction", {"title": "Inducción de empresa contratista", "values": {"employer.name": company["name"]}}))})
+    ident = archive_company_pdf(db, user, site, company, payload.documentary_company_id,
+                               payload.contractor_id, "contractor_induction", "Inducción de empresa contratista", result)
+    headers = {"Cache-Control": "no-store",
+        "Content-Disposition": inline_disposition(document_filename("induction", {"title": "Inducción de empresa contratista", "values": {"employer.name": company["name"]}}))}
+    if ident:
+        headers["X-Javiera-Issue-Id"] = ident
+    return Response(content=result, media_type="application/pdf", headers=headers)
 
 

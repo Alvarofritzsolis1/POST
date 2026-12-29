@@ -327,7 +327,7 @@ def main():
             ctx, page = context()
             page.goto(activation_url)
             page.get_by_label(
-                "Nueva contraseña (mínimo 12 caracteres)", exact=True
+                "Nueva contraseña (mínimo 6 caracteres)", exact=True
             ).fill(password)
             page.get_by_label("Confirma la contraseña", exact=True).fill(password)
             page.get_by_role("button", name="Establecer contraseña", exact=True).click()

@@ -27,6 +27,7 @@ export default function JavieraCompanyRegulation({siteId,onBack,companyContext}:
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const [url,setUrl]=useState("");
+  const [archived,setArchived]=useState(false);
   const [showPdf,setShowPdf]=useState(false);
   const selected=sources.contractors.find(c=>c.id===contractor)||(companyContext?{id:companyContext.operationalId,name:companyContext.name,rut:companyContext.rut}:undefined);
   const ready=!!site&&confirmed&&values.administrator.trim()&&fields.every(([key])=>
@@ -55,9 +56,9 @@ export default function JavieraCompanyRegulation({siteId,onBack,companyContext}:
     setBusy(true);setError("");setUrl("");
     try{
       const response=await requestResponse(endpoint+"/regulation/pdf",{method:"POST",body:JSON.stringify({
-        site_id:site,contractor_id:contractor||null,...values,fewer_than_ten:confirmed})});
+        site_id:site,contractor_id:contractor||null,documentary_company_id:companyContext?.companyId||null,...values,fewer_than_ten:confirmed})});
       if(!response.headers.get("content-type")?.includes("application/pdf"))throw new Error("No se recibió el PDF.");
-      setUrl(URL.createObjectURL(await response.blob()));setShowPdf(true);
+      setArchived(!!response.headers.get("X-Javiera-Issue-Id"));setUrl(URL.createObjectURL(await response.blob()));setShowPdf(true);
     }catch(e){setError(message(e))}
     finally{setBusy(false)}
   }
@@ -88,7 +89,7 @@ export default function JavieraCompanyRegulation({siteId,onBack,companyContext}:
     </form>
     {(loading||loadingIdentity)&&<p role="status">Cargando datos…</p>}
     {busy&&<div className="jx-generation-overlay"><JavieraLoading title="Generando reglamento interno"/></div>}
-    {url&&<section className="jx-result"><CheckCircle2 size={22}/><div><strong>Reglamento generado</strong><small>{values.name}</small></div><button className="primary" onClick={()=>setShowPdf(true)}>Ver PDF</button><button onClick={()=>setUrl("")}>Editar datos</button></section>}
-    {url&&showPdf&&<JavieraPdfViewer url={url} title={"Reglamento interno de empresa · "+values.name} filename={pdfName("Reglamento interno",values.name)} onClose={()=>setShowPdf(false)}/>}
+    {url&&<section className="jx-result"><CheckCircle2 size={22}/><div><strong>{archived?"Reglamento emitido":"Reglamento generado"}</strong><small>{values.name}{archived?" · Guardado en documentos emitidos":""}</small></div><button className="primary" onClick={()=>setShowPdf(true)}>Ver PDF</button><button onClick={()=>setUrl("")}>Editar datos</button></section>}
+    {url&&showPdf&&<JavieraPdfViewer issued={archived} url={url} title={"Reglamento interno de empresa · "+values.name} filename={pdfName("Reglamento interno",values.name)} onClose={()=>setShowPdf(false)}/>}
   </section>
 }

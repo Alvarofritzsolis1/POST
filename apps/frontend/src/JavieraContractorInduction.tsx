@@ -44,6 +44,7 @@ export default function JavieraContractorInduction({siteId,onBack,companyContext
   const [siteConflict,setSiteConflict]=useState(false);
   const [attempted,setAttempted]=useState(false);
   const [url,setUrl]=useState("");
+  const [archived,setArchived]=useState(false);
   const [generating,setGenerating]=useState(false);
   const [showPdf,setShowPdf]=useState(false);
   const [contractStart,setContractStart]=useState(()=>formatChileDate(todayChile()));
@@ -177,11 +178,11 @@ export default function JavieraContractorInduction({siteId,onBack,companyContext
         setError(verified.induction_issue||"Completa la dirección de obra.");return;
       }
       const response=await requestResponse(endpoint+"/pdf",{method:"POST",
-        body:JSON.stringify({site_id:site,contractor_id:contractor||null,...values,
+        body:JSON.stringify({site_id:site,contractor_id:contractor||null,documentary_company_id:companyContext?.companyId||null,...values,
           contract_start_date:dateIso||null,special_representative:specialMode,
           special_name:specialMode==="different"?specialName:"",special_rut:specialMode==="different"?specialRut:""})});
       if(!response.headers.get("Content-Type")?.includes("application/pdf"))throw new Error("No se recibió un PDF.");
-      setUrl(URL.createObjectURL(await response.blob()));setShowPdf(true);
+      setArchived(!!response.headers.get("X-Javiera-Issue-Id"));setUrl(URL.createObjectURL(await response.blob()));setShowPdf(true);
     }catch(e){setError(message(e))}
     finally{setBusy(false);setGenerating(false)}
   }
@@ -298,7 +299,7 @@ export default function JavieraContractorInduction({siteId,onBack,companyContext
       </fieldset>
     </form>
     {generating&&<div className="jx-generation-overlay"><JavieraLoading title="Generando inducción"/></div>}
-    {url&&<section className="jx-result"><CheckCircle2 size={22}/><div><strong>Inducción generada</strong><small>{values.name}</small></div><button className="primary" onClick={()=>setShowPdf(true)}>Ver PDF</button><button onClick={()=>setUrl("")}>Editar datos</button></section>}
-    {url&&showPdf&&<JavieraPdfViewer url={url} title={"Inducción de empresa contratista · "+values.name} filename={pdfName("Inducción de empresa contratista",values.name)} onClose={()=>setShowPdf(false)}/>}
+    {url&&<section className="jx-result"><CheckCircle2 size={22}/><div><strong>{archived?"Inducción emitida":"Inducción generada"}</strong><small>{values.name}{archived?" · Guardado en documentos emitidos":""}</small></div><button className="primary" onClick={()=>setShowPdf(true)}>Ver PDF</button><button onClick={()=>setUrl("")}>Editar datos</button></section>}
+    {url&&showPdf&&<JavieraPdfViewer issued={archived} url={url} title={"Inducción de empresa contratista · "+values.name} filename={pdfName("Inducción de empresa contratista",values.name)} onClose={()=>setShowPdf(false)}/>}
   </section>;
 }

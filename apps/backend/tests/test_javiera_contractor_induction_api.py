@@ -295,3 +295,39 @@ def test_full_regulation_from_contractor_without_worker(env):
     response = client.post(route, headers=headers, json={**payload, "contractor_id":None})
     assert response.status_code==200
 
+
+
+def test_explicit_company_documents_are_archived_and_immutable(env):
+    client, sessions = env
+    headers = login(client, "a@example.cl")
+    site = client.get("/api/v1/ops/sites").json()[0]["id"]
+    configured = client.put(ROOT + "/worksites/" + site, headers=headers, json={
+        "address":"Calle QA 100","principal_company":"Constructora Pehuenche Limitada","expected_revision":0})
+    assert configured.status_code == 200, configured.text
+    company = {"name":"Empresa documental QA","rut":"12345678-5"}
+    selected = client.post("/api/v1/javiera/v166/companies", headers=headers, json={
+        "site_id":site,"origin":"new",**company})
+    assert selected.status_code == 200, selected.text
+    company_id = selected.json()["id"]
+    common = {"site_id":site,"documentary_company_id":company_id,**company,
+              "specialty":"Carpintería","address":"Av. QA 123","email":"qa@example.cl"}
+    generated = [
+        client.post(ROOT+"/pdf",headers=headers,json={**common,"representative_name":"Juan Pérez",
+                    "representative_rut":"11111111-1","phone":"+56 9 1234 5678"}),
+        client.post(ROOT+"/regulation/pdf",headers=headers,json={**common,
+                    "administrator":"Organismo QA","fewer_than_ten":True}),
+    ]
+    for response in generated:
+        assert response.status_code==200,response.text[:500]
+        ident=response.headers["X-Javiera-Issue-Id"]
+        original=client.get("/api/v1/javiera/v166/issues/"+ident+"/pdf")
+        assert original.status_code==200
+        assert original.content==response.content
+    history=client.get("/api/v1/javiera/v166/history").json()["issues"]
+    saved={r["code"]:r for r in history if r["company_name"]==company["name"]}
+    assert set(saved)=={"contractor_induction","company_regulation"}
+    assert all(r["company_rut"]==company["rut"] and not r["person_name"] for r in saved.values())
+    assert client.post(ROOT+"/regulation/pdf",headers=headers,json={**common,
+        "name":"Otra empresa","administrator":"Organismo QA","fewer_than_ten":True}).status_code==409
+    login(client,"outside@example.cl")
+    assert client.get("/api/v1/javiera/v166/issues/"+generated[0].headers["X-Javiera-Issue-Id"]+"/pdf").status_code==404
