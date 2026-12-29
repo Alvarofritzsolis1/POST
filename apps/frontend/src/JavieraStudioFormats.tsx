@@ -5,6 +5,8 @@ import type {Catalog,Content} from "./javiera-studio-types";
 import JavieraStudioLayout from "./JavieraStudioLayout";
 import JavieraWorksiteSettings from "./JavieraWorksiteSettings";
 import JavieraMasterMatrices from "./JavieraMasterMatrices";
+import JavieraPdfViewer,{JavieraLoading} from "./JavieraPdfViewer";
+import {pdfName} from "./javiera-pdf-name";
 import {formatReview} from "./javiera-format-review";
 
 type Scope={code:string;role:string;activity:string};
@@ -22,6 +24,9 @@ export default function JavieraStudioFormats({catalog,onBack,initialCode}:{catal
   const loaded=opened?.format;
   const [layout,setLayout]=useState<Content|null>(null);
   const [busy,setBusy]=useState(false);
+  const [generating,setGenerating]=useState(false);
+  const [pdf,setPdf]=useState<{url:string;title:string;filename:string}|null>(null);
+  useEffect(()=>()=>{if(pdf)URL.revokeObjectURL(pdf.url)},[pdf]);
   const [bulk,setBulk]=useState<string[]>([]);
   const [error,setError]=useState("");
   const [message,setMessage]=useState("");
@@ -69,10 +74,7 @@ export default function JavieraStudioFormats({catalog,onBack,initialCode}:{catal
   const canSave=dirty&&!busy&&!stale&&!invalid&&!missingTitle&&!missingLabel;
   const preview=async()=>{
     if(!loaded||!layout||busy||stale)return;
-    const tab=window.open("about:blank","_blank");
-    if(!tab){setError("Permite abrir una pestaña para ver el PDF.");return}
-    tab.opener=null;
-    setBusy(true);setError("");
+    setBusy(true);setGenerating(true);setError("");
     try{
       const equipment=layout.equipment?.length?layout.equipment:loaded.suggestions;
       const response=await requestResponse(endpoint+encodeURIComponent(loaded.code)+"/preview",{
@@ -80,9 +82,8 @@ export default function JavieraStudioFormats({catalog,onBack,initialCode}:{catal
       });
       if(!response.headers.get("Content-Type")?.startsWith("application/pdf"))throw new Error("No se recibió el PDF.");
       const url=URL.createObjectURL(await response.blob());
-      window.setTimeout(()=>URL.revokeObjectURL(url),120000);
-      tab.location.replace(url);
-    }catch(e){tab.close();setError(e instanceof Error?e.message:String(e))}finally{setBusy(false)}
+      setPdf({url,title:layout.title,filename:pdfName(layout.title,"Vista previa")});
+    }catch(e){setError(e instanceof Error?e.message:String(e))}finally{setBusy(false);setGenerating(false)}
   };
   const save=async()=>{
     if(!canSave||!loaded||!layout||!opened)return;
@@ -185,6 +186,8 @@ export default function JavieraStudioFormats({catalog,onBack,initialCode}:{catal
         </fieldset>
       </>
     </div>}
+    {generating&&<div className="jx-generation-overlay"><JavieraLoading title="Generando vista previa del formato"/></div>}
+    {pdf&&<JavieraPdfViewer {...pdf} onClose={()=>setPdf(null)}/>}
   </>
 }
 

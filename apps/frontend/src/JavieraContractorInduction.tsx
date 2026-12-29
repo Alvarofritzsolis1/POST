@@ -1,7 +1,9 @@
 import {pdfName} from "./javiera-pdf-name";
 import {useEffect, useId, useState} from "react";
-import {ArrowLeft, FileText, Download, Eye, Pencil, Save, CheckCircle2} from "lucide-react";
+import {ArrowLeft, FileText, Pencil, Save, CheckCircle2} from "lucide-react";
 import {ApiError, request, requestResponse} from "./api";
+import type {CompanyContext} from "./JavieraCompanyPicker";
+import JavieraPdfViewer,{JavieraLoading} from "./JavieraPdfViewer";
 import {compatiblePrincipal, filterContractors, formatChileDate, inductionFields as fields, inductionFieldProblem, parseChileDate, parseInductionPaste, rutValid, todayChile} from "./javiera-induction-state";
 import type {InductionContractor, InductionField as Field, InductionValues as Values} from "./javiera-induction-state";
 
@@ -22,14 +24,14 @@ const siteData = (s:Sources):SiteData => ({address:s.site_address,
   principal_company:s.site_context?.principal_company || "",
   principal_rut:s.site_context?.principal_rut || ""});
 
-export default function JavieraContractorInduction({siteId,onBack}:{siteId:string;onBack:()=>void}){
+export default function JavieraContractorInduction({siteId,onBack,companyContext}:{siteId:string;onBack:()=>void;companyContext?:CompanyContext}){
   const formId=useId();
   const id=(key:string)=>formId+"-"+key;
   const [site,setSite]=useState(siteId);
   const [sources,setSources]=useState<Sources>(blankSources);
   const [siteDraft,setSiteDraft]=useState<SiteData>(emptySite);
   const [siteEdit,setSiteEdit]=useState(false);
-  const [contractor,setContractor]=useState("");
+  const [contractor,setContractor]=useState(companyContext?.operationalId||"");
   const [query,setQuery]=useState("");
   const [values,setValues]=useState<Values>(empty);
   const [recovered,setRecovered]=useState<Values>(empty);
@@ -42,12 +44,14 @@ export default function JavieraContractorInduction({siteId,onBack}:{siteId:strin
   const [siteConflict,setSiteConflict]=useState(false);
   const [attempted,setAttempted]=useState(false);
   const [url,setUrl]=useState("");
+  const [generating,setGenerating]=useState(false);
+  const [showPdf,setShowPdf]=useState(false);
   const [contractStart,setContractStart]=useState(()=>formatChileDate(todayChile()));
   const [specialMode,setSpecialMode]=useState<SpecialMode>("manual");
   const [specialName,setSpecialName]=useState("");
   const [specialRut,setSpecialRut]=useState("");
 
-  const selected=sources.contractors.find(c=>c.id===contractor);
+  const selected=sources.contractors.find(c=>c.id===contractor)||(companyContext?{id:companyContext.operationalId,name:companyContext.name,rut:companyContext.rut}:undefined);
   const companyDirty=!url&&fields.some(([key])=>values[key]!==recovered[key]);
   const currentSite=sources.sites.find(s=>s.id===site);
   const siteReady=!!sources.site_address&&!sources.induction_issue;
@@ -96,7 +100,7 @@ export default function JavieraContractorInduction({siteId,onBack}:{siteId:strin
 
   useEffect(()=>{
     let active=true;
-    setValues(empty());setRecovered(empty());setShowAll(false);setPaste(null);setUrl("");setAttempted(false);
+    const initial={...empty(),name:companyContext?.name||"",rut:companyContext?.rut||""};setValues(initial);setRecovered(initial);setShowAll(false);setPaste(null);setUrl("");setAttempted(false);
     setSpecialMode("manual");setSpecialName("");setSpecialRut("");setContractStart(formatChileDate(todayChile()));
     if(!site||!contractor){setLoadingContractor(false);return}
     setLoadingContractor(true);setError("");
@@ -109,7 +113,7 @@ export default function JavieraContractorInduction({siteId,onBack}:{siteId:strin
         if(data.special_representative){setSpecialMode(data.special_representative);setSpecialName(data.special_name||"");setSpecialRut(data.special_rut||"")}
       }})
       .catch(e=>{if(active){
-        const known=empty();const identity=sources.contractors.find(c=>c.id===contractor);
+        const known=empty();const identity=sources.contractors.find(c=>c.id===contractor)||selected;
         if(identity){known.name=identity.name;known.rut=identity.rut}
         setValues(known);setRecovered(known);setError(message(e));setShowAll(true);
       }})
@@ -160,7 +164,7 @@ export default function JavieraContractorInduction({siteId,onBack}:{siteId:strin
       else {setSiteEdit(true);requestAnimationFrame(()=>document.getElementById(id("site_address"))?.focus())}
       return;
     }
-    setBusy(true);setUrl("");
+    setBusy(true);setGenerating(true);setUrl("");
     try {
       let verified=sources;
       if(requiresSiteSave){
@@ -176,9 +180,9 @@ export default function JavieraContractorInduction({siteId,onBack}:{siteId:strin
           contract_start_date:dateIso||null,special_representative:specialMode,
           special_name:specialMode==="different"?specialName:"",special_rut:specialMode==="different"?specialRut:""})});
       if(!response.headers.get("Content-Type")?.includes("application/pdf"))throw new Error("No se recibió un PDF.");
-      setUrl(URL.createObjectURL(await response.blob()));
+      setUrl(URL.createObjectURL(await response.blob()));setShowPdf(true);
     }catch(e){setError(message(e))}
-    finally{setBusy(false)}
+    finally{setBusy(false);setGenerating(false)}
   }
 
   const setWorksite=(key:keyof SiteData,value:string)=>{setSiteDraft(old=>({...old,[key]:value}));clearResult()};
@@ -198,7 +202,7 @@ export default function JavieraContractorInduction({siteId,onBack}:{siteId:strin
     <form noValidate onSubmit={e=>{e.preventDefault();void generate()}}>
       <fieldset disabled={busy} className="js-fieldset">
         <label className="js-form-label">Obra
-          <select id={id("site")} aria-label="Obra" required value={site} disabled={loading} onChange={e=>selectSite(e.target.value)}>
+          <select id={id("site")} aria-label="Obra" required value={site} disabled={loading||!!companyContext} onChange={e=>selectSite(e.target.value)}>
             <option value="">Seleccionar obra</option>
             {sources.sites.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
           </select>
@@ -231,14 +235,15 @@ export default function JavieraContractorInduction({siteId,onBack}:{siteId:strin
                 <Pencil size={14}/>{showAll?"Solo pendientes":"Ver todos los datos"}</button>}
               {!loadingContractor&&<button type="button" disabled={paste!==null} onClick={()=>setPaste("")}>Pegar datos</button>}
             </div></div>
-            {sources.contractors.length>0&&<label className="js-form-label">Buscar contratista
+            {!companyContext&&<>{sources.contractors.length>0&&<label className="js-form-label">Buscar contratista
               <input type="search" aria-label="Buscar contratista" placeholder="Nombre o RUT" value={query} onChange={e=>setQuery(e.target.value)}/></label>}
             <label className="js-form-label">Contratista
               <select aria-label="Contratista" value={contractor} onChange={e=>{if(companyDirty&&!window.confirm("¿Descartar los datos de empresa sin guardar?"))return;setContractor(e.target.value);setQuery("");setError("")}}>
                 <option value="">Nuevo contratista</option>
                 {filtered.map(c=><option key={c.id} value={c.id}>{c.name} · {c.rut}</option>)}
               </select></label>
-            {query.trim()&&!filtered.length&&<small>Sin coincidencias.</small>}
+            {query.trim()&&!filtered.length&&<small>Sin coincidencias.</small>}</>}
+            {companyContext&&<p className="js-note">{companyContext.name} · {companyContext.rut||"RUT pendiente"}</p>}
             {paste!==null&&<div className="js-paste">
               <label className="js-form-label">Campo y valor (separados por tabulación)
                 <textarea aria-label="Datos de empresa para pegar" rows={4} value={paste} onChange={e=>setPaste(e.target.value)}/>
@@ -291,12 +296,8 @@ export default function JavieraContractorInduction({siteId,onBack}:{siteId:strin
         </>}
       </fieldset>
     </form>
-    {url&&<section className="js-induction-preview">
-      <div className="js-work-head"><h2><CheckCircle2 size={18}/> Inducción lista</h2><div className="js-inline">
-        <a href={url} target="_blank" rel="noopener noreferrer"><Eye size={16}/> Abrir PDF</a>
-        <a className="js-induction-download" href={url} download={pdfName("Inducción de empresa contratista",values.name)}><Download size={16}/> Descargar PDF</a>
-      </div></div>
-      <iframe title="Vista previa de inducción" src={url}/>
-    </section>}
+    {generating&&<div className="jx-generation-overlay"><JavieraLoading title="Generando inducción"/></div>}
+    {url&&<section className="jx-result"><CheckCircle2 size={22}/><div><strong>Inducción generada</strong><small>Revisa el PDF o vuelve a los documentos de empresa.</small></div><button className="primary" onClick={()=>setShowPdf(true)}>Ver PDF</button><button onClick={()=>setUrl("")}>Editar datos</button></section>}
+    {url&&showPdf&&<JavieraPdfViewer url={url} title="Inducción de empresa contratista" filename={pdfName("Inducción de empresa contratista",values.name)} onClose={()=>setShowPdf(false)}/>}
   </section>;
 }

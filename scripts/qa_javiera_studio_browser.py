@@ -90,27 +90,55 @@ def studio(page):
     return page.locator(".js-studio")
 
 
-def select_documents(page, activity, new=False):
-    studio(page).get_by_role("button", name=re.compile("^Trabajador nuevo" if new else "^Trabajador registrado")).click()
-    expect(page.locator(".js-doc-grid label")).to_have_count(9)
-    for title in ("Procedimiento de trabajo seguro", "Entrega de equipos de protección personal"):
-        card = page.locator(".js-doc-grid label").filter(has=page.get_by_text(title, exact=True))
-        expect(card).to_have_count(1)
-        card.locator("input[type=checkbox]").check()
-    proceed = studio(page).get_by_role("button", name="Continuar (2)", exact=True)
-    expect(proceed).to_be_disabled()
-    studio(page).get_by_label("¿Qué actividad cubre el PTS?").fill(activity)
-    proceed.click()
-    expect(studio(page).get_by_role("heading", name="Contratista y trabajador", exact=True)).to_be_visible()
-
-
 def select_company(page, dossier):
+    # Company is selected once, before documents; re-use current context on return.
+    context = studio(page).locator(".jx-company-context")
+    if context.count() and dossier["company"] in context.inner_text():
+        return
+    if context.count():
+        studio(page).get_by_role("button", name="Cambiar contratista", exact=True).click()
+    studio(page).get_by_role("button", name=re.compile("^Contratista activo")).click()
     studio(page).get_by_label("Obra", exact=True).select_option(dossier["site"])
-    studio(page).get_by_placeholder("Buscar empresa o RUT").fill(dossier["company"])
-    company = studio(page).locator(".js-roster-list button").filter(has_text=dossier["company"])
+    studio(page).get_by_placeholder("Buscar razón social o RUT").fill(dossier["company"])
+    company = studio(page).locator(".jx-company-row").filter(has_text=dossier["company"])
     expect(company).to_have_count(1)
     company.click()
-    expect(studio(page).get_by_placeholder("Buscar nombre o RUT")).to_be_visible()
+    expect(context).to_contain_text(dossier["company"])
+
+
+def select_documents(page, activity, dossier=None, new=False):
+    if dossier:
+        select_company(page, dossier)
+    expect(studio(page).locator(".jx-company-context")).to_be_visible()
+    if new:
+        studio(page).get_by_role("button", name="Nuevo trabajador", exact=True).click()
+    cards = studio(page).locator(".jx-document-list label")
+    expect(cards).to_have_count(8)
+    for title in ("Procedimiento de trabajo seguro", "Entrega de equipos de protección personal"):
+        card = cards.filter(has=page.get_by_text(title, exact=True))
+        expect(card).to_have_count(1)
+        card.locator("input[type=checkbox]").check()
+    proceed = studio(page).get_by_role("button", name="Continuar", exact=True)
+    expect(proceed).to_be_disabled()
+    studio(page).get_by_label("Actividad del PTS").fill(activity)
+    proceed.click()
+    expect(studio(page).get_by_role("heading", name="Seleccionar trabajador", exact=True)).to_be_visible()
+
+
+def new_company(page, site, company, company_rut):
+    if studio(page).locator(".jx-company-context").count():
+        studio(page).get_by_role("button", name="Cambiar contratista", exact=True).click()
+    studio(page).get_by_role("button", name=re.compile("^Nuevo contratista")).click()
+    studio(page).get_by_label("Obra",exact=True).select_option(site)
+    studio(page).get_by_label("Razón social",exact=True).fill(company)
+    studio(page).get_by_label("RUT de la empresa",exact=True).fill(company_rut)
+    studio(page).get_by_role("button",name="Continuar",exact=True).click()
+    expect(studio(page).locator(".jx-company-context")).to_contain_text(company)
+
+
+def close_pdf(page):
+    studio(page).get_by_role("button",name="Cerrar visor",exact=True).click()
+    expect(studio(page).locator(".jx-pdf-dialog")).to_have_count(0)
 
 
 def person_button(page, dossier):
@@ -118,7 +146,6 @@ def person_button(page, dossier):
 
 
 def prepare_person(page, dossier):
-    select_company(page, dossier)
     person_button(page, dossier).check()
     expect(page.locator(".js-role-grid label").filter(has_text=dossier["role"]).get_by_role("radio")).to_be_checked()
     return studio(page).get_by_role("button", name="Preparar documentos", exact=True)
@@ -132,7 +159,7 @@ def open_person(page, dossier):
 def open_studio(page, base):
     page.goto(base + "/proyecto-javiera", wait_until="domcontentloaded")
     expect(page.locator(".js-studio")).to_be_visible()
-    expect(studio(page).get_by_role("heading", name="Genera tus documentos", exact=True)).to_be_visible()
+    expect(studio(page).get_by_role("heading", name="¿Para qué contratista necesitas documentos?", exact=True)).to_be_visible()
 
 
 def draft_row(page, marker):
@@ -178,7 +205,7 @@ def test_dossier_race(page, context, base, a, b, draft_a, activity):
         open_button = prepare_person(page, a)
         with page.expect_request(lambda r: r.method == "GET" and urlparse(r.url).path == API_PREFIX + a["path"]):
             open_button.click()
-        expect(studio(page).get_by_text("Preparando documentos…", exact=True)).to_be_visible()
+        expect(studio(page).get_by_text("Preparando documentos", exact=True)).to_be_visible()
         # The route callback is dispatched by Playwright's event loop.
         # A short bounded poll only waits for the deliberate intercepted request.
         for _ in range(20):
@@ -199,8 +226,8 @@ def test_dossier_race(page, context, base, a, b, draft_a, activity):
         studio(page).get_by_role("button", name=re.compile(re.escape(marker))).click()
         assert_worker(page, a["name"], a["rut"])
         assert call(context, base, b["path"]) == [], "Opening A must not write to B"
-        studio(page).get_by_role("button", name="Volver al inicio", exact=True).click()
-        select_documents(page, activity)
+        studio(page).get_by_role("button", name="Volver a documentos", exact=True).click()
+        select_documents(page, activity, b)
         open_person(page, b)
         expect(studio(page).get_by_text(marker, exact=False)).to_have_count(0)
         expect(page.locator(".js-context strong")).to_have_text(b["name"])
@@ -275,7 +302,7 @@ def main():
             expect(page.get_by_text("Abrir nuevo centro de edición", exact=True)).to_have_count(0)
             call(context, base, STUDIO + "/export", status=404)
             checks["native_home_and_retired_export"] = "PASS"
-            select_documents(page, activity_corte)
+            select_documents(page, activity_corte, a)
             checks["guided_document_selection"] = "PASS"
             test_dossier_race(page, context, base, a, b, draft_a, activity_corte)
             a_records = call(context, base, a["path"])
@@ -380,7 +407,7 @@ def main():
             # Browser reload must recover the saved revision; verify with stable
             # UI field values and API revision rather than client cache alone.
             open_studio(page, base)
-            select_documents(page, activity_corte)
+            select_documents(page, activity_corte, b)
             open_person(page, b)
             studio(page).get_by_text(re.compile("^Borradores anteriores")).click()
             studio(page).locator("details").filter(has_text="Borradores anteriores").get_by_role("button", name=re.compile(re.escape(activity_corte))).click()
@@ -394,25 +421,22 @@ def main():
             # The editor preview must pin the current saved revision and return
             # real PDF bytes (not HTML), with no-store headers. A stale revision
             # must be rejected rather than previewing silently changed content.
-            with context.expect_page() as popup:
-                with page.expect_response(lambda r: r.request.method == "GET" and
-                                          urlparse(r.url).path.endswith("/studio/drafts/" + corte["id"] + "/pdf")) as preview:
-                    studio(page).get_by_role("button", name="Vista previa", exact=True).click()
-                assert preview.value.status == 200, preview.value.text()[:1000]
-                assert "application/pdf" in preview.value.headers.get("content-type", "")
-                assert "no-store" in preview.value.headers.get("cache-control", "")
-                assert urlparse(preview.value.url).query == urlencode({"expected_revision": corte["revision"]})
-            expect(popup.value).to_have_url(re.compile(r"^blob:"))
-            # Read the Blob opened by the editor. Chromium's DevTools network
-            # response can omit the binary body even when fetch received it.
-            assert page.evaluate(
-                """async url => {
-                    const pdf = await (await fetch(url)).blob();
-                    return pdf.slice(0, 4).text();
-                }""",
-                popup.value.url,
-            ) == "%PDF"
-            popup.value.close()
+            with page.expect_response(lambda r: r.request.method == "GET" and
+                                      urlparse(r.url).path.endswith("/studio/drafts/" + corte["id"] + "/pdf")) as preview:
+                studio(page).get_by_role("button", name="Vista previa", exact=True).click()
+            assert preview.value.status == 200
+            assert "application/pdf" in preview.value.headers.get("content-type", "")
+            assert "no-store" in preview.value.headers.get("cache-control", "")
+            assert urlparse(preview.value.url).query == urlencode({"expected_revision": corte["revision"]})
+            viewer = studio(page).locator(".jx-pdf-dialog[open]")
+            expect(viewer).to_be_visible()
+            expect(viewer.locator("canvas")).to_be_visible(timeout=20000)
+            download = viewer.get_by_role("link",name="Descargar",exact=True)
+            assert page.evaluate("""async url => (await (await fetch(url)).blob()).slice(0,4).text()""",
+                                 download.get_attribute("href")) == "%PDF"
+            viewer.get_by_role("button",name="Acercar",exact=True).click()
+            expect(viewer.locator("canvas")).to_be_visible()
+            close_pdf(page)
             expect(studio(page).get_by_role("button", name="Vista previa", exact=True)).to_be_enabled(timeout=15000)
             call(context, base, STUDIO + "/drafts/" + corte["id"] + "/pdf?expected_revision=" +
                  str(corte["revision"] - 1), status=409)
@@ -423,11 +447,14 @@ def main():
             expect(page.locator(".js-work")).to_be_visible()
             page.screenshot(path=str(args.output / "studio-mobile.png"), full_page=True)
             page.set_viewport_size({"width": 1440, "height": 940})
-            studio(page).get_by_role("button", name="Volver al inicio", exact=True).click()
+            studio(page).get_by_role("button", name="Volver a documentos", exact=True).click()
             # The old induction is no longer a worker document. The new
             # company-only wizard must return the fixed PDF with only eight inputs.
             site = next(s for s in call(context, base, "/ops/sites") if s["name"] == "Brisas de Junquillar")
-            studio(page).get_by_role("button", name="Administrar formatos", exact=True).click()
+            studio(page).get_by_role("button",name="Cambiar contratista",exact=True).click()
+            studio(page).get_by_role("button", name="Configurar formatos y matrices", exact=True).click()
+            studio(page).get_by_role("button",name="Diseño de formatos",exact=True).click()
+            studio(page).get_by_text("Configuración de obra",exact=True).click()
             studio(page).get_by_label("Obra disponible", exact=True).select_option(site["id"])
             address = "Calle QA " + suffix + ", Comuna de prueba"
             studio(page).get_by_label("Dirección exacta (incluye comuna)", exact=True).fill(address)
@@ -460,10 +487,12 @@ def main():
             pending_site=call(context,base,STUDIO+"/contractor-induction/worksites","POST",
                               {"name":"QA OBRA PENDIENTE "+suffix,"address":"","principal_company":"","principal_rut":""},status=201)
             studio(page).get_by_role("button", name="Volver a documentos", exact=True).click()
+            new_company(page, future_id, "QA Empresa "+suffix, rut(76000000 + int(suffix, 16) % 999999))
             studio(page).get_by_role("button", name=re.compile("^Inducción de empresa contratista")).click()
-            studio(page).get_by_label("Obra", exact=True).select_option(future_id)
             expect(studio(page).locator(".js-induction-site-summary")).to_contain_text(future_address)
-            studio(page).get_by_label("Obra", exact=True).select_option(pending_site["id"])
+            studio(page).get_by_role("button",name="Volver",exact=True).click()
+            new_company(page, pending_site["id"], "QA Empresa "+suffix, rut(76000000 + int(suffix, 16) % 999999))
+            studio(page).get_by_role("button", name=re.compile("^Inducción de empresa contratista")).click()
             inline_address=studio(page).get_by_label("Dirección exacta (incluye comuna)",exact=True)
             expect(inline_address).to_be_visible()
             expect(studio(page).get_by_label("Fecha real de inicio en la obra",exact=True)).to_have_value(
@@ -495,7 +524,8 @@ def main():
                 "Especialidad": "Carpintería",
             }
             for label,value in company_inputs.items():
-                studio(page).get_by_label(label,exact=True).fill(value)
+                if label not in ("Razón social","RUT empresa"):
+                    studio(page).get_by_label(label,exact=True).fill(value)
             studio(page).get_by_label("Representante especial designado",exact=True).select_option("same")
             with page.expect_response(lambda r:r.request.method=="PUT" and
                                       urlparse(r.url).path.endswith("/contractor-induction/worksites/"+pending_site["id"])) as inline_saved, \
@@ -505,7 +535,7 @@ def main():
             assert inline_saved.value.status==200,inline_saved.value.text()[:1000]
             assert integrated.value.status==200,integrated.value.text()[:1000]
             expect(studio(page).locator(".js-induction-site-summary")).to_contain_text(integrated_address)
-            expect(studio(page).get_by_role("link",name="Descargar PDF",exact=True)).to_be_visible()
+            expect(studio(page).get_by_role("link",name="Descargar",exact=True)).to_be_visible()
             integrated_pdf=integrated.value.body()
             (args.output/"studio-induccion-obra-pendiente.pdf").write_bytes(integrated_pdf)
             with fitz.open(stream=integrated_pdf,filetype="pdf") as induction:
@@ -514,25 +544,24 @@ def main():
                 assert datetime.now(ZoneInfo("America/Santiago")).strftime("%d-%m-%Y") in induction[0].get_text()
             checks["induction_inline_worksite_today_and_pending"] = "PASS"
             checks["induction_save_and_generate_from_unconfigured_worksite"] = "PASS"
-            studio(page).get_by_label("Obra", exact=True).select_option(site["id"])
-            expect(studio(page).get_by_label("Contratista", exact=True)).to_be_enabled()
+            close_pdf(page)
+            studio(page).get_by_role("button",name="Volver",exact=True).click()
+            select_company(page,a)
+            studio(page).get_by_role("button",name=re.compile("^Inducción de empresa contratista")).click()
             expect(studio(page).locator(".js-induction-site-summary")).to_contain_text(address)
-            expect(studio(page).get_by_label("Razón social",exact=True)).to_be_visible()
-            registered = studio(page).get_by_label("Contratista", exact=True)
-            search=studio(page).get_by_label("Buscar contratista",exact=True)
-            search.fill(a["company"])
-            registered.select_option(value=registered.locator("option").filter(has_text=a["company"]).get_attribute("value"))
             expect(studio(page).get_by_role("button",name="Ver todos los datos",exact=True)).to_be_visible()
             expect(studio(page).get_by_label("Razón social",exact=True)).to_have_count(0)
             expect(studio(page).get_by_label("RUT empresa",exact=True)).to_have_count(0)
             studio(page).get_by_role("button",name="Ver todos los datos",exact=True).click()
             expect(studio(page).get_by_label("Razón social",exact=True)).to_have_value(a["company"])
-            registered.select_option(value="")
-            expect(studio(page).get_by_label("Razón social",exact=True)).to_be_visible()
+            studio(page).get_by_role("button",name="Volver",exact=True).click()
+            new_company(page,site["id"],company_inputs["Razón social"],company_inputs["RUT empresa"])
+            studio(page).get_by_role("button",name=re.compile("^Inducción de empresa contratista")).click()
             expect(studio(page).get_by_label("Fecha real de inicio en la obra",exact=True)).to_have_value(
                 datetime.now(ZoneInfo("America/Santiago")).strftime("%d/%m/%Y"))
             for label,value in company_inputs.items():
-                studio(page).get_by_label(label,exact=True).fill(value)
+                if label not in ("Razón social","RUT empresa"):
+                    studio(page).get_by_label(label,exact=True).fill(value)
             date_input=studio(page).get_by_label("Fecha real de inicio en la obra",exact=True)
             studio(page).get_by_label("Representante especial designado",exact=True).select_option("same")
             date_input.fill("31/02/2026")
@@ -566,9 +595,9 @@ def main():
                 assert all(w.field_name.endswith("_manual") for w in induction[11].widgets())
             checks["native_induction_content_all_13_pages"] = "PASS"
 
-            download = studio(page).get_by_role("link", name="Descargar PDF")
+            download = studio(page).get_by_role("link", name="Descargar")
             expect(download).to_be_visible()
-            expect(studio(page).locator("iframe[title='Vista previa de inducción']")).to_be_visible()
+            expect(studio(page).locator(".jx-pdf-dialog[open] canvas")).to_be_visible(timeout=20000)
             assert page.evaluate("""async url => (await (await fetch(url)).blob()).slice(0,4).text()""",
                                  download.get_attribute("href")) == "%PDF"
             downloaded_sha = page.evaluate("""async url => {
@@ -582,8 +611,16 @@ def main():
             long_company="CONSTRUCTORA SERVICIOS INTEGRALES DE INGENIERÍA Y MONTAJES INDUSTRIALES DEL SUR LIMITADA"
             long_rep="MARÍA DEL CARMEN DE LOS ÁNGELES GONZÁLEZ FERNÁNDEZ"
             long_specialty="INSTALACIONES ELÉCTRICAS Y SISTEMAS DE BAJA TENSIÓN"
-            for label,value in (("Razón social",long_company),("Nombre del representante legal",long_rep),("Especialidad",long_specialty)):
-                studio(page).get_by_label(label,exact=True).fill(value)
+            close_pdf(page)
+            studio(page).get_by_role("button",name="Volver",exact=True).click()
+            new_company(page,site["id"],long_company,company_inputs["RUT empresa"])
+            studio(page).get_by_role("button",name=re.compile("^Inducción de empresa contratista")).click()
+            for label,value in company_inputs.items():
+                if label not in ("Razón social","RUT empresa","Nombre del representante legal","Especialidad"):
+                    studio(page).get_by_label(label,exact=True).fill(value)
+            studio(page).get_by_label("Nombre del representante legal",exact=True).fill(long_rep)
+            studio(page).get_by_label("Especialidad",exact=True).fill(long_specialty)
+            studio(page).get_by_label("Representante especial designado",exact=True).select_option("same")
             studio(page).get_by_label("Fecha real de inicio en la obra",exact=True).fill("")
             with page.expect_response(lambda r:r.request.method=="POST" and
                                       urlparse(r.url).path.endswith("/contractor-induction/pdf")) as generated_long:
@@ -603,7 +640,7 @@ def main():
                 assert not next(w.field_value for w in induction[0].widgets() if w.field_name=="contrato_fecha_inicio")
                 for i,p in enumerate(induction):
                     p.get_pixmap(matrix=fitz.Matrix(1.5,1.5)).save(args.output/f"studio-induccion-extensa-{i+1:02d}.png")
-            download=studio(page).get_by_role("link",name="Descargar PDF")
+            download=studio(page).get_by_role("link",name="Descargar")
             expect(download).to_be_visible()
             with page.expect_download() as actual:
                 download.click()
@@ -613,10 +650,10 @@ def main():
             assert (args.output/"studio-induccion-2026-descarga.pdf").read_bytes()==long_bytes
             checks["native_induction_long_values_download"] = "PASS"
             expect(studio(page).get_by_role("button",name="Generar reglamento completo")).to_have_count(0)
+            close_pdf(page)
             studio(page).get_by_role("button",name="Volver",exact=True).click()
             studio(page).get_by_role("button",name=re.compile("^Reglamento interno de empresa")).click()
             expect(studio(page).get_by_role("heading",name="Reglamento interno de empresa",exact=True)).to_be_visible()
-            studio(page).get_by_label("Obra",exact=True).select_option(site["id"])
             button=studio(page).get_by_role("button",name="Generar reglamento completo")
             expect(button).to_be_disabled()
             for label,value in {
@@ -627,7 +664,8 @@ def main():
                 "Correo electrónico":company_inputs["Correo electrónico"],
                 "Organismo administrador Ley 16.744":"Organismo QA",
             }.items():
-                studio(page).get_by_label(label,exact=True).fill(value)
+                if label not in ("Razón social","RUT empresa"):
+                    studio(page).get_by_label(label,exact=True).fill(value)
             studio(page).get_by_label(re.compile("Confirmo que la empresa tiene menos de diez")).check()
             with page.expect_response(lambda r:r.request.method=="POST" and
                                       urlparse(r.url).path.endswith("/contractor-induction/regulation/pdf")) as regulation:
@@ -640,26 +678,19 @@ def main():
                 assert "Organismo QA" in rules[0].get_text()
                 rules[0].get_pixmap(matrix=fitz.Matrix(1.5,1.5)).save(args.output/"studio-reglamento-portada.png")
             with page.expect_download() as rules_download:
-                studio(page).get_by_role("link",name="Descargar reglamento completo").click()
+                studio(page).get_by_role("link",name="Descargar").click()
             assert rules_download.value.suggested_filename.startswith("Reglamento interno - ")
             rules_download.value.save_as(args.output/"studio-reglamento-interno.pdf")
             assert (args.output/"studio-reglamento-interno.pdf").read_bytes()==regulation_bytes
             checks["contractor_regulation_complete_109_pages_download"]="PASS"
+            close_pdf(page)
             studio(page).locator("section").get_by_role("button", name="Volver", exact=True).click()
-            select_documents(page, activity_corte, new=True)
             site = next(s for s in call(context, base, "/ops/sites") if s["name"] == "Brisas de Junquillar")
             site_param = "?site_id=" + site["id"]
             before_contractors = call(context, base, "/ops/contractors" + site_param)
             before_workers = call(context, base, "/ops/workers" + site_param)
-            expect(studio(page).get_by_role("heading", name="Selecciona contratista")).to_be_visible()
-            studio(page).get_by_label("Obra", exact=True).select_option(future_id)
-            expect(studio(page).get_by_text("Dirección de obra: "+future_address,exact=True)).to_be_visible()
-            studio(page).get_by_label("Obra", exact=True).select_option(site["id"])
-            expect(studio(page).get_by_text("Dirección de obra: "+address,exact=True)).to_be_visible()
-            studio(page).get_by_label("Empresa", exact=True).select_option("new")
-            studio(page).get_by_label("Razón social", exact=True).fill("QA STUDIO WIZARD EMPRESA " + suffix)
-            studio(page).get_by_label("RUT empresa (si falta, se marcará después)", exact=True).fill(rut(77000000 + int(suffix, 16) % 999999))
-            studio(page).get_by_role("button", name="Guardar empresa", exact=True).click()
+            new_company(page,site["id"],"QA STUDIO WIZARD EMPRESA "+suffix,rut(77000000 + int(suffix, 16) % 999999))
+            select_documents(page, activity_corte, new=True)
             wizard_name = "QA STUDIO WIZARD PERSONA " + suffix
             studio(page).get_by_label("Nombre completo", exact=True).fill(wizard_name)
             studio(page).get_by_label("RUT trabajador", exact=True).fill(rut(21000000 + int(suffix, 16) % 999999))
@@ -696,7 +727,7 @@ def main():
             with page.expect_response(lambda r:r.request.method=="DELETE" and "/studio/dossiers/" in r.url) as removed_intake:
                 studio(page).get_by_role("button",name="Eliminar ingreso",exact=True).click()
             assert removed_intake.value.status==200,removed_intake.value.text()
-            expect(studio(page).get_by_role("heading",name="Genera tus documentos",exact=True)).to_be_visible()
+            expect(studio(page).get_by_role("heading",name="¿Para qué contratista necesitas documentos?",exact=True)).to_be_visible()
             call(context,base,LEGACY+"/dossiers/"+rec["id"],status=404)
             people=call(context,base,LEGACY+"/sources?site_id="+site["id"]+"&company_id="+rec["company_id"])["people"]
             assert not any(person["id"]==rec["person_id"] for person in people)
@@ -730,11 +761,12 @@ def main():
             call(context,base,STUDIO+"/drafts/"+initial_irl["id"]+"/prevention-context","POST",{"expected_revision":initial_saved["revision"]})
 
             # Real browser: new worker, same company/site/role, no repeated preventive fields.
-            studio(page).get_by_role("button",name=re.compile("^Trabajador nuevo")).click()
-            studio(page).locator(".js-doc-grid label").filter(has=page.get_by_text("Información de riesgos laborales",exact=True)).locator("input[type=checkbox]").check()
-            studio(page).get_by_role("button",name="Continuar (1)",exact=True).click()
+            studio(page).get_by_role("button",name=re.compile("^Nuevo contratista")).click()
             studio(page).get_by_label("Obra",exact=True).select_option(site["id"])
-            studio(page).get_by_label("Empresa",exact=True).select_option("documentary:"+rec["company_id"])
+            studio(page).get_by_placeholder("Buscar razón social o RUT").fill("QA STUDIO WIZARD EMPRESA "+suffix)
+            studio(page).locator(".jx-company-row").filter(has_text="QA STUDIO WIZARD EMPRESA "+suffix).click()
+            studio(page).locator(".jx-document-list label").filter(has=page.get_by_text("Información de riesgos laborales",exact=True)).locator("input[type=checkbox]").check()
+            studio(page).get_by_role("button",name="Continuar",exact=True).click()
             worker_name="QA IRL AUTO "+suffix
             studio(page).get_by_label("Nombre completo",exact=True).fill(worker_name)
             studio(page).get_by_label("RUT trabajador",exact=True).fill(rut(23000000+int(suffix,16)%999999))
@@ -755,8 +787,11 @@ def main():
             assert actual_irl["content"]["values"]["event.instructor"]=="Responsable QA, supervisión"
             assert not studio(page).locator(".js-work .js-form-label.pending").count()
             page.screenshot(path=str(args.output/"studio-irl-automatico.png"),full_page=True)
+            studio(page).get_by_role("button",name="Generar y emitir PDF",exact=True).click()
+            expect(studio(page).locator(".jx-pdf-dialog[open]")).to_be_visible(timeout=30000)
             with page.expect_download() as irl_download:
-                studio(page).get_by_role("button",name="Emitir y descargar PDF",exact=True).click()
+                studio(page).get_by_role("link",name="Descargar",exact=True).click()
+            close_pdf(page)
             assert irl_download.value.suggested_filename=="IRL - CARPINTERO - "+worker_name+".pdf"
             irl_download.value.save_as(args.output/"studio-irl-automatico.pdf")
             with fitz.open(args.output/"studio-irl-automatico.pdf") as output:

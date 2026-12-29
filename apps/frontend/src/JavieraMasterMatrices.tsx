@@ -97,11 +97,13 @@ export default function JavieraMasterMatrices({onBack,onFormats}:{onBack:()=>voi
       const entry=byId.get(key);
       if(!entry||entry.cell.ambiguous||!entry.cell.current)continue;
       const {cargo,cell}=entry;
-      const before=staged[key]?.sections||cell.current.sections;
+      const current=cell.current;
+      if(!current)continue;
+      const before=staged[key]?.sections||current.sections;
       const after=before.map(s=>s.split(find).join(replacement));
       if(JSON.stringify(before)===JSON.stringify(after))continue;
-      if(JSON.stringify(after)===JSON.stringify(cell.current.sections))delete staged[key];
-      else staged[key]={cargo,kind:cell.kind,token:cell.token,base_id:cell.current.id,sections:after};
+      if(JSON.stringify(after)===JSON.stringify(current.sections))delete staged[key];
+      else staged[key]={cargo,kind:cell.kind,token:cell.token,base_id:current.id,sections:after};
       count++;
     }
     setPatches(staged);setMessage(count?count+" matrices preparadas. Revisa antes de guardar.":"No se encontraron coincidencias en la selección.");setReview(!!count);

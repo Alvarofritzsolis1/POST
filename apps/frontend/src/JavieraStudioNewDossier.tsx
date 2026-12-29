@@ -1,5 +1,6 @@
 import {useEffect,useId,useState} from "react";
 import {request} from "./api";
+import type {CompanyContext} from "./JavieraCompanyPicker";
 
 type Identity={id:string;name:string;rut:string;role?:string;origin:"operational"|"documentary"};
 type Sources={sites:{id:string;name:string}[];site_context?:{site_address?:string;principal_company?:string;principal_rut?:string};companies:Identity[];operational_companies:Identity[];people:Identity[];operational_people:Identity[]};
@@ -9,16 +10,16 @@ const empty:Sources={sites:[],companies:[],operational_companies:[],people:[],op
 const post=<T,>(endpoint:string,data:unknown)=>request<T>(path+endpoint,{method:"POST",body:JSON.stringify(data)});
 const err=(e:unknown)=>e instanceof Error?e.message:String(e);
 
-export default function JavieraStudioNewDossier({selected,needsRole,roles,onOpen,onCancel,initialSite,newWorker}:{initialSite:string;newWorker:boolean;selected:string[];needsRole:boolean;roles:string[];onOpen:(d:Dossier,role:string)=>void;onCancel:()=>void}){
+export default function JavieraStudioNewDossier({selected,needsRole,roles,onOpen,onCancel,initialSite,newWorker,companyContext}:{initialSite:string;newWorker:boolean;companyContext?:CompanyContext;selected:string[];needsRole:boolean;roles:string[];onOpen:(d:Dossier,role:string)=>void;onCancel:()=>void}){
   const formId=useId();
   const [sources,setSources]=useState(empty);
   const [site,setSite]=useState(initialSite);
   const [companyChoice,setCompanyChoice]=useState("");
   const [companyName,setCompanyName]=useState("");
   const [companyRut,setCompanyRut]=useState("");
-  const [company,setCompany]=useState<Identity|null>(null);
+  const [company,setCompany]=useState<Identity|null>(()=>companyContext?{id:companyContext.companyId,name:companyContext.name,rut:companyContext.rut,origin:"documentary"}:null);
   const [people,setPeople]=useState<Identity[]>([]);
-  const [personChoice,setPersonChoice]=useState("");
+  const [personChoice,setPersonChoice]=useState(companyContext&&newWorker&&!selected.includes("sworn_declaration")?"new":"");
   const [personName,setPersonName]=useState("");
   const [personRut,setPersonRut]=useState("");
   const [role,setRole]=useState("");
@@ -47,8 +48,8 @@ export default function JavieraStudioNewDossier({selected,needsRole,roles,onOpen
   },[dirty]);
   const declaration=selected.includes("sworn_declaration");
   const siteContext=sources.site_context||{};
-  useEffect(()=>{let active=true;setBusy(true);setSourceReady(false);setError("");request<Sources>(path+"/sources?active_only="+registered+(site?"&site_id="+encodeURIComponent(site):"")).then(d=>{if(active){if(!site&&d.sites.length===1){setSite(d.sites[0].id);return}
-      setSources(d);setSourceReady(true)}}).catch(e=>{if(active)setError(err(e))}).finally(()=>{if(active)setBusy(false)});return()=>{active=false}},[site,retry,registered]);
+  useEffect(()=>{let active=true;setBusy(true);setSourceReady(false);setError("");request<Sources>(path+"/sources?active_only="+registered+(site?"&site_id="+encodeURIComponent(site):"")+(companyContext?"&company_id="+encodeURIComponent(companyContext.companyId):"")).then(d=>{if(active){if(!site&&d.sites.length===1){setSite(d.sites[0].id);return}
+      setSources(d);if(companyContext)setPeople(registered?d.operational_people:[...d.operational_people,...d.people]);setSourceReady(true)}}).catch(e=>{if(active)setError(err(e))}).finally(()=>{if(active)setBusy(false)});return()=>{active=false}},[site,retry,registered,companyContext]);
   const resetCompany=()=>{setRole("");setRoleSearch("");setCompanySearch("");setPersonSearch("");setRelationship("contractor");setParent("");setParentRut("");setPrincipal("");setPrincipalRut("");setError("");setCompany(null);setCompanyChoice("");setCompanyName("");setCompanyRut("");setPeople([]);setPersonChoice("");setPersonName("");setPersonRut("")};
   const saveCompany=async(choice=companyChoice)=>{
     if(!sourceReady||!site||!choice||busy)return;
@@ -113,7 +114,7 @@ export default function JavieraStudioNewDossier({selected,needsRole,roles,onOpen
       </div>}
       {companyChoice==="new"&&<><label className="js-form-label">Razón social<input value={companyName} onChange={e=>setCompanyName(e.target.value)} placeholder="Nombre de empresa"/></label><label className="js-form-label">RUT empresa (si falta, se marcará después)<input value={companyRut} onChange={e=>setCompanyRut(e.target.value)}/></label></>}
     </div>{site&&sourceReady&&registered&&<section className="js-roster"><label className="js-form-label">Contratistas activos <input type="search" placeholder="Buscar empresa o RUT" value={companySearch} onChange={e=>setCompanySearch(e.target.value)}/></label><div className="js-roster-list">{sources.operational_companies.filter(x=>match(x.name+" "+x.rut,companySearch)).map(x=><button key={x.id} type="button" className="js-person" onClick={()=>{setCompanyChoice("operational:"+x.id);void saveCompany("operational:"+x.id)}}><span>{x.name}<small>{x.rut||"RUT no registrado"}</small></span>→</button>)}</div>{!sources.operational_companies.filter(x=>match(x.name+" "+x.rut,companySearch)).length&&<p className="js-note">No hay contratistas activos que coincidan en esta obra.</p>}</section>}{!registered&&companyChoice&&<button className="primary" disabled={busy||!site||!companyChoice||(companyChoice==="new"&&companyName.trim().length<2)} onClick={()=>void saveCompany()}>{companyChoice==="new"?"Guardar empresa":"Continuar"}</button>}</>:<>
-    <div className="js-info"><strong>{sources.sites.find(s=>s.id===site)?.name} · {company.name}</strong> <button disabled={busy} onClick={()=>{if(!(personChoice||role||parent)||window.confirm("¿Cambiar de empresa y descartar los datos pendientes del trabajador?"))resetCompany()}}>Cambiar</button></div>
+    <div className="js-info"><strong>{sources.sites.find(s=>s.id===site)?.name} · {company.name}</strong> {!companyContext&&<button disabled={busy} onClick={()=>{if(!(personChoice||role||parent)||window.confirm("¿Cambiar de empresa y descartar los datos pendientes del trabajador?"))resetCompany()}}>Cambiar</button>}</div>
     <div className="js-fields">{!declaration&&<>
       {registered?<section className="js-roster"><label className="js-form-label">Trabajadores activos <input type="search" placeholder="Buscar nombre o RUT" value={personSearch} onChange={e=>setPersonSearch(e.target.value)}/></label><div className="js-roster-list">{people.filter(x=>match(x.name+" "+x.rut,personSearch)).map(x=><label className={"js-roster-option "+(personChoice==="operational:"+x.id?"checked":"")} key={x.id}><input type="radio" name={formId+"-worker"} checked={personChoice==="operational:"+x.id} onChange={()=>{setPersonChoice("operational:"+x.id);setRole(roleRequired?roleMatches(x.role||""):(x.role||""))}}/><span>{x.name}<small>{x.rut||"RUT no registrado"}{x.role?" · "+x.role:""}</small></span></label>)}</div>{!people.filter(x=>match(x.name+" "+x.rut,personSearch)).length&&<p className="js-note">No hay trabajadores activos que coincidan con la búsqueda.</p>}</section>:personChoice!=="new"?<div className="js-form-label">
         <label htmlFor={formId+"-person"}>Trabajador</label>
