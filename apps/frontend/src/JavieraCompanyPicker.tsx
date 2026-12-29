@@ -45,7 +45,7 @@ export default function JavieraCompanyPicker({initialSite,mode,onBack,onChoose}:
   return <section className="js-panel jx-picker" aria-busy={loading||saving}>
     <div className="jx-heading"><div><h2>{mode==="active"?"Selecciona un contratista activo":"Identifica al nuevo contratista"}</h2><p>{mode==="active"?"Recuperaremos los datos existentes en la obra.":"Crea o recupera una ficha documental. No modifica el padrón operativo."}</p></div><button disabled={saving} onClick={onBack}><ArrowLeft size={16}/> Volver</button></div>
     {error&&<div className="js-error" role="alert">{error}<button disabled={saving||loading} onClick={()=>setRetry(n=>n+1)}>Reintentar</button></div>}
-    <label className="js-form-label">Obra<select value={site} disabled={saving||loading} onChange={e=>setSite(e.target.value)}><option value="">Selecciona una obra</option>{sources.sites.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
+    <label className="js-form-label">Obra<select aria-label="Obra" value={site} disabled={saving||loading} onChange={e=>setSite(e.target.value)}><option value="">Selecciona una obra</option>{sources.sites.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
     {loading?<div className="jx-skeleton" role="status"><span/><span/><span/><small>Cargando contratistas…</small></div>:site&&<>
       {mode==="new"&&<form onSubmit={e=>{e.preventDefault();void choose("new")}} className="jx-new-form"><div className="js-fields">
         <label className="js-form-label">Razón social<input autoComplete="organization" required minLength={2} maxLength={240} value={name} disabled={saving} onChange={e=>setName(e.target.value)} placeholder="Nombre de la empresa"/></label>
