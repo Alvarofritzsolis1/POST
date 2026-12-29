@@ -26,6 +26,10 @@ Desde **PowerShell en el equipo propio**, ejecutar `ssh-keygen -t ed25519 -f "$e
 
 Para `VPS_KNOWN_HOSTS`, obtener el valor mediante `ssh-keyscan -t ed25519 <HOST>` desde un equipo confiable y **comparar su fingerprint con el mostrado directamente en la consola del VPS** (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`); no confiar a ciegas en un escaneo no verificado. **No compartir claves, tokens ni contraseñas en la conversación.**
 
+## Registro privado sin token personal
+
+La promoción usa el GITHUB_TOKEN temporal del trabajo autorizado para escribir paquetes. Si falta algún paquete, lo inicializa con un marcador inocuo y verifica visibilidad privada; no publica imágenes de aplicación hasta comprobar los cuatro. El despliegue utiliza otro token temporal de solo lectura, transmitido por SSH verificado y almacenado solo en un directorio Docker temporal que se elimina al terminar. No se requiere un secreto GALANT_REGISTRY_TOKEN; no compartir contraseñas ni tokens. Se mantienen los secretos SSH y la validación del host.
+
 ## Procedimiento de despliegue manual
 
 1. Abrir [Actions del repositorio](https://github.com/Alvarofritzsolis1/POST/actions).

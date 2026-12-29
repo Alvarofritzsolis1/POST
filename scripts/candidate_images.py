@@ -1,4 +1,4 @@
-"""Promote tested images only to existing private packages. No registry setup."""
+"""Promote tested images only to verified private packages using job tokens."""
 import base64
 import json
 import os
@@ -6,6 +6,8 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 OWNER = "alvarofritzsolis1"
@@ -26,11 +28,67 @@ def registry(name):
     return f"ghcr.io/{OWNER}/galant-{name}"
 
 
-def check_private(name):
-    package = json.loads(run("gh", "api", f"/user/packages/container/galant-{name}"))
-    if (package["visibility"] != "private" or package["package_type"] != "container"
-            or package["owner"]["login"].lower() != OWNER or package["name"] != "galant-" + name):
-        raise ValueError("A pre-existing private package is required")
+def list_packages():
+    # The user namespace list supports GitHub App installation tokens, including
+    # the ephemeral Actions token. The authenticated-user endpoint requires a PAT.
+    pages = json.loads(run("gh", "api", "--paginate", "--slurp",
+                           f"/users/{OWNER}/packages?package_type=container&per_page=100"))
+    if not isinstance(pages, list) or not all(isinstance(page, list) for page in pages):
+        raise ValueError("Unexpected registry metadata")
+    packages = {}
+    for page in pages:
+        for package in page:
+            name = package["name"]
+            if name in packages:
+                raise ValueError("Duplicate package metadata")
+            packages[name] = package
+    return packages
+
+
+def check_private(name, packages=None):
+    if name not in SERVICES:
+        raise ValueError("Unexpected package name")
+    if packages is None:
+        packages = list_packages()
+    package = packages.get("galant-" + name)
+    if (not package or package.get("visibility") != "private"
+            or package.get("package_type") != "container"
+            or package.get("owner", {}).get("login", "").lower() != OWNER
+            or package.get("name") != "galant-" + name):
+        raise ValueError("A verified private package is required: " + name)
+
+
+def ensure_private_packages():
+    packages = list_packages()
+    missing = [name for name in SERVICES if "galant-" + name not in packages]
+    # Reject public or malformed packages BEFORE doing any writes.
+    for name in SERVICES:
+        if name not in missing:
+            check_private(name, packages)
+    if missing:
+        # First publication defaults to private. Bootstrap only a FROM scratch
+        # marker, never an application image, credential or private data.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "marker").write_text("GALANT registry initialization\n", encoding="utf-8")
+            (root / "Dockerfile").write_text(
+                'FROM scratch\nLABEL org.opencontainers.image.source="https://github.com/Alvarofritzsolis1/POST"\n'
+                'COPY marker /marker\n', encoding="utf-8")
+            run("docker", "build", "--tag", "galant-registry-bootstrap:local", tmp)
+            for name in missing:
+                tag = registry(name) + ":registry-bootstrap"
+                run("docker", "tag", "galant-registry-bootstrap:local", tag)
+                run("docker", "push", tag)
+        # Metadata can lag the registry. Never promote real images until all
+        # four packages are verifiably private, even after a successful push.
+        for attempt in range(6):
+            packages = list_packages()
+            if all("galant-" + name in packages for name in SERVICES):
+                break
+            if attempt < 5:
+                time.sleep(5)
+    for name in SERVICES:
+        check_private(name, packages)
 
 
 def inspect(ref, sha, expected, digest=None):
@@ -47,11 +105,13 @@ def promote(sha):
         raise ValueError("Not a protected release")
     images = {}
     for name in SERVICES:
-        check_private(name)
         image_id = (Path(os.environ["RUNNER_TEMP"]) / "candidate" / (name + ".id")).read_text().strip()
         inspect("galant-ci-" + name, sha, image_id)
         images[name] = {"id": image_id}
+    ensure_private_packages()
     for name, image in images.items():
+        # Re-evaluate visibility immediately before each real image push.
+        check_private(name)
         tag = registry(name) + ":" + sha
         run("docker", "tag", image["id"], tag)
         output = run("docker", "push", tag)
@@ -62,6 +122,7 @@ def promote(sha):
         manifest = json.loads(run("docker", "buildx", "imagetools", "inspect", "--raw", ref))
         if manifest["config"]["digest"] != image["id"]:
             raise ValueError("Registry did not serve the tested image")
+        check_private(name)
         image["digest"] = matches[0]
         print(ref)
     encoded = base64.b64encode(json.dumps({"sha": sha, "images": images}).encode()).decode()
@@ -86,7 +147,8 @@ def prepare(sha, dest):
     def fetch(name):
         image = images[name]
         ref = registry(name) + "@" + image["digest"]
-        run("docker", "pull", ref)
+        config = os.environ.get("GALANT_REGISTRY_CONFIG")
+        run("docker", *(("--config", config) if config else ()), "pull", ref)
         inspect(ref, sha, image["id"], image["digest"])
         return {service: {"image": ref, "pull_policy": "never"} for service in SERVICES[name]}
 

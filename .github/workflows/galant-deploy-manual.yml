@@ -29,11 +29,51 @@ jobs:
     permissions:
       contents: read
 
-  desplegar:
-    name: Desplegar GALANT con respaldo y rollback
+  promover:
+    name: Promover imágenes verificadas al registro privado
     needs: pruebas
     if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    environment:
+      name: GALANT-VPS
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      manifest: ${{ steps.images.outputs.manifest }}
+    env:
+      DEPLOY_SHA: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {persist-credentials: false}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: candidate-*
+          path: ${{ runner.temp }}/candidate
+          merge-multiple: true
+      - name: Comprobar el SHA de integración y cargar candidatos verificados
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          test "$(git rev-parse HEAD)" = "$DEPLOY_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$DEPLOY_SHA"
+          bash scripts/load_candidate.sh backend frontend cpu-lora cpu-2b
+      - name: Inicializar marcadores privados y promover candidatos por digest
+        id: images
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/publish_candidate.sh
+
+  desplegar:
+    name: Desplegar GALANT con respaldo y rollback
+    needs: [pruebas, promover]
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && needs.promover.result == 'success' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
     # Preserve headroom for transfers, restore verification and recovery.
     timeout-minutes: 90
 
@@ -77,26 +117,6 @@ jobs:
           }
           exit "$missing"
 
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with: {persist-credentials: false}
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          pattern: candidate-*
-          path: ${{ runner.temp }}/candidate
-          merge-multiple: true
-      - name: Comprobar el SHA de integración y cargar candidatos verificados
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -Eeuo pipefail
-          test "$(git rev-parse HEAD)" = "$DEPLOY_SHA"
-          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$DEPLOY_SHA"
-          bash scripts/load_candidate.sh backend frontend cpu-lora cpu-2b
-      - name: Promover por digest solo a paquetes privados existentes
-        id: images
-        env:
-          GH_TOKEN: ${{ secrets.GALANT_REGISTRY_TOKEN }}
-        run: bash scripts/publish_candidate.sh
       - name: Preparar clave SSH y host conocido
         env:
           VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
@@ -112,24 +132,22 @@ jobs:
 
       - name: Actualizar VPS usando commit exacto y respaldo verificado
         env:
-          MANIFEST: ${{ steps.images.outputs.manifest }}
+          MANIFEST: ${{ needs.promover.outputs.manifest }}
+          REGISTRY_READ_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -Eeuo pipefail
           [[ "$DEPLOY_SCOPE" == full || "$DEPLOY_SCOPE" == javiera ]]
           [[ "$MANIFEST" =~ ^[a-zA-Z0-9+/]+={0,2}$ ]]
+          [[ -n "$REGISTRY_READ_TOKEN" && "$GITHUB_ACTOR" =~ ^[a-zA-Z0-9-]+(\[bot\])?$ ]]
+          [[ "$DEPLOY_SHA" =~ ^[0-9a-f]{40}$ ]]
           ssh_port="${VPS_PORT:-22}"
-          ssh -i "$RUNNER_TEMP/galant_vps_key" \
-            -o BatchMode=yes \
-            -o IdentitiesOnly=yes \
-            -o StrictHostKeyChecking=yes \
-            -o UserKnownHostsFile="$RUNNER_TEMP/galant_known_hosts" \
-            -o ConnectTimeout=15 \
-            -o ServerAliveInterval=30 \
-            -o ServerAliveCountMax=6 \
-            -p "$ssh_port" \
-            "$VPS_USER@$VPS_HOST" \
-            "bash -s -- '$DEPLOY_SHA' '$MANIFEST' '$DEPLOY_SCOPE'" <<'REMOTE'
+          # Token travels only in encrypted SSH stdin. It is not an argument,
+          # an artifact, or a persistent Docker login on the VPS.
+          remote_entry='set -Eeuo pipefail; umask 077; IFS= read -r registry_token; [[ -n "$registry_token" ]]; export GALANT_REGISTRY_CONFIG="$(mktemp -d /tmp/galant-ghcr.XXXXXXXX)"; trap "rm -rf -- \"\$GALANT_REGISTRY_CONFIG\"" EXIT; printf "%s" "$registry_token" | docker --config "$GALANT_REGISTRY_CONFIG" login ghcr.io -u "$1" --password-stdin; unset registry_token; shift; bash -s -- "$@"'
+          {
+            printf '%s\n' "$REGISTRY_READ_TOKEN"
+            cat <<'REMOTE'
           set -Eeuo pipefail
           target_ref="$1"
           export GALANT_IMAGE_MANIFEST="$2"
@@ -153,6 +171,17 @@ jobs:
           export GALANT_REQUIRE_MAIN_SHA=yes
           GALANT_DEPLOY_DIR=/opt/galant-post bash "$bootstrap_script" "$target_ref" "$scope"
           REMOTE
+          } | ssh -i "$RUNNER_TEMP/galant_vps_key" \
+            -o BatchMode=yes \
+            -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/galant_known_hosts" \
+            -o ConnectTimeout=15 \
+            -o ServerAliveInterval=30 \
+            -o ServerAliveCountMax=6 \
+            -p "$ssh_port" \
+            "$VPS_USER@$VPS_HOST" \
+            "bash -c '$remote_entry' -- '$GITHUB_ACTOR' '$DEPLOY_SHA' '$MANIFEST' '$DEPLOY_SCOPE'"
 
       - name: Limpiar archivos de credenciales temporales
         if: always()
