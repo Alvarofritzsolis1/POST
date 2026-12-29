@@ -37,7 +37,7 @@ jobs:
       REPORT_DIR: ${{ matrix.report_dir }}
       TRAINING_TIMEOUT_SECONDS: 15000
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Sintaxis
         run: python3 -m py_compile scripts/probe_galancito_2b_cpu.py scripts/max_power_2b_manager.py scripts/galancito_2b_conversation_gate.py scripts/galancito_2b_approved.py apps/backend/app/max_power_2b_control.py
       - name: Build CPU
