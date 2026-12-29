@@ -4,12 +4,16 @@ import {request,requestResponse} from "./api";
 import type {Catalog,Content} from "./javiera-studio-types";
 import JavieraStudioLayout from "./JavieraStudioLayout";
 import JavieraWorksiteSettings from "./JavieraWorksiteSettings";
+import JavieraMasterMatrices from "./JavieraMasterMatrices";
 import {formatReview} from "./javiera-format-review";
 
 type Scope={code:string;role:string;activity:string};
 type Format=Scope&{revision:number;content:Content;inherited?:string;suggestions?:string[];requires_review:boolean};
 const endpoint="/javiera/studio/formats/";
 export default function JavieraStudioFormats({catalog,onBack,initialCode}:{catalog:Catalog[];onBack:()=>void;initialCode?:string}){
+  const [workspace,setWorkspace]=useState<"matrices"|"formats">(initialCode?"formats":"matrices");
+  const [overview,setOverview]=useState<Record<string,Format|null>>({});
+  const [overviewRevision,setOverviewRevision]=useState(0);
   const [filters,setFilters]=useState<Scope>({code:initialCode||catalog[0]?.code||"irl",role:"",activity:""});
   const {code,role,activity}=filters;
   // Keep the exact search as well as the canonical scope returned by the API.
@@ -35,15 +39,21 @@ export default function JavieraStudioFormats({catalog,onBack,initialCode}:{catal
     window.addEventListener("beforeunload",warn);
     return()=>window.removeEventListener("beforeunload",warn);
   },[dirty]);
-  const open=async()=>{
-    if(busy||invalid||!leave())return;
+  useEffect(()=>{
+    if(workspace!=="formats")return;
+    let cancelled=false;
+    void Promise.all(catalog.map(async c=>{try{return [c.code,await request<Format>(endpoint+encodeURIComponent(c.code))] as const}catch{return [c.code,null] as const}})).then(rows=>{if(!cancelled)setOverview(Object.fromEntries(rows));});
+    return()=>{cancelled=true};
+  },[workspace,catalog,overviewRevision]);
+  const open=async(next:Scope=filters)=>{
+    if(busy||(!next.role.trim()&&!!next.activity.trim())||!leave())return;
     setBusy(true);setError("");setMessage("");
     try{
-      const qs=new URLSearchParams({role:role.trim(),activity:activity.trim()});
-      const data=await request<Format>(endpoint+encodeURIComponent(code)+"?"+qs);
-      if(data.code!==code||!!role.trim()!==!!data.role||!!activity.trim()!==!!data.activity)
+      const qs=new URLSearchParams({role:next.role.trim(),activity:next.activity.trim()});
+      const data=await request<Format>(endpoint+encodeURIComponent(next.code)+"?"+qs);
+      if(data.code!==next.code||!!next.role.trim()!==!!data.role||!!next.activity.trim()!==!!data.activity)
         throw new Error("No se pudo confirmar el cargo o la actividad. Revisa la selección.");
-      setOpened({query:filters,format:data});setLayout(data.content);setBulk([]);
+      setFilters(next);setOpened({query:next,format:data});setLayout(data.content);setBulk([]);
     }catch(e){setError(e instanceof Error?e.message:String(e))}finally{setBusy(false)}
   };
   const readBase=async()=>{
@@ -84,6 +94,7 @@ export default function JavieraStudioFormats({catalog,onBack,initialCode}:{catal
       if(result.code!==loaded.code||result.role!==loaded.role||result.activity!==loaded.activity||result.revision!==loaded.revision+1)
         throw new Error("No se pudo confirmar la revisión guardada. Conservamos tus cambios en pantalla.");
       setOpened({query:opened.query,format:{...result,suggestions:loaded.suggestions}});setLayout(result.content);
+      if(!loaded.role&&!loaded.activity)setOverview(old=>({...old,[loaded.code]:result}));
       setMessage("Formato guardado. Se usará en los nuevos borradores.");
     }catch(e){setError(e instanceof Error?e.message:String(e))}finally{setBusy(false)}
   };
@@ -100,7 +111,7 @@ export default function JavieraStudioFormats({catalog,onBack,initialCode}:{catal
       const result=await request<{updated:number}>(endpoint+"bulk-design",{method:"POST",body:JSON.stringify({
         targets,style:layout.style||{},header:layout.header||"",footer:layout.footer||""
       })});
-      setBulk([]);setMessage(result.updated+" formatos actualizados. Solo se modificó su apariencia.");
+      setBulk([]);setOverviewRevision(n=>n+1);setMessage(result.updated+" formatos actualizados. Solo se modificó su apariencia.");
     }catch(e){setError(e instanceof Error?e.message:String(e))}finally{setBusy(false)}
   };
   const current=catalog.find(c=>c.code===loaded?.code);
@@ -109,16 +120,19 @@ export default function JavieraStudioFormats({catalog,onBack,initialCode}:{catal
     ...catalog.map(c=>({key:JSON.stringify([c.code,""]),name:c.title+" · General"})),
     ...(current?.roles||[]).map(role=>({key:JSON.stringify([loaded.code,role]),name:current?.title+" · "+role}))
   ].filter(o=>o.key!==JSON.stringify([loaded.code,loaded.role])):[];
+  if(workspace==="matrices")return <JavieraMasterMatrices onBack={onBack} onFormats={()=>setWorkspace("formats")}/>;
   return <>
     <div className="js-head"><div>
       <button disabled={busy} onClick={()=>{if(leave())onBack()}}><ArrowLeft size={16}/> Volver a documentos</button>
-      <h1 style={{marginTop:12}}>Centro de formatos</h1>
+      <h1 style={{marginTop:12}}>Configuración de documentos</h1>
       <p>Organiza el contenido, las tablas y los campos que se reutilizarán en nuevos borradores.</p>
     </div></div>
-    <JavieraWorksiteSettings/>
-    <div className="js-panel js-format-source" aria-busy={busy}>
+    <div className="jm-workspace"><div className="jm-tabs"><button disabled={busy} onClick={()=>{if(leave()){setOpened(null);setLayout(null);setWorkspace("matrices")}}}>Matrices y diagnóstico</button><button className="active" aria-current="page">Diseño de formatos</button></div>
+    <div className="js-panel"><h2>Todos los formatos generales</h2><p>Selecciona un documento para editar su diseño. Los riesgos y datos de cargos se editan en matrices.</p><div className="jm-table-scroll"><table className="jm-table"><thead><tr><th>Documento</th><th>Revisión</th><th>Diagnóstico de estructura</th><th>Acción</th></tr></thead><tbody>{catalog.map(c=>{const f=overview[c.code];const problems=f?[...(!f.content.title.trim()?["Falta título"]:[]),...((f.content.extra_fields||[]).filter(x=>!x.label.trim()).map(()=> "Campo adicional sin nombre")),...((c.required_sections||[]).filter(s=>!f.content.blocks.some(b=>(b.section||b.title)===s)).map(s=>"Falta apartado: "+s))]:[];return <tr key={c.code}><th scope="row">{c.title}</th><td>{f?f.revision?"r"+f.revision:"Base":f===null?"No disponible":"Cargando…"}</td><td>{f?problems.length?problems.join(" · "):"Sin faltantes estructurales detectados":f===null?"No se pudo consultar":"Pendiente de consulta"}</td><td><button disabled={busy} onClick={()=>void open({code:c.code,role:"",activity:""})}>Editar</button></td></tr>})}</tbody></table></div><small>No equivale a revisión de contenido técnico ni a verificación PDF de impresión.</small></div></div>
+    <details className="js-panel"><summary>Configuración de obra</summary><JavieraWorksiteSettings/></details>
+    <details className="js-panel js-format-source" aria-busy={busy}><summary>Formato específico por cargo o actividad (opcional)</summary>
       <div className="js-fields">
-        <label className="js-form-label">Documento
+        <label className="js-form-label">Editar formato específico
           <select disabled={busy} value={code} onChange={e=>search({code:e.target.value,role:"",activity:""})}>
             {catalog.map(c=><option key={c.code} value={c.code}>{c.title}</option>)}
           </select>
@@ -140,7 +154,7 @@ export default function JavieraStudioFormats({catalog,onBack,initialCode}:{catal
         La selección cambió. Abre el nuevo diseño o vuelve al anterior para continuar editándolo.{" "}
         <button disabled={busy} onClick={()=>search(opened.query)}>Volver al diseño abierto</button>
       </div>}
-    </div>
+    </details>
     {error&&<div className="js-error" role="alert">{error}</div>}
     {message&&<div className="js-success" role="status">{message}</div>}
     {loaded&&layout&&<div className="js-panel js-format-design">

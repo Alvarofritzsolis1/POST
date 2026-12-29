@@ -25,6 +25,7 @@ from .javiera_studio import (
 from .javiera_studio_models import JavieraStudioDraft, JavieraStudioFormatRevision
 from .javiera_filenames import document_filename, inline_disposition
 from .javiera_studio_catalog import catalog_reference, reference_row_provenance
+from .javiera_native_matrix_source import overlay_native_catalog
 from .javiera_v166_models import (JavieraLocalCompany, JavieraLocalDossier, JavieraLocalIssue,
                                  JavieraLocalPerson, JavieraLocalBatch, JavieraQualityCheck)
 from .models import AuditEvent, User, utcnow
@@ -979,10 +980,11 @@ def create(ident: str, payload: CreateDraft, user: User = Depends(administrator)
         # JAVIERA's native workflow is self-contained: no Excel upload,
         # workbook service, LibreOffice or private file is needed to prepare drafts.
         # Keep original catalog evidence intact; user-edited designs live in the DB.
-        ref = catalog_reference() if payload.code in {"irl", "pts"} else None
+        ref = (overlay_native_catalog(db, user.org_id, payload.code, base_role, catalog_reference())
+               if payload.code in {"irl", "pts"} else None)
         use_reference = payload.include_reference or payload.guided
         profile = technical_profile(base_role) if payload.code == "pts" and use_reference else None
-        if profile:
+        if profile and not (ref or {}).get("native_matrix_revisions"):
             apply_profile(content, profile, custom=bool(format_row))
             content = Content.model_validate(content.model_dump())
             provenance["reference"] = {
@@ -1051,7 +1053,8 @@ def create(ident: str, payload: CreateDraft, user: User = Depends(administrator)
                     "sha256": ref.get("source_sha256"), "status": "REFERENCE_PENDING_REVIEW",
                     "imported_sections": len(extra), "source_rows": evidence,
                     "catalog_sha256": ref.get("catalog_sha256"), "source_status": ref.get("status"),
-                    "source": "javiera_native_catalog"}
+                    "source": "javiera_native_matrices" if ref.get("native_matrix_revisions") else "javiera_native_catalog",
+                    "native_matrix_revisions": ref.get("native_matrix_revisions", [])}
     except (ValueError, OSError) as exc:
         raise HTTPException(422, "No se pudo preparar el contenido de origen; revisa la extensión y fuente.") from exc
     row = JavieraStudioDraft(org_id=user.org_id, dossier_id=dossier.id, code=payload.code,
