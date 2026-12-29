@@ -1,5 +1,6 @@
 """Promote tested images only to verified private packages using job tokens."""
 import base64
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -20,6 +21,10 @@ SERVICES = {
 DIGEST = re.compile(r"sha256:[a-f0-9]{64}")
 
 
+class RegistryPrivacyError(ValueError):
+    """Private package metadata could not be positively established."""
+
+
 def run(*args):
     return subprocess.check_output(args, text=True).strip()
 
@@ -28,34 +33,53 @@ def registry(name):
     return f"ghcr.io/{OWNER}/galant-{name}"
 
 
-def list_packages():
-    # The user namespace list supports GitHub App installation tokens, including
-    # the ephemeral Actions token. The authenticated-user endpoint requires a PAT.
-    pages = json.loads(run("gh", "api", "--paginate", "--slurp",
-                           f"/users/{OWNER}/packages?package_type=container&per_page=100"))
-    if not isinstance(pages, list) or not all(isinstance(page, list) for page in pages):
+def get_package(name):
+    """Query one known package; the namespace-wide list fails for Actions tokens."""
+    if name not in SERVICES:
+        raise ValueError("Unexpected package name")
+    endpoint = f"/users/{OWNER}/packages/container/galant-{name}"
+    result = subprocess.run(
+        ["gh", "api", "--include", "--method", "GET",
+         "-H", "Accept: application/vnd.github+json",
+         "-H", "X-GitHub-Api-Version: 2022-11-28", endpoint],
+        capture_output=True, text=True, timeout=30,
+    )
+    headers, separator, body = result.stdout.partition("\n\n")
+    status_line = headers.splitlines()[0] if headers else ""
+    match = re.fullmatch(r"HTTP/\S+ (\d{3})(?: .*)?", status_line)
+    status = int(match.group(1)) if match else None
+    if status == 404 and result.returncode != 0:
+        # Missing or not visible to this token. At most an inert marker can
+        # be pushed; real candidates still require positive private metadata.
+        return None
+    if status != 200 or result.returncode != 0 or not separator:
+        raise RuntimeError(f"Cannot verify registry package galant-{name} (HTTP {status or 'unknown'})")
+    package = json.loads(body)
+    if not isinstance(package, dict):
         raise ValueError("Unexpected registry metadata")
+    return package
+
+
+def list_packages():
     packages = {}
-    for page in pages:
-        for package in page:
-            name = package["name"]
-            if name in packages:
-                raise ValueError("Duplicate package metadata")
-            packages[name] = package
+    for name in SERVICES:
+        package = get_package(name)
+        if package is not None:
+            # Key by the requested name so malformed metadata cannot masquerade
+            # as absence and trigger a bootstrap.
+            packages["galant-" + name] = package
     return packages
 
 
 def check_private(name, packages=None):
     if name not in SERVICES:
         raise ValueError("Unexpected package name")
-    if packages is None:
-        packages = list_packages()
-    package = packages.get("galant-" + name)
+    package = get_package(name) if packages is None else packages.get("galant-" + name)
     if (not package or package.get("visibility") != "private"
             or package.get("package_type") != "container"
             or package.get("owner", {}).get("login", "").lower() != OWNER
             or package.get("name") != "galant-" + name):
-        raise ValueError("A verified private package is required: " + name)
+        raise RegistryPrivacyError("A verified private package is required: " + name)
 
 
 def ensure_private_packages():
@@ -98,6 +122,29 @@ def inspect(ref, sha, expected, digest=None):
         raise ValueError("Unexpected image identity or commit")
 
 
+def archive_digest(path):
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as archive:
+        for chunk in iter(lambda: archive.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return "sha256:" + digest.hexdigest()
+
+
+def transfer_images(images, candidate_dir):
+    """Bind the encrypted SSH transport to the archives actually loaded in CI."""
+    return {name: {"id": image["id"],
+                   "archive_sha256": archive_digest(Path(candidate_dir) / (name + ".tar.zst"))}
+            for name, image in images.items()}
+
+
+def write_manifest(sha, images, transport):
+    encoded = base64.b64encode(json.dumps(
+        {"sha": sha, "images": images, "transport": transport}).encode()).decode()
+    with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+        print("manifest=" + encoded, file=out)
+        print("transport=" + transport, file=out)
+
+
 def promote(sha):
     if (os.environ["GITHUB_REF"] != "refs/heads/main" or os.environ["GITHUB_SHA"] != sha
             or os.environ["GITHUB_REPOSITORY"].lower() != OWNER + "/post"
@@ -108,7 +155,14 @@ def promote(sha):
         image_id = (Path(os.environ["RUNNER_TEMP"]) / "candidate" / (name + ".id")).read_text().strip()
         inspect("galant-ci-" + name, sha, image_id)
         images[name] = {"id": image_id}
-    ensure_private_packages()
+    try:
+        ensure_private_packages()
+    except RegistryPrivacyError:
+        # Never push application layers unless ALL destinations are confirmed
+        # private. Direct, host-verified SSH is an independent secure transport.
+        print("GHCR privacy not verified; using encrypted SSH for tested candidates", flush=True)
+        write_manifest(sha, transfer_images(images, Path(os.environ["RUNNER_TEMP"]) / "candidate"), "ssh")
+        return
     for name, image in images.items():
         # Re-evaluate visibility immediately before each real image push.
         check_private(name)
@@ -125,24 +179,50 @@ def promote(sha):
         check_private(name)
         image["digest"] = matches[0]
         print(ref)
-    encoded = base64.b64encode(json.dumps({"sha": sha, "images": images}).encode()).decode()
-    with open(os.environ["GITHUB_OUTPUT"], "a") as out:
-        print("manifest=" + encoded, file=out)
+    write_manifest(sha, images, "registry")
+
+
+def resolve_manifest(encoded, sha):
+    doc = json.loads(base64.b64decode(encoded, validate=True))
+    images = doc["images"]
+    transport = doc.get("transport", "registry")
+    if doc["sha"] != sha or set(images) != set(SERVICES):
+        raise ValueError("Incomplete or stale candidate")
+    if transport not in ("registry", "ssh"):
+        raise ValueError("Invalid candidate transport")
+    field = "digest" if transport == "registry" else "archive_sha256"
+    for image in images.values():
+        if set(image) != {"id", field} or not all(
+                isinstance(image[k], str) and DIGEST.fullmatch(image[k]) for k in ("id", field)):
+            raise ValueError("Invalid digest")
+    return transport, images
 
 
 def resolve(encoded, sha):
-    doc = json.loads(base64.b64decode(encoded, validate=True))
-    images = doc["images"]
-    if doc["sha"] != sha or set(images) != set(SERVICES):
-        raise ValueError("Incomplete or stale candidate")
-    for image in images.values():
-        if not all(DIGEST.fullmatch(image[k]) for k in ("id", "digest")):
-            raise ValueError("Invalid digest")
-    return images
+    return resolve_manifest(encoded, sha)[1]
 
 
 def prepare(sha, dest):
-    images = resolve(os.environ["GALANT_IMAGE_MANIFEST"], sha)
+    transport, images = resolve_manifest(os.environ["GALANT_IMAGE_MANIFEST"], sha)
+    services = {}
+    if transport == "ssh":
+        root = Path(os.environ["GALANT_CANDIDATE_DIR"])
+        # Verify all transferred bytes before loading any archives.
+        for name, image in images.items():
+            if archive_digest(root / (name + ".tar.zst")) != image["archive_sha256"]:
+                raise ValueError("Transferred archive hash mismatch: " + name)
+        for name, image in images.items():
+            archive = root / (name + ".tar.zst")
+            run("docker", "load", "--input", str(archive))
+            ref = "galant-ci-" + name
+            inspect(ref, sha, image["id"])
+            target = "galant-candidate-" + name + ":" + sha
+            run("docker", "tag", image["id"], target)
+            inspect(target, sha, image["id"])
+            services.update({service: {"image": target, "pull_policy": "never"}
+                             for service in SERVICES[name]})
+        Path(dest).write_text(json.dumps({"services": services}))
+        return
 
     def fetch(name):
         image = images[name]
@@ -152,7 +232,6 @@ def prepare(sha, dest):
         inspect(ref, sha, image["id"], image["digest"])
         return {service: {"image": ref, "pull_policy": "never"} for service in SERVICES[name]}
 
-    services = {}
     with ThreadPoolExecutor(max_workers=2) as pool:
         for result in pool.map(fetch, SERVICES):
             services.update(result)
@@ -163,7 +242,7 @@ def verify(sha, *compose):
     for name, image in resolve(os.environ["GALANT_IMAGE_MANIFEST"], sha).items():
         for service in SERVICES[name]:
             container = run(*compose, "ps", "--status", "running", "-q", service)
-            if not container or run("docker", "inspect", "--format", "{{.Image}}", container) not in (image["id"], image["digest"]):
+            if not container or run("docker", "inspect", "--format", "{{.Image}}", container) not in (image["id"], image.get("digest", image["id"])):
                 raise ValueError(f"Unexpected running image for {service}")
 
 

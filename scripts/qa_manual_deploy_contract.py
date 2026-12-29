@@ -121,6 +121,10 @@ for flow in (auto, manual):
     assert r"printf '%s\n'" in deployer and '"$REGISTRY_READ_TOKEN"' in deployer
     assert "GALANT_REGISTRY_CONFIG" in deployer and "--password-stdin" in deployer
     assert "unset registry_token" in deployer and "rm -rf" in deployer
+    assert "needs.promover.outputs.transport" in deployer
+    assert "GALANT_CANDIDATE_DIR" in deployer and "trap cleanup_candidate EXIT" in deployer
+    assert "backend.tar.zst frontend.tar.zst cpu-lora.tar.zst cpu-2b.tar.zst" in deployer
+    assert "tar -x" in deployer and "StrictHostKeyChecking=yes" in deployer
 rollback = updater.split("rollback() {", 1)[1].split("trap rollback EXIT", 1)[0]
 assert "up -d --no-build --pull never" in rollback and "--build" not in rollback
 assert "previous.json" in rollback and "snapshot_images" in updater

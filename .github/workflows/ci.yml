@@ -413,6 +413,8 @@ jobs:
       - run: for script in scripts/*.sh; do bash -n "$script" || exit 1; done
       - run: python3 -m py_compile scripts/soak_24h.py scripts/qa_stack_smoke.py scripts/qa_operational_smoke.py scripts/qa_network_browser.py scripts/qa_v1010_browser.py scripts/qa_ux_2026_browser.py scripts/qa_galant_premium_motion_browser.py scripts/qa_v1501_focus_browser.py scripts/qa_v1502_scroll_browser.py scripts/qa_v1504_creator_browser.py scripts/qa_javiera_native_browser.py scripts/qa_javiera_studio_browser.py scripts/qa_javiera_ux_bot.py scripts/qa_javiera_v196_simple_browser.py scripts/qa_javiera_v201_browser.py scripts/qa_javiera_documentary_irl_browser.py scripts/qa_configuration_browser.py scripts/qa_max_power_button_browser.py
       - run: python3 -m unittest scripts.test_ci_shards scripts.test_candidate_images scripts.test_deploy_recovery scripts.test_ci_metrics
+      - name: Verify synthetic candidate archives with Docker (secure transfer path)
+        run: bash scripts/qa_candidate_transport.sh
       - name: Validate manual/automatic VPS deployment security contracts
         run: python3 scripts/qa_manual_deploy_contract.py
       - name: Validate the independent Javiera release scope
