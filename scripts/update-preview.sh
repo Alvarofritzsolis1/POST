@@ -65,6 +65,8 @@ PYRES
 }
 resource_sample preflight
 state="$(mktemp -d /tmp/galant-images.XXXXXXXX)"
+rollback_store=/var/lib/galant-rollback-images
+export GALANT_ROLLBACK_STORE="$rollback_store"
 trap 'rm -rf -- "$state"' EXIT
 switched=0
 runtime_changed=0
@@ -127,7 +129,11 @@ done
 snapshot_running_image() {
     local service="$1" container="$2" tag="$3"
     local id original manifest ref image_id descriptor digest alias_id pass
-    local recovery_ref=""
+    local recovery_ref="" proof recovery_mode verified_id verified_manifest live_manifest
+    local -a docker_pull=(docker)
+    if [[ -n "${GALANT_REGISTRY_CONFIG:-}" ]]; then
+        docker_pull+=(--config "$GALANT_REGISTRY_CONFIG")
+    fi
     local -a refs=()
     id="$(docker container inspect --format '{{.Image}}' "$container")" || return 1
     if [[ ! "$id" =~ ^sha256:[0-9a-f]{64}$ ]]; then
@@ -172,7 +178,7 @@ snapshot_running_image() {
             # Pull only an immutable previously configured digest. Never
             # download a mutable latest tag or reconstruct an old image.
             echo "GALANT_ROLLBACK_SNAPSHOT service=$service recovering_pinned_digest" >&2
-            if ! timeout 240 docker image pull "$recovery_ref" >/dev/null 2>&1; then
+            if ! timeout 240 "${docker_pull[@]}" image pull "$recovery_ref" >/dev/null 2>&1; then
                 echo "GALANT_ROLLBACK_SNAPSHOT service=$service pinned_recovery_unavailable" >&2
                 break
             fi
@@ -204,6 +210,27 @@ snapshot_running_image() {
             return 0
         done
     done
+    # Legacy installations can still retain the immutable content even when
+    # no Docker name exists. A new deployment can also recover its validated
+    # archives outside the daemon. Never export a running container.
+    if [[ -n "${state:-}" && -n "${target_ref:-}" && -n "${rollback_store:-}" ]]; then
+        if git show "${target_ref}:scripts/rollback_image_store.py" > "$state/recover-image.py" &&
+            proof="$(python3 "$state/recover-image.py" recover "$rollback_store" "$service" "$id" "$manifest" "$original" "$tag" "$state")"; then
+            read -r recovery_mode verified_id verified_manifest <<< "$proof"
+            [[ "$recovery_mode" == verified_archive || "$recovery_mode" == verified_local_content ]] || return 1
+            [[ "$verified_id" =~ ^sha256:[a-f0-9]{64}$ ]] || return 1
+            alias_id="$(docker image inspect --format '{{.Id}}' "$tag" 2>/dev/null)" || return 1
+            [[ "$alias_id" == "$verified_id" ]] || return 1
+            if [[ "$alias_id" != "$id" ]]; then
+                [[ -n "$manifest" && "$verified_manifest" == "$manifest" ]] || return 1
+                live_manifest="$(docker container inspect --format '{{if .ImageManifestDescriptor}}{{.ImageManifestDescriptor.Digest}}{{end}}' "$container" 2>/dev/null || true)"
+                [[ "$live_manifest" == "$manifest" ]] || return 1
+            fi
+            [[ "$(docker container inspect --format '{{.Image}}' "$container")" == "$id" ]] || return 1
+            echo "GALANT_ROLLBACK_SNAPSHOT service=$service recovered_verified mode=$recovery_mode id=$id" >&2
+            return 0
+        fi
+    fi
     echo "GALANT_ROLLBACK_SNAPSHOT service=$service missing_exact_image id=$id; no se modificaron los servicios ni los datos" >&2
     return 1
 }
@@ -211,7 +238,8 @@ snapshot_running_image() {
 # Capture the image actually running, even if a local tag has since moved.
 # No new checkout, candidate download or writer interruption until rollback is possible.
 snapshot_images() {
-    local service container tag
+    local service container tag original_ref
+    : > "$state/active-revisions.txt"
     existing_ai=()
     if [[ -n "$("${compose[@]}" --profile local-ai ps --status running -q galancito-ollama)" ]]; then
         existing_ai=(galancito-ollama)
@@ -221,6 +249,10 @@ snapshot_images() {
         [[ -n "$container" ]] || { echo "Servicio estable ausente: $service" >&2; return 1; }
         tag="galant-stable-$service:rollback"
         snapshot_running_image "$service" "$container" "$tag" || return 1
+        original_ref="$(docker container inspect --format '{{.Config.Image}}' "$container")"
+        if [[ "$original_ref" =~ ^galant-candidate-(backend|frontend|cpu-lora|cpu-2b):([a-f0-9]{40})$ ]]; then
+            printf '%s\n' "${BASH_REMATCH[2]}" >> "$state/active-revisions.txt"
+        fi
         printf '%s %s\n' "$service" "$tag"
     done > "$state/previous.txt"
     python3 - "$state" <<'PYOLD'
@@ -329,6 +361,8 @@ export SOURCE_COMMIT="$target_ref"
 prepare_start=$SECONDS
 if [[ -n "${GALANT_IMAGE_MANIFEST:-}" ]]; then
     python3 scripts/candidate_images.py prepare "$target_ref" "$state/candidate.json"
+    # The image archive remains recoverable even if Docker drops the tag or image record.
+    python3 scripts/rollback_image_store.py preserve "$rollback_store" "$target_ref"
     compose+=(-f "$state/candidate.json")
     "${compose[@]}" config --quiet
 elif [[ "${GALANT_REQUIRE_MAIN_SHA:-no}" == yes ]]; then
@@ -343,6 +377,21 @@ else
         fi
     done
     COMPOSE_PARALLEL_LIMIT=1 "${compose[@]}" build "${build_services[@]}"
+    # Record the exact build IDs before changing runtime; Compose may otherwise
+    # re-start an old container under a mutable name without replacing it.
+    python3 - "$state" "${#build_services[@]}" "${build_services[@]}" "${compose[@]}" <<'PYLOCAL'
+import json, pathlib, subprocess, sys
+root = pathlib.Path(sys.argv[1])
+count = int(sys.argv[2])
+services = sys.argv[3:3+count]
+config = json.loads(subprocess.check_output([*sys.argv[3+count:], "config", "--format", "json"], text=True))
+images = {}
+for service in services:
+    ref = config["services"][service].get("image") or (config["name"] + "-" + service)
+    images[service] = subprocess.check_output(
+        ["docker", "image", "inspect", "--format", "{{.Id}}", ref], text=True).strip()
+(root / "local-build-ids.json").write_text(json.dumps(images))
+PYLOCAL
 fi
 if (( ${#max_power_services[@]} )); then
     "${compose[@]}" pull galancito-training-ollama
@@ -419,6 +468,17 @@ wait_for_health "$target_ref"
 report_time writer_freeze_to_health "$freeze_start"
 if [[ -f "$state/candidate.json" ]]; then
     python3 scripts/candidate_images.py verify "$target_ref" "${compose[@]}"
+elif [[ -f "$state/local-build-ids.json" ]]; then
+    python3 - "$state" "${compose[@]}" <<'PYLOCALVERIFY'
+import json, pathlib, subprocess, sys
+root = pathlib.Path(sys.argv[1])
+for service, expected in json.loads((root / "local-build-ids.json").read_text()).items():
+    cid = subprocess.check_output([*sys.argv[2:], "ps", "--status", "running", "-q", service], text=True).strip()
+    actual = subprocess.check_output(["docker", "container", "inspect", "--format", "{{.Image}}", cid], text=True).strip()
+    if actual != expected:
+        raise SystemExit("Imagen local no coincide con build verificado: " + service)
+print("GALANT_LOCAL_BUILD=verified")
+PYLOCALVERIFY
 fi
 # An API health check alone does not prove the MAX POWER conductor runs.
 if (( ${#max_power_services[@]} )); then
@@ -512,6 +572,11 @@ print(json.dumps({"proxy": "ok", "frontend_assets": len(assets), **health}))
 PY
 python3 scripts/check_contratista.py "$port"
 resource_sample verified
+if [[ -d "$rollback_store" && -f "$state/candidate.json" ]]; then
+    mapfile -t active_revisions < "$state/active-revisions.txt"
+    python3 scripts/rollback_image_store.py retain "$rollback_store" "$target_ref" "$previous_ref" "${active_revisions[@]}" ||
+        echo "GALANT_IMAGE_ARCHIVE=retention_deferred (verified archives retained)" >&2
+fi
 report_time deploy "$started"
 switched=0
 trap - EXIT

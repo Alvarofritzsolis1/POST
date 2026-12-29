@@ -11,6 +11,11 @@ import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 
+try:
+    from .rollback_image_store import manifest_config_matches, record_runtime
+except ImportError:
+    from rollback_image_store import manifest_config_matches, record_runtime
+
 OWNER = "alvarofritzsolis1"
 SERVICES = {
     "backend": ("api", "worker", "facebook-publisher", "galancito-trainer", "max-power-controller"),
@@ -117,9 +122,13 @@ def ensure_private_packages():
 
 def inspect(ref, sha, expected, digest=None):
     info = json.loads(run("docker", "image", "inspect", ref))[0]
-    if ((info["Id"] != expected and (not digest or info["Id"] != digest)) or not DIGEST.fullmatch(expected)
-            or info["Config"]["Labels"]["org.opencontainers.image.revision"] != sha):
+    if not DIGEST.fullmatch(expected) or info["Config"]["Labels"]["org.opencontainers.image.revision"] != sha:
         raise ValueError("Unexpected image identity or commit")
+    if info["Id"] not in (expected, digest):
+        metadata = info.get("Descriptor") or {}
+        descriptor = metadata.get("digest") or metadata.get("Digest", "")
+        if not manifest_config_matches(descriptor, expected, sha, allow_index=True):
+            raise ValueError("Unexpected image identity or commit")
 
 
 def archive_digest(path):
@@ -242,11 +251,31 @@ def prepare(sha, dest):
 
 
 def verify(sha, *compose):
-    for name, image in resolve(os.environ["GALANT_IMAGE_MANIFEST"], sha).items():
+    transport, images = resolve_manifest(os.environ["GALANT_IMAGE_MANIFEST"], sha)
+    records = {}
+    root = os.environ.get("GALANT_ROLLBACK_STORE") if transport == "ssh" else None
+    for name, image in images.items():
         for service in SERVICES[name]:
             container = run(*compose, "ps", "--status", "running", "-q", service)
-            if not container or run("docker", "inspect", "--format", "{{.Image}}", container) not in (image["id"], image.get("digest", image["id"])):
-                raise ValueError(f"Unexpected running image for {service}")
+            if not container:
+                raise ValueError(f"Missing running container for {service}")
+            actual = run("docker", "inspect", "--format", "{{.Image}}", container)
+            manifest = ""
+            if root or actual not in (image["id"], image.get("digest", image["id"])):
+                try:
+                    manifest = run("docker", "container", "inspect", "--format",
+                                   "{{if .ImageManifestDescriptor}}{{.ImageManifestDescriptor.Digest}}{{end}}", container)
+                except subprocess.CalledProcessError:
+                    manifest = ""
+                if not DIGEST.fullmatch(manifest):
+                    manifest = ""
+            if actual not in (image["id"], image.get("digest", image["id"])):
+                if not manifest_config_matches(manifest, image["id"], sha):
+                    raise ValueError(f"Unexpected running image for {service}")
+            if root:
+                records[service] = {"group": name, "id": actual, "manifest": manifest, "config": image["id"]}
+    if root:
+        record_runtime(root, sha, records)
 
 
 if __name__ == "__main__":

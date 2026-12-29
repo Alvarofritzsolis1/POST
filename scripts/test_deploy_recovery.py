@@ -195,3 +195,192 @@ docker() {
                 else:
                     self.assertIn("service=api verified", diagnostics)
                     self.assertIn("tag registry.example/galant/api@sha256:", actions)
+
+
+import hashlib
+import json
+from pathlib import Path
+import tarfile
+import tempfile
+import unittest
+from scripts.rollback_image_store import make_archive
+
+class ExactArchive(unittest.TestCase):
+    def setUp(self):
+        self.blobs = {}
+        self.tag = 'galant-recovered-cpu-lora:' + 'a' * 64
+        self.layer = self.add(b'fictional layer')
+        config = json.dumps({'rootfs': {'type':'layers','diff_ids':[self.layer]},'architecture':'amd64','os':'linux'}).encode()
+        self.config = self.add(config)
+        desc = lambda d, t: {'digest': d, 'size': len(self.blobs[d]), 'mediaType':t}
+        self.manifest = self.add(json.dumps({'schemaVersion':2,'mediaType':'application/vnd.oci.image.manifest.v1+json','config':desc(self.config,'application/vnd.oci.image.config.v1+json'),'layers':[desc(self.layer,'application/vnd.oci.image.layer.v1.tar')]}).encode())
+    def add(self, raw):
+        digest = 'sha256:' + hashlib.sha256(raw).hexdigest()
+        self.blobs[digest] = raw
+        return digest
+    def fetch(self, digest, path):
+        path.write_bytes(self.blobs[digest])
+    def produce(self, expect, fail=False):
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp)/'image.tar'
+            if fail:
+                with self.assertRaises((KeyError,ValueError)):
+                    make_archive(self.fetch,self.manifest,expect,self.tag,dest)
+                self.assertFalse(dest.exists())
+            else:
+                make_archive(self.fetch,self.manifest,expect,self.tag,dest)
+                with tarfile.open(dest) as tar:
+                    for digest, raw in self.blobs.items():
+                        self.assertEqual(tar.extractfile('blobs/sha256/'+digest.split(':')[1]).read(),raw)
+    def test_exact_config(self): self.produce(self.config)
+    def test_exact_manifest(self): self.produce(self.manifest)
+    def test_mismatch(self): self.produce('sha256:'+'f'*64,True)
+    def test_corrupt_layer(self):
+        self.blobs[self.layer]=b'modified'
+        self.produce(self.config,True)
+    def test_missing_layer(self):
+        del self.blobs[self.layer]
+        self.produce(self.config,True)
+    def test_corrupt_config(self):
+        self.blobs[self.config]=b'{}'
+        self.produce(self.config,True)
+
+    def test_orphaned_index_id_recovers_exact_platform_manifest(self):
+        # Production audit: old Container.Image does not exist, but a live
+        # ImageManifestDescriptor points to verified config and all layers.
+        missing_index = "sha256:"+"d"*64
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp)/"image.tar"
+            actual = make_archive(self.fetch,self.manifest,missing_index,self.tag,dest,self.manifest)
+            self.assertEqual(actual,self.config)
+            self.assertTrue(dest.exists())
+            with self.assertRaises(ValueError):
+                make_archive(self.fetch,self.manifest,missing_index,self.tag,Path(tmp)/"bad.tar","sha256:"+"e"*64)
+
+
+
+
+
+class IndependentArchiveStore(unittest.TestCase):
+    def setUp(self):
+        import json, hashlib
+        from scripts import rollback_image_store as store
+        self.store = store
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)/"archive"
+        self.source = Path(self.temp.name)/"source"
+        self.source.mkdir()
+        self.revision = "a"*40
+        self.identity = "sha256:"+"b"*64
+        self.meta = {"sha": self.revision, "transport": "ssh", "images": {}}
+        for n in store.NAMES:
+            path = self.source/(n+".tar.zst")
+            path.write_bytes(n.encode())
+            self.meta["images"][n] = {"id": self.identity,
+                                      "archive_sha256": "sha256:"+hashlib.sha256(n.encode()).hexdigest()}
+
+    def test_preserve_and_verify_exact_archives(self):
+        self.store.preserve(self.root,self.revision,self.source,self.meta)
+        self.store.preserve(self.root,self.revision,self.source,self.meta)
+        self.store.verify_generation(self.root,self.revision,self.meta)
+        self.assertEqual((self.root/self.revision).stat().st_mode & 0o777,0o700)
+
+    def test_corruption_rejects_without_replacing_good_archive(self):
+        self.store.preserve(self.root,self.revision,self.source,self.meta)
+        self.source.joinpath("cpu-lora.tar.zst").write_bytes(b"corrupt")
+        # Existing trusted copy remains unchanged.
+        self.store.preserve(self.root,self.revision,self.source,self.meta)
+        self.store.verify_generation(self.root,self.revision,self.meta)
+        self.root.joinpath(self.revision,"cpu-lora.tar.zst").write_bytes(b"tamper")
+        with self.assertRaises(ValueError):
+            self.store.preserve(self.root,self.revision,self.source,self.meta)
+
+    def test_refuse_corrupt_first_generation(self):
+        self.source.joinpath("cpu-lora.tar.zst").write_bytes(b"modified")
+        with self.assertRaises(ValueError):
+            self.store.preserve(self.root,self.revision,self.source,self.meta)
+        self.assertFalse((self.root/self.revision).exists())
+
+    def test_recovery_never_accepts_wrong_running_identity(self):
+        from unittest.mock import patch
+        self.store.preserve(self.root,self.revision,self.source,self.meta)
+        original = "galant-candidate-cpu-lora:"+self.revision
+        with patch.object(self.store,"cmd") as cmd:
+            self.assertFalse(self.store.recover_cached(self.root,original,"sha256:"+"0"*64,"","galant-stable-cpu-lora-manager:rollback"))
+            cmd.assert_not_called()
+
+    def test_recovery_checks_loaded_image_and_commit(self):
+        from unittest.mock import patch
+        self.store.preserve(self.root,self.revision,self.source,self.meta)
+        original = "galant-candidate-cpu-lora:"+self.revision
+        tag = "galant-stable-cpu-lora-manager:rollback"
+        def fake(*args,**kwargs):
+            if args[2]=="inspect":
+                return self.revision if "revision" in args[4] else self.identity
+            return ""
+        with patch.object(self.store,"cmd",side_effect=fake) as cmd:
+            self.assertTrue(self.store.recover_cached(self.root,original,self.identity,"",tag))
+            cmd.assert_any_call("docker","image","tag","galant-ci-cpu-lora",tag)
+        with patch.object(self.store,"cmd",side_effect=lambda *a,**k: "wrong-revision" if a[2]=="inspect" and "revision" in a[4] else fake(*a,**k)):
+            with self.assertRaises(ValueError):
+                self.store.recover_cached(self.root,original,self.identity,"",tag)
+
+    def test_retention_preserves_unknown_and_active(self):
+        self.store.preserve(self.root,self.revision,self.source,self.meta)
+        old = "c"*40
+        oldmeta = dict(self.meta,sha=old)
+        self.store.preserve(self.root,old,self.source,oldmeta)
+        unknown = self.root/("d"*40)
+        unknown.mkdir(mode=0o700)
+        (unknown/"unrelated").write_text("untouched")
+        self.store.retain(self.root,self.revision)
+        self.assertFalse((self.root/old).exists())
+        self.assertTrue((self.root/self.revision).exists())
+        self.assertEqual((unknown/"unrelated").read_text(),"untouched")
+
+    def test_content_candidates_exact_only(self):
+        d = "sha256:"+"c"*64
+        x = "sha256:"+"d"*64
+        listing = f"{self.identity} 10B\n{d} 100B containerd.io/gc.ref.content.config={self.identity}\n{x} 200B other"
+        self.assertEqual(self.store.local_manifest_candidates(listing,self.identity,d),[d])
+        self.assertEqual(self.store.local_manifest_candidates(listing,self.identity,""),[self.identity,d])
+        self.assertEqual(self.store.local_manifest_candidates(listing,self.identity,"sha256:"+"0"*64),[])
+
+    def test_manual_and_automatic_supervisors_have_different_names(self):
+        compose = (ROOT/"docker-compose.preview.yml").read_text()
+        self.assertIn("image: galant-post-preview-cpu-lora-manager:local",compose)
+        self.assertIn("image: galant-post-preview-cpu-lora-manual:local",compose)
+
+class DockerStoreCompatibility(unittest.TestCase):
+    def test_manifest_proof_config_and_commit(self):
+        import hashlib, json
+        from unittest.mock import patch
+        from scripts import rollback_image_store as store
+        revision = "a"*40
+        config_body = json.dumps({"config":{"Labels":{"org.opencontainers.image.revision":revision}}}).encode()
+        config = "sha256:"+hashlib.sha256(config_body).hexdigest()
+        manifest_body = json.dumps({"config":{"digest":config},"layers":[]}).encode()
+        manifest = "sha256:"+hashlib.sha256(manifest_body).hexdigest()
+        fixture = {config:config_body,manifest:manifest_body}
+        with patch.object(store,"content_sources",return_value=[("ctr","content")]), patch.object(store.subprocess,"check_output",side_effect=lambda args,**kw:fixture[args[-1]]):
+            self.assertTrue(store.manifest_config_matches(manifest,config,revision))
+            self.assertFalse(store.manifest_config_matches(manifest,config,"b"*40))
+            self.assertFalse(store.manifest_config_matches(manifest,"sha256:"+"f"*64,revision))
+        fixture[manifest]=b'{"config":{}}'
+        with patch.object(store,"content_sources",return_value=[("ctr","content")]), patch.object(store.subprocess,"check_output",side_effect=lambda args,**kw:fixture[args[-1]]):
+            self.assertFalse(store.manifest_config_matches(manifest,config,revision))
+
+    def test_runtime_archive_identity_proof_survives_missing_index(self):
+        from unittest.mock import patch
+        from scripts import rollback_image_store as store
+        fixture=IndependentArchiveStore()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        store.preserve(fixture.root,fixture.revision,fixture.source,fixture.meta)
+        index="sha256:"+"e"*64
+        manifest="sha256:"+"f"*64
+        store.record_runtime(fixture.root,fixture.revision,{"cpu-lora-manager":{"group":"cpu-lora","id":index,"manifest":manifest,"config":fixture.identity}})
+        with patch.object(store,"manifest_config_matches",return_value=False), patch.object(store,"image_config_matches",return_value=True), patch.object(store,"cmd"):
+            self.assertTrue(store.recover_cached(fixture.root,"galant-candidate-cpu-lora:"+fixture.revision,index,manifest,"galant-stable-cpu-lora-manager:rollback"))
+            self.assertFalse(store.recover_cached(fixture.root,"galant-candidate-cpu-lora:"+fixture.revision,index,"sha256:"+"1"*64,"galant-stable-cpu-lora-manager:rollback"))
