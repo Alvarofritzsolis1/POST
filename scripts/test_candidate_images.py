@@ -36,13 +36,53 @@ class Promotion(unittest.TestCase):
                 "owner": {"login": ci.OWNER}, "name": "galant-" + name}
 
     @patch.object(ci, "run")
-    def test_public_package(self, run):
-        run.return_value = json.dumps([[self.package("backend", "public")]])
+    @patch.object(ci, "get_package")
+    def test_public_package(self, get_package, run):
+        get_package.side_effect = lambda name: self.package(name, "public") if name == "backend" else None
         with self.assertRaises(ValueError):
             ci.check_private("backend")
         with self.assertRaises(ValueError):
             ci.ensure_private_packages()
-        self.assertTrue(all(call.args[0] == "gh" for call in run.call_args_list))
+        run.assert_not_called()
+
+    @staticmethod
+    def response(status, data, returncode=0):
+        return subprocess.CompletedProcess([], returncode,
+            f"HTTP/2.0 {status} status\nContent-Type: application/json\n\n" + json.dumps(data), "")
+
+    @patch.object(ci.subprocess, "run")
+    def test_individual_package_endpoint(self, process):
+        process.return_value = self.response(200, self.package("backend"))
+        self.assertEqual(ci.get_package("backend"), self.package("backend"))
+        args = process.call_args.args[0]
+        self.assertIn("/users/" + ci.OWNER + "/packages/container/galant-backend", args)
+        self.assertNotIn("--paginate", args)
+        self.assertIn("GET", args)
+        ci.check_private("backend")
+
+    @patch.object(ci.subprocess, "run")
+    def test_only_404_allows_marker_bootstrap(self, process):
+        process.return_value = self.response(404, {"message": "Not Found"}, 1)
+        self.assertIsNone(ci.get_package("backend"))
+        for status in (400, 401, 403, 429, 500):
+            with self.subTest(status=status):
+                process.return_value = self.response(status, {}, 1)
+                with patch.object(ci, "run") as docker, self.assertRaises(RuntimeError):
+                    ci.ensure_private_packages()
+                docker.assert_not_called()
+        process.return_value = subprocess.CompletedProcess([], 1, "", "network error")
+        with self.assertRaises(RuntimeError):
+            ci.get_package("backend")
+
+    @patch.object(ci.subprocess, "run")
+    def test_wrong_name_or_owner_refuses_any_bootstrap(self, process):
+        for field, value in (("name", "galant-other"), ("owner", {"login": "other"})):
+            package = self.package("backend")
+            package[field] = value
+            process.return_value = self.response(200, package)
+            with patch.object(ci, "run") as docker, self.assertRaises(ValueError):
+                ci.ensure_private_packages()
+            docker.assert_not_called()
 
     @patch.object(ci, "run")
     def test_empty_registry_bootstrap_only_marker_then_verify_all(self, run):
@@ -69,12 +109,13 @@ class Promotion(unittest.TestCase):
         self.assertEqual(len([c for c in run.call_args_list if c.args[:2] == ("docker", "push")]), 4)
         self.assertEqual(time.sleep.call_count, 5)
 
-    @patch.object(ci, "run")
-    def test_bad_package_metadata_is_not_absence(self, run):
-        run.return_value = "{}"
-        with self.assertRaises(ValueError):
-            ci.ensure_private_packages()
-        self.assertTrue(all(call.args[0] == "gh" for call in run.call_args_list))
+    @patch.object(ci.subprocess, "run")
+    def test_bad_package_metadata_is_not_absence(self, process):
+        for metadata in ([], {}, {"name": "galant-backend"}):
+            process.return_value = self.response(200, metadata)
+            with patch.object(ci, "run") as docker, self.assertRaises(ValueError):
+                ci.ensure_private_packages()
+            docker.assert_not_called()
 
     def test_remote_read_only_login_uses_stdin_and_cleans_config(self):
         root = Path(__file__).resolve().parent.parent

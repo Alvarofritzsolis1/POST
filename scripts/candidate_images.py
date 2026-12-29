@@ -28,29 +28,48 @@ def registry(name):
     return f"ghcr.io/{OWNER}/galant-{name}"
 
 
-def list_packages():
-    # The user namespace list supports GitHub App installation tokens, including
-    # the ephemeral Actions token. The authenticated-user endpoint requires a PAT.
-    pages = json.loads(run("gh", "api", "--paginate", "--slurp",
-                           f"/users/{OWNER}/packages?package_type=container&per_page=100"))
-    if not isinstance(pages, list) or not all(isinstance(page, list) for page in pages):
+def get_package(name):
+    """Query one known package; the namespace-wide list fails for Actions tokens."""
+    if name not in SERVICES:
+        raise ValueError("Unexpected package name")
+    endpoint = f"/users/{OWNER}/packages/container/galant-{name}"
+    result = subprocess.run(
+        ["gh", "api", "--include", "--method", "GET",
+         "-H", "Accept: application/vnd.github+json",
+         "-H", "X-GitHub-Api-Version: 2022-11-28", endpoint],
+        capture_output=True, text=True, timeout=30,
+    )
+    headers, separator, body = result.stdout.partition("\n\n")
+    status_line = headers.splitlines()[0] if headers else ""
+    match = re.fullmatch(r"HTTP/\S+ (\d{3})(?: .*)?", status_line)
+    status = int(match.group(1)) if match else None
+    if status == 404 and result.returncode != 0:
+        # Missing or not visible to this token. At most an inert marker can
+        # be pushed; real candidates still require positive private metadata.
+        return None
+    if status != 200 or result.returncode != 0 or not separator:
+        raise RuntimeError(f"Cannot verify registry package galant-{name} (HTTP {status or 'unknown'})")
+    package = json.loads(body)
+    if not isinstance(package, dict):
         raise ValueError("Unexpected registry metadata")
+    return package
+
+
+def list_packages():
     packages = {}
-    for page in pages:
-        for package in page:
-            name = package["name"]
-            if name in packages:
-                raise ValueError("Duplicate package metadata")
-            packages[name] = package
+    for name in SERVICES:
+        package = get_package(name)
+        if package is not None:
+            # Key by the requested name so malformed metadata cannot masquerade
+            # as absence and trigger a bootstrap.
+            packages["galant-" + name] = package
     return packages
 
 
 def check_private(name, packages=None):
     if name not in SERVICES:
         raise ValueError("Unexpected package name")
-    if packages is None:
-        packages = list_packages()
-    package = packages.get("galant-" + name)
+    package = get_package(name) if packages is None else packages.get("galant-" + name)
     if (not package or package.get("visibility") != "private"
             or package.get("package_type") != "container"
             or package.get("owner", {}).get("login", "").lower() != OWNER
