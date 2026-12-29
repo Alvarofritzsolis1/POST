@@ -23,9 +23,10 @@ from .javiera_irl_consolidation import consolidate_reference_risks, identical_va
 from .javiera_v193_api import roles as db_roles, role_detail as db_role_detail
 from .models import User
 from .javiera_models import JavieraMatrix
-from .security import administrator
+from .security import administrator, javiera_access
 
 router = APIRouter(prefix="/api/v1/javiera/v194", tags=["Javiera 19.4 · 25 cargos IRL"])
+native_matrix_router = APIRouter(prefix="/api/v1/javiera/v194", tags=["Javiera · Matrices maestras"])
 DATA_FILE = Path(__file__).resolve().parent / "data" / "irl_25_cargos_excel_reference.json"
 RELATED_FILE = Path(__file__).resolve().parent / "data" / "javiera_25_cargos_related_matrices.json"
 RELATED_KINDS = ("PTS", "PERFILES", "PUESTOS", "SUSTANCIAS")
@@ -368,3 +369,181 @@ def prepare_corrective_draft(
             "emitir como documento del trabajador."
         ),
     }
+
+# Workspace maestro: no altera las matrices de referencia ni publica borradores.
+from collections import defaultdict
+import hashlib
+import re
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.exc import IntegrityError
+from .javiera_matrices import next_matrix_revision
+from .models import AuditEvent
+
+MASTER_KINDS = ("IRL", "PTS", "PERFILES", "PUESTOS", "SUSTANCIAS")
+MASTER_LABELS = {"IRL": "Riesgos y medidas", "PTS": "Procedimiento seguro",
+                 "PERFILES": "Descripción del cargo", "PUESTOS": "Puesto y herramientas",
+                 "SUSTANCIAS": "Sustancias y HDS"}
+_MASTER_RISK = re.compile(r"(?m)^(Tarea|Peligro|Riesgo|Medidas):[ \t]*")
+
+
+def master_issues(kind: str, sections: list[str], columns: list[str]) -> list[str]:
+    """Validaciones estructurales, no certificaciones del contenido técnico."""
+    if not sections:
+        return ["No hay contenido para este cargo."]
+    issues = []
+    if kind == "IRL":
+        for i, section in enumerate(sections, 1):
+            parts = _MASTER_RISK.split(section)
+            keys = parts[1::2]
+            values = dict(zip(keys, parts[2::2]))
+            if len(keys) != 4 or set(keys) != {"Tarea", "Peligro", "Riesgo", "Medidas"}:
+                issues.append(f"Tarea {i}: estructura incompleta (Tarea, Peligro, Riesgo, Medidas).")
+            else:
+                for label in ("Tarea", "Peligro", "Riesgo", "Medidas"):
+                    if not values[label].strip():
+                        issues.append(f"Tarea {i}: falta {label.lower()}.")
+    else:
+        if len(sections) != len(columns):
+            issues.append(f"Se esperan {len(columns)} apartados; existen {len(sections)}.")
+        for i, label in enumerate(columns):
+            if i >= len(sections) or not sections[i].strip():
+                issues.append(f"Falta {label.strip()}.")
+    for i, section in enumerate(sections, 1):
+        if re.search(r"PENDIENTE DE EVIDENCIA|\[COMPLETAR\]|\[PENDIENTE\]", section, re.I):
+            issues.append(f"Apartado {i}: contiene un marcador pendiente.")
+    return issues
+
+
+def _master_payload(db: Session, org_id: str, lock: bool = False) -> dict:
+    columns = {"IRL": ["Tarea", "Peligro", "Riesgo", "Medidas"],
+               **related_catalog()["columns"]}
+    lookup = defaultdict(list)
+    for kind in MASTER_KINDS:
+        for reference in reference_matrices_for_kind(kind):
+            lookup[(normalize_cargo(reference["cargo"]), kind)].append(reference)
+    stmt = select(JavieraMatrix).where(JavieraMatrix.org_id == org_id,
+        JavieraMatrix.kind.in_(MASTER_KINDS)).order_by(
+        JavieraMatrix.created_at.desc(), JavieraMatrix.revision.desc(), JavieraMatrix.id.desc())
+    if lock:
+        stmt = stmt.with_for_update()
+    latest = {}
+    approved = {}
+    for row in db.scalars(stmt).all():
+        key = (normalize_cargo(row.cargo), row.kind)
+        item = {"id": row.id, "cargo": row.cargo, "sections": list(row.sections or []),
+                "status": row.status, "source": row.source, "revision": row.revision}
+        latest.setdefault(key, item)
+        if row.status == "approved":
+            approved.setdefault(key, item)
+    roles = sorted({cargo for cargo, _ in set(lookup) | set(latest)})
+    result = []
+    for cargo in roles:
+        cells = []
+        for kind in MASTER_KINDS:
+            key = (cargo, kind)
+            variants = [{"id": row["id"], "cargo": row["cargo"], "sections": row["sections"],
+                         "status": "reference", "source": "Catálogo nativo inicial · " + MASTER_LABELS[kind] + " · registro " + str(row["source_row"]), "revision": 0}
+                        for row in lookup.get(key, [])]
+            saved = latest.get(key)
+            current = saved or (variants[0] if variants and all(
+                v["sections"] == variants[0]["sections"] for v in variants) else None)
+            ambiguous = not saved and len(variants) > 1 and current is None
+            issues = (["Hay varios registros del catálogo inicial con contenido distinto. Selecciona una base expresamente."]
+                      if ambiguous else master_issues(kind, current["sections"] if current else [], columns[kind]))
+            if kind == "IRL" and current and current["status"] == "reference":
+                original_rows = [row["excel_row"] for row in catalog()["rows"]
+                                 if normalize_cargo(row["cargo"]) == cargo]
+                issues = [re.sub(r"^Tarea (\d+):",
+                    lambda m: f"Tarea {m.group(1)} (registro original {original_rows[int(m.group(1))-1]}):"
+                    if 0 < int(m.group(1)) <= len(original_rows) else m.group(0), issue)
+                    for issue in issues]
+            if cargo == "PAISAJISTA" and kind == "SUSTANCIAS" and not current:
+                issues.append("No utilizar la fila PAISAJISMO (REVISAR HDS): no se acreditó equivalencia. Verificar productos y HDS reales.")
+            # Un borrador no elimina ni sustituye la revisión aprobada.
+            active = approved.get(key)
+            state = {"current": current, "variants": variants, "approved": active}
+            token = hashlib.sha256(json.dumps([org_id, cargo, kind, state], ensure_ascii=False,
+                                                sort_keys=True).encode()).hexdigest()
+            cells.append({"kind": kind, "token": token, **state, "issues": issues,
+                          "ambiguous": ambiguous})
+        result.append({"cargo": cargo, "cells": cells})
+    return {"schema": "javiera-matrices-v1", "kinds": list(MASTER_KINDS),
+            "labels": MASTER_LABELS, "columns": columns, "roles": result,
+            "technical_content_requires_review": True}
+
+
+class MasterChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    cargo: str = Field(min_length=2, max_length=160)
+    kind: str = Field(pattern="^(IRL|PTS|PERFILES|PUESTOS|SUSTANCIAS)$")
+    token: str = Field(pattern=r"^[0-9a-f]{64}$")
+    base_id: str | None = Field(default=None, max_length=100)
+    sections: list[str] = Field(min_length=1, max_length=1500)
+
+
+class MasterBatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    changes: list[MasterChange] = Field(min_length=1, max_length=200)
+
+
+@native_matrix_router.get("/master-matrices")
+def master_matrices(user: User = Depends(javiera_access), db: Session = Depends(get_db)):
+    return _master_payload(db, user.org_id)
+
+
+@native_matrix_router.post("/master-matrices")
+def save_master_matrices(payload: MasterBatch, user: User = Depends(javiera_access),
+                         db: Session = Depends(get_db)):
+    snapshot = _master_payload(db, user.org_id, lock=True)
+    index = {(role["cargo"], cell["kind"]): cell
+             for role in snapshot["roles"] for cell in role["cells"]}
+    prepared = []
+    seen = set()
+    total = 0
+    for change in payload.changes:
+        cargo = normalize_cargo(change.cargo)
+        key = (cargo, change.kind)
+        cell = index.get(key)
+        if key in seen:
+            raise HTTPException(422, f"Cambio duplicado: {cargo} / {change.kind}.")
+        seen.add(key)
+        if not cell or cell["token"] != change.token:
+            raise HTTPException(409, f"{cargo} / {change.kind} cambió. Descarga los datos actuales y revisa tus cambios.")
+        current = cell["current"]
+        if cell["ambiguous"]:
+            base = next((r for r in cell["variants"] if r["id"] == change.base_id), None)
+            if not base:
+                raise HTTPException(422, f"Selecciona una fila fuente para {cargo} / {change.kind}.")
+        else:
+            base = current
+            if change.base_id != (base["id"] if base else None):
+                raise HTTPException(409, f"Base no vigente: {cargo} / {change.kind}.")
+        size = len(json.dumps(change.sections, ensure_ascii=False).encode())
+        total += size
+        limit = 1500 if change.kind == "IRL" else (17 if change.kind == "PTS" else 500)
+        if len(change.sections) > limit or size > 220000 or total > 4000000:
+            raise HTTPException(413, "El lote o una matriz excede el tamaño permitido.")
+        if change.kind == "PTS" and (len(change.sections) != 17 or any(not s.strip() for s in change.sections)):
+            raise HTTPException(422, f"{cargo}: el PTS requiere los 17 apartados completos.")
+        if base and base["sections"] == change.sections and not cell["ambiguous"]:
+            continue
+        if not any(s.strip() for s in change.sections):
+            raise HTTPException(422, f"{cargo} / {change.kind}: no se puede guardar una matriz vacía.")
+        prepared.append((cargo, change, base))
+    saved = []
+    try:
+        for cargo, change, base in prepared:
+            row = JavieraMatrix(org_id=user.org_id, kind=change.kind, cargo=cargo,
+                revision=next_matrix_revision(db, user.org_id, change.kind, cargo),
+                sections=change.sections, author_id=user.id, status="draft",
+                source=("Editor maestro · " + (base["id"] if base else "nuevo contenido"))[:180])
+            db.add(row)
+            db.flush()
+            db.add(AuditEvent(org_id=user.org_id, user_id=user.id,
+                              action="javiera.matrix_draft", resource_id=row.id))
+            saved.append({"cargo": cargo, "kind": change.kind, "id": row.id, "revision": row.revision})
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Otra edición modificó una matriz. No se guardó ningún cambio.") from None
+    return {"saved": saved, "status": "draft", "published": False}

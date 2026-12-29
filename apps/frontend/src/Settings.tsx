@@ -254,11 +254,11 @@ export default function Settings({
             />
           </label>
           <label>
-            Nueva contraseña
+            Nueva contraseña (mínimo 6 caracteres)
             <input
               type="password"
               required
-              minLength={12}
+              minLength={6}
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
               autoComplete="new-password"

@@ -23,7 +23,7 @@ class AccountInput(Input):
     name: str = Field(min_length=2, max_length=180)
     email: EmailStr
     title: str = Field(default="", max_length=180)
-    role: Literal["admin", "administrative", "resident", "doc_reviewer", "ine_supervisor"] = "resident"
+    role: Literal["admin", "administrative", "resident", "doc_reviewer", "ine_supervisor", "preventionist"] = "resident"
     enabled: bool = True
     site_ids: list[str] = Field(default_factory=list, max_length=100)
     can_award: bool = False
@@ -49,7 +49,7 @@ class AccountEdit(Input):
     expected_revision: str | None = Field(default=None, max_length=64)
     name: str = Field(min_length=2, max_length=180)
     title: str = Field(default="", max_length=180)
-    role: Literal["admin", "administrative", "resident", "doc_reviewer", "ine_supervisor"]
+    role: Literal["admin", "administrative", "resident", "doc_reviewer", "ine_supervisor", "preventionist"]
     enabled: bool
     site_ids: list[str] = Field(default_factory=list, max_length=100)
     can_award: bool = False
@@ -72,7 +72,7 @@ class AccountStatus(Input):
 
 class SetPassword(Input):
     token: str = Field(min_length=30, max_length=200)
-    password: str = Field(min_length=12, max_length=256)
+    password: str = Field(min_length=6, max_length=256)
 
 
 class ForgotPassword(Input):

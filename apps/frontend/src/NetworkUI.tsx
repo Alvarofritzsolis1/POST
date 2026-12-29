@@ -62,6 +62,7 @@ export const labels: Record<string, string> = {
   revoked: "Revocado",
   resident: "Residente",
   admin: "Administrador",
+  preventionist: "Prevencionista",
   administrative: "Administrativo",
   ine_supervisor: "Supervisor INE",
   doc_reviewer: "Revisor documental",

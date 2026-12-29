@@ -544,6 +544,17 @@ function App() {
   }
   if (!user) return <Login onLogin={setUser} version={version} />;
   if (user.role === "admin" && !profile) return <StartupSplash />;
+  if (user.role === "preventionist") {
+    const allowed = (permission: string) => user.permissions?.includes(permission) === true;
+    return <main style={{maxWidth:1600,margin:"0 auto",padding:"18px"}}>
+      <div className="panel" style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,marginBottom:12,padding:"12px 16px"}}>
+        <div><strong>GALANT · Prevencionista</strong><div style={{fontSize:12,opacity:.75}}>{user.email}</div></div>
+        <button type="button" onClick={()=>void logout()}>Cerrar sesión</button>
+      </div>
+      {allowed("javiera_view") ? <ErrorBoundary name="Proyecto JAVIERA"><Suspense fallback={<PageSkeleton title="Cargando Proyecto JAVIERA"/>}><Javiera canIssue={allowed("javiera_issue")} canFormats={allowed("javiera_formats")} allowWorksiteCreate={false} showReturn={false}/></Suspense></ErrorBoundary>:
+        <section className="panel"><h1>Acceso a JAVIERA desactivado</h1><p>Solicita al administrador que revise tus permisos.</p></section>}
+    </main>;
+  }
   if (user.role === "doc_reviewer") return section === "ine" && hasAccountPermission(user, "ine_read")
     ? <ErrorBoundary name="Histórico INE"><Suspense fallback={<div className="app-loading">Cargando histórico INE…</div>}><Ine user={user} version={version} onBack={() => setSection("home")}/></Suspense></ErrorBoundary>
     : <div>{hasAccountPermission(user, "ine_read") && <button className="ine-reviewer-entry" type="button" onClick={() => setSection("ine")}>Consultar histórico INE · solo lectura</button>}<ErrorBoundary name="Revisión documental JAVIERA"><Suspense fallback={<div className="app-loading">Cargando mesa documental…</div>}><JavieraCatalog onLogout={() => void logout()} /></Suspense></ErrorBoundary></div>;

@@ -1,10 +1,17 @@
 """Account-level restrictions layered on top of existing role and worksite checks."""
 
+import re
+
 from fastapi import HTTPException
 
 OPERATIONAL_ROLES = {"resident", "administrative", "ine_supervisor"}
 ROLE_PERMISSIONS = {
     "admin": {},
+    "preventionist": {
+        "javiera_view": ("Ver proyecto JAVIERA", "Consultar el catálogo, documentos emitidos y sus PDF dentro de la organización."),
+        "javiera_issue": ("Preparar y emitir documentos", "Crear fichas documentales, preparar borradores y generar PDF; no modifica los registros operativos."),
+        "javiera_formats": ("Modificar formatos y matrices", "Editar plantillas, diseños, matrices preventivas y datos documentales de obras existentes."),
+    },
     "resident": {
         "requirements_write": ("Gestionar necesidades", "Crear, editar, enviar a revisión y retirar necesidades propias."),
         "capacities_write": ("Gestionar disponibilidades", "Registrar, editar, renovar y retirar disponibilidades propias."),
@@ -33,16 +40,64 @@ ROLE_PERMISSIONS = {
 def effective_permissions(role, member):
     allowed = ROLE_PERMISSIONS.get(role, {})
     selected = member.permissions if member and member.permissions is not None else allowed
-    return sorted(set(selected).intersection(allowed))
+    result = set(selected).intersection(allowed)
+    if role == "preventionist" and "javiera_view" not in result:
+        return []
+    return sorted(result)
 
 
 def validate_permissions(role, selected):
     if len(set(selected)) != len(selected) or not set(selected).issubset(ROLE_PERMISSIONS.get(role, {})):
         raise HTTPException(422, "Selecciona permisos únicos y disponibles para el rol")
+    if role == "preventionist" and selected and "javiera_view" not in selected:
+        raise HTTPException(422, "Activa Ver proyecto JAVIERA antes de conceder otras acciones")
+
+
+# Explicitly enumerate published JAVIERA endpoints. Unknown routes fail closed.
+def preventionist_permission(path, method):
+    method = method.upper()
+    if path in {"/api/v1/auth/me", "/api/v1/auth/logout"}:
+        return None
+    if not path.startswith("/api/v1/javiera/"):
+        return "__denied__"
+    resource = path.removeprefix("/api/v1/javiera/")
+    read = method in {"GET", "HEAD"}
+    if read and (resource in {"studio/catalog", "v166/history"} or
+                 re.fullmatch(r"(?:v166/(?:issues|batches)/[^/]+|issued/[^/]+)/pdf", resource)):
+        return "javiera_view"
+    if ((read or method == "PUT") and re.fullmatch(r"studio/formats/[^/]+", resource)) or (
+            method == "POST" and (resource == "studio/formats/bulk-design" or
+                                  re.fullmatch(r"studio/formats/[^/]+/preview", resource))) or (
+            resource == "v194/master-matrices" and (read or method == "POST")) or (
+            read and resource == "studio/contractor-induction/worksites") or (
+            method == "PUT" and re.fullmatch(r"studio/contractor-induction/worksites/[^/]+", resource)):
+        return "javiera_formats"
+    if read and (resource in {"v166/sources", "v166/dossiers", "v166/dossiers/lookup",
+                              "studio/contractor-induction/sources", "studio/contractor-induction/defaults"} or
+                 re.fullmatch(r"v166/dossiers/[^/]+(?:/(?:eligibility|quality-history))?", resource) or
+                 re.fullmatch(r"studio/dossiers/[^/]+/(?:drafts|issued-pts|regulation)", resource) or
+                 re.fullmatch(r"studio/drafts/[^/]+/pdf", resource)):
+        return "javiera_issue"
+    if method == "POST" and (resource in {"v166/companies", "v166/people", "v166/dossiers",
+                                           "studio/contractor-induction/pdf", "studio/contractor-induction/regulation/pdf"} or
+                             re.fullmatch(r"v166/(?:companies|people)/[^/]+/refresh-source", resource) or
+                             re.fullmatch(r"v166/dossiers/[^/]+/preflight", resource) or
+                             re.fullmatch(r"studio/dossiers/[^/]+/(?:drafts|drafts/bulk-common|issue|regulation/pdf)", resource) or
+                             re.fullmatch(r"studio/drafts/[^/]+/(?:document-defaults|prevention-context)", resource)):
+        return "javiera_issue"
+    if method == "PATCH" and re.fullmatch(r"v166/(?:companies|people)/[^/]+", resource):
+        return "javiera_issue"
+    if method == "PUT" and re.fullmatch(r"studio/drafts/[^/]+", resource):
+        return "javiera_issue"
+    if method == "DELETE" and re.fullmatch(r"studio/(?:drafts|dossiers)/[^/]+", resource):
+        return "javiera_issue"
+    return "__denied__"
 
 
 def request_permission(role, path, method):
     """Classify configurable actions. The caller still checks the original API policy."""
+    if role == "preventionist":
+        return preventionist_permission(path, method)
     if role == "resident" and path.startswith("/api/v1/network/"):
         resource, *parts = path.removeprefix("/api/v1/network/").split("/")
         if resource == "galancito":

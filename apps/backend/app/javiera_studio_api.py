@@ -25,13 +25,14 @@ from .javiera_studio import (
 from .javiera_studio_models import JavieraStudioDraft, JavieraStudioFormatRevision
 from .javiera_filenames import document_filename, inline_disposition
 from .javiera_studio_catalog import catalog_reference, reference_row_provenance
+from .javiera_native_matrix_source import overlay_native_catalog
 from .javiera_v166_models import (JavieraLocalCompany, JavieraLocalDossier, JavieraLocalIssue,
                                  JavieraLocalPerson, JavieraLocalBatch, JavieraQualityCheck)
 from .models import AuditEvent, User, utcnow
 from .ops_models import Worksite, Contractor, ContractorWorksite, WorkerAssignment
 from .platform_models import ContractorDetails
 from .control_models import ContractRegister
-from .security import administrator, document_reviewer
+from .security import javiera_access, javiera_catalog_reader
 
 router = APIRouter(prefix="/api/v1/javiera/studio", tags=["Javiera centro nativo"])
 router.include_router(contractor_induction_router)
@@ -345,7 +346,7 @@ class FormatUpdate(BaseModel):
 
 @router.get("/formats/{code}")
 def get_format(code: str, role: str = "", activity: str = "", base: bool = False,
-               user: User = Depends(administrator), db: Session = Depends(get_db)):
+               user: User = Depends(javiera_access), db: Session = Depends(get_db)):
     role, activity = scope(code, role, activity)
     row = latest_format(db, user, code, role, activity)
     result = format_response(code, role, activity, None if base else row)
@@ -364,7 +365,7 @@ def get_format(code: str, role: str = "", activity: str = "", base: bool = False
 
 
 @router.post("/formats/{code}/preview")
-def preview_format(code: str, content: Content, user: User = Depends(administrator)):
+def preview_format(code: str, content: Content, user: User = Depends(javiera_access)):
     scope(code, "", "")
     check_design(code, content)
     if content.values:
@@ -382,7 +383,7 @@ def preview_format(code: str, content: Content, user: User = Depends(administrat
 
 
 @router.put("/formats/{code}")
-def save_format(code: str, payload: FormatUpdate, user: User = Depends(administrator),
+def save_format(code: str, payload: FormatUpdate, user: User = Depends(javiera_access),
                 db: Session = Depends(get_db)):
     role, activity = scope(code, payload.role, payload.activity)
     check_design(code, payload.content)
@@ -424,7 +425,7 @@ class BulkFormatDesign(BaseModel):
 
 
 @router.post("/formats/bulk-design")
-def bulk_format_design(payload: BulkFormatDesign, user: User = Depends(administrator),
+def bulk_format_design(payload: BulkFormatDesign, user: User = Depends(javiera_access),
                        db: Session = Depends(get_db)):
     """Propagate only shared appearance; never copy risks, clauses or identities."""
     from .javiera_studio import PrintStyle
@@ -469,7 +470,7 @@ def bulk_format_design(payload: BulkFormatDesign, user: User = Depends(administr
 
 
 @router.get("/catalog")
-def get_catalog(user: User = Depends(document_reviewer), db: Session = Depends(get_db)):
+def get_catalog(user: User = Depends(javiera_catalog_reader), db: Session = Depends(get_db)):
     roles = {}
     revision = JavieraStudioFormatRevision
     for code, role in db.execute(select(revision.code, revision.role_scope).where(
@@ -488,7 +489,7 @@ def get_catalog(user: User = Depends(document_reviewer), db: Session = Depends(g
 
 
 @router.get("/dossiers/{ident}/issued-pts")
-def issued_pts(ident: str, user: User = Depends(administrator), db: Session = Depends(get_db)):
+def issued_pts(ident: str, user: User = Depends(javiera_access), db: Session = Depends(get_db)):
     owned(db, JavieraLocalDossier, ident, user)
     issues = db.scalars(select(JavieraLocalIssue).where(
         JavieraLocalIssue.org_id == user.org_id, JavieraLocalIssue.dossier_id == ident,
@@ -507,7 +508,7 @@ def issued_pts(ident: str, user: User = Depends(administrator), db: Session = De
 
 
 @router.get("/dossiers/{ident}/drafts")
-def get_drafts(ident: str, user: User = Depends(administrator), db: Session = Depends(get_db),
+def get_drafts(ident: str, user: User = Depends(javiera_access), db: Session = Depends(get_db),
                offset: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=100)):
     owned(db, JavieraLocalDossier, ident, user)
     rows = db.scalars(select(JavieraStudioDraft).where(
@@ -711,7 +712,7 @@ class BulkCommonInput(BaseModel):
 
 @router.post("/dossiers/{ident}/drafts/bulk-common")
 def bulk_common(ident: str, payload: BulkCommonInput,
-                user: User = Depends(administrator), db: Session = Depends(get_db)):
+                user: User = Depends(javiera_access), db: Session = Depends(get_db)):
     """Apply permanent fields within the exact dossier as one transaction."""
     dossier = owned(db, JavieraLocalDossier, ident, user)
     revisions = {item.id: item.revision for item in [payload.source, *payload.targets]}
@@ -761,7 +762,7 @@ def bulk_common(ident: str, payload: BulkCommonInput,
 
 @router.post("/drafts/{ident}/document-defaults")
 def save_document_defaults(ident: str, payload: PreventionContextInput,
-                           user: User = Depends(administrator), db: Session = Depends(get_db)):
+                           user: User = Depends(javiera_access), db: Session = Depends(get_db)):
     draft = owned(db, JavieraStudioDraft, ident, user)
     if draft.revision != payload.expected_revision:
         raise HTTPException(409, "Guarda la revisión actual antes de guardar datos reutilizables.")
@@ -809,7 +810,7 @@ def save_document_defaults(ident: str, payload: PreventionContextInput,
 
 @router.post("/drafts/{ident}/prevention-context")
 def save_prevention_context(ident: str, payload: PreventionContextInput,
-                            user: User = Depends(administrator), db: Session = Depends(get_db)):
+                            user: User = Depends(javiera_access), db: Session = Depends(get_db)):
     draft = db.scalar(select(JavieraStudioDraft).where(
         JavieraStudioDraft.id == ident, JavieraStudioDraft.org_id == user.org_id
     ).with_for_update().execution_options(populate_existing=True))
@@ -881,7 +882,7 @@ def locked_dossier(db, user, ident):
 
 @router.delete("/drafts/{ident}")
 def delete_draft(ident: str, expected_revision: int = Query(..., ge=1),
-                 user: User = Depends(administrator), db: Session = Depends(get_db)):
+                 user: User = Depends(javiera_access), db: Session = Depends(get_db)):
     row = owned(db, JavieraStudioDraft, ident, user)
     locked_dossier(db, user, row.dossier_id)
     row = db.scalar(select(JavieraStudioDraft).where(
@@ -903,7 +904,7 @@ def delete_draft(ident: str, expected_revision: int = Query(..., ge=1),
 
 @router.delete("/dossiers/{ident}")
 def delete_dossier(ident: str, expected_revision: int = Query(..., ge=1),
-                   user: User = Depends(administrator), db: Session = Depends(get_db)):
+                   user: User = Depends(javiera_access), db: Session = Depends(get_db)):
     dossier = locked_dossier(db, user, ident)
     if dossier.revision != expected_revision:
         raise HTTPException(409, "El ingreso cambió. Recarga antes de eliminar.")
@@ -936,7 +937,7 @@ def delete_dossier(ident: str, expected_revision: int = Query(..., ge=1),
 
 
 @router.post("/dossiers/{ident}/drafts")
-def create(ident: str, payload: CreateDraft, user: User = Depends(administrator), db: Session = Depends(get_db)):
+def create(ident: str, payload: CreateDraft, user: User = Depends(javiera_access), db: Session = Depends(get_db)):
     if payload.code not in DOCUMENT_BY_CODE:
         raise HTTPException(422, "Tipo documental desconocido")
     dossier = locked_dossier(db, user, ident)
@@ -979,10 +980,11 @@ def create(ident: str, payload: CreateDraft, user: User = Depends(administrator)
         # JAVIERA's native workflow is self-contained: no Excel upload,
         # workbook service, LibreOffice or private file is needed to prepare drafts.
         # Keep original catalog evidence intact; user-edited designs live in the DB.
-        ref = catalog_reference() if payload.code in {"irl", "pts"} else None
+        ref = (overlay_native_catalog(db, user.org_id, payload.code, base_role, catalog_reference())
+               if payload.code in {"irl", "pts"} else None)
         use_reference = payload.include_reference or payload.guided
         profile = technical_profile(base_role) if payload.code == "pts" and use_reference else None
-        if profile:
+        if profile and not (ref or {}).get("native_matrix_revisions"):
             apply_profile(content, profile, custom=bool(format_row))
             content = Content.model_validate(content.model_dump())
             provenance["reference"] = {
@@ -1051,7 +1053,8 @@ def create(ident: str, payload: CreateDraft, user: User = Depends(administrator)
                     "sha256": ref.get("source_sha256"), "status": "REFERENCE_PENDING_REVIEW",
                     "imported_sections": len(extra), "source_rows": evidence,
                     "catalog_sha256": ref.get("catalog_sha256"), "source_status": ref.get("status"),
-                    "source": "javiera_native_catalog"}
+                    "source": "javiera_native_matrices" if ref.get("native_matrix_revisions") else "javiera_native_catalog",
+                    "native_matrix_revisions": ref.get("native_matrix_revisions", [])}
     except (ValueError, OSError) as exc:
         raise HTTPException(422, "No se pudo preparar el contenido de origen; revisa la extensión y fuente.") from exc
     row = JavieraStudioDraft(org_id=user.org_id, dossier_id=dossier.id, code=payload.code,
@@ -1064,7 +1067,7 @@ def create(ident: str, payload: CreateDraft, user: User = Depends(administrator)
 
 
 @router.put("/drafts/{ident}")
-def save(ident: str, payload: UpdateDraft, user: User = Depends(administrator), db: Session = Depends(get_db)):
+def save(ident: str, payload: UpdateDraft, user: User = Depends(javiera_access), db: Session = Depends(get_db)):
     row = db.scalar(select(JavieraStudioDraft).where(
         JavieraStudioDraft.id == ident, JavieraStudioDraft.org_id == user.org_id
     ).with_for_update())
@@ -1098,7 +1101,7 @@ def save(ident: str, payload: UpdateDraft, user: User = Depends(administrator), 
 
 
 @router.get("/drafts/{ident}/pdf")
-def pdf(ident: str, user: User = Depends(administrator), db: Session = Depends(get_db),
+def pdf(ident: str, user: User = Depends(javiera_access), db: Session = Depends(get_db),
         expected_revision: int | None = Query(None, ge=1)):
     row = owned(db, JavieraStudioDraft, ident, user)
     if expected_revision is not None and row.revision != expected_revision:
@@ -1143,12 +1146,12 @@ def regulation_defaults(db, user, ident):
 
 
 @router.get("/dossiers/{ident}/regulation")
-def get_regulation(ident: str, user: User = Depends(administrator), db: Session = Depends(get_db)):
+def get_regulation(ident: str, user: User = Depends(javiera_access), db: Session = Depends(get_db)):
     return regulation_defaults(db, user, ident)
 
 
 @router.post("/dossiers/{ident}/regulation/pdf")
-def regulation_pdf(ident: str, payload: RegulationInput, user: User = Depends(administrator),
+def regulation_pdf(ident: str, payload: RegulationInput, user: User = Depends(javiera_access),
                    db: Session = Depends(get_db)):
     from .javiera_regulation import render_regulation
     data = regulation_defaults(db, user, ident)

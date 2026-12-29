@@ -20,7 +20,7 @@ router = APIRouter(prefix="/api/v1/admin", tags=["Administración"])
 
 class AccountCreate(BaseModel):
     email: str = Field(min_length=3, max_length=255)
-    password: str = Field(min_length=12, max_length=256)
+    password: str = Field(min_length=6, max_length=256)
     role: Literal["admin", "administrative", "resident"] = "administrative"
     name: str = Field(default="", max_length=180)
     site_ids: list[str] = Field(default_factory=list, max_length=100)
@@ -52,7 +52,7 @@ class Preferences(BaseModel):
 
 class PasswordChange(BaseModel):
     current_password: str
-    new_password: str = Field(min_length=12, max_length=256)
+    new_password: str = Field(min_length=6, max_length=256)
 
 
 class SiteCreate(BaseModel):

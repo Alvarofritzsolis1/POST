@@ -24,6 +24,13 @@ createRoot(document.getElementById('root')).render(<Studio onBack={()=>{}}/>);""
             return route.fulfill(content_type="application/pdf", body=pdf)
         if req.url.endswith("/issued-pts"):
             return route.fulfill(json=[])
+        if "/javiera/v166/history?" in req.url:
+            return route.fulfill(json={"issues":[
+                {"id":"recent","code":"ppe_delivery","issued_at":"2026-12-08T10:00:00Z","person_name":"Ana Pérez","person_rut":"12.345.678-5","company_name":"Empresa de prueba","site_name":"Obra"},
+                {"id":"older","code":"irl","issued_at":"2026-11-30T10:00:00Z","person_name":"Beta","company_name":"Empresa de prueba","site_name":"Obra"}],
+                "batches":[],"legacy_issues":[],"has_more":False})
+        if req.url.endswith("/javiera/v166/issues/recent/pdf"):
+            return route.fulfill(content_type="application/pdf",body=pdf)
         if req.url.endswith("/catalog"):
             return route.fulfill(json=[{"code":"pts","title":"PTS de prueba","area":"Prevención",
                                         "roles":["CARPINTERO"], "fields":[{"key":"role","label":"Cargo","type":"text"}]}])
@@ -36,7 +43,7 @@ createRoot(document.getElementById('root')).render(<Studio onBack={()=>{}}/>);""
                                       for n in ("Alfa","Beta")] if "company_id=" in req.url else []})
         if req.url.endswith("/javiera/v166/companies") and req.method=="POST":
             assert req.post_data_json["active_only"]
-            return route.fulfill(json={"id":"company","name":"Empresa de prueba","rut":"123","origin":"documentary"})
+            return route.fulfill(json={"id":"company","name":"Empresa de prueba","rut":"123","origin":"documentary","source_contractor_id":"op-company"})
         if req.url.endswith("/javiera/v166/people") and req.method=="POST":
             assert req.post_data_json["active_only"] and req.post_data_json["source_id"]=="Beta"
             return route.fulfill(json={"id":"Beta","name":"Beta","rut":"123","origin":"documentary"})
@@ -68,14 +75,32 @@ createRoot(document.getElementById('root')).render(<Studio onBack={()=>{}}/>);""
         page.goto(url + "/__studio_qa.html")
         def button(name):
             return page.get_by_role("button", name=name, exact=True)
-        page.get_by_role("button", name=re.compile("^Trabajador registrado")).click()
+        expect(page.locator(".jx-start-card")).to_have_count(2)
+        button("Historial de emisiones").click()
+        library=page.get_by_role("dialog",name="Biblioteca de documentos emitidos")
+        expect(library.get_by_text("Ana Pérez",exact=True)).to_be_visible()
+        expect(library.locator("tbody").get_by_text("Entrega de equipos de protección personal (EPP)",exact=True)).to_be_visible()
+        library.get_by_label("Buscar documentos").fill("ana perez")
+        expect(library.locator("tbody tr")).to_have_count(1)
+        library.get_by_role("button",name="Ver PDF").click()
+        expect(page.locator(".jx-pdf-dialog[open] .jx-page-host canvas")).to_be_visible(timeout=20000)
+        button("Cerrar visor").click()
+        expect(library).to_be_visible()
+        expect(library.get_by_label("Buscar documentos")).to_have_value("ana perez")
+        page.screenshot(path=output / "studio-biblioteca.png", full_page=True)
+        library.get_by_role("button",name="Cerrar biblioteca").click()
+        expect(library).to_have_count(0)
+        page.get_by_role("button", name=re.compile("^Contratista activo")).click()
+        page.get_by_placeholder("Buscar razón social o RUT").fill("Empresa de prueba")
+        page.locator(".jx-company-row").filter(has_text="Empresa de prueba").click()
+        expect(page.locator(".jx-company-context")).to_contain_text("Empresa de prueba")
+        expect(page.get_by_role("heading",name="Documentos de empresa")).to_be_visible()
+        expect(page.get_by_role("heading",name="Documentos de trabajador")).to_be_visible()
         expect(button("Continuar")).to_be_disabled()
         page.get_by_role("checkbox", name=re.compile("PTS de prueba")).check()
-        expect(button("Continuar (1)")).to_be_disabled()
-        page.get_by_label("¿Qué actividad cubre el PTS?").fill("Izaje")
-        button("Continuar (1)").click()
-        page.get_by_placeholder("Buscar empresa o RUT").fill("Empresa de prueba")
-        page.locator(".js-roster-list button").filter(has_text="Empresa de prueba").click()
+        expect(button("Continuar")).to_be_disabled()
+        page.get_by_label("Actividad del PTS").fill("Izaje")
+        button("Continuar").click()
         alfa = page.locator(".js-roster-option").filter(has_text="Alfa")
         expect(alfa).to_be_visible()
         page.get_by_placeholder("Buscar nombre o RUT").fill("Beta")
@@ -89,15 +114,22 @@ createRoot(document.getElementById('root')).render(<Studio onBack={()=>{}}/>);""
         assert not any("/dossiers/Alfa/" in url for url in calls)
         expect(page.locator(".js-context strong")).to_have_text("Beta")
         expect(page.locator(".js-side-list")).to_contain_text("PTS Izaje")
-        with page.expect_popup() as popup:
-            button("Vista previa").click()
-        expect(popup.value).to_have_url(re.compile("^blob:"))
+        button("Vista previa").click()
+        viewer=page.locator(".jx-pdf-dialog[open]")
+        expect(viewer).to_be_visible()
+        expect(viewer.locator(".jx-page-host canvas")).to_be_visible(timeout=20000)
+        link=viewer.get_by_role("link",name="Descargar",exact=True)
         encoded = page.evaluate("""async url => {
             const bytes = new Uint8Array(await (await fetch(url)).arrayBuffer());
             return btoa(String.fromCharCode(...bytes));
-        }""", popup.value.url)
+        }""", link.get_attribute("href"))
         assert base64.b64decode(encoded) == pdf
-        popup.value.close()
+        viewer.get_by_role("button",name="Página siguiente",exact=True).click()
+        expect(viewer.locator('canvas[aria-label="Página 2 del PDF"]')).to_be_visible()
+        viewer.get_by_role("button",name="Acercar",exact=True).click()
+        expect(viewer.get_by_text("125%")).to_be_visible()
+        page.screenshot(path=output / "studio-visor-pdf.png", full_page=True)
+        button("Cerrar visor").click()
         assert not any("original-pdf" in url for url in calls)
         for width in (1366, 390):
             page.set_viewport_size({"width":width,"height":844})
