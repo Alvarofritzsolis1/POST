@@ -203,3 +203,5 @@
 .jx-page-thumb canvas{display:block;background:#fff;box-shadow:0 1px 5px #17243a30;max-width:100%;object-fit:contain;min-height:10px}
 .js-studio .jx-pdf-pages .jx-page-thumb.active{border-color:#a6baf1;background:#e8eeff;color:#254eb6}.jx-page-thumb span{font-size:11px;font-weight:650}
 @media(max-width:900px) and (min-width:601px){.jx-pdf-pages{width:112px;padding:6px}.js-studio .jx-pdf-pages .jx-page-thumb{padding:7px 3px}}
+
+.js-studio .jx-issued-link{display:inline-flex;justify-content:center;align-items:center;padding:9px 13px;border-radius:8px;text-decoration:none;font-size:12px;font-weight:650;color:#254eb6;background:#fff;border:1px solid #cddbf7}.jx-issued-link:focus-visible{outline:3px solid #9bb3f8;outline-offset:2px}.jx-result small{font-size:13px;line-height:1.4;margin-top:3px}

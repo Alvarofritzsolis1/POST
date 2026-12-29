@@ -88,7 +88,7 @@ export default function JavieraCompanyRegulation({siteId,onBack,companyContext}:
     </form>
     {(loading||loadingIdentity)&&<p role="status">Cargando datos…</p>}
     {busy&&<div className="jx-generation-overlay"><JavieraLoading title="Generando reglamento interno"/></div>}
-    {url&&<section className="jx-result"><CheckCircle2 size={22}/><div><strong>Reglamento generado</strong><small>Revisa el PDF completo.</small></div><button className="primary" onClick={()=>setShowPdf(true)}>Ver PDF</button><button onClick={()=>setUrl("")}>Editar datos</button></section>}
-    {url&&showPdf&&<JavieraPdfViewer url={url} title="Reglamento interno de empresa" filename={pdfName("Reglamento interno",values.name)} onClose={()=>setShowPdf(false)}/>}
+    {url&&<section className="jx-result"><CheckCircle2 size={22}/><div><strong>Reglamento generado</strong><small>{values.name}</small></div><button className="primary" onClick={()=>setShowPdf(true)}>Ver PDF</button><button onClick={()=>setUrl("")}>Editar datos</button></section>}
+    {url&&showPdf&&<JavieraPdfViewer url={url} title={"Reglamento interno de empresa · "+values.name} filename={pdfName("Reglamento interno",values.name)} onClose={()=>setShowPdf(false)}/>}
   </section>
 }

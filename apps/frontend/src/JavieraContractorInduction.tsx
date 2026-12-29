@@ -297,7 +297,7 @@ export default function JavieraContractorInduction({siteId,onBack,companyContext
       </fieldset>
     </form>
     {generating&&<div className="jx-generation-overlay"><JavieraLoading title="Generando inducción"/></div>}
-    {url&&<section className="jx-result"><CheckCircle2 size={22}/><div><strong>Inducción generada</strong><small>Revisa el PDF o vuelve a los documentos de empresa.</small></div><button className="primary" onClick={()=>setShowPdf(true)}>Ver PDF</button><button onClick={()=>setUrl("")}>Editar datos</button></section>}
-    {url&&showPdf&&<JavieraPdfViewer url={url} title="Inducción de empresa contratista" filename={pdfName("Inducción de empresa contratista",values.name)} onClose={()=>setShowPdf(false)}/>}
+    {url&&<section className="jx-result"><CheckCircle2 size={22}/><div><strong>Inducción generada</strong><small>{values.name}</small></div><button className="primary" onClick={()=>setShowPdf(true)}>Ver PDF</button><button onClick={()=>setUrl("")}>Editar datos</button></section>}
+    {url&&showPdf&&<JavieraPdfViewer url={url} title={"Inducción de empresa contratista · "+values.name} filename={pdfName("Inducción de empresa contratista",values.name)} onClose={()=>setShowPdf(false)}/>}
   </section>;
 }

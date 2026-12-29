@@ -260,7 +260,7 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
     try{
       await request(root+"/dossiers/"+encodeURIComponent(activeDossier.id)+"?expected_revision="+activeDossier.revision,{method:"DELETE"});
       setDossiers(old=>old.filter(x=>x.id!==activeDossier.id));setDrafts([]);setPrevious([]);setCurrent(null);setContent(null);
-      setDossier("");setBatch([]);setEquipment("");setFieldPaste(null);setIssued("");setStep("worker");
+      setDossier("");setBatch([]);setEquipment("");setFieldPaste(null);setIssued("");setIssuedInfo(null);setStep("worker");
     }catch(e){setError(errorText(e))}finally{setBusy(false)}
   }
   const create=async(code:string)=>{
@@ -335,6 +335,7 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
   };
   const [batch,setBatch]=useState<string[]>([]);
   const [issued,setIssued]=useState("");
+  const [issuedInfo,setIssuedInfo]=useState<{title:string;identity:string}|null>(null);
   const chosen=drafts.filter(d=>batch.includes(d.id));
   const emit=async(items:Draft[])=>{
     if(busy||fieldPaste!==null||!items.length)return;
@@ -344,26 +345,27 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
       if(!saved?.status.can_issue)return;
       items=[saved];
     }
-    setBusy(true);setGenerating(items.length>1?"Generando "+items.length+" documentos":"Emitiendo PDF");setError("");setMessage("");setIssued("");
+    setBusy(true);setGenerating(items.length>1?"Generando "+items.length+" documentos":"Emitiendo PDF");setError("");setMessage("");setIssued("");setIssuedInfo(null);
     try{
       const result=await request<{url:string;filename:string}>(root+"/dossiers/"+encodeURIComponent(dossier)+"/issue",
         json("POST",{documents:items.map(({id,revision})=>({id,revision}))}));
       const emitted=new Set(items.map(d=>d.id));
       const mark=(d:Draft)=>emitted.has(d.id)?{...d,status:{...d.status,is_issued:true}}:d;
       setDrafts(old=>old.map(mark));setPrevious(old=>old.map(mark));setCurrent(old=>old?mark(old):old);
-      setIssued(result.url);setMessage(items.length===1?"PDF emitido.":"Paquete emitido.");
+      const displayTitle=items.length>1?"Paquete de documentos":items[0].content.title;
+      const identity=items[0].content.values["worker.name"]||items[0].content.values["employer.name"]||activeDossier?.person_name||activeDossier?.company_name||"";
+      setIssued(result.url);setIssuedInfo({title:displayTitle,identity});setMessage((items.length===1?"Documento emitido":"Paquete emitido")+(identity?" · "+identity:"")+".");
       setBatch([]);
       const file=await fetch(result.url,{credentials:"include",cache:"no-store"});
       if(!file.ok||!file.headers.get("content-type")?.includes("application/pdf")){
         throw new Error("PDF emitido. No se pudo descargar. Ábrelo desde el historial.");
       }
       const objectUrl=URL.createObjectURL(await file.blob());
-      const displayTitle=items.length>1?"Paquete de documentos":items[0].content.title;
-      setPreviewPdf({url:objectUrl,title:displayTitle,filename:result.filename||pdfName(displayTitle,activeDossier?.person_name||activeDossier?.company_name||""),issued:true});
+      setPreviewPdf({url:objectUrl,title:displayTitle+(identity?" · "+identity:""),filename:result.filename||pdfName(displayTitle,identity),issued:true});
     }catch(e){setError(errorText(e))}
     finally{setBusy(false);setGenerating("")}
   };
-  useEffect(()=>{setBatch([]);setIssued("")},[dossier]);
+  useEffect(()=>{setBatch([]);setIssued("");setIssuedInfo(null)},[dossier]);
   useEffect(()=>{
     setIssuedPts([]);
     if(!dossier||current?.code!=="pts_receipt")return;
@@ -416,7 +418,7 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
           onOpen={(d,role)=>{setRoleOverride(role);setDossiers(old=>[d,...old.filter(x=>x.id!==d.id)]);void loadDrafts(d.id,role)}}/>}
       </>}
       {step==="edit"&&<>
-      {issued&&<a className="js-output" target="_blank" rel="noopener noreferrer" href={issued}>Abrir último PDF emitido</a>}
+      {issued&&<section className="jx-result"><Check size={21}/><div><strong>{issuedInfo?.title||"Documento emitido"}</strong><small>{issuedInfo?.identity||"PDF emitido"}</small></div><a className="jx-issued-link" target="_blank" rel="noopener noreferrer" href={issued}>Abrir PDF original</a></section>}
 
       {activeDossier&&<div className="js-context"><strong>{activeDossier.person_name||"Expediente de empresa"}</strong>
         <span>{activeDossier.company_name} · {activeDossier.site_name}{activeDossier.shared?.role?" · "+activeDossier.shared.role:""}</span></div>}
