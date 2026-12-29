@@ -21,6 +21,8 @@ La reserva remota es atómica entre clientes que usan el coordinador. El control
 
 La convención a partir de este cambio es aumentar el patch y usar rc1. No asignar números anteriores a nuevas publicaciones numeradas. Los cambios funcionales pueden conservar el número vigente y se identifican por su SHA. El coordinador no necesita secretos del VPS ni cambia workflows de despliegue.
 
+El registro usa credenciales automáticas y temporales: escritura de paquetes solo en el trabajo de promoción, lectura solo en el job de despliegue; marcadores sin datos inicializan paquetes faltantes y la promoción exige comprobar que todos son privados. Se mantiene el entorno GALANT-VPS, las credenciales SSH y el SHA exacto. El cambio del procedimiento manual requiere seleccionar el alcance full una vez después de CI; los siguientes commits ordinarios se publican automáticamente.
+
 ## Publicación independiente de Javiera
 
 En **GALANT - Desplegar VPS (un clic)**, ejecuta el workflow sobre `main` con `scope: javiera`. El workflow ejecuta la CI completa sobre ese commit y conserva la serialización, la comprobación del SHA de `main`, el respaldo verificado, la migración y el rollback del VPS.

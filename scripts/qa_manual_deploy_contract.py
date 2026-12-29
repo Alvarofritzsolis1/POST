@@ -51,7 +51,7 @@ assert "needs: [comprobar_version, pruebas]" in auto
 assert "needs.comprobar_version.outputs.deploy == 'true'" in auto
 assert "needs.pruebas.result == 'success'" in auto
 assert "needs.comprobar_version.outputs.manual_required == 'false'" in auto
-auto_ci = auto.split("\n  pruebas:", 1)[1].split("\n  desplegar:", 1)[0]
+auto_ci = auto.split("\n  pruebas:", 1)[1].split("\n  promover:", 1)[0]
 assert "manual_required" not in auto_ci, "Release option changes must still run all CI"
 assert 'git diff --quiet "$BEFORE_SHA" "$TARGET_SHA" -- .github/workflows/galant-deploy-manual.yml' in auto
 assert "github.ref == 'refs/heads/main'" in auto
@@ -111,6 +111,16 @@ for flow in (auto, manual):
     assert 'bash scripts/publish_candidate.sh' in flow
     assert 'export GALANT_IMAGE_MANIFEST="$2"' in flow
     assert flow.index('publish_candidate.sh') < flow.index('ssh -i ')
+    promoter, deployer = flow.split("\n  promover:", 1)[1].split("\n  desplegar:", 1)
+    assert "packages: write" in promoter and "packages: read" in deployer
+    assert "packages: write" not in deployer and "VPS_SSH_KEY" not in promoter
+    assert "GALANT_REGISTRY_TOKEN" not in flow
+    assert "needs.promover.result == 'success'" in deployer
+    assert "needs.promover.outputs.manifest" in deployer
+    assert "REGISTRY_READ_TOKEN:" in deployer and "github.token" in deployer
+    assert r"printf '%s\n'" in deployer and '"$REGISTRY_READ_TOKEN"' in deployer
+    assert "GALANT_REGISTRY_CONFIG" in deployer and "--password-stdin" in deployer
+    assert "unset registry_token" in deployer and "rm -rf" in deployer
 rollback = updater.split("rollback() {", 1)[1].split("trap rollback EXIT", 1)[0]
 assert "up -d --no-build --pull never" in rollback and "--build" not in rollback
 assert "previous.json" in rollback and "snapshot_images" in updater
