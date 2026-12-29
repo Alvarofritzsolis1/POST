@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import tempfile
 import subprocess
+import shutil
 import unittest
 from unittest.mock import patch
 
@@ -150,6 +151,76 @@ printf '%s' "$2" > "$PROOF_RECORD"
                     self.assertEqual(result.returncode, exit_code, result.stderr)
                     self.assertFalse(Path(record.read_text()).exists())
                     self.assertNotIn("synthetic-proof-token", result.stdout + result.stderr)
+
+    def test_ssh_fallback_never_pushes_application_to_public_registry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            candidate = root / "candidate"
+            candidate.mkdir()
+            out = root / "output"
+            for name in ci.SERVICES:
+                (candidate / (name + ".id")).write_text(self.image)
+                (candidate / (name + ".tar.zst")).write_bytes(name.encode())
+            env = dict(GITHUB_REF="refs/heads/main", GITHUB_SHA=self.sha,
+                       GITHUB_REPOSITORY=ci.OWNER + "/POST", GITHUB_EVENT_NAME="workflow_dispatch",
+                       RUNNER_TEMP=tmp, GITHUB_OUTPUT=str(out))
+            with patch.dict(os.environ, env), patch.object(ci, "inspect"), \
+                    patch.object(ci, "get_package", side_effect=lambda name: self.package(name, "public")), \
+                    patch.object(ci, "run") as docker:
+                ci.promote(self.sha)
+                docker.assert_not_called()
+            result = dict(line.split("=", 1) for line in out.read_text().splitlines())
+            self.assertEqual(result["transport"], "ssh")
+            transport, images = ci.resolve_manifest(result["manifest"], self.sha)
+            self.assertEqual(transport, "ssh")
+            self.assertEqual(set(images), set(ci.SERVICES))
+            for name, image in images.items():
+                self.assertEqual(image["id"], self.image)
+                self.assertEqual(image["archive_sha256"], ci.archive_digest(candidate / (name + ".tar.zst")))
+
+    def test_ssh_prepare_rejects_tampered_archive_before_loading(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ci.SERVICES:
+                (root / (name + ".tar.zst")).write_bytes(name.encode())
+            images = ci.transfer_images(self.images, root)
+            encoded = base64.b64encode(json.dumps(
+                {"sha": self.sha, "transport": "ssh", "images": images}).encode()).decode()
+            dest = root / "candidate.json"
+            env = dict(GALANT_CANDIDATE_DIR=tmp, GALANT_IMAGE_MANIFEST=encoded)
+            with patch.dict(os.environ, env), patch.object(ci, "run") as docker, patch.object(ci, "inspect") as inspect:
+                (root / "backend.tar.zst").write_bytes(b"modified")
+                with self.assertRaises(ValueError):
+                    ci.prepare(self.sha, dest)
+                docker.assert_not_called()
+                self.assertFalse(dest.exists())
+                (root / "backend.tar.zst").write_bytes(b"backend")
+                ci.prepare(self.sha, dest)
+                self.assertEqual(len([c for c in docker.call_args_list if c.args[:2] == ("docker", "load")]), 4)
+                self.assertEqual(inspect.call_count, 8)
+                services = json.loads(dest.read_text())["services"]
+                self.assertEqual(len(services), 8)
+                self.assertEqual(services["api"]["image"], "galant-candidate-backend:" + self.sha)
+                self.assertTrue(all(spec["pull_policy"] == "never" for spec in services.values()))
+
+    def test_remote_ssh_candidate_wrapper_cleans_staging(self):
+        root = Path(__file__).resolve().parent.parent
+        for flow in ("deploy-preview.yml", "galant-deploy-manual.yml"):
+            workflow = (root / ".github/workflows" / flow).read_text()
+            entry = next(line.strip() for line in workflow.splitlines()
+                         if line.strip().startswith("remote_entry=") and "GALANT_CANDIDATE_DIR" in line)
+            wrapper = entry.removeprefix("remote_entry=").strip("'")
+            for exit_code in (0, 42):
+                tmp = subprocess.check_output(["mktemp", "-d", "/tmp/galant-candidate.XXXXXXXX"], text=True).strip()
+                self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+                command = "bash -c '" + wrapper + "' -- 'test-actor' 'sha' 'manifest'"
+                script = (tmp + "\n"
+                          '[[ "$1" = sha && "$2" = manifest && -d "$GALANT_CANDIDATE_DIR" ]] || exit 99\n'
+                          f'exit {exit_code}\n')
+                result = subprocess.run(["bash", "-c", command], input=script,
+                                        text=True, capture_output=True)
+                self.assertEqual(result.returncode, exit_code, result.stderr)
+                self.assertFalse(Path(tmp).exists())
 
     @patch.object(ci, "run")
     def test_pull_and_refuse_substitution(self, run):

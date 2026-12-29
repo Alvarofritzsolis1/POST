@@ -1,29 +1,38 @@
-name: GHCR diagnostic (package metadata)
+name: GHCR recovery (synthetic archive round trip)
 on:
   push:
     branches: [fix/ghcr-http400-20261229]
 permissions:
   contents: read
-  packages: write
+  packages: read
 jobs:
-  verify:
+  transport:
     if: github.repository == 'Alvarofritzsolis1/POST' && github.ref == 'refs/heads/fix/ghcr-http400-20261229'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
-      - name: Diagnose metadata fields for known marker packages (GET only)
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {persist-credentials: false}
+      - name: Check known packages still fail closed (no registry writes)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           python3 - <<'PY'
-          import subprocess, re, json
-          for n in ('backend','frontend','cpu-lora','cpu-2b'):
-              for prefix in ('/users/alvarofritzsolis1','/users/Alvarofritzsolis1','/user'):
-                  endpoint = prefix + '/packages/container/galant-' + n
-                  result = subprocess.run(['gh','api','--include','--method','GET','-H','Accept: application/vnd.github+json','-H','X-GitHub-Api-Version: 2022-11-28',endpoint], capture_output=True, text=True, timeout=30)
-                  headers, sep, body = result.stdout.partition('\n\n')
-                  print(endpoint, headers.splitlines()[0] if headers else 'unknown', flush=True)
-                  if result.returncode == 0 and sep:
-                      p=json.loads(body)
-                      print(json.dumps({k:p.get(k) for k in ('name','visibility','package_type','url','html_url')}), 'owner.login=', (p.get('owner') or {}).get('login'), 'keys=', sorted(p), flush=True)
+          from scripts import candidate_images as ci
+          packages=ci.list_packages()
+          for name in ci.SERVICES:
+              package=packages.get("galant-"+name)
+              assert package and package["visibility"] == "public"
+              try:
+                  ci.check_private(name, packages)
+              except ci.RegistryPrivacyError:
+                  print("public marker safely rejected:", name)
+              else:
+                  raise AssertionError("Public package accepted")
           PY
+      - name: Validate unit and security contracts
+        run: |
+          python3 -m unittest -v scripts.test_candidate_images
+          python3 scripts/qa_manual_deploy_contract.py
+      - name: Verify actual Docker archive load, identity, revision and Compose mapping
+        run: bash scripts/qa_candidate_transport.sh
