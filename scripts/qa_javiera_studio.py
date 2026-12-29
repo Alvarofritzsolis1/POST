@@ -24,6 +24,13 @@ createRoot(document.getElementById('root')).render(<Studio onBack={()=>{}}/>);""
             return route.fulfill(content_type="application/pdf", body=pdf)
         if req.url.endswith("/issued-pts"):
             return route.fulfill(json=[])
+        if "/javiera/v166/history?" in req.url:
+            return route.fulfill(json={"issues":[
+                {"id":"recent","code":"ppe_delivery","issued_at":"2026-12-08T10:00:00Z","person_name":"Ana Pérez","person_rut":"12.345.678-5","company_name":"Empresa de prueba","site_name":"Obra"},
+                {"id":"older","code":"irl","issued_at":"2026-11-30T10:00:00Z","person_name":"Beta","company_name":"Empresa de prueba","site_name":"Obra"}],
+                "batches":[],"legacy_issues":[],"has_more":False})
+        if req.url.endswith("/javiera/v166/issues/recent/pdf"):
+            return route.fulfill(content_type="application/pdf",body=pdf)
         if req.url.endswith("/catalog"):
             return route.fulfill(json=[{"code":"pts","title":"PTS de prueba","area":"Prevención",
                                         "roles":["CARPINTERO"], "fields":[{"key":"role","label":"Cargo","type":"text"}]}])
@@ -69,6 +76,20 @@ createRoot(document.getElementById('root')).render(<Studio onBack={()=>{}}/>);""
         def button(name):
             return page.get_by_role("button", name=name, exact=True)
         expect(page.locator(".jx-start-card")).to_have_count(2)
+        button("Historial de emisiones").click()
+        library=page.get_by_role("dialog",name="Biblioteca de documentos emitidos")
+        expect(library.get_by_text("Ana Pérez",exact=True)).to_be_visible()
+        expect(library.get_by_text("Entrega de equipos de protección personal (EPP)",exact=True)).to_be_visible()
+        library.get_by_label("Buscar documentos").fill("ana perez")
+        expect(library.locator("tbody tr")).to_have_count(1)
+        library.get_by_role("button",name="Ver PDF").click()
+        expect(page.locator(".jx-pdf-dialog[open] .jx-page-host canvas")).to_be_visible(timeout=20000)
+        button("Cerrar visor").click()
+        expect(library).to_be_visible()
+        expect(library.get_by_label("Buscar documentos")).to_have_value("ana perez")
+        page.screenshot(path=output / "studio-biblioteca.png", full_page=True)
+        library.get_by_role("button",name="Cerrar biblioteca").click()
+        expect(library).to_have_count(0)
         page.get_by_role("button", name=re.compile("^Contratista activo")).click()
         page.get_by_placeholder("Buscar razón social o RUT").fill("Empresa de prueba")
         page.locator(".jx-company-row").filter(has_text="Empresa de prueba").click()
@@ -96,7 +117,7 @@ createRoot(document.getElementById('root')).render(<Studio onBack={()=>{}}/>);""
         button("Vista previa").click()
         viewer=page.locator(".jx-pdf-dialog[open]")
         expect(viewer).to_be_visible()
-        expect(viewer.locator("canvas")).to_be_visible(timeout=20000)
+        expect(viewer.locator(".jx-page-host canvas")).to_be_visible(timeout=20000)
         link=viewer.get_by_role("link",name="Descargar",exact=True)
         encoded = page.evaluate("""async url => {
             const bytes = new Uint8Array(await (await fetch(url)).arrayBuffer());

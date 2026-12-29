@@ -7,6 +7,33 @@ export function JavieraLoading({title="Generando documento",detail="Estamos prep
   return <div className="jx-loading" role="status" aria-live="polite"><div className="jx-loading-icon"><FileText size={29}/><Loader2 className="jx-spin" size={19}/></div><strong>{title}</strong><p>{detail}</p><div className="jx-progress" aria-hidden="true"><span/></div></div>;
 }
 
+function PageThumbnail({pdf,page,active,onClick}:{pdf:PDFDocumentProxy;page:number;active:boolean;onClick:()=>void}){
+  const canvas=useRef<HTMLCanvasElement>(null);
+  const button=useRef<HTMLButtonElement>(null);
+  useEffect(()=>{
+    const el=button.current;if(!el)return;
+    let live=true;let task:{cancel:()=>void}|undefined;
+    const observer=new IntersectionObserver(entries=>{
+      if(!entries.some(entry=>entry.isIntersecting))return;
+      observer.disconnect();
+      void pdf.getPage(page).then(p=>{
+        const node=canvas.current;if(!live||!node)return;
+        const base=p.getViewport({scale:1});
+        const viewport=p.getViewport({scale:94/base.width});
+        const ratio=Math.min(window.devicePixelRatio||1,2);
+        node.width=Math.ceil(viewport.width*ratio);node.height=Math.ceil(viewport.height*ratio);
+        node.style.width=viewport.width+"px";node.style.height=viewport.height+"px";
+        const ctx=node.getContext("2d");if(!ctx)return;
+        const render=p.render({canvas:node,canvasContext:ctx,viewport,transform:ratio===1?undefined:[ratio,0,0,ratio,0,0]});
+        task=render;return render.promise;
+      }).catch(()=>undefined);
+    },{root:el.parentElement});
+    observer.observe(el);
+    return()=>{live=false;observer.disconnect();task?.cancel()};
+  },[pdf,page]);
+  return <button ref={button} title={"Ir a página "+page} aria-label={"Ir a página "+page} className={"jx-page-thumb"+(active?" active":"")} aria-current={active?"page":undefined} onClick={onClick}><canvas ref={canvas} width={94} height={125} aria-hidden="true"/><span>{page}</span></button>
+}
+
 export default function JavieraPdfViewer({url,title,filename,onClose,issued=false}:{url:string;title:string;filename:string;onClose:()=>void;issued?:boolean}){
   const dialog=useRef<HTMLDialogElement>(null);
   const viewport=useRef<HTMLDivElement>(null);
@@ -67,7 +94,7 @@ export default function JavieraPdfViewer({url,title,filename,onClose,issued=fals
   return <dialog ref={dialog} className="jx-pdf-dialog" aria-label={"Visor de "+title} onCancel={e=>{e.preventDefault();onClose()}}>
     <header className="jx-pdf-head"><div className="jx-pdf-identity"><span className="jx-avatar"><FileText size={20}/></span><div><strong>{title}</strong><small>{issued?"PDF emitido":"Vista previa · documento sin emitir"}</small></div></div><div className="jx-pdf-actions"><a href={url} download={filename}><Download size={17}/> Descargar</a><a href={url} target="_blank" rel="noopener noreferrer"><ExternalLink size={17}/> Abrir / imprimir</a><button type="button" title="Cerrar visor" aria-label="Cerrar visor" onClick={onClose}><X size={21}/></button></div></header>
     <div className="jx-pdf-toolbar" aria-label="Controles de lectura"><button title="Página anterior" aria-label="Página anterior" disabled={page<=1||!pdf} onClick={()=>go(page-1)}><ChevronLeft size={18}/></button><span>Página <strong>{page}</strong> de {count||"…"}</span><button title="Página siguiente" aria-label="Página siguiente" disabled={page>=count||!pdf} onClick={()=>go(page+1)}><ChevronRight size={18}/></button><span className="jx-pdf-divider"/><button aria-label="Alejar" disabled={!pdf||zoom===50} onClick={()=>changeZoom(-25)}><Minus size={18}/></button><span>{zoom==="fit"?"Ajustado":zoom+"%"}</span><button aria-label="Acercar" disabled={!pdf||zoom===225} onClick={()=>changeZoom(25)}><Plus size={18}/></button><button disabled={!pdf} onClick={()=>setZoom("fit")}><Maximize2 size={16}/> Ajustar</button></div>
-    <div className="jx-pdf-body"><nav className="jx-pdf-pages" aria-label="Páginas del documento"><small>PÁGINAS</small>{Array.from({length:count},(_,i)=><button key={i} className={page===i+1?"active":""} aria-current={page===i+1?"page":undefined} onClick={()=>go(i+1)}><FileText size={17}/> {i+1}</button>)}</nav><div ref={viewport} className="jx-pdf-viewport">
+    <div className="jx-pdf-body"><nav className="jx-pdf-pages" aria-label="Páginas del documento"><small>PÁGINAS</small>{pdf&&Array.from({length:count},(_,i)=><PageThumbnail key={i} pdf={pdf} page={i+1} active={page===i+1} onClick={()=>go(i+1)}/>)}</nav><div ref={viewport} className="jx-pdf-viewport">
       {error&&<div className="jx-pdf-error" role="alert"><p>{error}</p><a href={url} target="_blank" rel="noopener noreferrer">Abrir PDF original</a></div>}{rendering&&!error&&<JavieraLoading title="Preparando vista previa" detail="Cargando las páginas del documento."/>}<div ref={pageHost} className={"jx-page-host"+(rendering?" rendering":"")} hidden={!!error}/>
     </div></div>
     <footer className="jx-pdf-footer"><span>{issued?"El PDF ya fue emitido.":"Una vista previa no acredita emisión ni firma."}</span><button onClick={onClose}>Volver a documentos</button></footer>

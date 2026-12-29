@@ -430,12 +430,12 @@ def main():
             assert urlparse(preview.value.url).query == urlencode({"expected_revision": corte["revision"]})
             viewer = studio(page).locator(".jx-pdf-dialog[open]")
             expect(viewer).to_be_visible()
-            expect(viewer.locator("canvas")).to_be_visible(timeout=20000)
+            expect(viewer.locator(".jx-page-host canvas")).to_be_visible(timeout=20000)
             download = viewer.get_by_role("link",name="Descargar",exact=True)
             assert page.evaluate("""async url => (await (await fetch(url)).blob()).slice(0,4).text()""",
                                  download.get_attribute("href")) == "%PDF"
             viewer.get_by_role("button",name="Acercar",exact=True).click()
-            expect(viewer.locator("canvas")).to_be_visible()
+            expect(viewer.locator(".jx-page-host canvas")).to_be_visible()
             close_pdf(page)
             expect(studio(page).get_by_role("button", name="Vista previa", exact=True)).to_be_enabled(timeout=15000)
             call(context, base, STUDIO + "/drafts/" + corte["id"] + "/pdf?expected_revision=" +
@@ -597,7 +597,7 @@ def main():
 
             download = studio(page).get_by_role("link", name="Descargar")
             expect(download).to_be_visible()
-            expect(studio(page).locator(".jx-pdf-dialog[open] canvas")).to_be_visible(timeout=20000)
+            expect(studio(page).locator(".jx-pdf-dialog[open] .jx-page-host canvas")).to_be_visible(timeout=20000)
             assert page.evaluate("""async url => (await (await fetch(url)).blob()).slice(0,4).text()""",
                                  download.get_attribute("href")) == "%PDF"
             downloaded_sha = page.evaluate("""async url => {

@@ -1187,28 +1187,63 @@ def issued_pdf(ident: str, user: User = Depends(administrator), db: Session = De
                         content_disposition_type="inline", headers={"Cache-Control": "no-store"})
 
 
+def history_identity(snapshot: dict | None) -> dict:
+    """Identify the PDF from its immutable snapshot, never from the current worker profile."""
+    snapshot = snapshot if isinstance(snapshot, dict) else {}
+    content = snapshot.get("content") or {}
+    content = content if isinstance(content, dict) else {}
+    values = content.get("values") or {}
+    values = values if isinstance(values, dict) else {}
+    data = snapshot.get("data") or {}
+    data = data if isinstance(data, dict) else {}
+
+    def field(key: str) -> str:
+        section, name = key.split(".", 1)
+        nested = data.get(section)
+        value = values.get(key) or (nested.get(name) if isinstance(nested, dict) else "")
+        return value.strip() if isinstance(value, str) else ""
+
+    return {"person_name": field("worker.name"), "person_rut": field("worker.rut"),
+            "company_name": field("employer.name"), "company_rut": field("employer.rut"),
+            "site_name": field("site.name")}
+
+
 @router.get("/history")
-def history(dossier_id: str = "", user: User = Depends(administrator), db: Session = Depends(get_db)):
+def history(dossier_id: str = "", page: int = 1, user: User = Depends(administrator),
+            db: Session = Depends(get_db)):
+    if page < 1 or page > 100000:
+        raise HTTPException(422, "Página inválida")
+    size = 100
+    offset = (page - 1) * size
     query = select(JavieraLocalIssue).where(JavieraLocalIssue.org_id == user.org_id)
     batches = select(JavieraLocalBatch).where(JavieraLocalBatch.org_id == user.org_id)
     if dossier_id:
         _dossier(db, user, dossier_id)
         query = query.where(JavieraLocalIssue.dossier_id == dossier_id)
         batches = batches.where(JavieraLocalBatch.dossier_id == dossier_id)
-    issues = db.scalars(query.order_by(JavieraLocalIssue.issued_at.desc()).limit(300)).all()
-    groups = db.scalars(batches.order_by(JavieraLocalBatch.created_at.desc()).limit(120)).all()
-    legacy = db.scalars(select(JavieraIssue).where(
+    issues = db.scalars(query.order_by(JavieraLocalIssue.issued_at.desc(), JavieraLocalIssue.id.desc()).offset(offset).limit(size + 1)).all()
+    groups = db.scalars(batches.order_by(JavieraLocalBatch.created_at.desc(), JavieraLocalBatch.id.desc()).offset(offset).limit(size + 1)).all()
+    legacy = [] if dossier_id else db.scalars(select(JavieraIssue).where(
         JavieraIssue.org_id == user.org_id
-    ).order_by(JavieraIssue.issued_at.desc()).limit(200)).all()
-    return {"legacy_issues": [
+    ).order_by(JavieraIssue.issued_at.desc(), JavieraIssue.id.desc()).offset(offset).limit(size + 1)).all()
+    more = any(len(rows) > size for rows in (issues, groups, legacy))
+    issues, groups, legacy = issues[:size], groups[:size], legacy[:size]
+    first_ids = {b.id: next((r.get("id") for r in b.results if r.get("ok") and r.get("id")), None)
+                 for b in groups}
+    batch_issue_ids = {ident for ident in first_ids.values() if ident}
+    batch_issues = {i.id: i for i in db.scalars(select(JavieraLocalIssue).where(
+        JavieraLocalIssue.org_id == user.org_id, JavieraLocalIssue.id.in_(batch_issue_ids))).all()} if batch_issue_ids else {}
+    return {"has_more": more, "page": page, "legacy_issues": [
         {"id": item.id, "code": item.code, "issued_at": item.issued_at.isoformat(),
-         "sha256": item.sha256} for item in legacy
+         "sha256": item.sha256, **history_identity(item.snapshot)} for item in legacy
     ],
             "issues": [{"id": r.id, "dossier_id": r.dossier_id, "code": r.code,
                          "issued_at": r.issued_at.isoformat(), "sha256": r.sha256,
                          "template_revision": r.template_revision, "issued_by": r.issued_by,
-                         "reissue_reason": r.reissue_reason} for r in issues],
+                         "reissue_reason": r.reissue_reason, **history_identity(r.snapshot)} for r in issues],
             "batches": [{"id": b.id, "dossier_id": b.dossier_id,
                          "codes": b.codes, "results": b.results,
                          "created_at": b.created_at.isoformat(),
-                         "has_pdf": bool(b.storage_path)} for b in groups]}
+                         "has_pdf": bool(b.storage_path),
+                         **history_identity(batch_issues[first_ids[b.id]].snapshot
+                                            if first_ids[b.id] in batch_issues else None)} for b in groups]}
