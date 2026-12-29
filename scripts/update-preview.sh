@@ -120,10 +120,98 @@ for service in "${training_services[@]}"; do
     fi
 done
 
+# Resolve the exact running image before touching any production service. Docker
+# installations can expose a container's identity as a config ID or a manifest
+# digest; tagging via the original name can also work when tagging by ID fails.
+# A mutable name is NEVER sufficient evidence on its own.
+snapshot_running_image() {
+    local service="$1" container="$2" tag="$3"
+    local id original manifest ref image_id descriptor digest alias_id pass
+    local recovery_ref=""
+    local -a refs=()
+    id="$(docker container inspect --format '{{.Image}}' "$container")" || return 1
+    if [[ ! "$id" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+        echo "GALANT_ROLLBACK_SNAPSHOT service=$service invalid_container_image_id" >&2
+        return 1
+    fi
+    original="$(docker container inspect --format '{{.Config.Image}}' "$container")" || return 1
+    # The descriptor is not present on all Docker Engine versions.
+    manifest="$(docker container inspect --format '{{if .ImageManifestDescriptor}}{{.ImageManifestDescriptor.Digest}}{{end}}' "$container" 2>/dev/null || true)"
+    [[ "$manifest" =~ ^sha256:[0-9a-f]{64}$ ]] || manifest=""
+    refs+=("$id" "${id#sha256:}")
+    if [[ "$original" =~ ^[a-zA-Z0-9][a-zA-Z0-9._:/@-]*$ ]]; then
+        refs+=("$original")
+        # Resolve a manifest in its original repository instead of trusting
+        # a possibly moved tag. Strip a tag only from the final path segment.
+        local repository="${original%@*}"
+        if [[ "${repository##*/}" == *:* && "$repository" != sha256:* ]]; then
+            repository="${repository%:*}"
+        fi
+        if [[ -n "$manifest" && "$repository" != sha256:* ]]; then
+            refs+=("$repository@$manifest")
+            # Ollama is the one external mutable image managed by this updater.
+            # If its local image vanished, recover only its exact old manifest.
+            if [[ "$repository" == ollama/ollama || "$repository" == docker.io/ollama/ollama ]]; then
+                recovery_ref="$repository@$manifest"
+            fi
+        fi
+        if [[ "$original" =~ /.+@sha256:[0-9a-f]{64}$ ]]; then
+            recovery_ref="$original"
+        fi
+    fi
+    # Inspect local tags/digests with the running config ID as additional
+    # handles; this also covers unnamed/dangling images where possible.
+    while read -r digest ref; do
+        if [[ "$digest" == "$id" && "$ref" =~ ^[a-zA-Z0-9][a-zA-Z0-9._:/@-]*$ ]]; then
+            refs+=("$ref")
+        fi
+    done < <(docker image ls --all --no-trunc --format '{{.ID}} {{.Repository}}:{{.Tag}}' 2>/dev/null || true)
+    for pass in local pinned_recovery; do
+        if [[ "$pass" == pinned_recovery ]]; then
+            [[ -n "$recovery_ref" ]] || break
+            # Pull only an immutable previously configured digest. Never
+            # download a mutable latest tag or reconstruct an old image.
+            echo "GALANT_ROLLBACK_SNAPSHOT service=$service recovering_pinned_digest" >&2
+            if ! timeout 240 docker image pull "$recovery_ref" >/dev/null 2>&1; then
+                echo "GALANT_ROLLBACK_SNAPSHOT service=$service pinned_recovery_unavailable" >&2
+                break
+            fi
+            refs=("$recovery_ref" "$id" "${id#sha256:}")
+        fi
+        for ref in "${refs[@]}"; do
+            image_id="$(docker image inspect --format '{{.Id}}' "$ref" 2>/dev/null)" || continue
+            [[ "$image_id" =~ ^sha256:[0-9a-f]{64}$ ]] || continue
+            if [[ "$image_id" != "$id" ]]; then
+                # Verify the exact platform manifest descriptor, not an arbitrary
+                # repository tag or a multi-platform index digest.
+                [[ -n "$manifest" ]] || continue
+                descriptor="$(docker image inspect --format '{{if .Descriptor}}{{.Descriptor.Digest}}{{end}}' "$ref" 2>/dev/null || true)"
+                [[ "$descriptor" == "$manifest" ]] || continue
+            fi
+            docker image tag "$ref" "$tag" 2>/dev/null || continue
+            alias_id="$(docker image inspect --format '{{.Id}}' "$tag" 2>/dev/null)" || continue
+            if [[ "$alias_id" != "$image_id" ]]; then
+                echo "GALANT_ROLLBACK_SNAPSHOT service=$service alias_identity_mismatch" >&2
+                return 1
+            fi
+            if [[ "$image_id" != "$id" ]]; then
+                descriptor="$(docker image inspect --format '{{if .Descriptor}}{{.Descriptor.Digest}}{{end}}' "$tag" 2>/dev/null || true)"
+                [[ "$descriptor" == "$manifest" ]] || return 1
+            fi
+            # Recheck the container (not just its configured tag) after pinning.
+            [[ "$(docker container inspect --format '{{.Image}}' "$container")" == "$id" ]] || return 1
+            echo "GALANT_ROLLBACK_SNAPSHOT service=$service verified id=$id" >&2
+            return 0
+        done
+    done
+    echo "GALANT_ROLLBACK_SNAPSHOT service=$service missing_exact_image id=$id; no se modificaron los servicios ni los datos" >&2
+    return 1
+}
+
 # Capture the image actually running, even if a local tag has since moved.
-# No new checkout, download or writer interruption until rollback is possible.
+# No new checkout, candidate download or writer interruption until rollback is possible.
 snapshot_images() {
-    local service container id tag
+    local service container tag
     existing_ai=()
     if [[ -n "$("${compose[@]}" --profile local-ai ps --status running -q galancito-ollama)" ]]; then
         existing_ai=(galancito-ollama)
@@ -131,10 +219,8 @@ snapshot_images() {
     for service in "${existing_ai[@]}" api worker frontend "${facebook_services[@]}" "${training_services[@]}" "${max_power_services[@]}" "${calc_services[@]}"; do
         container="$("${compose[@]}" ps --status running --quiet "$service")"
         [[ -n "$container" ]] || { echo "Servicio estable ausente: $service" >&2; return 1; }
-        id="$(docker inspect --format '{{.Image}}' "$container")"
-        [[ "$id" =~ ^sha256:[0-9a-f]{64}$ ]] || return 1
         tag="galant-stable-$service:rollback"
-        docker tag "$id" "$tag"
+        snapshot_running_image "$service" "$container" "$tag" || return 1
         printf '%s %s\n' "$service" "$tag"
     done > "$state/previous.txt"
     python3 - "$state" <<'PYOLD'
