@@ -18,6 +18,11 @@ services:
     # Prevent the isolated QA stack from mounting real preview poster files.
     volumes:
       - ./qa-storage:/data/private:ro
+  max-power-controller:
+    # Same heartbeat and 60-second retry budget, faster readiness sampling in QA.
+    healthcheck:
+      interval: 5s
+      retries: 12
   frontend:
     mem_limit: 110m
   proxy:

@@ -47,6 +47,25 @@ if [[ ! "$port" =~ ^[0-9]{1,5}$ ]]; then
 fi
 
 previous_ref="$(git rev-parse HEAD)"
+started=$SECONDS
+report_time() {
+    printf 'GALANT_TIMING phase=%s seconds=%d\n' "$1" "$((SECONDS - $2))"
+}
+resource_sample() {
+    python3 - "$1" <<'PYRES'
+import json, os, shutil, sys
+from pathlib import Path
+mem = dict(line.split(":", 1) for line in Path("/proc/meminfo").read_text().splitlines())
+net = [line.split(":")[1].split() for line in Path("/proc/net/dev").read_text().splitlines()[2:]]
+print("GALANT_RESOURCES", json.dumps(dict(phase=sys.argv[1], cpus=os.cpu_count(),
+      load=os.getloadavg(), available_kib=int(mem["MemAvailable"].split()[0]),
+      disk_free=shutil.disk_usage(".").free, rx=sum(int(r[0]) for r in net),
+      tx=sum(int(r[8]) for r in net))))
+PYRES
+}
+resource_sample preflight
+state="$(mktemp -d /tmp/galant-images.XXXXXXXX)"
+trap 'rm -rf -- "$state"' EXIT
 switched=0
 runtime_changed=0
 previous_has_calc=0
@@ -101,6 +120,34 @@ for service in "${training_services[@]}"; do
     fi
 done
 
+# Capture the image actually running, even if a local tag has since moved.
+# No new checkout, download or writer interruption until rollback is possible.
+snapshot_images() {
+    local service container id tag
+    existing_ai=()
+    if [[ -n "$("${compose[@]}" --profile local-ai ps --status running -q galancito-ollama)" ]]; then
+        existing_ai=(galancito-ollama)
+    fi
+    for service in "${existing_ai[@]}" api worker frontend "${facebook_services[@]}" "${training_services[@]}" "${max_power_services[@]}" "${calc_services[@]}"; do
+        container="$("${compose[@]}" ps --status running --quiet "$service")"
+        [[ -n "$container" ]] || { echo "Servicio estable ausente: $service" >&2; return 1; }
+        id="$(docker inspect --format '{{.Image}}' "$container")"
+        [[ "$id" =~ ^sha256:[0-9a-f]{64}$ ]] || return 1
+        tag="galant-stable-$service:rollback"
+        docker tag "$id" "$tag"
+        printf '%s %s\n' "$service" "$tag"
+    done > "$state/previous.txt"
+    python3 - "$state" <<'PYOLD'
+import json, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+images = dict(line.split() for line in (root / "previous.txt").read_text().splitlines())
+(root / "previous.json").write_text(json.dumps({"services": {
+    key: {"image": value, "pull_policy": "never"} for key, value in images.items()
+}}))
+PYOLD
+}
+snapshot_images
+
 wait_for_health() {
     local expected_version health attempt expected_revision
     expected_revision="${1:-}"
@@ -115,10 +162,21 @@ wait_for_health() {
     return 1
 }
 
+probe_pid=""
+cleanup_state() {
+    if [[ -n "$probe_pid" ]]; then
+        touch "$state/stop"
+        wait "$probe_pid" || echo "Medición local de salud incompleta" >&2
+    fi
+    rm -rf -- "$state"
+}
+
 rollback() {
     local status=$?
     # EXIT captura también los 'exit 1' explícitos (ERR no lo hace).
     trap - EXIT ERR
+    trap cleanup_state EXIT
+    local rollback_start=$SECONDS
     if (( status != 0 && switched )); then
         echo "La actualización falló; restaurando ${previous_ref}." >&2
         if (( ! runtime_changed )); then
@@ -128,6 +186,7 @@ rollback() {
             else
                 echo "No se pudo restaurar el checkout; requiere intervención." >&2
             fi
+            report_time rollback "$rollback_start"
             exit "$status"
         fi
         # Detener el publicador nuevo antes de restaurar un Compose anterior.
@@ -146,8 +205,9 @@ rollback() {
         export SOURCE_COMMIT="$previous_ref"
         if git checkout --detach "$previous_ref" \
             && configure_compose \
+            && compose+=(-f "$state/previous.json") \
             && "${compose[@]}" config --quiet \
-            && COMPOSE_PARALLEL_LIMIT=1 "${compose[@]}" up -d --build db "${calc_services[@]}" api worker "${facebook_services[@]}" frontend proxy "${previous_training[@]}" "${previous_max_power[@]}" \
+            && COMPOSE_PARALLEL_LIMIT=1 "${compose[@]}" up -d --no-build --pull never db "${calc_services[@]}" api worker "${facebook_services[@]}" frontend proxy "${previous_training[@]}" "${previous_max_power[@]}" "${existing_ai[@]}" \
             && "${compose[@]}" exec -T api python -m app.cli init-db \
             && wait_for_health "$previous_ref"; then
             echo "Se restauró la versión anterior." >&2
@@ -155,6 +215,7 @@ rollback() {
             echo "La restauración automática también falló; revisa docker compose logs." >&2
         fi
     fi
+    if (( status != 0 )); then report_time rollback "$rollback_start"; fi
     exit "$status"
 }
 trap rollback EXIT
@@ -179,16 +240,28 @@ install -d -o 10001 -g 10001 -m 0700 /opt/galant-cpu-lora-private
 configure_compose
 "${compose[@]}" config --quiet
 export SOURCE_COMMIT="$target_ref"
-build_services=(api worker "${facebook_services[@]}" frontend "${calc_services[@]}" "${training_services[@]}")
-# Image-only services must be pulled, not passed to the build list.
-for service in "${max_power_services[@]}"; do
-    if [[ "$service" == galancito-training-ollama ]]; then
-        "${compose[@]}" pull "$service"
-    else
-        build_services+=("$service")
-    fi
-done
-COMPOSE_PARALLEL_LIMIT=1 "${compose[@]}" build "${build_services[@]}"
+prepare_start=$SECONDS
+if [[ -n "${GALANT_IMAGE_MANIFEST:-}" ]]; then
+    python3 scripts/candidate_images.py prepare "$target_ref" "$state/candidate.json"
+    compose+=(-f "$state/candidate.json")
+    "${compose[@]}" config --quiet
+elif [[ "${GALANT_REQUIRE_MAIN_SHA:-no}" == yes ]]; then
+    echo "Publicación sin manifiesto de imágenes verificadas" >&2
+    exit 1
+else
+    # Local maintenance only. A workflow cannot fall back to a rebuild.
+    build_services=(api worker "${facebook_services[@]}" frontend "${calc_services[@]}" "${training_services[@]}")
+    for service in "${max_power_services[@]}"; do
+        if [[ "$service" != galancito-training-ollama ]]; then
+            build_services+=("$service")
+        fi
+    done
+    COMPOSE_PARALLEL_LIMIT=1 "${compose[@]}" build "${build_services[@]}"
+fi
+if (( ${#max_power_services[@]} )); then
+    "${compose[@]}" pull galancito-training-ollama
+fi
+report_time images "$prepare_start"
 local_ai_services=()
 local_ai_enabled="$("${compose[@]}" config --format json | python3 -c '
 import json, sys
@@ -205,7 +278,13 @@ if [[ "$local_ai_enabled" == yes ]]; then
         "${compose[@]}" exec -T -e OLLAMA_HOST=http://127.0.0.1:11434 galancito-ollama ollama list && break
         sleep 2
     done
-    "${compose[@]}" exec -T -e OLLAMA_HOST=http://127.0.0.1:11434 galancito-ollama ollama pull "$model"
+    ollama=("${compose[@]}" exec -T -e OLLAMA_HOST=http://127.0.0.1:11434 galancito-ollama ollama)
+    if ! "${ollama[@]}" show "$model" >/dev/null 2>&1; then
+        "${ollama[@]}" pull "$model"
+        "${ollama[@]}" show "$model" >/dev/null
+    else
+        echo "GALANT_CACHE model=hit"
+    fi
     local_ai_services=(galancito-ollama)
 fi
 # Recheck main after the long build, before stopping writers.
@@ -220,11 +299,15 @@ runtime_changed=1
 if [[ -n "$legacy_neural_container" && ! " ${max_power_services[*]} " =~ " cpu-4b-manager " ]]; then
     docker stop "$legacy_neural_container"
 fi
+python3 scripts/health_window.py "$port" "$state" 9>&- &
+probe_pid=$!
+freeze_start=$SECONDS
 "${compose[@]}" stop api worker "${facebook_services[@]}" "${training_services[@]}" "${max_power_services[@]}"
 # Create and verify the database/files backup while application writers are stopped.
 # Restaurar el respaldo en PostgreSQL aislado antes de modificar el esquema.
 # Un fallo de respaldo/restauración aborta la actualización; rollback restaura
 # únicamente el checkout previo (el volumen de datos no se altera).
+backup_start=$SECONDS
 backup_output="$(bash scripts/backup-preview.sh)"
 printf '%s\n' "$backup_output"
 backup_path="$(printf '%s\n' "$backup_output" | sed -n 's/^BACKUP_PATH=//p' | tail -1)"
@@ -232,13 +315,25 @@ if [[ -z "$backup_path" || ! -d "$backup_path" ]]; then
     echo "No existe directorio de respaldo verificable; despliegue cancelado" >&2
     exit 1
 fi
+report_time backup "$backup_start"
+restore_start=$SECONDS
 bash scripts/verify-restore-preview.sh "$backup_path"
+report_time restore "$restore_start"
+if [[ "${GALANT_REQUIRE_MAIN_SHA:-no}" == yes ]]; then
+    [[ "$(git ls-remote origin refs/heads/main | awk 'NR == 1 {print $1}')" == "$target_ref" ]] || exit 1
+fi
+migration_start=$SECONDS
 backup_sha256="$(sha256sum "$backup_path/postgres.dump" | cut -d' ' -f1)"
 "${compose[@]}" run --rm --no-deps api python -m app.cli migrate-db --verified-backup-sha256 "$backup_sha256"
+report_time migration "$migration_start"
 COMPOSE_PARALLEL_LIMIT=1 "${compose[@]}" up -d --no-build db "${calc_services[@]}" api worker "${facebook_services[@]}" frontend proxy "${training_services[@]}" "${max_power_services[@]}" "${local_ai_services[@]}"
 # Fail the release if the actual running API cannot encrypt stored credentials.
 "${compose[@]}" exec -T api python -c "from app.ai_gateway import encryption_ready; assert encryption_ready(), 'Cifrado IA sin inicializar'"
 wait_for_health "$target_ref"
+report_time writer_freeze_to_health "$freeze_start"
+if [[ -f "$state/candidate.json" ]]; then
+    python3 scripts/candidate_images.py verify "$target_ref" "${compose[@]}"
+fi
 # An API health check alone does not prove the MAX POWER conductor runs.
 if (( ${#max_power_services[@]} )); then
     for i in {1..12}; do
@@ -330,6 +425,9 @@ for asset in assets:
 print(json.dumps({"proxy": "ok", "frontend_assets": len(assets), **health}))
 PY
 python3 scripts/check_contratista.py "$port"
+resource_sample verified
+report_time deploy "$started"
 switched=0
 trap - EXIT
+cleanup_state
 echo "GALANT actualizado a ${target_ref}."

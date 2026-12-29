@@ -104,3 +104,17 @@ assert 'default: full' in manual and 'DEPLOY_SCOPE: ${{ inputs.scope }}' in manu
 assert 'bash "$bootstrap_script" "$target_ref" "$scope"' in manual
 assert 'scope="${2:-full}"' in updater
 assert updater.index('scripts/check_javiera_release.py') < updater.index('git checkout --detach "$target_ref"')
+
+# Neither release route may bypass the tested archive or rebuild on the VPS.
+for flow in (auto, manual):
+    assert 'bash scripts/load_candidate.sh backend frontend cpu-lora cpu-2b' in flow
+    assert 'bash scripts/publish_candidate.sh' in flow
+    assert 'export GALANT_IMAGE_MANIFEST="$2"' in flow
+    assert flow.index('publish_candidate.sh') < flow.index('ssh -i ')
+rollback = updater.split("rollback() {", 1)[1].split("trap rollback EXIT", 1)[0]
+assert "up -d --no-build --pull never" in rollback and "--build" not in rollback
+assert "previous.json" in rollback and "snapshot_images" in updater
+assert updater.index("candidate_images.py prepare") < updater.index('stop api worker "')
+assert updater.index("candidate_images.py verify") < updater.rindex("switched=0")
+assert "up -d --build" not in ci and "down --volumes" not in ci
+assert 'python -m coverage run' in ci and 'scripts/ci_shards.py combine' in ci

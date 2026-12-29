@@ -1,0 +1,36 @@
+name: GALANT - Tiempos de CI y publicación
+on:
+  workflow_run:
+    workflows: ["GALANT POST - CI", "GALANT - Despliegue automatico seguro", "GALANT - Desplegar VPS (un clic)"]
+    types: [completed]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  metrics:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      # Only the default branch. Never checkout the triggering PR or load its artifacts.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Medir tiempo transcurrido y minutos de ejecutor
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          LINUX_USD_PER_MINUTE: ${{ vars.GALANT_LINUX_USD_PER_MINUTE }}
+        run: |
+          set -Eeuo pipefail
+          base="repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$ATTEMPT"
+          gh api "$base" > "$RUNNER_TEMP/run.json"
+          gh api "$base/jobs?per_page=100" > "$RUNNER_TEMP/jobs.json"
+          python3 scripts/ci_metrics.py "$RUNNER_TEMP/run.json" "$RUNNER_TEMP/jobs.json" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: galant-metrics
+          path: metrics.json
+          if-no-files-found: error
+          retention-days: 30
