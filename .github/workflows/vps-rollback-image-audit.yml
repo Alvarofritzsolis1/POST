@@ -1,0 +1,128 @@
+name: GALANT - Auditoria de imagenes de rollback (solo lectura)
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/vps-rollback-image-audit.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verificar:
+    if: ${{ github.repository == 'Alvarofritzsolis1/POST' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    environment:
+      name: GALANT-VPS
+    env:
+      VPS_HOST: ${{ secrets.VPS_HOST || vars.VPS_HOST || '89.117.144.140' }}
+      VPS_USER: ${{ secrets.VPS_USER || vars.VPS_USER || 'root' }}
+      VPS_PORT: ${{ secrets.VPS_PORT || vars.VPS_PORT || '22' }}
+      VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+      VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+    steps:
+      - name: Validar SSH y host
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test -n "$VPS_SSH_KEY"
+          test -n "$VPS_KNOWN_HOSTS"
+          umask 077
+          printf '%s\n' "$VPS_SSH_KEY" > "$RUNNER_TEMP/galant_readonly_key"
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$RUNNER_TEMP/galant_readonly_hosts"
+          chmod 600 "$RUNNER_TEMP/galant_readonly_key" "$RUNNER_TEMP/galant_readonly_hosts"
+          ssh-keygen -y -f "$RUNNER_TEMP/galant_readonly_key" >/dev/null
+      - name: Comprobar exclusivamente identidad y presencia de imagenes Docker
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          ssh -i "$RUNNER_TEMP/galant_readonly_key" \
+            -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/galant_readonly_hosts" \
+            -o ConnectTimeout=15 -p "$VPS_PORT" \
+            "$VPS_USER@$VPS_HOST" "bash -s" <<'REMOTE'
+          set -Eeuo pipefail
+          cd /opt/galant-post
+          dc() { docker compose --env-file .env.preview -f docker-compose.preview.yml "$@" </dev/null; }
+          # Juan Carlos authorized this limited read-only audit. No container
+          # environment, application logs, database, credentials or image
+          # contents are printed or transferred. Only identity and booleans.
+          python3 - <<'PY'
+          import hashlib, json, os, re, subprocess
+          from pathlib import Path
+
+          SHA = re.compile(r"sha256:[a-f0-9]{64}")
+          def read(*args):
+              try:
+                  return subprocess.check_output(args, stderr=subprocess.DEVNULL, timeout=20)
+              except (OSError, subprocess.SubprocessError):
+                  return b""
+
+          def string(*args):
+              return read(*args).decode("utf-8", "replace").strip()
+
+          def digest(value):
+              return value if SHA.fullmatch(value) else ""
+
+          sockets = [p for p in ("/var/run/docker/containerd/containerd.sock", "/run/containerd/containerd.sock")
+                     if Path(p).is_socket()]
+          for service in ("cpu-lora-manager", "cpu-2b-manager"):
+              cid = string("docker", "compose", "--env-file", ".env.preview", "-f", "docker-compose.preview.yml",
+                           "--profile", "max-power-auto", "ps", "-q", service)
+              if not re.fullmatch(r"[a-f0-9]{12,64}", cid):
+                  print("IMAGE_AUDIT", json.dumps({"service": service, "container_present": False}))
+                  continue
+              def field(template):
+                  return string("docker", "container", "inspect", "--format", template, cid)
+              identity = digest(field("{{.Image}}"))
+              manifest = digest(field("{{if .ImageManifestDescriptor}}{{.ImageManifestDescriptor.Digest}}{{end}}"))
+              original = field("{{.Config.Image}}")
+              result = {"service": service, "container_present": True, "image_id": identity,
+                        "manifest": manifest, "lookup_by_id": False, "lookup_original_exact": False,
+                        "local_content_store": False, "config_present": False,
+                        "manifest_present": False, "all_manifest_layers_present": False,
+                        "matching_manifest_found": False}
+              if identity:
+                  result["lookup_by_id"] = digest(string("docker", "image", "inspect", "--format", "{{.Id}}", identity)) == identity
+              if identity and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._:/@-]*", original):
+                  result["lookup_original_exact"] = digest(string("docker", "image", "inspect", "--format", "{{.Id}}", original)) == identity
+              for sock in sockets:
+                  cmd = ("ctr", "--address", sock, "--namespace", "moby", "content")
+                  listing = string(*cmd, "ls")
+                  if not listing:
+                      continue
+                  result["local_content_store"] = True
+                  lines = listing.splitlines()
+                  existing = {row.split()[0] for row in lines if row.split() and digest(row.split()[0])}
+                  result["config_present"] |= identity in existing
+                  result["manifest_present"] |= bool(manifest and manifest in existing)
+                  candidates = [manifest, identity]
+                  # Content listing labels allow us to find a manifest by
+                  # its exact config digest without reading arbitrary blobs.
+                  if identity:
+                      candidates += [row.split()[0] for row in lines if row.split() and
+                                     "containerd.io/gc.ref.content.config=" + identity in row]
+                  for candidate in dict.fromkeys(candidates):
+                      if candidate not in existing or not digest(candidate):
+                          continue
+                      # Manifests/configs are small. Never read layer bodies.
+                      raw = read(*cmd, "get", candidate)
+                      if not raw or len(raw) > 4 * 1024 * 1024 or "sha256:" + hashlib.sha256(raw).hexdigest() != candidate:
+                          continue
+                      try:
+                          parsed = json.loads(raw)
+                          config = parsed["config"]["digest"]
+                          layers = [layer["digest"] for layer in parsed["layers"]]
+                      except (ValueError, KeyError, TypeError):
+                          continue
+                      if config != identity and candidate not in (identity, manifest):
+                          continue
+                      if not digest(config) or not all(digest(layer) for layer in layers):
+                          continue
+                      result["matching_manifest_found"] = True
+                      result["all_manifest_layers_present"] |= config in existing and all(layer in existing for layer in layers)
+              print("IMAGE_AUDIT", json.dumps(result, sort_keys=True))
+          PY
+          REMOTE
+      - name: Destruir archivos temporales de SSH
+        if: always()
+        run: rm -f "$RUNNER_TEMP/galant_readonly_key" "$RUNNER_TEMP/galant_readonly_hosts"
