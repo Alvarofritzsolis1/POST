@@ -12,9 +12,9 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 try:
-    from .rollback_image_store import manifest_config_matches, record_runtime
+    from .rollback_image_store import candidate_archive_config, image_config_matches, manifest_config_matches, record_runtime
 except ImportError:
-    from rollback_image_store import manifest_config_matches, record_runtime
+    from rollback_image_store import candidate_archive_config, image_config_matches, manifest_config_matches, record_runtime
 
 OWNER = "alvarofritzsolis1"
 SERVICES = {
@@ -127,7 +127,8 @@ def inspect(ref, sha, expected, digest=None):
     if info["Id"] not in (expected, digest):
         metadata = info.get("Descriptor") or {}
         descriptor = metadata.get("digest") or metadata.get("Digest", "")
-        if not manifest_config_matches(descriptor, expected, sha, allow_index=True):
+        if (not manifest_config_matches(descriptor, expected, sha, allow_index=True)
+                and not image_config_matches(ref, expected, sha)):
             raise ValueError("Unexpected image identity or commit")
 
 
@@ -161,9 +162,15 @@ def promote(sha):
         raise ValueError("Not a protected release")
     images = {}
     for name in SERVICES:
-        image_id = (Path(os.environ["RUNNER_TEMP"]) / "candidate" / (name + ".id")).read_text().strip()
-        inspect("galant-ci-" + name, sha, image_id)
-        images[name] = {"id": image_id}
+        root = Path(os.environ["RUNNER_TEMP"]) / "candidate"
+        image_id = (root / (name + ".id")).read_text().strip()
+        ref = "galant-ci-" + name
+        inspect(ref, sha, image_id)
+        # CI's local Engine ID can also be an index. Transfer canonical
+        # config identity from the tested archive, not that Engine's ID.
+        config = candidate_archive_config(root / (name + ".tar.zst"), sha)
+        inspect(ref, sha, config)
+        images[name] = {"id": config}
     try:
         ensure_private_packages()
     except RegistryPrivacyError:
@@ -176,7 +183,8 @@ def promote(sha):
         # Re-evaluate visibility immediately before each real image push.
         check_private(name)
         tag = registry(name) + ":" + sha
-        run("docker", "tag", image["id"], tag)
+        run("docker", "tag", "galant-ci-" + name, tag)
+        inspect(tag, sha, image["id"])
         output = run("docker", "push", tag)
         matches = re.findall(r"digest: (sha256:[a-f0-9]{64})", output)
         if len(matches) != 1:

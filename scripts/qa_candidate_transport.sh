@@ -95,8 +95,11 @@ archive = root / "recovered-oci.tar"
 orphan_index = "sha256:" + "e" * 64
 assert store.make_archive(lambda digest, dest: dest.write_bytes(blobs[digest]), manifest, orphan_index, ref, archive, manifest) == cfg
 subprocess.run(["docker", "image", "load", "--quiet", "--input", str(archive)], check=True)
-assert store.exact_image(ref, cfg, manifest)
-subprocess.run(["docker", "image", "rm", ref], check=True)
+# Loading OCI may create a different top-level index digest. The config
+# must remain byte-identical; use the same proof and pinning as production.
+assert store.image_config_matches(ref, cfg, sha), "Recovered image config differs"
+assert store.pin_config(ref, recovery_tag, cfg, sha), "Recovered rollback alias differs"
+subprocess.run(["docker", "image", "rm", recovery_tag, ref], check=True)
 print("GALANT_ROLLBACK_OCI=verified_real_docker_load")
 
 PY

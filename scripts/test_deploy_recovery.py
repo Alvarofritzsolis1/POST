@@ -384,3 +384,43 @@ class DockerStoreCompatibility(unittest.TestCase):
         with patch.object(store,"manifest_config_matches",return_value=False), patch.object(store,"image_config_matches",return_value=True), patch.object(store,"cmd"):
             self.assertTrue(store.recover_cached(fixture.root,"galant-candidate-cpu-lora:"+fixture.revision,index,manifest,"galant-stable-cpu-lora-manager:rollback"))
             self.assertFalse(store.recover_cached(fixture.root,"galant-candidate-cpu-lora:"+fixture.revision,index,"sha256:"+"1"*64,"galant-stable-cpu-lora-manager:rollback"))
+
+
+class SavedConfigIdentity(unittest.TestCase):
+    def test_saved_config_bytes_and_revision_not_daemon_id(self):
+        import io
+        from scripts import rollback_image_store as store
+        revision = "a" * 40
+        layer = "sha256:" + "b" * 64
+        raw = json.dumps({"rootfs": {"type": "layers", "diff_ids": [layer]},
+                          "config": {"Labels": {"org.opencontainers.image.revision": revision}}}).encode()
+        digest = "sha256:" + hashlib.sha256(raw).hexdigest()
+        path = "blobs/sha256/" + digest.split(":")[1]
+        entry = {"Config": path, "Layers": ["layer.tar"]}
+        def archive(entries):
+            stream = io.BytesIO()
+            with tarfile.open(fileobj=stream, mode="w") as tar:
+                info = tarfile.TarInfo(path)
+                info.size = len(raw)
+                tar.addfile(info, io.BytesIO(raw))
+                store.add_json(tar, "manifest.json", entries)
+            stream.seek(0)
+            return stream
+        self.assertEqual(store.archive_config_digest(archive([entry]), revision), digest)
+        with self.assertRaises(ValueError):
+            store.archive_config_digest(archive([entry]), "c" * 40)
+        with self.assertRaises(ValueError):
+            store.archive_config_digest(archive([entry, entry]), revision)
+
+    def test_reimport_with_new_index_requires_config_proof(self):
+        from unittest.mock import patch
+        from scripts import rollback_image_store as store
+        config = "sha256:" + "a" * 64
+        index = "sha256:" + "b" * 64
+        with patch.object(store, "cmd", return_value=index), \
+                patch.object(store, "manifest_config_matches", return_value=False), \
+                patch.object(store, "streamed_config_digest", return_value=config) as proof:
+            self.assertTrue(store.image_config_matches("recovered:test", config))
+            proof.assert_called_once_with(["docker", "image", "save", "recovered:test"], None)
+            proof.return_value = index
+            self.assertFalse(store.image_config_matches("recovered:test", config))

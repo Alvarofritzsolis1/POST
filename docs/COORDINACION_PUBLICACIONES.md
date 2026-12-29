@@ -56,3 +56,9 @@ se retienen las generaciones nueva/anterior y las usadas realmente por los conte
 la retención afecta exclusivamente archivos de imágenes reconocidos en ese directorio,
 jamás volúmenes, respaldos de base de datos, datos privados u otros archivos del VPS.
 La ruta del registro sigue usando digest privado inmutable y credencial temporal.
+
+La identidad de promoción es el digest SHA-256 de los bytes de configuración del
+archivo probado, no el ID local de un índice de Docker. Si una importación OCI
+asigna un índice distinto, se demuestra la misma configuración y revisión mediante
+el manifiesto local o el flujo de `docker image save` de la imagen identificada;
+no se exportan contenedores ni volúmenes. Un archivo ambiguo se rechaza.

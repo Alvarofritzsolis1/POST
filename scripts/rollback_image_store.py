@@ -338,6 +338,76 @@ def manifest_config_matches(descriptor, expected_config, revision=None, allow_in
     return False
 
 
+def archive_config_digest(stream, revision=None):
+    """Read only single-platform image metadata from a Docker save stream.
+    The config digest is calculated from its bytes, not the daemon's index ID.
+    No extraction, container filesystem access, or metadata logging.
+    """
+    manifest = None
+    configs = {}
+    max_json = 4 * 1024 * 1024
+    with tarfile.open(fileobj=stream, mode="r|") as tar:
+        for member in tar:
+            name = member.name.removeprefix("./")
+            if name == "manifest.json":
+                if manifest is not None or not member.isfile() or member.size > max_json:
+                    raise ValueError("ambiguous image archive manifest")
+                manifest = json.load(tar.extractfile(member))
+            elif re.fullmatch(r"(?:[a-f0-9]{64}\.json|blobs/sha256/[a-f0-9]{64})", name):
+                if not member.isfile() or member.size > max_json:
+                    continue
+                raw = tar.extractfile(member).read()
+                try:
+                    doc = json.loads(raw)
+                except (ValueError, UnicodeError):
+                    continue
+                if not isinstance(doc, dict) or not isinstance(doc.get("rootfs"), dict):
+                    continue
+                rootfs = doc["rootfs"]
+                diff_ids = rootfs.get("diff_ids")
+                if rootfs.get("type") != "layers" or not isinstance(diff_ids, list):
+                    continue
+                if not all(isinstance(d, str) and DIGEST.fullmatch(d) for d in diff_ids):
+                    continue
+                digest = "sha256:" + hashlib.sha256(raw).hexdigest()
+                if name in configs:
+                    raise ValueError("duplicate image config")
+                labels = (doc.get("config") or {}).get("Labels") or {}
+                configs[name] = (digest, labels.get("org.opencontainers.image.revision"), len(diff_ids))
+    if not isinstance(manifest, list) or len(manifest) != 1:
+        raise ValueError("single-platform Docker archive required")
+    entry = manifest[0]
+    name = entry["Config"].removeprefix("./")
+    digest, actual_revision, layer_count = configs[name]
+    if not isinstance(entry.get("Layers"), list) or len(entry["Layers"]) != layer_count:
+        raise ValueError("image archive layer count mismatch")
+    if revision is not None and actual_revision != revision:
+        raise ValueError("image archive revision mismatch")
+    return digest
+
+
+def streamed_config_digest(args, revision=None):
+    # A bounded local stream avoids writing multi-gigabyte duplicate archives.
+    # Only image config hashes are returned; never emit any archive bytes.
+    with subprocess.Popen(["timeout", "600", *args], stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL) as process:
+        try:
+            result = archive_config_digest(process.stdout, revision)
+            while process.stdout.read(1024 * 1024):
+                pass
+            if process.wait(timeout=10) != 0:
+                raise ValueError("image archive stream failed")
+            return result
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+
+
+def candidate_archive_config(path, revision):
+    return streamed_config_digest(["zstd", "-dc", str(path)], revision)
+
+
 def image_config_matches(ref, config, revision=None):
     try:
         if cmd("docker", "image", "inspect", "--format", "{{.Id}}", ref) == config:
@@ -347,9 +417,24 @@ def image_config_matches(ref, config, revision=None):
                        '{{index .Config.Labels "org.opencontainers.image.revision"}}', ref) == revision
         descriptor = cmd("docker", "image", "inspect", "--format",
                          "{{if .Descriptor}}{{.Descriptor.Digest}}{{end}}", ref)
-        return manifest_config_matches(descriptor, config, revision, allow_index=True)
+        if manifest_config_matches(descriptor, config, revision, allow_index=True):
+            return True
     except (OSError, subprocess.SubprocessError):
+        pass
+    # Some Engine versions expose a new index ID after OCI import, and CI
+    # may have Docker access but no permission to query containerd directly.
+    # Prove the same config via the named IMAGE's Docker save representation.
+    try:
+        return streamed_config_digest(["docker", "image", "save", ref], revision) == config
+    except (OSError, ValueError, KeyError, TypeError, tarfile.TarError, subprocess.SubprocessError):
         return False
+
+
+def pin_config(ref, target, config, revision=None):
+    if not STABLE.fullmatch(target) or not image_config_matches(ref, config, revision):
+        return False
+    cmd("docker", "image", "tag", ref, target)
+    return image_config_matches(target, config, revision)
 
 
 def record_runtime(root, revision, records):
@@ -395,10 +480,8 @@ def recover_content(service, identity, manifest, target, temp):
                     # while ImageManifestDescriptor identifies the actual
                     # running platform image. If the exact trusted manifest
                     # was recovered, the loaded config digest is also proof.
-                    if manifest and candidate == manifest and image_config_matches(alias, config):
-                        cmd("docker", "image", "tag", alias, target)
-                        if image_config_matches(target, config):
-                            return (cmd("docker", "image", "inspect", "--format", "{{.Id}}", target), manifest)
+                    if manifest and candidate == manifest and pin_config(alias, target, config):
+                        return (cmd("docker", "image", "inspect", "--format", "{{.Id}}", target), manifest)
             except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
                 # Do not emit content, config or daemon metadata into workflow logs.
                 continue
