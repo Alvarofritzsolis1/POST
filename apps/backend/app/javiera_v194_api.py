@@ -23,9 +23,10 @@ from .javiera_irl_consolidation import consolidate_reference_risks, identical_va
 from .javiera_v193_api import roles as db_roles, role_detail as db_role_detail
 from .models import User
 from .javiera_models import JavieraMatrix
-from .security import administrator
+from .security import administrator, javiera_access
 
 router = APIRouter(prefix="/api/v1/javiera/v194", tags=["Javiera 19.4 · 25 cargos IRL"])
+native_matrix_router = APIRouter(prefix="/api/v1/javiera/v194", tags=["Javiera · Matrices maestras"])
 DATA_FILE = Path(__file__).resolve().parent / "data" / "irl_25_cargos_excel_reference.json"
 RELATED_FILE = Path(__file__).resolve().parent / "data" / "javiera_25_cargos_related_matrices.json"
 RELATED_KINDS = ("PTS", "PERFILES", "PUESTOS", "SUSTANCIAS")
@@ -485,13 +486,13 @@ class MasterBatch(BaseModel):
     changes: list[MasterChange] = Field(min_length=1, max_length=200)
 
 
-@router.get("/master-matrices")
-def master_matrices(user: User = Depends(administrator), db: Session = Depends(get_db)):
+@native_matrix_router.get("/master-matrices")
+def master_matrices(user: User = Depends(javiera_access), db: Session = Depends(get_db)):
     return _master_payload(db, user.org_id)
 
 
-@router.post("/master-matrices")
-def save_master_matrices(payload: MasterBatch, user: User = Depends(administrator),
+@native_matrix_router.post("/master-matrices")
+def save_master_matrices(payload: MasterBatch, user: User = Depends(javiera_access),
                          db: Session = Depends(get_db)):
     snapshot = _master_payload(db, user.org_id, lock=True)
     index = {(role["cargo"], cell["kind"]): cell

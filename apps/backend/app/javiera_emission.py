@@ -20,7 +20,7 @@ from .javiera_filenames import document_filename
 from .javiera_v166_models import JavieraLocalCompany, JavieraLocalDossier, JavieraLocalIssue, JavieraLocalBatch
 from .ops_models import WorkerAssignment
 from .models import User
-from .security import administrator
+from .security import javiera_access
 
 router = APIRouter(prefix="/api/v1/javiera/studio")
 
@@ -99,7 +99,7 @@ def validate(db, user, row, dossier):
 
 
 @router.post("/dossiers/{ident}/issue")
-def issue(ident: str, order: Order, user: User = Depends(administrator), db: Session = Depends(get_db)):
+def issue(ident: str, order: Order, user: User = Depends(javiera_access), db: Session = Depends(get_db)):
     dossier = _locked_dossier(db, user, ident)
     wanted = {item.id: item.revision for item in order.documents}
     if len(wanted) != len(order.documents):

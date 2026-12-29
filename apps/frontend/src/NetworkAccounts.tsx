@@ -322,6 +322,7 @@ export function NetworkAccountMenu({
 }
 
 const roleDescriptions: Record<string, string> = {
+  preventionist: "Acceso exclusivo a JAVIERA, dentro de la organización. El administrador elige qué acciones habilitar.",
   admin: "Acceso completo a GALANT y a la gestión de usuarios.",
   resident: "Consulta de la Red de Obras. Las operaciones se limitan a las obras y registros autorizados.",
   administrative: "Consulta de asistencia y gestión laboral en las obras asignadas.",
@@ -492,6 +493,7 @@ function AccountWorkspace({ actorId, startCreating, onClose, onAccountSaved }: {
     }
   }
   const fullLink = link ? window.location.origin + link.activation_path : "";
+  const invitationEmail = link && target ? "mailto:" + encodeURIComponent(target.email).replace(/%40/g,"@") + "?subject=" + encodeURIComponent("Activa tu cuenta de GALANT") + "&body=" + encodeURIComponent("Hola " + target.name + ",\n\nTe envío el enlace para establecer tu contraseña y acceder a GALANT.\n\n" + fullLink + "\n\nEl enlace es de un solo uso y vence el " + dateTime(link.expires_at) + ".\n\nSaludos.") : "";
   return (
     <Drawer title="Administrar usuarios" eyebrow="GALANT POST · CONFIGURACIÓN" wide
       className="nw-accounts-drawer" onClose={() => { if (canLeave()) onClose(); }}>
@@ -567,8 +569,9 @@ function AccountWorkspace({ actorId, startCreating, onClose, onAccountSaved }: {
             {notice && <p role="status" className="nw-success">{notice}</p>}
             {link && (
               <div className="nw-callout nw-accounts-link">
-                <b>{link.email_delivered ? "Enlace enviado por correo" : "Enlace de acceso listo para compartir"}</b>
-                <p>Es de un solo uso. Vence el {dateTime(link.expires_at)}.</p>
+                <b>{link.email_delivered ? "Invitación enviada por correo" : "Invitación lista para enviar"}</b>
+                <p>{target?.email ? "Destinatario: "+target.email+" · " : ""}Es de un solo uso. Vence el {dateTime(link.expires_at)}.</p>
+                {!link.email_delivered&&<p>No se confirmó el envío automático. Abre tu aplicación de correo con el mensaje preparado o copia el enlace para enviarlo personalmente.</p>}
                 <div>
                   <input aria-label="Enlace de acceso" value={fullLink} readOnly onFocus={(event) => event.target.select()} />
                   <button type="button" className="nw-btn" onClick={() => void navigator.clipboard.writeText(fullLink)
@@ -576,6 +579,7 @@ function AccountWorkspace({ actorId, startCreating, onClose, onAccountSaved }: {
                     .catch(() => setNotice("Selecciona el enlace y cópialo."))}>
                     <Copy size={15} /> Copiar enlace
                   </button>
+                  {invitationEmail&&<a className="nw-btn" href={invitationEmail}><Mail size={16}/> Preparar correo</a>}
                 </div>
               </div>
             )}
@@ -583,7 +587,7 @@ function AccountWorkspace({ actorId, startCreating, onClose, onAccountSaved }: {
             {target && (
               <div className="nw-accounts-access">
                 <button type="button" className="nw-btn" disabled={busy || !target.enabled || !roleIsCurrent}
-                  onClick={() => void issueLink(target)}><Mail size={16} /> Generar enlace de acceso</button>
+                  onClick={() => void issueLink(target)}><Mail size={16} /> Enviar o renovar invitación</button>
                 {!ownAccount && (
                   <button type="button" className={"nw-btn" + (target.enabled ? " nw-account-danger" : "")}
                     disabled={busy || (!target.enabled && !roleIsCurrent)}
@@ -702,12 +706,13 @@ function AccountForm({ options, target, ownAccount, onSave, onChange, busy }: {
             <p>Los permisos de administración están incluidos en este rol.</p></div>
             : validRole && <>
               <p className="nw-muted">Marca las acciones que puede realizar esta cuenta dentro de su rol.</p>
+              {role==="preventionist"&&<p className="nw-muted">Ver proyecto JAVIERA es necesario para habilitar las otras acciones. No tendrá acceso a otros módulos ni a usuarios.</p>}
               <div className="nw-account-permissions">
                 {roleOptions[role].map((permission) => (
                   <label className="nw-check nw-account-check" key={permission.id}>
-                    <input type="checkbox" checked={permissions.includes(permission.id)} onChange={(event) => {
+                    <input type="checkbox" checked={permissions.includes(permission.id)} disabled={role==="preventionist"&&permission.id!=="javiera_view"&&!permissions.includes("javiera_view")} onChange={(event) => {
                       const checked = event.target.checked;
-                      setPermissions((old) => checked ? [...old, permission.id] : old.filter((id) => id !== permission.id));
+                      setPermissions((old) => role==="preventionist"&&permission.id==="javiera_view"&&!checked?[]:checked ? [...old, permission.id] : old.filter((id) => id !== permission.id));
                     }} />
                     <span><strong>{permission.label}</strong><small>{permission.description}</small></span>
                   </label>
@@ -786,11 +791,11 @@ export function NetworkPasswordScreen({
           {token ? (
             <>
               <label>
-                Nueva contraseña (mínimo 12 caracteres)
+                Nueva contraseña (mínimo 6 caracteres)
                 <input
                   type="password"
                   name="password"
-                  minLength={12}
+                  minLength={6}
                   maxLength={256}
                   required
                   autoComplete="new-password"
@@ -801,7 +806,7 @@ export function NetworkPasswordScreen({
                 <input
                   type="password"
                   name="confirm"
-                  minLength={12}
+                  minLength={6}
                   required
                   autoComplete="new-password"
                 />

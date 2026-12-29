@@ -17,8 +17,8 @@ CSRF = "galant_post_csrf"
 
 
 def hash_password(value: str) -> str:
-    if len(value) < 12:
-        raise ValueError("La contraseña requiere al menos 12 caracteres")
+    if len(value) < 6:
+        raise ValueError("La contraseña requiere al menos 6 caracteres")
     return hasher.hash(value)
 
 
@@ -108,6 +108,12 @@ def authorized_user(request: Request, db: Session = Depends(get_db)) -> User:
         if not allowed:
             raise HTTPException(403, "El administrativo solo tiene acceso a Control de Asistencia")
     permission = request_permission(user.role, request.url.path, request.method)
+    # This role is isolated: only explicitly mapped JAVIERA paths or session endpoints.
+    # Existing authorization behavior for all other roles is unchanged.
+    if user.role == "preventionist" and permission is not None:
+        grants = effective_permissions(user.role, member)
+        if "javiera_view" not in grants or permission not in grants:
+            raise HTTPException(403, "La cuenta no tiene permiso para esta acción de JAVIERA")
     if permission is not None and permission not in effective_permissions(user.role, member):
         raise HTTPException(403, "Esta cuenta no tiene permiso para realizar esta acción")
     if request.method not in {"GET", "HEAD", "OPTIONS"}:
@@ -159,3 +165,16 @@ def administrator(user: User = Depends(authorized_user)) -> User:
     if user.role != "admin":
         raise HTTPException(403, "Solo el administrador puede realizar esta acción")
     return user
+
+
+def javiera_access(user: User = Depends(authorized_user)) -> User:
+    # Used only by explicitly scoped JAVIERA endpoints, not by administrative APIs.
+    if user.role not in {"admin", "preventionist"}:
+        raise HTTPException(403, "Sin permiso para JAVIERA")
+    return user
+
+
+def javiera_catalog_reader(user: User = Depends(authorized_user)) -> User:
+    if user.role == "doc_reviewer":
+        return user
+    return javiera_access(user)

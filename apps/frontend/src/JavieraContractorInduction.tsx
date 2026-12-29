@@ -24,7 +24,7 @@ const siteData = (s:Sources):SiteData => ({address:s.site_address,
   principal_company:s.site_context?.principal_company || "",
   principal_rut:s.site_context?.principal_rut || ""});
 
-export default function JavieraContractorInduction({siteId,onBack,companyContext}:{siteId:string;onBack:()=>void;companyContext?:CompanyContext}){
+export default function JavieraContractorInduction({siteId,onBack,companyContext,canEditWorksite=true}:{siteId:string;onBack:()=>void;companyContext?:CompanyContext;canEditWorksite?:boolean}){
   const formId=useId();
   const id=(key:string)=>formId+"-"+key;
   const [site,setSite]=useState(siteId);
@@ -63,7 +63,7 @@ export default function JavieraContractorInduction({siteId,onBack,companyContext
     ...(siteDraft.principal_rut.trim()&&!rutValid(siteDraft.principal_rut)?["principal_rut"]:[]),
     ...(siteDraft.principal_company.trim()&&!compatiblePrincipal(siteDraft.principal_company)?["principal_company"]:[]),
   ]:[];
-  const canSaveSite=!!sources.worksite_settings&&siteDirty&&!!siteDraft.address.trim()&&!!siteDraft.principal_company.trim()&&
+  const canSaveSite=canEditWorksite&&!!sources.worksite_settings&&siteDirty&&!!siteDraft.address.trim()&&!!siteDraft.principal_company.trim()&&
     (!siteDraft.principal_rut.trim()||rutValid(siteDraft.principal_rut));
   const fieldProblems=fields.map(([key])=>({key,problem:inductionFieldProblem(key,values[key])})).filter(x=>x.problem);
   const visible=fields.filter(([key])=>!contractor||showAll||!recovered[key].trim()||!!inductionFieldProblem(key,values[key]));
@@ -129,7 +129,7 @@ export default function JavieraContractorInduction({siteId,onBack,companyContext
   }
 
   async function saveWorksite():Promise<Sources|null>{
-    if(!canSaveSite||siteConflict||!sources.worksite_settings)return null;
+    if(!canEditWorksite||!canSaveSite||siteConflict||!sources.worksite_settings)return null;
     try{
       const saved=await request<SiteSettings>(endpoint+"/worksites/"+encodeURIComponent(site),{method:"PUT",
         body:JSON.stringify({...siteDraft,expected_revision:sources.worksite_settings.revision})});
@@ -159,6 +159,7 @@ export default function JavieraContractorInduction({siteId,onBack,companyContext
     if(loading||loadingContractor||busy||paste!==null)return;
     setError("");
     if(!ready){
+      if(!siteReady&&!canEditWorksite){setError("Solicita al administrador o a un prevencionista autorizado que configure los datos documentales de esta obra.");return;}
       if(pending.length)focusPending(pending[0]);
       else if(siteConflict)document.getElementById(id("reload_site"))?.focus();
       else {setSiteEdit(true);requestAnimationFrame(()=>document.getElementById(id("site_address"))?.focus())}
@@ -209,7 +210,7 @@ export default function JavieraContractorInduction({siteId,onBack,companyContext
         </label>
         {loading&&<p role="status">Cargando…</p>}
         {currentSite&&!loading&&<>
-          {siteFormOpen?<section className="js-induction-worksite">
+          {siteFormOpen&&!canEditWorksite?<div className="js-note">Faltan antecedentes de la obra. Solicita su configuración a un usuario con permiso para modificar formatos.</div>:siteFormOpen?<section className="js-induction-worksite">
             <div className="js-work-head"><strong>Datos de la obra</strong>{siteReady&&<button type="button" onClick={()=>{setSiteDraft(siteData(sources));setSiteEdit(false);setError("")}}>Cancelar</button>}</div>
             <div className="js-fields">
               <label className={"js-form-label "+(!siteDraft.address.trim()?"pending":"")}>Dirección exacta (incluye comuna)
@@ -227,7 +228,7 @@ export default function JavieraContractorInduction({siteId,onBack,companyContext
             <div className="js-actions"><button type="button" disabled={!canSaveSite||siteConflict} onClick={()=>void saveOnly()}><Save size={16}/> Guardar datos de obra</button>
               {siteConflict&&<button id={id("reload_site")} type="button" onClick={()=>void reloadSite()}>Recargar datos de obra</button>}</div>
           </section>:<div className="js-induction-site-summary"><span><CheckCircle2 size={16}/> {sources.site_address} · {sources.site_context?.principal_company}</span>
-            <button type="button" onClick={()=>setSiteEdit(true)}><Pencil size={14}/> Editar obra</button></div>}
+            {canEditWorksite&&<button type="button" onClick={()=>setSiteEdit(true)}><Pencil size={14}/> Editar obra</button>}</div>}
 
           <div className="js-induction-section">
             <div className="js-work-head"><h2>Datos de empresa</h2><div className="js-work-actions">

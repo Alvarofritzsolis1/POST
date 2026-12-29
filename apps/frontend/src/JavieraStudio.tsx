@@ -55,7 +55,7 @@ async function readDrafts(id:string){
     if(page.length<100)return Array.from(results.values());
   }
 }
-export default function JavieraStudio({siteId="",onBack,initialView="select",initialCode}:{siteId?:string;onBack:()=>void;initialView?:"select"|"formats";initialCode?:string}){
+export default function JavieraStudio({siteId="",onBack,initialView="select",initialCode,canIssue=true,canFormats=true,allowWorksiteCreate=true,showReturn=true}:{siteId?:string;onBack:()=>void;initialView?:"select"|"formats";initialCode?:string;canIssue?:boolean;canFormats?:boolean;allowWorksiteCreate?:boolean;showReturn?:boolean}){
   const [catalog,setCatalog]=useState<Catalog[]>([]);
   const [dossiers,setDossiers]=useState<Dossier[]>([]);
   const [dossier,setDossier]=useState("");
@@ -377,19 +377,20 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
   },[dossier,current?.code,issued]);
   return <div className="js-studio">
     <header className="js-top jx-top jx-workspace-header">
-      <div className="jx-workspace-brand">{step==="worker"&&<button type="button" className="jx-back-icon" disabled={busy} onClick={()=>{if(leave())onBack()}}><ArrowLeft size={18}/> <span>Volver</span></button>}<span className="jx-workspace-separator" aria-hidden="true"/><span className="jx-brand-mark"><FileText size={20}/></span><strong>Javiera</strong><span className="jx-workspace-label">Documentos</span></div>
-      {step==="worker"&&<div className="jx-workspace-actions"><JavieraHistory/><button disabled={!catalog.length} onClick={()=>setStep("formats")}><Settings2 size={17}/> <span>Configurar formatos y matrices</span></button></div>}
+      <div className="jx-workspace-brand">{step==="worker"&&showReturn&&<button type="button" className="jx-back-icon" disabled={busy} onClick={()=>{if(leave())onBack()}}><ArrowLeft size={18}/> <span>Volver</span></button>}<span className="jx-workspace-separator" aria-hidden="true"/><span className="jx-brand-mark"><FileText size={20}/></span><strong>Javiera</strong><span className="jx-workspace-label">Documentos</span></div>
+      {step==="worker"&&canIssue&&<div className="jx-workspace-actions"><JavieraHistory/>{canFormats&&<button disabled={!catalog.length} onClick={()=>setStep("formats")}><Settings2 size={17}/> <span>Configurar formatos y matrices</span></button>}</div>}
     </header>
     <div className="js-page">
-    {step==="induction"?<JavieraContractorInduction siteId={companyContext?.siteId||siteId} companyContext={companyContext||undefined} onBack={()=>setStep(companyContext?"select":"worker")}/>:step==="regulation"?<JavieraCompanyRegulation siteId={companyContext?.siteId||siteId} companyContext={companyContext||undefined} onBack={()=>setStep(companyContext?"select":"worker")}/>:step==="formats"?<JavieraStudioFormats catalog={catalog.filter(d=>d.code!=="induction")} initialCode={initialCode} onBack={initialView==="formats"?onBack:()=>setStep("worker")}/>:<>
+    {step==="induction"?<JavieraContractorInduction siteId={companyContext?.siteId||siteId} companyContext={companyContext||undefined} canEditWorksite={canFormats} onBack={()=>setStep(companyContext?"select":"worker")}/>:step==="regulation"?<JavieraCompanyRegulation siteId={companyContext?.siteId||siteId} companyContext={companyContext||undefined} onBack={()=>setStep(companyContext?"select":"worker")}/>:step==="formats"?<JavieraStudioFormats catalog={catalog.filter(d=>d.code!=="induction")} initialCode={initialCode} allowWorksiteCreate={allowWorksiteCreate} onBack={initialView==="formats"?onBack:()=>setStep("worker")}/>:<>
       {step!=="worker"&&<nav className="jx-breadcrumb" aria-label="Ruta de generación"><button disabled={busy} onClick={()=>{if(leave()){setStep("worker");setCompanyContext(null);setCurrent(null);setContent(null);setDossier("");setNewDossier(false)}}}>Inicio</button><span> / </span><button disabled={busy||!companyContext} onClick={()=>{if(leave()){setStep("company");setCompanyContext(null);setCurrent(null);setContent(null);setDossier("");setNewDossier(false);setSelected([])}}}>Contratista</button>{companyContext&&<><span> / </span><button disabled={busy||step==="select"} onClick={()=>{if(leave()){setStep("select");setCurrent(null);setContent(null);setNewDossier(false)}}}>Documentos</button></>}{(step==="dossier"||step==="edit")&&<><span> / </span><strong>{step==="dossier"?"Datos":"Revisión"}</strong></>}</nav>}
-      <div className="js-head jx-page-head"><div><h1>{step==="worker"?"Generar documentos":step==="company"?"Seleccionar contratista":step==="select"?"Documentos del contratista":step==="dossier"?(companyOnly?"Datos de empresa":"Seleccionar trabajador"):"Revisar y generar documentos"}</h1>{step==="worker"&&<p>Selecciona un contratista para comenzar. Reutilizaremos los datos disponibles en GALANT.</p>}</div></div>
-      {step==="worker"&&<>
+      <div className="js-head jx-page-head"><div><h1>{step==="worker"?(canIssue?"Generar documentos":"Documentos de JAVIERA"):step==="company"?"Seleccionar contratista":step==="select"?"Documentos del contratista":step==="dossier"?(companyOnly?"Datos de empresa":"Seleccionar trabajador"):"Revisar y generar documentos"}</h1>{step==="worker"&&<p>{canIssue?"Selecciona un contratista para comenzar. Reutilizaremos los datos disponibles en GALANT.":"Consulta los documentos emitidos"+(canFormats?" y administra los formatos autorizados.":".")}</p>}</div></div>
+      {step==="worker"&&canIssue&&<>
         <div className="jx-start-grid">
           <button className="jx-start-card" onClick={()=>start("new")}><span className="jx-start-icon"><Plus size={30}/></span><span className="jx-start-text"><strong>Nuevo contratista</strong><small>Crear una ficha y preparar sus documentos desde el primer ingreso.</small></span><ArrowRight size={21}/></button>
           <button className="jx-start-card" onClick={()=>start("active")}><span className="jx-start-icon"><Building2 size={30}/></span><span className="jx-start-text"><strong>Contratista activo</strong><small>Buscar una empresa de la obra y reutilizar sus datos registrados.</small></span><ArrowRight size={21}/></button>
         </div>
       </>}
+      {step==="worker"&&!canIssue&&<section className="js-panel"><h2>Consulta documental</h2><p>Tu cuenta puede revisar los documentos emitidos. La emisión de documentos no está habilitada.</p><div className="js-actions"><JavieraHistory/>{canFormats&&<button className="primary" disabled={!catalog.length} onClick={()=>setStep("formats")}><Settings2 size={17}/> Modificar formatos</button>}</div></section>}
       {step==="company"&&<JavieraCompanyPicker initialSite={companyContext?.siteId||siteId} mode={companyMode} onBack={()=>setStep("worker")} onChoose={chooseCompany}/>}
       {error&&<div className="js-error" role="alert"><AlertCircle size={17}/>{error}</div>}{message&&<div className="js-success" role="status"><Check size={17}/>{message}</div>}
       {step==="select"&&companyContext&&<>

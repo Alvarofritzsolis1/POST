@@ -79,7 +79,7 @@ createRoot(document.getElementById('root')).render(<Studio onBack={()=>{}}/>);""
         button("Historial de emisiones").click()
         library=page.get_by_role("dialog",name="Biblioteca de documentos emitidos")
         expect(library.get_by_text("Ana Pérez",exact=True)).to_be_visible()
-        expect(library.get_by_text("Entrega de equipos de protección personal (EPP)",exact=True)).to_be_visible()
+        expect(library.locator("tbody").get_by_text("Entrega de equipos de protección personal (EPP)",exact=True)).to_be_visible()
         library.get_by_label("Buscar documentos").fill("ana perez")
         expect(library.locator("tbody tr")).to_have_count(1)
         library.get_by_role("button",name="Ver PDF").click()

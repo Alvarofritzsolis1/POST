@@ -9,7 +9,7 @@ const dataOf=(s:Site):Data=>({address:s.address,principal_company:s.principal_co
 const empty:Data={address:"",principal_company:"",principal_rut:""};
 const errorText=(e:unknown)=>e instanceof Error?e.message:String(e);
 
-export default function JavieraWorksiteSettings(){
+export default function JavieraWorksiteSettings({allowCreate=true}:{allowCreate?:boolean}){
   const [sites,setSites]=useState<Site[]>([]);
   const [id,setId]=useState("");
   const [data,setData]=useState<Data>(empty);
@@ -44,12 +44,12 @@ export default function JavieraWorksiteSettings(){
     setAdding(false);setNewName("");setId(value);setData(dataOf(next));setError("");setMessage("");
   };
   const beginAdd=()=>{
-    if(dirty&&!window.confirm("Hay datos de obra sin guardar. ¿Descartarlos?"))return;
+    if(!allowCreate||dirty&&!window.confirm("Hay datos de obra sin guardar. ¿Descartarlos?"))return;
     setAdding(true);setNewName("");setData(empty);setError("");setMessage("");
   };
   const update=(field:keyof Data,value:string)=>{setData(d=>({...d,[field]:value}));setMessage("")};
   async function save(){
-    if(busy||!dirty||(adding?newName.trim().length<2:!site))return;
+    if(busy||(adding&&!allowCreate)||!dirty||(adding?newName.trim().length<2:!site))return;
     setBusy(true);setError("");setMessage("");
     try{
       const saved=adding?await request<Site>(endpoint,{
@@ -67,7 +67,7 @@ export default function JavieraWorksiteSettings(){
     {loading&&<p role="status">Cargando obras…</p>}
     {error&&<div className="js-error" role="alert">{error}</div>}
     {!loading&&!sites.length&&!error&&<p>No hay obras registradas en el sistema.</p>}
-    {!loading&&<div className="js-actions"><button type="button" disabled={busy||adding} onClick={beginAdd}><Plus size={16}/> Agregar obra</button></div>}
+    {!loading&&allowCreate&&<div className="js-actions"><button type="button" disabled={busy||adding} onClick={beginAdd}><Plus size={16}/> Agregar obra</button></div>}
     {!!sites.length&&<label className="js-form-label">Obra disponible
       <select aria-label="Obra disponible" disabled={busy} value={adding?"":id} onChange={e=>choose(e.target.value)}>
         {adding&&<option value="">Nueva obra</option>}

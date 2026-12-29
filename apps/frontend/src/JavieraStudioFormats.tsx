@@ -12,7 +12,7 @@ import {formatReview} from "./javiera-format-review";
 type Scope={code:string;role:string;activity:string};
 type Format=Scope&{revision:number;content:Content;inherited?:string;suggestions?:string[];requires_review:boolean};
 const endpoint="/javiera/studio/formats/";
-export default function JavieraStudioFormats({catalog,onBack,initialCode}:{catalog:Catalog[];onBack:()=>void;initialCode?:string}){
+export default function JavieraStudioFormats({catalog,onBack,initialCode,allowWorksiteCreate=true}:{catalog:Catalog[];onBack:()=>void;initialCode?:string;allowWorksiteCreate?:boolean}){
   const [workspace,setWorkspace]=useState<"matrices"|"formats">(initialCode?"formats":"matrices");
   const [overview,setOverview]=useState<Record<string,Format|null>>({});
   const [overviewRevision,setOverviewRevision]=useState(0);
@@ -130,7 +130,7 @@ export default function JavieraStudioFormats({catalog,onBack,initialCode}:{catal
     </div></div>
     <div className="jm-workspace"><div className="jm-tabs"><button disabled={busy} onClick={()=>{if(leave()){setOpened(null);setLayout(null);setWorkspace("matrices")}}}>Matrices y diagnóstico</button><button className="active" aria-current="page">Diseño de formatos</button></div>
     <div className="js-panel"><h2>Todos los formatos generales</h2><p>Selecciona un documento para editar su diseño. Los riesgos y datos de cargos se editan en matrices.</p><div className="jm-table-scroll"><table className="jm-table"><thead><tr><th>Documento</th><th>Revisión</th><th>Diagnóstico de estructura</th><th>Acción</th></tr></thead><tbody>{catalog.map(c=>{const f=overview[c.code];const problems=f?[...(!f.content.title.trim()?["Falta título"]:[]),...((f.content.extra_fields||[]).filter(x=>!x.label.trim()).map(()=> "Campo adicional sin nombre")),...((c.required_sections||[]).filter(s=>!f.content.blocks.some(b=>(b.section||b.title)===s)).map(s=>"Falta apartado: "+s))]:[];return <tr key={c.code}><th scope="row">{c.title}</th><td>{f?f.revision?"r"+f.revision:"Base":f===null?"No disponible":"Cargando…"}</td><td>{f?problems.length?problems.join(" · "):"Sin faltantes estructurales detectados":f===null?"No se pudo consultar":"Pendiente de consulta"}</td><td><button disabled={busy} onClick={()=>void open({code:c.code,role:"",activity:""})}>Editar</button></td></tr>})}</tbody></table></div><small>No equivale a revisión de contenido técnico ni a verificación PDF de impresión.</small></div></div>
-    <details className="js-panel"><summary>Configuración de obra</summary><JavieraWorksiteSettings/></details>
+    <details className="js-panel"><summary>Configuración de obra</summary><JavieraWorksiteSettings allowCreate={allowWorksiteCreate}/></details>
     <details className="js-panel js-format-source" aria-busy={busy}><summary>Formato específico por cargo o actividad (opcional)</summary>
       <div className="js-fields">
         <label className="js-form-label">Editar formato específico

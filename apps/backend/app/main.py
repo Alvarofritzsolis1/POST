@@ -67,12 +67,14 @@ from .max_power_api import router as max_power_router
 from .max_power_finetune_api import router as max_power_finetune_router
 
 from . import javiera_records, javiera_studio_api, javiera_emission
+from .javiera_v194_api import native_matrix_router
 
 app = FastAPI(title="GALANT POST — Document Intelligence", version=VERSION, docs_url=None, redoc_url=None)
 app.include_router(javiera_records.router)
 app.include_router(javiera_records.archive)
 app.include_router(javiera_studio_api.router)
 app.include_router(javiera_emission.router)
+app.include_router(native_matrix_router)
 app.include_router(configuration_router)
 app.include_router(ai_configuration_router)
 app.include_router(ai_feedback_export_router)

@@ -20,7 +20,7 @@ from .models import AuditEvent, Organization, User, utcnow
 from .javiera_studio_models import JavieraWorksiteSettings
 from .ops_models import Contractor, ContractorWorksite, Worksite
 from .platform_models import ContractorDetails
-from .security import administrator
+from .security import administrator, javiera_access
 
 router = APIRouter(prefix="/contractor-induction")
 
@@ -124,7 +124,7 @@ def worksite_settings_dict(db, user, site, row):
 
 
 @router.get("/worksites")
-def worksites(user: User = Depends(administrator), db: Session = Depends(get_db)):
+def worksites(user: User = Depends(javiera_access), db: Session = Depends(get_db)):
     sites = db.scalars(select(Worksite).where(Worksite.org_id == user.org_id)
                        .order_by(Worksite.name)).all()
     return [worksite_settings_dict(db, user, site, configured_worksite(db, user.org_id, site.id))
@@ -200,7 +200,7 @@ def create_worksite(payload: WorksiteCreateInput, user: User = Depends(administr
 
 @router.put("/worksites/{site_id}")
 def save_worksite(site_id: str, payload: WorksiteSettingsInput,
-                  user: User = Depends(administrator), db: Session = Depends(get_db)):
+                  user: User = Depends(javiera_access), db: Session = Depends(get_db)):
     site = get_site(db, user, site_id)
     row = db.scalar(select(JavieraWorksiteSettings).where(
         JavieraWorksiteSettings.site_id == site.id, JavieraWorksiteSettings.org_id == user.org_id
@@ -265,7 +265,7 @@ def contractor_data(db, user, site, contractor):
 
 
 @router.get("/sources")
-def sources(site_id: str = "", user: User = Depends(administrator), db: Session = Depends(get_db)):
+def sources(site_id: str = "", user: User = Depends(javiera_access), db: Session = Depends(get_db)):
     sites = db.scalars(select(Worksite).where(Worksite.org_id == user.org_id)
                        .order_by(Worksite.name)).all()
     site = get_site(db, user, site_id) if site_id else None
@@ -280,7 +280,7 @@ def sources(site_id: str = "", user: User = Depends(administrator), db: Session 
 
 
 @router.get("/defaults")
-def defaults(site_id: str, contractor_id: str, user: User = Depends(administrator), db: Session = Depends(get_db)):
+def defaults(site_id: str, contractor_id: str, user: User = Depends(javiera_access), db: Session = Depends(get_db)):
     site = get_site(db, user, site_id)
     contractor = get_contractor(db, user, site, contractor_id)
     return contractor_data(db, user, site, contractor)
@@ -354,7 +354,7 @@ def assert_contractor_identity(db, user, site, contractor_id, company):
 
 
 @router.post("/regulation/pdf")
-def contractor_regulation(payload: ContractorRegulationInput, user: User = Depends(administrator),
+def contractor_regulation(payload: ContractorRegulationInput, user: User = Depends(javiera_access),
                           db: Session = Depends(get_db)):
     from .javiera_regulation import render_regulation
     site = get_site(db, user, payload.site_id)
@@ -371,7 +371,7 @@ def contractor_regulation(payload: ContractorRegulationInput, user: User = Depen
 
 
 @router.post("/pdf")
-def pdf(payload: InductionInput, user: User = Depends(administrator), db: Session = Depends(get_db)):
+def pdf(payload: InductionInput, user: User = Depends(javiera_access), db: Session = Depends(get_db)):
     site = get_site(db, user, payload.site_id)
     company = {key: getattr(payload, key) for key in FIELDS}
     contractor = assert_contractor_identity(db, user, site, payload.contractor_id, company)

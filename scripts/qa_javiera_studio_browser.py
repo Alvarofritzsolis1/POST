@@ -159,7 +159,7 @@ def open_person(page, dossier):
 def open_studio(page, base):
     page.goto(base + "/proyecto-javiera", wait_until="domcontentloaded")
     expect(page.locator(".js-studio")).to_be_visible()
-    expect(studio(page).get_by_role("heading", name="¿Para qué contratista necesitas documentos?", exact=True)).to_be_visible()
+    expect(studio(page).get_by_role("heading", name="Generar documentos", exact=True)).to_be_visible()
 
 
 def draft_row(page, marker):
@@ -727,7 +727,7 @@ def main():
             with page.expect_response(lambda r:r.request.method=="DELETE" and "/studio/dossiers/" in r.url) as removed_intake:
                 studio(page).get_by_role("button",name="Eliminar ingreso",exact=True).click()
             assert removed_intake.value.status==200,removed_intake.value.text()
-            expect(studio(page).get_by_role("heading",name="¿Para qué contratista necesitas documentos?",exact=True)).to_be_visible()
+            expect(studio(page).get_by_role("heading",name="Generar documentos",exact=True)).to_be_visible()
             call(context,base,LEGACY+"/dossiers/"+rec["id"],status=404)
             people=call(context,base,LEGACY+"/sources?site_id="+site["id"]+"&company_id="+rec["company_id"])["people"]
             assert not any(person["id"]==rec["person_id"] for person in people)

@@ -31,7 +31,7 @@ from .javiera_v166_models import (
 )
 from .models import User, utcnow
 from .ops_models import Contractor, ContractorWorksite, Worker, WorkerAssignment, Worksite
-from .security import administrator
+from .security import javiera_access
 
 router = APIRouter(prefix="/api/v1/javiera/v166", tags=["Javiera · Expedientes"])
 class Strict(BaseModel):
@@ -134,7 +134,7 @@ def _person_dict(row):
 
 @router.get("/sources")
 def sources(site_id: str = "", company_id: str = "", active_only: bool = False,
-            user: User = Depends(administrator), db: Session = Depends(get_db)):
+            user: User = Depends(javiera_access), db: Session = Depends(get_db)):
     from .javiera_contractor_induction_api import site_document_context
     site = by_org(db, Worksite, site_id, user.org_id) if site_id else None
     sites = db.scalars(select(Worksite).where(Worksite.org_id == user.org_id).order_by(Worksite.name)).all()
@@ -198,7 +198,7 @@ def sources(site_id: str = "", company_id: str = "", active_only: bool = False,
 
 
 @router.post("/companies")
-def save_company(payload: CompanyInput, user: User = Depends(administrator), db: Session = Depends(get_db)):
+def save_company(payload: CompanyInput, user: User = Depends(javiera_access), db: Session = Depends(get_db)):
     site = by_org(db, Worksite, payload.site_id, user.org_id)
     _safe_data(payload.details, 9000)
     if payload.active_only and payload.origin != "operational":
@@ -257,7 +257,7 @@ def save_company(payload: CompanyInput, user: User = Depends(administrator), db:
 
 
 @router.post("/people")
-def save_person(payload: PersonInput, user: User = Depends(administrator), db: Session = Depends(get_db)):
+def save_person(payload: PersonInput, user: User = Depends(javiera_access), db: Session = Depends(get_db)):
     company = _company(db, user, payload.company_id)
     _safe_data(payload.details, 9000)
     if payload.active_only and payload.origin != "operational":
@@ -344,7 +344,7 @@ class LocalIdentityCorrection(Strict):
 
 @router.patch("/companies/{ident}")
 def correct_company(ident: str, payload: LocalIdentityCorrection,
-                    user: User = Depends(administrator), db: Session = Depends(get_db)):
+                    user: User = Depends(javiera_access), db: Session = Depends(get_db)):
     """Only changes the private documentary copy, never the operational Contractor."""
     company = _company(db, user, ident)
     if payload.name is not None:
@@ -359,7 +359,7 @@ def correct_company(ident: str, payload: LocalIdentityCorrection,
 
 @router.patch("/people/{ident}")
 def correct_person(ident: str, payload: LocalIdentityCorrection,
-                   user: User = Depends(administrator), db: Session = Depends(get_db)):
+                   user: User = Depends(javiera_access), db: Session = Depends(get_db)):
     """Only changes the private documentary copy, never an operational Worker."""
     person = _person(db, user, ident)
     if payload.name is not None:
@@ -373,7 +373,7 @@ def correct_person(ident: str, payload: LocalIdentityCorrection,
 
 
 @router.post("/companies/{ident}/refresh-source")
-def refresh_company_source(ident: str, user: User = Depends(administrator),
+def refresh_company_source(ident: str, user: User = Depends(javiera_access),
                            db: Session = Depends(get_db)):
     """Explicitly refresh a documentary snapshot; never mutate operational records."""
     company = _company(db, user, ident)
@@ -393,7 +393,7 @@ def refresh_company_source(ident: str, user: User = Depends(administrator),
 
 
 @router.post("/people/{ident}/refresh-source")
-def refresh_person_source(ident: str, user: User = Depends(administrator),
+def refresh_person_source(ident: str, user: User = Depends(javiera_access),
                           db: Session = Depends(get_db)):
     """Refresh documentary copy of a corrected worker, preserving all issued PDFs."""
     person = _person(db, user, ident)
@@ -415,7 +415,7 @@ def refresh_person_source(ident: str, user: User = Depends(administrator),
 
 
 @router.post("/dossiers")
-def save_dossier(payload: DossierInput, user: User = Depends(administrator), db: Session = Depends(get_db)):
+def save_dossier(payload: DossierInput, user: User = Depends(javiera_access), db: Session = Depends(get_db)):
     _only_codes(payload.selected_codes)
     _safe_data({"shared": payload.shared, "document_data": payload.document_data})
     site = by_org(db, Worksite, payload.site_id, user.org_id)
@@ -498,7 +498,7 @@ def save_dossier(payload: DossierInput, user: User = Depends(administrator), db:
 
 
 @router.get("/dossiers")
-def dossiers(site_id: str = "", user: User = Depends(administrator), db: Session = Depends(get_db)):
+def dossiers(site_id: str = "", user: User = Depends(javiera_access), db: Session = Depends(get_db)):
     q = select(JavieraLocalDossier).where(JavieraLocalDossier.org_id == user.org_id)
     if site_id:
         by_org(db, Worksite, site_id, user.org_id)
@@ -509,7 +509,7 @@ def dossiers(site_id: str = "", user: User = Depends(administrator), db: Session
 
 @router.get("/dossiers/lookup")
 def lookup_dossier(site_id: str, company_id: str, person_id: str | None = None,
-                   user: User = Depends(administrator), db: Session = Depends(get_db)):
+                   user: User = Depends(javiera_access), db: Session = Depends(get_db)):
     """Read-only recovery of the last exact worker dossier for the guided UI.
 
     No automatic identity creation, no operational writes and no cross-site
@@ -550,7 +550,7 @@ def lookup_dossier(site_id: str, company_id: str, person_id: str | None = None,
 
 
 @router.get("/dossiers/{ident}")
-def get_dossier(ident: str, user: User = Depends(administrator), db: Session = Depends(get_db)):
+def get_dossier(ident: str, user: User = Depends(javiera_access), db: Session = Depends(get_db)):
     return _dossier_dict(_dossier(db, user, ident), db, user)
 
 
@@ -594,7 +594,7 @@ def _package_fingerprints(db, user, dossier_id, results):
 
 
 @router.get("/batches/{ident}/pdf")
-def batch_pdf(ident: str, user: User = Depends(administrator), db: Session = Depends(get_db)):
+def batch_pdf(ident: str, user: User = Depends(javiera_access), db: Session = Depends(get_db)):
     row = by_org(db, JavieraLocalBatch, ident, user.org_id)
     safe = (settings().document_dir / user.org_id / "javiera-v166").resolve()
     path = Path(row.storage_path).resolve() if row.storage_path else None
@@ -627,7 +627,7 @@ def batch_pdf(ident: str, user: User = Depends(administrator), db: Session = Dep
 
 
 @router.get("/issues/{ident}/pdf")
-def issued_pdf(ident: str, user: User = Depends(administrator), db: Session = Depends(get_db)):
+def issued_pdf(ident: str, user: User = Depends(javiera_access), db: Session = Depends(get_db)):
     row, path = _file(db, user, ident)
     if row.code == "irl" and (row.snapshot or {}).get("source") != "native":
         try:
@@ -639,31 +639,67 @@ def issued_pdf(ident: str, user: User = Depends(administrator), db: Session = De
                         content_disposition_type="inline", headers={"Cache-Control": "no-store"})
 
 
+def history_identity(snapshot: dict | None) -> dict:
+    """Identify the PDF from its immutable snapshot, never from the current worker profile."""
+    snapshot = snapshot if isinstance(snapshot, dict) else {}
+    content = snapshot.get("content") or {}
+    content = content if isinstance(content, dict) else {}
+    values = content.get("values") or {}
+    values = values if isinstance(values, dict) else {}
+    data = snapshot.get("data") or {}
+    data = data if isinstance(data, dict) else {}
+
+    def field(key: str) -> str:
+        section, name = key.split(".", 1)
+        nested = data.get(section)
+        value = values.get(key) or (nested.get(name) if isinstance(nested, dict) else "")
+        return value.strip() if isinstance(value, str) else ""
+
+    return {"person_name": field("worker.name"), "person_rut": field("worker.rut"),
+            "company_name": field("employer.name"), "company_rut": field("employer.rut"),
+            "site_name": field("site.name")}
+
+
 @router.get("/history")
-def history(dossier_id: str = "", user: User = Depends(administrator), db: Session = Depends(get_db)):
+def history(dossier_id: str = "", page: int = 1, user: User = Depends(javiera_access),
+            db: Session = Depends(get_db)):
+    if page < 1 or page > 100000:
+        raise HTTPException(422, "Página inválida")
+    size = 100
+    offset = (page - 1) * size
     query = select(JavieraLocalIssue).where(JavieraLocalIssue.org_id == user.org_id)
     batches = select(JavieraLocalBatch).where(JavieraLocalBatch.org_id == user.org_id)
     if dossier_id:
         _dossier(db, user, dossier_id)
         query = query.where(JavieraLocalIssue.dossier_id == dossier_id)
         batches = batches.where(JavieraLocalBatch.dossier_id == dossier_id)
-    issues = db.scalars(query.order_by(JavieraLocalIssue.issued_at.desc()).limit(300)).all()
-    groups = db.scalars(batches.order_by(JavieraLocalBatch.created_at.desc()).limit(120)).all()
-    legacy = db.scalars(select(JavieraIssue).where(
+    issues = db.scalars(query.order_by(JavieraLocalIssue.issued_at.desc(), JavieraLocalIssue.id.desc()).offset(offset).limit(size + 1)).all()
+    groups = db.scalars(batches.order_by(JavieraLocalBatch.created_at.desc(), JavieraLocalBatch.id.desc()).offset(offset).limit(size + 1)).all()
+    legacy = [] if dossier_id else db.scalars(select(JavieraIssue).where(
         JavieraIssue.org_id == user.org_id
-    ).order_by(JavieraIssue.issued_at.desc()).limit(200)).all()
-    return {"legacy_issues": [
+    ).order_by(JavieraIssue.issued_at.desc(), JavieraIssue.id.desc()).offset(offset).limit(size + 1)).all()
+    more = any(len(rows) > size for rows in (issues, groups, legacy))
+    issues, groups, legacy = issues[:size], groups[:size], legacy[:size]
+    first_ids = {b.id: next((r.get("id") for r in b.results if r.get("ok") and r.get("id")), None)
+                 for b in groups}
+    batch_issue_ids = {ident for ident in first_ids.values() if ident}
+    batch_issues = {i.id: i for i in db.scalars(select(JavieraLocalIssue).where(
+        JavieraLocalIssue.org_id == user.org_id, JavieraLocalIssue.id.in_(batch_issue_ids))).all()} if batch_issue_ids else {}
+    return {"has_more": more, "page": page, "legacy_issues": [
         {"id": item.id, "code": item.code, "issued_at": item.issued_at.isoformat(),
-         "sha256": item.sha256} for item in legacy
+         "sha256": item.sha256, **history_identity(item.snapshot)} for item in legacy
     ],
             "issues": [{"id": r.id, "dossier_id": r.dossier_id, "code": r.code,
                          "issued_at": r.issued_at.isoformat(), "sha256": r.sha256,
                          "template_revision": r.template_revision, "issued_by": r.issued_by,
-                         "reissue_reason": r.reissue_reason} for r in issues],
+                         "reissue_reason": r.reissue_reason, **history_identity(r.snapshot)} for r in issues],
             "batches": [{"id": b.id, "dossier_id": b.dossier_id,
                          "codes": b.codes, "results": b.results,
                          "created_at": b.created_at.isoformat(),
-                         "has_pdf": bool(b.storage_path)} for b in groups]}
+                         "has_pdf": bool(b.storage_path),
+                         **history_identity(batch_issues[first_ids[b.id]].snapshot
+                                            if first_ids[b.id] in batch_issues else None)} for b in groups]}
+
 
 def audit(db: Session, user: User, action: str, resource: str):
     db.add(AuditEvent(org_id=user.org_id, user_id=user.id,
@@ -682,7 +718,7 @@ archive = APIRouter(prefix="/api/v1/javiera")
 
 
 @archive.get("/issued/{issue_id}/pdf")
-def archived_pdf(issue_id: str, user: User = Depends(administrator), db: Session = Depends(get_db)):
+def archived_pdf(issue_id: str, user: User = Depends(javiera_access), db: Session = Depends(get_db)):
     item = by_org(db, JavieraIssue, issue_id, user.org_id)
     path = Path(item.storage_path)
     allowed = (settings().document_dir / user.org_id / "javiera").resolve()
@@ -721,14 +757,14 @@ def _availability(db, user, record, code, *, print_check=False):
 
 
 @router.get("/dossiers/{ident}/eligibility")
-def evaluate(ident: str, user: User = Depends(administrator), db: Session = Depends(get_db)):
+def evaluate(ident: str, user: User = Depends(javiera_access), db: Session = Depends(get_db)):
     record = _dossier(db, user, ident)
     return {"documents": [_availability(db, user, record, code) for code in record.selected_codes],
             "revision": record.revision}
 
 
 @router.post("/dossiers/{ident}/preflight")
-def preflight(ident: str, user: User = Depends(administrator), db: Session = Depends(get_db),
+def preflight(ident: str, user: User = Depends(javiera_access), db: Session = Depends(get_db),
               expected_revision: int | None = None, code: str | None = None):
     """Verify the actual PDF for each selected document before enabling actions."""
     record = _locked_dossier(db, user, ident)
@@ -750,7 +786,7 @@ def preflight(ident: str, user: User = Depends(administrator), db: Session = Dep
 
 @router.get("/dossiers/{ident}/quality-history")
 def quality_history(ident: str, limit: int = 20, offset: int = 0,
-                    user: User = Depends(administrator), db: Session = Depends(get_db)):
+                    user: User = Depends(javiera_access), db: Session = Depends(get_db)):
     record = _dossier(db, user, ident)
     if not 1 <= limit <= 100 or offset < 0:
         raise HTTPException(422, "Paginación inválida")
