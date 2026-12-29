@@ -5,7 +5,14 @@ umask 077
 root="$(mktemp -d)"
 sha="${GITHUB_SHA:?}"
 names=(backend frontend cpu-lora cpu-2b)
+probe_container=""
+probe_ref="galant-ci-rollback-probe-$$:original"
+probe_tag="galant-ci-rollback-probe-$$:snapshot"
 cleanup() {
+    if [[ -n "$probe_container" ]]; then
+        docker container rm "$probe_container" >/dev/null 2>&1 || true
+    fi
+    docker image rm "$probe_ref" "$probe_tag" >/dev/null 2>&1 || true
     for name in "${names[@]}"; do
         docker image rm "galant-ci-$name" "galant-candidate-$name:$sha" >/dev/null 2>&1 || true
     done
@@ -45,3 +52,16 @@ for name, group in ci.SERVICES.items():
         ci.inspect(ref, sha, images[name]["id"])
 print("GALANT_TRANSPORT=verified_4_archives_8_services")
 PY
+
+# Use the actual Docker daemon and snapshot function. The synthetic container
+# is created but never started; its original mutable image name moves to a
+# different image, so the rollback must preserve the container's actual ID.
+docker image tag "galant-candidate-backend:$sha" "$probe_ref"
+expected="$(docker image inspect --format '{{.Id}}' "$probe_ref")"
+probe_container="$(docker create --entrypoint /marker "$probe_ref")"
+docker image tag "galant-candidate-frontend:$sha" "$probe_ref"
+[[ "$(docker image inspect --format '{{.Id}}' "$probe_ref")" != "$expected" ]]
+source <(sed -n '/^snapshot_running_image() {/,/^# Capture the image actually running/p' scripts/update-preview.sh | sed '$d')
+snapshot_running_image synthetic "$probe_container" "$probe_tag"
+[[ "$(docker image inspect --format '{{.Id}}' "$probe_tag")" == "$expected" ]]
+echo "GALANT_ROLLBACK_IMAGE=verified_exact_running_image_after_mutable_tag_move"
