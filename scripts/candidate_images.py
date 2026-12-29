@@ -217,7 +217,10 @@ def prepare(sha, dest):
             ref = "galant-ci-" + name
             inspect(ref, sha, image["id"])
             target = "galant-candidate-" + name + ":" + sha
-            run("docker", "tag", image["id"], target)
+            # The freshly loaded name has already passed exact ID and SHA
+            # validation. Some daemon stores reject tagging by raw config ID;
+            # use the verified name, and independently verify the resulting tag.
+            run("docker", "tag", ref, target)
             inspect(target, sha, image["id"])
             services.update({service: {"image": target, "pull_policy": "never"}
                              for service in SERVICES[name]})

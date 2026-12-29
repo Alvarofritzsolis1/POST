@@ -198,6 +198,14 @@ printf '%s' "$2" > "$PROOF_RECORD"
                 ci.prepare(self.sha, dest)
                 self.assertEqual(len([c for c in docker.call_args_list if c.args[:2] == ("docker", "load")]), 4)
                 self.assertEqual(inspect.call_count, 8)
+                for name in ci.SERVICES:
+                    source = "galant-ci-" + name
+                    target = "galant-candidate-" + name + ":" + self.sha
+                    docker.assert_any_call("docker", "tag", source, target)
+                    inspect.assert_any_call(source, self.sha, self.image)
+                    inspect.assert_any_call(target, self.sha, self.image)
+                self.assertFalse(any(c.args[:3] == ("docker", "tag", self.image)
+                                     for c in docker.call_args_list))
                 services = json.loads(dest.read_text())["services"]
                 self.assertEqual(len(services), 8)
                 self.assertEqual(services["api"]["image"], "galant-candidate-backend:" + self.sha)
