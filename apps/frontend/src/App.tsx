@@ -1,3 +1,4 @@
+import "./javiera-account.css";
 import { lazy, Suspense, useCallback, useEffect, useState, useRef } from "react";
 import {
   Building2,
@@ -546,9 +547,9 @@ function App() {
   if (user.role === "admin" && !profile) return <StartupSplash />;
   if (user.role === "preventionist") {
     const allowed = (permission: string) => user.permissions?.includes(permission) === true;
-    return <main style={{maxWidth:1600,margin:"0 auto",padding:"18px"}}>
-      <div className="panel" style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,marginBottom:12,padding:"12px 16px"}}>
-        <div><strong>GALANT · Prevencionista</strong><div style={{fontSize:12,opacity:.75}}>{user.email}</div></div>
+    return <main className="javiera-account-shell">
+      <div className="javiera-account-bar">
+        <div className="javiera-account-identity"><span className="javiera-account-mark"><ShieldCheck size={19}/></span><div><strong>GALANT · Prevencionista</strong><small>{user.email}</small></div></div>
         <button type="button" onClick={()=>void logout()}>Cerrar sesión</button>
       </div>
       {allowed("javiera_view") ? <ErrorBoundary name="Proyecto JAVIERA"><Suspense fallback={<PageSkeleton title="Cargando Proyecto JAVIERA"/>}><Javiera canIssue={allowed("javiera_issue")} canFormats={allowed("javiera_formats")} allowWorksiteCreate={false} showReturn={false}/></Suspense></ErrorBoundary>:

@@ -1,0 +1,25 @@
+/* The preventionist has a dedicated, neutral shell; other GALANT roles remain unchanged. */
+body:has(.javiera-account-shell) { background: #f4f5f2; }
+.javiera-account-shell {
+  max-width: 1600px; margin: 0 auto; padding: 16px 18px;
+  color: #273a32; min-width: 0;
+}
+.javiera-account-bar {
+  display: flex; justify-content: space-between; align-items: center;
+  gap: 12px; margin-bottom: 12px; padding: 10px 16px;
+  border: 1px solid #d9e0da; border-radius: 12px; background: #fff;
+}
+.javiera-account-identity { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.javiera-account-identity strong { display: block; font-size: 14px; font-weight: 700; }
+.javiera-account-identity small { display: block; font-size: 11px; color: #59665f; margin-top: 2px; overflow-wrap: anywhere; }
+.javiera-account-mark { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 8px; color: #28584b; background: #edf2ee; flex: none; }
+.javiera-account-bar button { min-height: 38px; flex: none; color: #28584b; background: #fff; border: 1px solid #d9e0da; border-radius: 8px; font-size: 12px; }
+.javiera-account-bar button:hover { background: #edf2ee; }
+.javiera-account-bar button:focus-visible { outline: 2px solid #28584b; outline-offset: 2px; }
+@media (max-width: 560px) {
+  .javiera-account-shell { padding: 8px; }
+  .javiera-account-bar { padding: 9px; gap: 8px; }
+  .javiera-account-mark { display: none; }
+  .javiera-account-identity strong { font-size: 12px; }
+  .javiera-account-bar button { min-height: 44px; padding: 7px 9px; }
+}

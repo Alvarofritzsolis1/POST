@@ -64,6 +64,13 @@ def check(browser, base, output):
     for width in (1440, 390):
         second.set_viewport_size({"width": width, "height": 844})
         second.goto(base + "/proyecto-javiera?modo=simple", wait_until="domcontentloaded")
+        expect(studio(second).get_by_text("Creado por Control Contratistas", exact=True)).to_be_visible(timeout=15000)
+        hero = studio(second).locator(".jx-home-photo img")
+        expect(hero).to_be_visible()
+        second.wait_for_function("() => { const image = document.querySelector('.jx-home-photo img'); return image?.complete && image.naturalWidth > 0; }")
+        expect(studio(second).locator(".jx-start-card")).to_have_count(2)
+        assert_responsive(second, output, f"home-{width}")
+        second.screenshot(path=output / f"home-{width}.png", full_page=True)
         select_company(second, b)
         cards = studio(second).locator(".jx-document-list label")
         expect(cards).to_have_count(8, timeout=15000)
