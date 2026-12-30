@@ -603,9 +603,13 @@ jobs:
         run: |
           set -Eeuo pipefail
           docker pull ollama/ollama:latest & training=$!
-          COMPOSE_PARALLEL_LIMIT=1 docker compose -p galant-post-qa --env-file .env.qa -f docker-compose.preview.yml -f docker-compose.qa.yml up -d --no-build db api worker frontend proxy
+          COMPOSE_PARALLEL_LIMIT=1 docker compose -p galant-post-qa --env-file .env.qa -f docker-compose.preview.yml -f docker-compose.qa.yml up -d --no-build db api frontend proxy
           wait "$training"
           docker compose -p galant-post-qa --env-file .env.qa -f docker-compose.preview.yml -f docker-compose.qa.yml exec -T api python -m app.cli init-db
+          # The QA scheduler reads process_calendar on startup. Initialize
+          # and verify the schema before launching it, not concurrently.
+          docker compose -p galant-post-qa --env-file .env.qa -f docker-compose.preview.yml -f docker-compose.qa.yml exec -T api python -c "from sqlalchemy import inspect; from app.db import engine; assert inspect(engine).has_table('process_calendar')"
+          COMPOSE_PARALLEL_LIMIT=1 docker compose -p galant-post-qa --env-file .env.qa -f docker-compose.preview.yml -f docker-compose.qa.yml up -d --no-build worker
           docker compose -p galant-post-qa --env-file .env.qa -f docker-compose.preview.yml -f docker-compose.qa.yml exec -T api sh -c 'test -r /srv/app/main.py && test -r /srv/app/cli.py'
       - name: Verify private document storage as application user
         run: |
@@ -871,6 +875,14 @@ jobs:
           bash scripts/qa_recovery.sh
           export GALANT_NETWORK_QA_PASSWORD="$QA_SMOKE_PASSWORD"
           python3 scripts/qa_network_browser.py --url http://127.0.0.1:18612 --output "$RUNNER_TEMP/red-de-obras-browser" --verify-only
+      - name: Verify scheduler startup after schema initialization
+        run: |
+          set -Eeuo pipefail
+          docker compose -p galant-post-qa --env-file .env.qa -f docker-compose.preview.yml -f docker-compose.qa.yml logs --no-color worker > "$RUNNER_TEMP/qa-worker-startup.log"
+          if grep -qiE 'UndefinedTable|relation "process_calendar" does not exist' "$RUNNER_TEMP/qa-worker-startup.log"; then
+            echo "::error::The QA scheduler started without the required schema"
+            exit 1
+          fi
       - name: Collect QA diagnostics on failure
         if: failure()
         run: |

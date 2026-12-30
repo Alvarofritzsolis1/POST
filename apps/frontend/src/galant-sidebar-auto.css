@@ -9,9 +9,20 @@
     transition: box-shadow 180ms ease !important;
     will-change: auto;
   }
+  /* Desktop width and offset must change together. The JS touch-mode
+     class can still be present for one frame after a viewport resize. */
+  .platform .main {
+    margin-left: 250px !important;
+    width: calc(100% - 250px);
+    max-width: calc(100% - 250px);
+    min-width: 0;
+    transition: none !important;
+  }
   .platform.sidebar-collapsed .main,
   .platform.sidebar-collapsed.galant-sidebar-peek .main {
     margin-left: 66px !important;
+    width: calc(100% - 66px);
+    max-width: calc(100% - 66px);
     transition: none !important;
   }
   .platform.sidebar-collapsed.galant-sidebar-peek .sidebar {
