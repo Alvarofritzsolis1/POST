@@ -180,9 +180,22 @@ def check(browser, base, output):
         assert sum("Identifica los procedimientos entregados por el contratista antes de firmar" in t for t in texts)==2
         assert sum("DPR-IRL-03" in t and "Antecedentes de la faena" not in t for t in texts)==2
         assert not dialogs, dialogs
+    # Large batches collapse this list by default; open it like a real user.
+    individual_list = batch.locator("details.jx-download-list").filter(
+        has_text="Descargar documentos individuales (8)"
+    )
+    expect(individual_list).to_have_count(1)
+    summary = individual_list.locator("summary")
+    expect(summary).to_be_visible()
+    individual_button = individual_list.get_by_role("button").first
+    if not individual_button.is_visible():
+        summary.click()
+    expect(individual_button).to_be_visible()
+    expect(individual_button).to_be_enabled()
     with second.expect_download(timeout=60000) as individual:
-        batch.locator(".jx-download-list button").first.click()
+        individual_button.click()
     assert Path(individual.value.path()).read_bytes().startswith(b"%PDF")
+    assert not dialogs, dialogs
     for width in (390, 320, 1440):
         second.set_viewport_size({"width": width, "height": 844})
         assert_responsive(second, output, f"download-{width}")

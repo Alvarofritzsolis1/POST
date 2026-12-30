@@ -28,7 +28,10 @@ def test_emergency_reused_between_roles_only_same_front(env):
     irl = client.post(path, headers=headers, json={"code": "irl", "role": "ELECTRICO", "guided": True}).json()
     assert irl["content"]["values"]["event.emergency_plan"].startswith("Plan de prueba")
     assert "event.emergency_plan" not in irl["status"]["missing_fields"]
-    assert "event.hds_reference" in irl["status"]["missing_fields"]
+    # Optional does not mean verified: do not borrow HDS data from another role.
+    assert not irl["content"]["values"].get("event.hds_reference")
+    assert "event.hds_reference" not in irl["status"]["missing_fields"]
+    assert any("no acreditación de verificación" in w for w in irl["status"]["warnings"])
     with sessions.begin() as db:
         company = db.get(JavieraLocalCompany, firm["id"])
         company.details = {"javiera_prevention_profiles": {
@@ -36,7 +39,9 @@ def test_emergency_reused_between_roles_only_same_front(env):
             "CERAMISTA": {"event.work_front": dossier["site_name"], "event.emergency_plan": "Plan B"},
         }}
     irl = client.post(path, headers=headers, json={"code": "irl", "role": "ELECTRICO", "guided": True}).json()
-    assert "event.emergency_plan" in irl["status"]["missing_fields"]
+    # Conflicting plans cannot be reused and do not block preparation of a paper IRL.
+    assert not irl["content"]["values"].get("event.emergency_plan")
+    assert "event.emergency_plan" not in irl["status"]["missing_fields"]
 
 
 def test_annex_uses_only_unique_exact_archived_contract(env):
