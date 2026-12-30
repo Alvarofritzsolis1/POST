@@ -317,6 +317,9 @@ class InductionInput(BaseModel):
     email: str = Field(min_length=3, max_length=180)
     phone: str = Field(min_length=5, max_length=35)
     specialty: str = Field(min_length=2, max_length=180)
+    # Shared defaults include this regulation-only data. Accept it for
+    # backwards-compatible round trips; the induction master remains untouched.
+    administrator: str = Field(default="", max_length=240)
     contract_start_date: date | None = None
     special_representative: Literal["same", "different", "manual"] = "manual"
     special_name: str = Field(default="", max_length=180)

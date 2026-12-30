@@ -80,3 +80,17 @@ def test_annex_uses_only_unique_exact_archived_contract(env):
     assert values["contract.original_ref"].endswith(folio)
     assert values["contract.origin"] == dossier["site_name"]+" · Dirección de origen QA"
     assert values["contract.transfer_date"] == today.isoformat()
+
+
+def test_declaration_prefills_purpose_not_period_or_evidence(env):
+    client, _ = env
+    headers = login(client, "a@example.cl")
+    firm, _, _, payload = setup_dossier(client, headers)
+    target = client.post(BASE+"/dossiers",headers=headers,json={
+        "site_id":payload["site_id"],"company_id":firm["id"],
+        "relationship":"contractor","selected_codes":["sworn_declaration"]}).json()
+    draft = client.post(STUDIO+"/dossiers/"+target["id"]+"/drafts",headers=headers,
+                        json={"code":"sworn_declaration","guided":True}).json()
+    assert draft["content"]["values"]["contract.declaration_reason"]
+    assert {"extra.declaration_period","event.declaration_evidence"} <= set(draft["status"]["missing_fields"])
+    assert not draft["status"]["can_issue"]
