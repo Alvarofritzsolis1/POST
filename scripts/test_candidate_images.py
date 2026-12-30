@@ -165,6 +165,7 @@ printf '%s' "$2" > "$PROOF_RECORD"
                        GITHUB_REPOSITORY=ci.OWNER + "/POST", GITHUB_EVENT_NAME="workflow_dispatch",
                        RUNNER_TEMP=tmp, GITHUB_OUTPUT=str(out))
             with patch.dict(os.environ, env), patch.object(ci, "inspect"), \
+                    patch.object(ci, "candidate_archive_config", return_value=self.image), \
                     patch.object(ci, "get_package", side_effect=lambda name: self.package(name, "public")), \
                     patch.object(ci, "run") as docker:
                 ci.promote(self.sha)
@@ -230,8 +231,9 @@ printf '%s' "$2" > "$PROOF_RECORD"
                 self.assertEqual(result.returncode, exit_code, result.stderr)
                 self.assertFalse(Path(tmp).exists())
 
+    @patch.object(ci, "image_config_matches", return_value=False)
     @patch.object(ci, "run")
-    def test_pull_and_refuse_substitution(self, run):
+    def test_pull_and_refuse_substitution(self, run, config_match):
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, GALANT_IMAGE_MANIFEST=self.encode(), GALANT_REGISTRY_CONFIG="/tmp/isolated-ghcr"):
             dest = Path(folder) / "candidate.json"
             def inspect(image):
@@ -251,3 +253,44 @@ printf '%s' "$2" > "$PROOF_RECORD"
             for spec in services.values():
                 self.assertTrue(spec["image"].endswith("@" + self.digest))
                 self.assertEqual(spec["pull_policy"], "never")
+
+class CrossStoreCandidateIdentity(unittest.TestCase):
+    @patch.object(ci, "image_config_matches", return_value=False)
+    @patch.object(ci, "manifest_config_matches")
+    @patch.object(ci, "run")
+    def test_containerd_descriptor_maps_to_ci_config(self, run, match, config_match):
+        sha="c"*40
+        expected="sha256:"+"1"*64
+        descriptor="sha256:"+"2"*64
+        index="sha256:"+"3"*64
+        run.return_value=json.dumps([{"Id":index,"Descriptor":{"digest":descriptor},
+                                     "Config":{"Labels":{"org.opencontainers.image.revision":sha}}}])
+        match.return_value=True
+        ci.inspect("local",sha,expected)
+        match.assert_called_once_with(descriptor,expected,sha,allow_index=True)
+        match.return_value=False
+        with self.assertRaises(ValueError):
+            ci.inspect("local",sha,expected)
+
+    @patch.object(ci, "manifest_config_matches")
+    @patch.object(ci, "run")
+    def test_running_container_descriptor_is_verified(self, run, match):
+        sha="c"*40
+        config="sha256:"+"1"*64
+        descriptor="sha256:"+"2"*64
+        index="sha256:"+"3"*64
+        images={name:{"id":config,"archive_sha256":"sha256:"+"4"*64} for name in ci.SERVICES}
+        manifest=base64.b64encode(json.dumps({"sha":sha,"transport":"ssh","images":images}).encode()).decode()
+        def fake(*a):
+            if "ps" in a:return "container"
+            if "{{.Image}}" in a:return index
+            if any("ImageManifestDescriptor" in part for part in a):return descriptor
+            raise AssertionError(a)
+        run.side_effect=fake
+        match.return_value=True
+        with patch.dict(os.environ,{"GALANT_IMAGE_MANIFEST":manifest},clear=True):
+            ci.verify(sha,"compose")
+            self.assertEqual(match.call_count,8)
+            match.return_value=False
+            with self.assertRaises(ValueError):
+                ci.verify(sha,"compose")

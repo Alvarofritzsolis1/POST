@@ -30,3 +30,35 @@ En **GALANT - Desplegar VPS (un clic)**, ejecuta el workflow sobre `main` con `s
 El alcance comprueba las diferencias contra la revisión instalada y rechaza cambios ajenos a Javiera, salvo los archivos del procedimiento de publicación.
 
 Confirma `JAVIERA_RELEASE_SCOPE=verified` y el SHA del workflow en `/api/v1/health`. Para comprobar el editor en producción, usa un expediente autorizado en vista previa. Confirma que el campo vacío aparece identificado y que el PDF queda bloqueado hasta completarlo. Con el expediente completo, registra el tiempo de cada una de las diez vistas previas y revisa páginas, contenido y formato frente al libro autorizado.
+
+
+## Compatibilidad y recuperación del VPS
+
+Los supervisores automáticos y perfiles manuales deben usar nombres de imagen distintos.
+La identidad exacta de todos los servicios en ejecución se comprueba incluso en
+mantenimiento local. El rollout de Actions usa las imágenes validadas de CI y nunca
+reconstruye una candidata. No se puede tratar una etiqueta mutable como respaldo.
+
+Para VPS con una imagen huérfana, el preflight intenta primero las referencias locales
+verificables y el digest previo inmutable. También puede recuperar un archivo de
+rollback previamente verificado y almacenado fuera de Docker, o recuperar únicamente
+los blobs locales de una imagen (config, manifiesto y capas con digest y tamaño exactos)
+en un archivo OCI/Docker; no exporta el filesystem de contenedores ni datos de usuarios.
+La carga debe volver a demostrar la misma identidad antes de cambiar servicios.
+Si faltan los blobs o no se puede probar su identidad, la publicación se detiene.
+
+La transferencia SSH conserva las cuatro imágenes de CI en
+`/var/lib/galant-rollback-images/<commit>`, directorio privado del operador y manifiesto
+que liga revisión, ID y SHA-256 de cada archivo. La generación es atómica y se comprueba
+antes de detener escritores. Si no hay espacio suficiente, se cancela sin tocar servicios.
+Cuando el deployment verifica la revisión exacta y todas las pruebas de producción,
+se retienen las generaciones nueva/anterior y las usadas realmente por los contenedores;
+la retención afecta exclusivamente archivos de imágenes reconocidos en ese directorio,
+jamás volúmenes, respaldos de base de datos, datos privados u otros archivos del VPS.
+La ruta del registro sigue usando digest privado inmutable y credencial temporal.
+
+La identidad de promoción es el digest SHA-256 de los bytes de configuración del
+archivo probado, no el ID local de un índice de Docker. Si una importación OCI
+asigna un índice distinto, se demuestra la misma configuración y revisión mediante
+el manifiesto local o el flujo de `docker image save` de la imagen identificada;
+no se exportan contenedores ni volúmenes. Un archivo ambiguo se rechaza.
