@@ -770,6 +770,7 @@ def main():
             studio(page).get_by_label("Obra",exact=True).select_option(site["id"])
             studio(page).get_by_placeholder("Buscar razón social o RUT").fill("QA STUDIO WIZARD EMPRESA "+suffix)
             studio(page).locator(".jx-company-row").filter(has_text="QA STUDIO WIZARD EMPRESA "+suffix).click()
+            studio(page).get_by_role("button",name="Edición individual avanzada (compatibilidad)").click()
             studio(page).locator(".jx-document-list label").filter(has=page.get_by_text("Información de riesgos laborales",exact=True)).locator("input[type=checkbox]").check()
             studio(page).get_by_role("button",name="Continuar",exact=True).click()
             worker_name="QA IRL AUTO "+suffix

@@ -33,13 +33,17 @@ from .ops_models import Worksite, Contractor, ContractorWorksite, WorkerAssignme
 from .platform_models import ContractorDetails
 from .control_models import ContractRegister
 from .security import javiera_access, javiera_catalog_reader
+from .javiera_document_scope import draft_scope, private_scope
 
 router = APIRouter(prefix="/api/v1/javiera/studio", tags=["Javiera centro nativo"])
 router.include_router(contractor_induction_router)
 
 
 def owned(db, cls, ident, user):
-    row = db.scalar(select(cls).where(cls.id == ident, cls.org_id == user.org_id))
+    query = select(cls).where(cls.id == ident, cls.org_id == user.org_id)
+    if cls is JavieraStudioDraft:
+        query = query.where(draft_scope(user))
+    row = db.scalar(query)
     if row is None:
         raise HTTPException(404, "Registro no encontrado")
     return row
@@ -197,7 +201,7 @@ def linked_pts_fields(issue, receipt, *, company_scope=False):
     return dict(zip(PTS_RECEIPT_DERIVED, (values["event.pts_code"], values["event.pts_version"], source["title"])))
 
 
-def eligible_pts(db, dossier):
+def eligible_pts(db, dossier, user):
     """Company PTS are scoped to the exact organization, contractor and worksite.
     Historical individual PTS remain visible only to their original dossier.
     """
@@ -208,17 +212,17 @@ def eligible_pts(db, dossier):
         JavieraLocalDossier.org_id == dossier.org_id,
         JavieraLocalDossier.company_id == dossier.company_id,
         JavieraLocalDossier.site_id == dossier.site_id,
-        JavieraLocalIssue.code == "pts",
+        JavieraLocalIssue.code == "pts", private_scope(user, JavieraLocalIssue.issued_by),
         (JavieraLocalDossier.person_id.is_(None) | (JavieraLocalDossier.id == dossier.id)),
     )
 
 
-def pts_receipt_values(db, org_id, dossier_id, content):
+def pts_receipt_values(db, user, dossier_id, content):
     folio = content.values.get("event.pts_folio", "").strip()
     dossier = db.get(JavieraLocalDossier, dossier_id)
-    match = db.execute(eligible_pts(db, dossier).where(
+    match = db.execute(eligible_pts(db, dossier, user).where(
         JavieraLocalIssue.id == folio
-    )).first() if dossier and dossier.org_id == org_id else None
+    )).first() if dossier and dossier.org_id == user.org_id else None
     issue, person_id = match if match else (None, None)
     derived = linked_pts_fields(issue, content.values, company_scope=person_id is None)
     if derived is None:
@@ -517,7 +521,7 @@ def get_catalog(user: User = Depends(javiera_catalog_reader), db: Session = Depe
 @router.get("/dossiers/{ident}/issued-pts")
 def issued_pts(ident: str, details: bool = False, user: User = Depends(javiera_access), db: Session = Depends(get_db)):
     dossier = owned(db, JavieraLocalDossier, ident, user)
-    issues = db.execute(eligible_pts(db, dossier).order_by(
+    issues = db.execute(eligible_pts(db, dossier, user).order_by(
         JavieraLocalIssue.issued_at.desc(), JavieraLocalIssue.id.desc()))
     result = []
     for issue, _ in issues:
@@ -539,12 +543,12 @@ def get_drafts(ident: str, user: User = Depends(javiera_access), db: Session = D
                offset: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=100)):
     owned(db, JavieraLocalDossier, ident, user)
     rows = db.scalars(select(JavieraStudioDraft).where(
-        JavieraStudioDraft.org_id == user.org_id, JavieraStudioDraft.dossier_id == ident
+        JavieraStudioDraft.org_id == user.org_id, JavieraStudioDraft.dossier_id == ident, draft_scope(user)
     ).order_by(JavieraStudioDraft.updated_at.desc(), JavieraStudioDraft.id.desc())
       .offset(offset).limit(limit)).all()
     issued_draft_ids = {
         (issue.snapshot or {}).get("draft") for issue in db.scalars(select(JavieraLocalIssue).where(
-            JavieraLocalIssue.org_id == user.org_id, JavieraLocalIssue.dossier_id == ident))
+            JavieraLocalIssue.org_id == user.org_id, JavieraLocalIssue.dossier_id == ident, private_scope(user, JavieraLocalIssue.issued_by)))
     }
     result = []
     for row in rows:
@@ -554,16 +558,16 @@ def get_drafts(ident: str, user: User = Depends(javiera_access), db: Session = D
     return result
 
 
-def guided_document_links(db, dossier, code, values):
+def guided_document_links(db, dossier, code, values, user):
     if code not in {"pts_receipt", "transfer_addendum", "extension_addendum"}:
         return
     source_code = "pts" if code == "pts_receipt" else "labor_contract"
     if code == "pts_receipt":
-        issues = db.execute(eligible_pts(db, dossier))
+        issues = db.execute(eligible_pts(db, dossier, user))
     else:
         issues = ((issue, dossier.person_id) for issue in db.scalars(select(JavieraLocalIssue).where(
             JavieraLocalIssue.org_id == dossier.org_id, JavieraLocalIssue.dossier_id == dossier.id,
-            JavieraLocalIssue.code == source_code,
+            JavieraLocalIssue.code == source_code, private_scope(user, JavieraLocalIssue.issued_by),
         )))
     matches = []
     for issue, person_id in issues:
@@ -588,7 +592,7 @@ def guided_document_links(db, dossier, code, values):
                 values[key] = value
 
 
-def guided_defaults(db, dossier, code, content):
+def guided_defaults(db, dossier, code, content, user):
     """Reuse only stable fields. Never infer an attendance, receipt or signature."""
     today = datetime.now(ZoneInfo("America/Santiago")).date().isoformat()
     values = content.values
@@ -608,7 +612,7 @@ def guided_defaults(db, dossier, code, content):
     if code == "pts_receipt":
         for key in ("event.pts_folio", *PTS_RECEIPT_DERIVED):
             values[key] = ""
-    guided_document_links(db, dossier, code, values)
+    guided_document_links(db, dossier, code, values, user)
     if code == "ppe_delivery":
         for key in ("event.epp_reason", "event.epp_specs", "event.epp_delivered_by"):
             values[key] = ""
@@ -681,7 +685,7 @@ def guided_defaults(db, dossier, code, content):
         prior = db.scalars(select(JavieraStudioDraft.content).join(JavieraLocalDossier).where(
             JavieraStudioDraft.org_id == dossier.org_id, JavieraLocalDossier.org_id == dossier.org_id,
             JavieraLocalDossier.site_id == dossier.site_id, scope_filter,
-            JavieraStudioDraft.revision > 1,
+            JavieraStudioDraft.revision > 1, draft_scope(user),
         ).order_by(JavieraStudioDraft.updated_at.desc()).limit(20))
         for draft in prior:
             for key in tuple(pending):
@@ -748,7 +752,7 @@ def bulk_common(ident: str, payload: BulkCommonInput,
         raise HTTPException(422, "No repitas un documento en la selección.")
     rows = {row.id: row for row in db.scalars(select(JavieraStudioDraft).where(
         JavieraStudioDraft.org_id == user.org_id, JavieraStudioDraft.dossier_id == dossier.id,
-        JavieraStudioDraft.id.in_(list(revisions))).order_by(JavieraStudioDraft.id).with_for_update())}
+        JavieraStudioDraft.id.in_(list(revisions)), draft_scope(user)).order_by(JavieraStudioDraft.id).with_for_update())}
     if set(rows) != set(revisions):
         raise HTTPException(404, "Un documento no pertenece al expediente.")
     if any(row.revision != revisions[ident] for ident, row in rows.items()):
@@ -840,7 +844,7 @@ def save_document_defaults(ident: str, payload: PreventionContextInput,
 def save_prevention_context(ident: str, payload: PreventionContextInput,
                             user: User = Depends(javiera_access), db: Session = Depends(get_db)):
     draft = db.scalar(select(JavieraStudioDraft).where(
-        JavieraStudioDraft.id == ident, JavieraStudioDraft.org_id == user.org_id
+        JavieraStudioDraft.id == ident, JavieraStudioDraft.org_id == user.org_id, draft_scope(user)
     ).with_for_update().execution_options(populate_existing=True))
     if draft is None:
         raise HTTPException(404, "Borrador no encontrado")
@@ -914,7 +918,7 @@ def delete_draft(ident: str, expected_revision: int = Query(..., ge=1),
     row = owned(db, JavieraStudioDraft, ident, user)
     locked_dossier(db, user, row.dossier_id)
     row = db.scalar(select(JavieraStudioDraft).where(
-        JavieraStudioDraft.id == ident, JavieraStudioDraft.org_id == user.org_id
+        JavieraStudioDraft.id == ident, JavieraStudioDraft.org_id == user.org_id, draft_scope(user)
     ).with_for_update().execution_options(populate_existing=True))
     if row is None:
         raise HTTPException(404, "Borrador no encontrado")
@@ -936,6 +940,8 @@ def delete_dossier(ident: str, expected_revision: int = Query(..., ge=1),
     dossier = locked_dossier(db, user, ident)
     if dossier.revision != expected_revision:
         raise HTTPException(409, "El ingreso cambió. Recarga antes de eliminar.")
+    if user.role != "admin":
+        raise HTTPException(403, "Solo administración puede eliminar un expediente compartido. Elimina tus propios borradores individualmente.")
     # Do not erase immutable issues, packages, quality history or operational identities.
     for model in (JavieraLocalIssue, JavieraLocalBatch, JavieraQualityCheck):
         if db.scalar(select(model.id).where(model.org_id == user.org_id,
@@ -1005,7 +1011,7 @@ def create(ident: str, payload: CreateDraft, user: User = Depends(javiera_access
         else:
             content = initial(payload.code, data, payload.activity)
         if payload.guided:
-            guided_defaults(db, dossier, payload.code, content)
+            guided_defaults(db, dossier, payload.code, content, user)
             provenance["guided"] = True
         # JAVIERA's native workflow is self-contained: no Excel upload,
         # workbook service, LibreOffice or private file is needed to prepare drafts.
@@ -1099,7 +1105,7 @@ def create(ident: str, payload: CreateDraft, user: User = Depends(javiera_access
 @router.put("/drafts/{ident}")
 def save(ident: str, payload: UpdateDraft, user: User = Depends(javiera_access), db: Session = Depends(get_db)):
     row = db.scalar(select(JavieraStudioDraft).where(
-        JavieraStudioDraft.id == ident, JavieraStudioDraft.org_id == user.org_id
+        JavieraStudioDraft.id == ident, JavieraStudioDraft.org_id == user.org_id, draft_scope(user)
     ).with_for_update())
     if row is None:
         raise HTTPException(404, "Borrador no encontrado")
@@ -1121,7 +1127,7 @@ def save(ident: str, payload: UpdateDraft, user: User = Depends(javiera_access),
         for key in PTS_RECEIPT_DERIVED:
             payload.content.values.pop(key, None)
         if payload.content.values.get("event.pts_folio", "").strip():
-            payload.content.values.update(pts_receipt_values(db, user.org_id, dossier.id, payload.content))
+            payload.content.values.update(pts_receipt_values(db, user, dossier.id, payload.content))
     row.content = payload.content.model_dump()
     row.revision += 1
     row.updated_by, row.updated_at = user.id, utcnow()

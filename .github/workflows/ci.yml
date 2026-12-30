@@ -353,6 +353,7 @@ jobs:
           tests/test_javiera_registered_flow.py::test_prevention_context_reuse_is_explicit_and_does_not_copy_event_facts
           tests/test_javiera_studio_api.py::test_irl_automated_context_and_documentary_delete
           tests/test_javiera_company_pts_batch.py
+          tests/test_javiera_document_privacy.py
       - name: Verificar IRL completo — 13 riesgos, cinco imágenes y HTML aprobado
         run: python -m pytest -q tests/test_javiera_irl_pdf_a4_source.py
       - name: QA inventario de fórmulas y comparador documental (fuentes sintéticas)

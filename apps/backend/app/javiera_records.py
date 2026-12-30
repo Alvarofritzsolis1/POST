@@ -25,6 +25,7 @@ from .javiera_filenames import snapshot_filename, inline_disposition
 from .javiera_models import JavieraIssue, JavieraDossier
 from .models import AuditEvent
 from .db import get_db
+from .javiera_document_scope import author_allowed, draft_scope, private_scope
 from .javiera_v166_models import (
     JavieraLocalCompany, JavieraLocalPerson, JavieraLocalDossier,
     JavieraLocalIssue, JavieraLocalBatch, JavieraQualityCheck,
@@ -556,6 +557,8 @@ def get_dossier(ident: str, user: User = Depends(javiera_access), db: Session = 
 
 def _file(db, user, ident):
     row = by_org(db, JavieraLocalIssue, ident, user.org_id)
+    if not author_allowed(user, row.issued_by):
+        raise HTTPException(404, "Registro no encontrado")
     safe = (settings().document_dir / user.org_id / "javiera-v166").resolve()
     path = Path(row.storage_path).resolve()
     if not path.is_relative_to(safe) or not path.is_file():
@@ -593,9 +596,26 @@ def _package_fingerprints(db, user, dossier_id, results):
     return expected
 
 
+def _batch_allowed(db, user, row):
+    if user.role == "admin":
+        return True
+    if row.created_by != user.id:
+        return False
+    ids = {r.get("id") for r in row.results if r.get("ok")}
+    if not ids:
+        return False
+    allowed = set(db.scalars(select(JavieraLocalIssue.id).where(
+        JavieraLocalIssue.org_id == user.org_id, JavieraLocalIssue.dossier_id == row.dossier_id,
+        JavieraLocalIssue.issued_by == user.id, JavieraLocalIssue.id.in_(ids)
+    )))
+    return ids == allowed
+
+
 @router.get("/batches/{ident}/pdf")
 def batch_pdf(ident: str, user: User = Depends(javiera_access), db: Session = Depends(get_db)):
     row = by_org(db, JavieraLocalBatch, ident, user.org_id)
+    if not _batch_allowed(db, user, row):
+        raise HTTPException(404, "Registro no encontrado")
     safe = (settings().document_dir / user.org_id / "javiera-v166").resolve()
     path = Path(row.storage_path).resolve() if row.storage_path else None
     if not path or not path.is_relative_to(safe) or not path.is_file():
@@ -667,8 +687,8 @@ def history(dossier_id: str = "", page: int = 1, user: User = Depends(javiera_ac
         raise HTTPException(422, "Página inválida")
     size = 100
     offset = (page - 1) * size
-    query = select(JavieraLocalIssue).where(JavieraLocalIssue.org_id == user.org_id)
-    batches = select(JavieraLocalBatch).where(JavieraLocalBatch.org_id == user.org_id)
+    query = select(JavieraLocalIssue).where(JavieraLocalIssue.org_id == user.org_id, private_scope(user, JavieraLocalIssue.issued_by))
+    batches = select(JavieraLocalBatch).where(JavieraLocalBatch.org_id == user.org_id, private_scope(user, JavieraLocalBatch.created_by))
     if dossier_id:
         _dossier(db, user, dossier_id)
         query = query.where(JavieraLocalIssue.dossier_id == dossier_id)
@@ -676,27 +696,36 @@ def history(dossier_id: str = "", page: int = 1, user: User = Depends(javiera_ac
     issues = db.scalars(query.order_by(JavieraLocalIssue.issued_at.desc(), JavieraLocalIssue.id.desc()).offset(offset).limit(size + 1)).all()
     groups = db.scalars(batches.order_by(JavieraLocalBatch.created_at.desc(), JavieraLocalBatch.id.desc()).offset(offset).limit(size + 1)).all()
     legacy = [] if dossier_id else db.scalars(select(JavieraIssue).where(
-        JavieraIssue.org_id == user.org_id
+        JavieraIssue.org_id == user.org_id, private_scope(user, JavieraIssue.issued_by)
     ).order_by(JavieraIssue.issued_at.desc(), JavieraIssue.id.desc()).offset(offset).limit(size + 1)).all()
     more = any(len(rows) > size for rows in (issues, groups, legacy))
     issues, groups, legacy = issues[:size], groups[:size], legacy[:size]
+    groups = [b for b in groups if _batch_allowed(db, user, b)]
+    actor_ids = {r.issued_by for r in [*issues, *legacy]} | {b.created_by for b in groups}
+    actors = {u.id: u.email for u in db.scalars(select(User).where(
+        User.org_id == user.org_id, User.id.in_(actor_ids)
+    ))} if actor_ids and user.role == "admin" else {}
+
+    def actor(ident):
+        return {"issued_by": ident, "issued_by_name": actors.get(ident, "")}
+
     first_ids = {b.id: next((r.get("id") for r in b.results if r.get("ok") and r.get("id")), None)
                  for b in groups}
     batch_issue_ids = {ident for ident in first_ids.values() if ident}
     batch_issues = {i.id: i for i in db.scalars(select(JavieraLocalIssue).where(
         JavieraLocalIssue.org_id == user.org_id, JavieraLocalIssue.id.in_(batch_issue_ids))).all()} if batch_issue_ids else {}
-    return {"has_more": more, "page": page, "legacy_issues": [
+    return {"scope": "all" if user.role == "admin" else "mine", "has_more": more, "page": page, "legacy_issues": [
         {"id": item.id, "code": item.code, "issued_at": item.issued_at.isoformat(),
-         "sha256": item.sha256, **history_identity(item.snapshot)} for item in legacy
+         "sha256": item.sha256, **actor(item.issued_by), **history_identity(item.snapshot)} for item in legacy
     ],
             "issues": [{"id": r.id, "dossier_id": r.dossier_id, "code": r.code,
                          "issued_at": r.issued_at.isoformat(), "sha256": r.sha256,
-                         "template_revision": r.template_revision, "issued_by": r.issued_by,
+                         "template_revision": r.template_revision, **actor(r.issued_by),
                          "reissue_reason": r.reissue_reason, **history_identity(r.snapshot)} for r in issues],
             "batches": [{"id": b.id, "dossier_id": b.dossier_id,
                          "codes": b.codes, "results": b.results,
                          "created_at": b.created_at.isoformat(),
-                         "has_pdf": bool(b.storage_path),
+                         "has_pdf": bool(b.storage_path), **actor(b.created_by),
                          **history_identity(batch_issues[first_ids[b.id]].snapshot
                                             if first_ids[b.id] in batch_issues else None)} for b in groups]}
 
@@ -720,6 +749,8 @@ archive = APIRouter(prefix="/api/v1/javiera")
 @archive.get("/issued/{issue_id}/pdf")
 def archived_pdf(issue_id: str, user: User = Depends(javiera_access), db: Session = Depends(get_db)):
     item = by_org(db, JavieraIssue, issue_id, user.org_id)
+    if not author_allowed(user, item.issued_by):
+        raise HTTPException(404, "Registro no encontrado")
     path = Path(item.storage_path)
     allowed = (settings().document_dir / user.org_id / "javiera").resolve()
     if not path.resolve().is_relative_to(allowed) or not path.is_file():
@@ -736,7 +767,7 @@ def _availability(db, user, record, code, *, print_check=False):
 
     draft = db.scalar(select(JavieraStudioDraft).where(
         JavieraStudioDraft.org_id == user.org_id, JavieraStudioDraft.dossier_id == record.id,
-        JavieraStudioDraft.code == code).order_by(JavieraStudioDraft.updated_at.desc(), JavieraStudioDraft.id.desc()))
+        JavieraStudioDraft.code == code, draft_scope(user)).order_by(JavieraStudioDraft.updated_at.desc(), JavieraStudioDraft.id.desc()))
     item = {"code": code, "can_issue": False, "can_preview": False}
     if not draft:
         item["reason"] = ("Falta documentar la ausencia de trabajadores." if code == "sworn_declaration"
@@ -791,11 +822,13 @@ def quality_history(ident: str, limit: int = 20, offset: int = 0,
     if not 1 <= limit <= 100 or offset < 0:
         raise HTTPException(422, "Paginación inválida")
     checks = db.scalars(select(JavieraQualityCheck).where(
-        JavieraQualityCheck.org_id == user.org_id, JavieraQualityCheck.dossier_id == record.id
+        JavieraQualityCheck.org_id == user.org_id, JavieraQualityCheck.dossier_id == record.id,
+        private_scope(user, JavieraQualityCheck.checked_by)
     ).order_by(JavieraQualityCheck.created_at.desc(), JavieraQualityCheck.id.desc())
       .limit(limit).offset(offset)).all()
     return {"checks": [{"id": item.id, "revision": item.dossier_revision,
                          "created_at": item.created_at.replace(tzinfo=item.created_at.tzinfo or timezone.utc).isoformat(),
                          "documents": item.documents}
                         for item in checks]}
+
 

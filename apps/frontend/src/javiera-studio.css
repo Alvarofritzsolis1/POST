@@ -260,3 +260,17 @@
 .jx-legacy-toggle{display:flex;justify-content:flex-end;margin:-3px 0 6px}
 .js-studio .jx-legacy-toggle button{border:0;background:transparent;color:var(--j-muted);font-size:11px;min-height:26px;padding:3px 5px}
 .jx-batch-heading-actions{display:flex;gap:5px;flex-wrap:wrap}
+
+/* Document states: readable labels and semantic color, never color alone. */
+.jx-state{display:inline-flex;align-items:center;gap:4px;border-radius:5px;padding:4px 7px;font-size:11px;font-weight:700;line-height:1.4;white-space:nowrap}
+.jx-state-ready{background:#e5f5e9;color:#155b32}
+.jx-state-pending{background:#fff0cd;color:#795000}
+.jx-state-issued{background:#def3f1;color:#075b59}
+.jx-state-error{background:#fce6e6;color:#9e232c}
+.jx-status-summary{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.jx-processing{padding:10px 12px;border-radius:7px;background:#eaf1ff;color:#244d9b;border-left:3px solid #3564c5;font-size:13px}
+.jx-history-nav{display:flex;gap:5px;padding:9px 24px;border-bottom:1px solid #e4e9f1}
+.js-studio .jx-history-nav button[aria-pressed=true]{background:#edf3ff;border-color:#b9cafa;color:#244d9b}
+.jx-activity-summary{display:flex;gap:12px;flex-wrap:wrap;padding:14px 24px;border-bottom:1px solid #e4e9f1;font-size:13px;color:#526277}
+.jx-activity-summary strong{font-size:19px;color:#075b59;margin-right:3px}
+@media(max-width:650px){.jx-history-nav,.jx-activity-summary{padding:9px 12px}.jx-status-summary{width:100%}}
