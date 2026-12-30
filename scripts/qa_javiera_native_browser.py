@@ -205,6 +205,8 @@ def check(browser, base, output):
     assert pages_fingerprint(combined) == expected
     (output / "impresion-conjunta.pdf").write_bytes(combined)
     expect(printer).to_be_enabled(timeout=60000)
+    popup.value.wait_for_url(re.compile(r"^blob:"), wait_until="commit", timeout=60000)
+    assert not popup.value.is_closed()
     popup.value.close()
     assert not dialogs, dialogs
     # Large batches collapse this list by default; open it like a real user.
@@ -296,6 +298,8 @@ def check(browser, base, output):
     assert mixed_print.value.status==200
     assert pages_fingerprint(mixed_print.value.body())==expected
     (output/"impresion-mixta-123-paginas.pdf").write_bytes(mixed_print.value.body())
+    mixed_popup.value.wait_for_url(re.compile(r"^blob:"),wait_until="commit",timeout=60000)
+    assert not mixed_popup.value.is_closed()
     mixed_popup.value.close()
     first.screenshot(path=output/"lote-mixto-completo.png",full_page=True)
     print("PASS JAVIERA: two sessions, revision conflicts, PDF, IRL, keyboard, mobile, mixed company/worker lot, ZIP and mass print")
