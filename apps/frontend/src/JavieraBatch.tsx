@@ -74,7 +74,7 @@ export default function JavieraBatch({company,catalog,active,onEdit,onInduction,
   const readPts=async(current:BatchItem[])=>{
     const next:Record<string,Pts[]>={};
     for(const id of new Set(current.filter(x=>x.draft.code==="pts_receipt").map(x=>x.dossier.id))){
-      next[id]=await request<Pts[]>(root+"/dossiers/"+encodeURIComponent(id)+"/issued-pts");
+      next[id]=await request<Pts[]>(root+"/dossiers/"+encodeURIComponent(id)+"/issued-pts?details=true");
     }
     setPts(next);return next;
   };

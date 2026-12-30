@@ -52,3 +52,48 @@ def test_company_pts_draft_uses_company_dossier(env):
     assert draft["content"]["values"]["event.pts_code"]
     assert draft["content"]["values"]["event.pts_version"]
     assert client.get(ROOT + "/dossiers/" + worker["id"] + "/drafts", headers=headers).json() == []
+
+
+def test_company_pts_is_visible_to_two_workers_only_in_same_company(env):
+    from sqlalchemy import select
+    from app.javiera_v166_models import JavieraLocalDossier, JavieraLocalIssue
+    from app.models import User
+
+    client, sessions = env
+    headers = login(client, "a@example.cl")
+    firm, _, first, payload = setup_dossier(client, headers, "Empresa PTS lote")
+    second_person = client.post(BASE + "/people", headers=headers, json={
+        "company_id": firm["id"], "origin": "new", "name": "Persona QA dos", "rut": rut(10000113)}).json()
+    second = client.post(BASE + "/dossiers", headers=headers, json={
+        **payload, "person_id": second_person["id"]}).json()
+    _, _, outside, _ = setup_dossier(client, headers, "Otra empresa PTS lote")
+    company = client.post(BASE + "/dossiers", headers=headers, json={
+        "site_id": payload["site_id"], "company_id": firm["id"],
+        "relationship": "contractor", "selected_codes": ["pts"]}).json()
+    with sessions.begin() as db:
+        user = db.scalar(select(User).where(User.email == "a@example.cl"))
+        record = db.get(JavieraLocalDossier, company["id"])
+        issue = JavieraLocalIssue(
+            org_id=record.org_id, dossier_id=record.id, code="pts",
+            dossier_revision=record.revision, template_revision=1,
+            snapshot={"content": {"title": "PTS QA", "values": {
+                "employer.name": firm["name"], "employer.rut": firm["rut"],
+                "site.name": company["site_name"], "role": "CARPINTERO",
+                "event.pts_code": "PTS-QA", "event.pts_version": "1",
+                "event.date": "2026-01-01", "extra.activity": "Corte QA"}}},
+            sha256="0" * 64, storage_path="synthetic-test-only", issued_by=user.id)
+        db.add(issue)
+        db.flush()
+        folio = issue.id
+    for person in (first, second):
+        path = ROOT + "/dossiers/" + person["id"]
+        assert client.get(path + "/issued-pts", headers=headers).json() == [
+            {"folio": folio, "label": "PTS-QA · rev. 1 · Corte QA"}]
+        detailed = client.get(path + "/issued-pts?details=true", headers=headers).json()
+        assert detailed[0]["role"] == "CARPINTERO"
+        assert detailed[0]["activity"] == "Corte QA"
+        response = client.post(path + "/drafts", headers=headers,
+                               json={"code": "pts_receipt", "guided": True, "role": "CARPINTERO"})
+        assert response.status_code == 200, response.text
+        assert response.json()["content"]["values"]["event.pts_folio"] == folio
+    assert client.get(ROOT + "/dossiers/" + outside["id"] + "/issued-pts", headers=headers).json() == []

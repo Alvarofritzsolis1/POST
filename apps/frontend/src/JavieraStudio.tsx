@@ -375,7 +375,7 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
     setIssuedPts([]);
     if(!dossier||current?.code!=="pts_receipt")return;
     let active=true;
-    request<{folio:string;label:string;role?:string}[]>(root+"/dossiers/"+encodeURIComponent(dossier)+"/issued-pts")
+    request<{folio:string;label:string;role?:string}[]>(root+"/dossiers/"+encodeURIComponent(dossier)+"/issued-pts?details=true")
       .then(rows=>{if(active)setIssuedPts(rows.filter(r=>!r.role||searchKey(r.role)===searchKey(current?.content.values.role||"")))})
       .catch(e=>{if(active)setError(errorText(e))});
     return()=>{active=false};

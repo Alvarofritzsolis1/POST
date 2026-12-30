@@ -508,7 +508,7 @@ def get_catalog(user: User = Depends(javiera_catalog_reader), db: Session = Depe
 
 
 @router.get("/dossiers/{ident}/issued-pts")
-def issued_pts(ident: str, user: User = Depends(javiera_access), db: Session = Depends(get_db)):
+def issued_pts(ident: str, details: bool = False, user: User = Depends(javiera_access), db: Session = Depends(get_db)):
     dossier = owned(db, JavieraLocalDossier, ident, user)
     issues = db.execute(eligible_pts(db, dossier).order_by(
         JavieraLocalIssue.issued_at.desc(), JavieraLocalIssue.id.desc()))
@@ -517,11 +517,13 @@ def issued_pts(ident: str, user: User = Depends(javiera_access), db: Session = D
         content = issue.snapshot.get("content") or {}
         values = content.get("values") or {}
         if values.get("event.pts_code") and values.get("event.pts_version"):
-            result.append({"folio": issue.id, "role": studio_role(values.get("role", "")),
-                           "activity": values.get("extra.activity") or content.get("title", "PTS"),
-                           "date": values.get("event.date", ""),
-                           "label": " · ".join([values["event.pts_code"], "rev. " + values["event.pts_version"],
-                                               values.get("extra.activity") or content.get("title", "PTS")])})
+            activity = values.get("extra.activity") or content.get("title", "PTS")
+            row = {"folio": issue.id, "label": " · ".join([
+                values["event.pts_code"], "rev. " + values["event.pts_version"], activity])}
+            if details:
+                row.update(role=studio_role(values.get("role", "")), activity=activity,
+                           date=values.get("event.date", ""))
+            result.append(row)
     return result
 
 
