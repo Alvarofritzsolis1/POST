@@ -33,6 +33,7 @@ def test_every_role_has_multiple_distinct_printable_activities():
             with fitz.open(stream=render_draft("pts", content), filetype="pdf") as proof:
                 assert len(proof) >= 2
                 for page in proof:
+                    assert "galilea" not in page.get_text().casefold()
                     assert "PTS-QA" in page.get_text()
                     assert all(b[0] >= -1 and b[1] >= -1 and b[2] <= page.rect.width+1 and b[3] <= page.rect.height+1
                                for b in page.get_text("blocks"))

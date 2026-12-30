@@ -48,7 +48,7 @@ EXTRA = {
             ],
             "resources": "Medios de manipulación aprobados, apoyos temporales, plataformas protegidas y herramientas con captación de polvo. Protección ocular, auditiva, de manos y respiratoria según evaluación; resguardar frente a caídas cuando corresponda.",
             "stop": "Detener si el elemento pierde estabilidad, faltan fijaciones o accesos protegidos, existen interferencias o cambian las condiciones previstas. No improvisar apuntalamientos ni reanudar sin evaluación competente.",
-            "legal_basis": "Contexto constructivo: Galilea 40 años, https://www.galilea.cl/wp-content/uploads/2025/04/GALILEA-40-Digital-2.pdf. Las instrucciones y planos del fabricante del panel específico prevalecen para el montaje.",
+            "legal_basis": "Consultar el manual técnico del sistema de paneles especificado y los planos aprobados del proyecto. No modificar elementos estructurales sin autorización técnica.",
         }
     }
 }
@@ -71,7 +71,6 @@ def activity_profile(role, activity):
             result = dict(base, scope=f"Actividad específica: {name}. Incluye las etapas descritas; excluye las demás operaciones del oficio salvo evaluación y procedimiento aplicable.",
                           stages=[base["stages"][i] for i in stages])
             if role == "MOLDAJERO":
-                result["legal_basis"] = ("Contexto habitacional: Galilea 40 años, https://www.galilea.cl/wp-content/uploads/2025/04/GALILEA-40-Digital-2.pdf. "
-                    "Para moldajes de aluminio verificar sistema exacto, plano, manual y criterios de liberación aprobados; no asumir PERI UNO en toda obra.")
+                result["legal_basis"] = ("Para moldajes de aluminio verificar el sistema exacto, los planos, el manual del fabricante y los criterios de liberación aprobados. No presumir un sistema comercial determinado.")
             return result
     return None
