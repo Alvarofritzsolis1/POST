@@ -1,0 +1,82 @@
+"""Minimize manual input only where the source is exact and verified."""
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import select
+
+from app.javiera_v166_models import JavieraLocalCompany, JavieraLocalIssue
+from app.models import User
+from test_control_api import env, login
+from test_javiera_v166 import setup_dossier
+
+STUDIO = "/api/v1/javiera/studio"
+BASE = "/api/v1/javiera/v166"
+
+
+def test_emergency_reused_between_roles_only_same_front(env):
+    client, sessions = env
+    headers = login(client, "a@example.cl")
+    firm, _, dossier, _ = setup_dossier(client, headers)
+    with sessions.begin() as db:
+        company = db.get(JavieraLocalCompany, firm["id"])
+        company.details = {"javiera_prevention_profiles": {"CARPINTERO": {
+            "event.work_front": dossier["site_name"],
+            "event.emergency_plan": "Plan de prueba, ruta y punto de encuentro confirmados",
+            "event.hds_reference": "HDS exclusiva de carpintería",
+        }}}
+    path = STUDIO + "/dossiers/" + dossier["id"] + "/drafts"
+    irl = client.post(path, headers=headers, json={"code": "irl", "role": "ELECTRICO", "guided": True}).json()
+    assert irl["content"]["values"]["event.emergency_plan"].startswith("Plan de prueba")
+    assert "event.emergency_plan" not in irl["status"]["missing_fields"]
+    assert "event.hds_reference" in irl["status"]["missing_fields"]
+    with sessions.begin() as db:
+        company = db.get(JavieraLocalCompany, firm["id"])
+        company.details = {"javiera_prevention_profiles": {
+            "CARPINTERO": {"event.work_front": dossier["site_name"], "event.emergency_plan": "Plan A"},
+            "CERAMISTA": {"event.work_front": dossier["site_name"], "event.emergency_plan": "Plan B"},
+        }}
+    irl = client.post(path, headers=headers, json={"code": "irl", "role": "ELECTRICO", "guided": True}).json()
+    assert "event.emergency_plan" in irl["status"]["missing_fields"]
+
+
+def test_annex_uses_only_unique_exact_archived_contract(env):
+    client, sessions = env
+    headers = login(client, "a@example.cl")
+    firm, person, dossier, payload = setup_dossier(client, headers)
+    today = datetime.now(ZoneInfo("America/Santiago")).date()
+    end = (today + timedelta(days=30)).isoformat()
+    start = (today - timedelta(days=10)).isoformat()
+    with sessions.begin() as db:
+        user = db.scalar(select(User).where(User.email == "a@example.cl"))
+        issue = JavieraLocalIssue(org_id=user.org_id, dossier_id=dossier["id"], code="labor_contract",
+            dossier_revision=1, template_revision=1, snapshot={"content":{"values":{
+                "employer.rut":"10.000.111-2", "worker.rut":"10.000.112-0",
+                "event.date":start, "contract.start":start, "contract.end":end,
+                "contract.kind":"plazo_fijo", "site.name":dossier["site_name"],
+                "extra.site_address":"Dirección de origen QA",
+            }}}, sha256="a"*64, storage_path="test-only", issued_by=user.id)
+        # Read the real formatted fixture RUT rather than hardcoding its DV.
+        from app.rut_format import format_rut
+        issue.snapshot["content"]["values"].update({"employer.rut":format_rut(firm["rut"]), "worker.rut":format_rut(person["rut"])})
+        db.add(issue)
+        db.flush()
+        folio = issue.id
+    path = STUDIO + "/dossiers/" + dossier["id"] + "/drafts"
+    extension = client.post(path, headers=headers, json={"code":"extension_addendum", "guided":True}).json()
+    values = extension["content"]["values"]
+    assert values["contract.original_ref"].endswith(folio)
+    assert values["contract.end"] == end
+    assert "contract.renewal_count" in extension["status"]["missing_fields"]  # no signed renewal history
+    # New documentary company and person on another site; RUTs are unchanged.
+    site = next(s["id"] for s in client.get("/api/v1/ops/sites").json() if s["id"] != payload["site_id"])
+    target_firm = client.post(BASE+"/companies", headers=headers, json={
+        "site_id":site,"origin":"new","name":firm["name"],"rut":firm["rut"]}).json()
+    target_person = client.post(BASE+"/people", headers=headers, json={
+        "company_id":target_firm["id"],"origin":"new","name":person["name"],"rut":person["rut"]}).json()
+    target = client.post(BASE+"/dossiers",headers=headers,json={"site_id":site,"company_id":target_firm["id"],
+        "person_id":target_person["id"],"relationship":"contractor","selected_codes":["transfer_addendum"],"shared":{"role":"CARPINTERO"}}).json()
+    transfer = client.post(STUDIO+"/dossiers/"+target["id"]+"/drafts",headers=headers,json={"code":"transfer_addendum","guided":True}).json()
+    values = transfer["content"]["values"]
+    assert values["contract.original_ref"].endswith(folio)
+    assert values["contract.origin"] == dossier["site_name"]+" · Dirección de origen QA"
+    assert values["contract.transfer_date"] == today.isoformat()

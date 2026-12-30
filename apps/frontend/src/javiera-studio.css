@@ -324,3 +324,7 @@
 .jx-pts-list small{display:block;color:var(--j-muted);font-size:10px}
 
 .jx-pts-option{display:flex;gap:6px;align-items:center;font-size:12px;padding:4px 0}
+
+.jx-hds-review { grid-column: 1 / -1; margin-top: 4px; }
+.jx-hds-review summary { cursor: pointer; font-size: .85rem; }
+.jx-hds-text { max-height: 220px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px; font-size: .8rem; line-height: 1.5; }

@@ -129,6 +129,7 @@ OPTIONAL = {
 }
 CHOICES = {
     "employment_type": {"dependiente": "Dependiente"},
+    "contract.renewal_count": {"1": "Confirmo que es la primera renovación"},
     "contract.kind": {"indefinido": "Indefinido", "plazo_fijo": "Plazo fijo", "obra_faena": "Por obra o faena"},
     "extra.regulation_type": {"RIHS": "Reglamento Interno de Higiene y Seguridad",
                               "RIOHS": "Reglamento Interno de Orden, Higiene y Seguridad"},

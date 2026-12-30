@@ -58,6 +58,7 @@ export default function JavieraBatch({company,catalog,active,onEdit,onInduction,
   const [busy,setBusy]=useState("");
   const [error,setError]=useState("");
   const [edits,setEdits]=useState<Record<string,string>>({});
+  const [verifiedHds,setVerifiedHds]=useState<Record<string,boolean>>({});
   const [results,setResults]=useState<Result[]>([]);
   const [expanded,setExpanded]=useState<string|null>(null);
   const [pts,setPts]=useState<Record<string,Pts[]>>({});
@@ -200,15 +201,20 @@ export default function JavieraBatch({company,catalog,active,onEdit,onInduction,
   }
   function start(){
     const plan:Task[]=[...effectivePts.map(p=>({key:"company:pts:"+normalized(p.role)+":"+normalized(p.activity),code:"pts",role:p.role,activity:p.activity,label:company.name})),...companyDocs.filter(c=>c!=="pts").map(code=>({key:"company:"+code,code,role:"",label:company.name})),...workers.flatMap(w=>codes.map(code=>({key:w.key+":"+code,worker:w,code,role:w.role,label:w.name})))];
-    setTasks(plan);setItems([]);setFailed({});setResults([]);setEdits({});setIssuedFolios({});setReceiptChoices({});void prepare(plan);
+    setTasks(plan);setItems([]);setFailed({});setResults([]);setEdits({});setVerifiedHds({});setIssuedFolios({});setReceiptChoices({});void prepare(plan);
   }
   async function savePending(reuse=false){
     if(!dirty)return;
     setBusy("Guardando datos pendientes…");setError("");
     const updates=new Map<string,Record<string,string>>();
+    const hds=new Map<string,string>();
     for(const p of pending){
       if(!(p.id in edits))continue;
-      for(const item of p.targets){const v=updates.get(item.draft.id)||{};v[p.field.key]=edits[p.id];updates.set(item.draft.id,v);}
+      for(const item of p.targets){
+        const v=updates.get(item.draft.id)||{};v[p.field.key]=edits[p.id];updates.set(item.draft.id,v);
+        if(p.field.key==="event.hds_reference"&&verifiedHds[p.id]&&edits[p.id].trim()&&item.draft.status.hds_suggestion)
+          hds.set(item.draft.id,item.draft.status.hds_suggestion);
+      }
     }
     const next=[...items],problems:string[]=[];
     const completed=new Set<string>();
@@ -216,7 +222,8 @@ export default function JavieraBatch({company,catalog,active,onEdit,onInduction,
       const index=next.findIndex(x=>x.draft.id===id);if(index<0)continue;
       const x=next[index];
       try{
-        const draft=await put<BatchDraft>(root+"/drafts/"+encodeURIComponent(id),{expected_revision:x.draft.revision,content:{...x.draft.content,values:{...x.draft.content.values,...values}}});
+        const draft=await put<BatchDraft>(root+"/drafts/"+encodeURIComponent(id),{expected_revision:x.draft.revision,content:{...x.draft.content,values:{...x.draft.content.values,...values},
+          blocks:x.draft.content.blocks.map(b=>hds.has(id)&&b.section==="Productos, sustancias y fichas de seguridad"?{...b,text:hds.get(id)!}:b)}});
         next[index]={...x,draft};completed.add(id);
         if(reuse){
           const requested=Object.keys(values);
@@ -233,7 +240,7 @@ export default function JavieraBatch({company,catalog,active,onEdit,onInduction,
         }
       }catch(e){problems.push(x.label+" · "+x.draft.content.title+": "+msg(e));}
     }
-    setItems(next);const remaining=new Set(pendingGroups(next,catalog).map(p=>p.id));setEdits(old=>Object.fromEntries(Object.entries(old).filter(([id])=>remaining.has(id)&&!pending.find(p=>p.id===id)?.targets.every(t=>completed.has(t.draft.id)))));setError(problems.join(" · "));setBusy("");
+    setItems(next);setVerifiedHds({});const remaining=new Set(pendingGroups(next,catalog).map(p=>p.id));setEdits(old=>Object.fromEntries(Object.entries(old).filter(([id])=>remaining.has(id)&&!pending.find(p=>p.id===id)?.targets.every(t=>completed.has(t.draft.id)))));setError(problems.join(" · "));setBusy("");
   }
   async function linkPts(item:BatchItem,folio:string){
     if(!folio)return;
@@ -280,9 +287,12 @@ export default function JavieraBatch({company,catalog,active,onEdit,onInduction,
   const showPending=(p:Pending)=>{
     const value=edits[p.id]??p.value;
     const onChange=(v:string)=>setEdits(old=>({...old,[p.id]:v}));
-    return <label className={"js-form-label "+(p.error?"invalid":"")} key={p.id}>{p.label}{p.targets.length>1&&<small>{p.targets.length} documentos</small>}
+    return <div className={"js-form-label "+(p.error?"invalid":"")} key={p.id}><label className="js-form-label">{p.label}{p.targets.length>1&&<small>{p.targets.length} documentos</small>}
       {p.field.type==="select"?<select value={value} onChange={e=>onChange(e.target.value)}><option value="">Seleccionar</option>{Object.entries(p.field.options||{}).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select>:p.field.type==="textarea"?<textarea rows={2} value={value} onChange={e=>onChange(e.target.value)}/>:<input type={p.field.type==="date"||p.field.type==="month"?p.field.type:"text"} value={value} onChange={e=>onChange(e.target.value)}/>}
-      {p.error&&<small>{p.error}</small>}</label>;
+      {p.error&&<small>{p.error}</small>}</label>
+      {p.field.key==="event.hds_reference"&&!!p.targets[0]?.draft.status.hds_suggestion&&p.targets.every(t=>t.draft.status.hds_suggestion===p.targets[0].draft.status.hds_suggestion)&&
+        <details className="jx-hds-review"><summary>Revisar antecedentes HDS del cargo</summary><div className="jx-hds-text">{p.targets[0].draft.status.hds_suggestion}</div><label className="jx-pts-option"><input type="checkbox" checked={!!verifiedHds[p.id]} onChange={e=>{setVerifiedHds(old=>({...old,[p.id]:e.target.checked}));if(!(p.id in edits))onChange(value)}}/>Verifiqué estos antecedentes contra los productos y fichas vigentes de la faena.</label></details>}
+      </div>;
   };
   return <div className="jx-batch-workspace" hidden={!active}>
     {error&&<div className="js-error" role="alert">{error}</div>}

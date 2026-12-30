@@ -9,13 +9,13 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
 from .db import get_db
 from .javiera_contractor_induction_api import router as contractor_induction_router, site_document_context, configured_worksite
-from .javiera_logic import DOCUMENT_BY_CODE, field, normalize_cargo
+from .javiera_logic import DOCUMENT_BY_CODE, field, normalize_cargo, rut_valid
 from .javiera_formats import initial, integrate
 from .javiera_pts_profiles import REVISION as PTS_PROFILE_REVISION, apply_profile, technical_profile
 from .javiera_pts_activities import activity_catalog, activity_profile
@@ -86,6 +86,8 @@ def snapshot(db, user, dossier, code):
                 scoped = scopes.get(site.id, {}) if isinstance(scopes, dict) else {}
                 for target, origin in {
                     "employer_phone": "phone", "employer_email": "email",
+                    "employer_address": "address", "employer_city": "city",
+                    "employer_commune": "commune",
                     "representative_name": "legal_representative",
                     "representative_rut": "legal_representative_rut",
                     "specialty": "specialty",
@@ -573,34 +575,65 @@ def get_drafts(ident: str, user: User = Depends(javiera_access), db: Session = D
 def guided_document_links(db, dossier, code, values, user):
     if code not in {"pts_receipt", "transfer_addendum", "extension_addendum"}:
         return
-    source_code = "pts" if code == "pts_receipt" else "labor_contract"
     if code == "pts_receipt":
-        issues = db.execute(eligible_pts(db, dossier, user))
-    else:
-        issues = ((issue, dossier.person_id) for issue in db.scalars(select(JavieraLocalIssue).where(
-            JavieraLocalIssue.org_id == dossier.org_id, JavieraLocalIssue.dossier_id == dossier.id,
-            JavieraLocalIssue.code == source_code, private_scope(user, JavieraLocalIssue.issued_by),
-        )))
-    matches = []
-    for issue, person_id in issues:
-        source = (issue.snapshot.get("content") or {}).get("values") or {}
-        if code == "pts_receipt":
+        matches = []
+        for issue, person_id in db.execute(eligible_pts(db, dossier, user)):
+            source = (issue.snapshot.get("content") or {}).get("values") or {}
             linked = linked_pts_fields(issue, values, company_scope=person_id is None)
             if linked and source["event.date"] <= values["event.date"]:
                 matches.append({**linked, "event.pts_folio": issue.id})
-        elif all(source.get(key) and source[key] == values.get(key) for key in PERSON_IDENTITY):
-            signed_on = source.get("event.date", "")
-            if re.fullmatch(r"\d{4}-\d{2}-\d{2}", signed_on):
-                matches.append({
-                    "contract.original_ref": f"Contrato del {signed_on} · folio {issue.id}",
-                    **{key: source.get(key, "") for key in ("contract.start", "contract.end") if key in values},
-                })
+        if len(matches) == 1:
+            values.update(matches[0])
+        return
+
+    # A transfer may have a new site/dossier. Only recover from an exact
+    # employer + worker RUT in the same organization and visible archive.
+    # Neither printed documents nor an empty history prove a signed renewal.
+    employer_rut, worker_rut = values.get("employer.rut"), values.get("worker.rut")
+    if not (rut_valid(employer_rut) and rut_valid(worker_rut)):
+        return
+    query = select(JavieraLocalIssue, JavieraLocalDossier).join(
+        JavieraLocalDossier, JavieraLocalDossier.id == JavieraLocalIssue.dossier_id
+    ).join(JavieraLocalCompany, JavieraLocalCompany.id == JavieraLocalDossier.company_id
+    ).join(JavieraLocalPerson, JavieraLocalPerson.id == JavieraLocalDossier.person_id
+    ).where(
+        JavieraLocalIssue.org_id == dossier.org_id, JavieraLocalDossier.org_id == dossier.org_id,
+        JavieraLocalCompany.org_id == dossier.org_id, JavieraLocalPerson.org_id == dossier.org_id,
+        func.upper(func.replace(func.replace(func.replace(JavieraLocalCompany.rut, ".", ""), "-", ""), " ", "")) == re.sub(r"[^0-9K]", "", employer_rut.upper()),
+        func.upper(func.replace(func.replace(func.replace(JavieraLocalPerson.rut, ".", ""), "-", ""), " ", "")) == re.sub(r"[^0-9K]", "", worker_rut.upper()),
+        JavieraLocalIssue.code == "labor_contract", private_scope(user, JavieraLocalIssue.issued_by),
+    )
+    if code == "extension_addendum":
+        query = query.where(JavieraLocalDossier.site_id == dossier.site_id)
+    else:
+        query = query.where(JavieraLocalDossier.site_id != dossier.site_id)
+    matches = []
+    for issue, origin in db.execute(query):
+        source = (issue.snapshot.get("content") or {}).get("values") or {}
+        if source.get("employer.rut") != employer_rut or source.get("worker.rut") != worker_rut:
+            continue
+        signed_on = source.get("event.date", "")
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", signed_on) or signed_on > values["event.date"]:
+            continue
+        if code == "extension_addendum" and source.get("contract.kind") != "plazo_fijo":
+            continue
+        # Do not match expired contracts or silently choose among histories.
+        if source.get("contract.end") and source["contract.end"] < values["event.date"]:
+            continue
+        if code == "transfer_addendum" and not source.get("site.name"):
+            continue
+        linked = {"contract.original_ref": f"Contrato del {signed_on} · folio {issue.id}"}
+        if code == "transfer_addendum":
+            linked["contract.origin"] = " · ".join(dict.fromkeys(
+                v for v in (source.get("site.name"), source.get("extra.site_address")) if v))
+        else:
+            linked.update({key: source.get(key, "") for key in ("contract.start", "contract.end")})
+        matches.append(linked)
         if len(matches) > 1:
             return
     if matches:
-        # An old receipt may point to a different procedure. Use the unique eligible PTS only.
         for key, value in matches[0].items():
-            if code == "pts_receipt" or not values.get(key, "").strip():
+            if not values.get(key, "").strip():
                 values[key] = value
 
 
@@ -613,6 +646,13 @@ def guided_defaults(db, dossier, code, content, user):
     # preserved, and the existing chronological validation remains in force.
     if code == "irl" and not values.get("event.effective_start_date"):
         values["event.effective_start_date"] = today
+    if code == "sworn_declaration" and not values.get("contract.declaration_reason"):
+        # The native instrument already concerns absence of personnel.
+        # This describes the purpose only; actual period and reviewed records
+        # remain mandatory and the legal representative signs the declaration.
+        values["contract.declaration_reason"] = "Dejar constancia de la ausencia de personal en el período declarado."
+    if code == "transfer_addendum" and not values.get("contract.transfer_date"):
+        values["contract.transfer_date"] = today
     if code == "pts" and not values.get("event.pts_code"):
         # A newly assigned unique document ID is metadata, never a technical approval.
         values["event.pts_code"] = "PTS-" + uuid4().hex[:12].upper()
@@ -658,6 +698,18 @@ def guided_defaults(db, dossier, code, content, user):
     # saved specific front (or explicit dossier value) always takes precedence.
     if code in {"irl", "pts"} and not values.get("event.work_front"):
         values["event.work_front"] = values.get("site.name", "")
+    if code == "irl" and not values.get("event.emergency_plan") and values.get("event.work_front"):
+        company = db.get(JavieraLocalCompany, dossier.company_id)
+        if company and company.org_id == dossier.org_id and company.site_id == dossier.site_id:
+            profiles = (company.details or {}).get("javiera_prevention_profiles", {})
+            if isinstance(profiles, dict):
+                plans = {profile["event.emergency_plan"] for profile in profiles.values()
+                         if isinstance(profile, dict)
+                         and profile.get("event.work_front") == values["event.work_front"]
+                         and isinstance(profile.get("event.emergency_plan"), str)
+                         and profile["event.emergency_plan"].strip()}
+                if len(plans) == 1:
+                    values["event.emergency_plan"] = plans.pop()
     common = {"extra.employer_address", "extra.employer_city", "extra.employer_commune",
               "extra.employer_phone", "extra.employer_email", "extra.site_address",
               "extra.representative_name", "extra.representative_rut", "extra.representative_nationality",

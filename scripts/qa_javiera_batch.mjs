@@ -30,3 +30,13 @@ test("conflicting values never merge even for stable company fields",()=>{
   const b=item("b","B","CARPINTERO",{"extra.employer_address":"dos"});
   assert.equal(pendingGroups([a,b],catalog).filter(x=>x.field.key==="extra.employer_address").length,2);
 });
+test("same-front IRL emergency is entered once across roles, never for another front or PTS",()=>{
+  const emergency="event.emergency_plan";
+  const cat=["irl","pts"].map(code=>({code,fields:[field(emergency)]}));
+  const rows=[item("a","A","CARPINTERO",{"event.work_front":"Norte"}),
+              item("b","B","ELECTRICO",{"event.work_front":"Norte"}),
+              item("c","C","CARPINTERO",{"event.work_front":"Sur"}),
+              item("d","D","CARPINTERO",{"event.work_front":"Norte"},"pts")];
+  for(const row of rows)row.draft.status.missing_fields=[emergency];
+  assert.deepEqual(pendingGroups(rows,cat).map(x=>x.targets.length).sort(),[1,1,2]);
+});
