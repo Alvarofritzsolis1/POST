@@ -107,20 +107,23 @@ def check(browser, base, output):
     select_company(second, b, legacy=False)
     batch = studio(second).locator(".jx-batch-workspace")
     expect(batch).to_be_visible()
-    expect(batch.locator(".jx-batch-docs").get_by_text("PTS", exact=True)).to_have_count(0)
+    expect(batch.locator(".jx-batch-docs input[type=checkbox]")).to_have_count(11)
+    expect(batch.locator(".jx-batch-docs").get_by_text("PTS", exact=True)).to_be_visible()
     expect(batch.locator(".jx-batch-docs").get_by_text("Recepción de PTS", exact=True)).to_be_visible()
-    batch.get_by_role("button", name=re.compile("^Empresa")).click()
     pts_card = batch.locator(".jx-batch-docs label").filter(has_text=re.compile("^PTS$")).get_by_role("checkbox")
-    expect(pts_card).to_be_visible()
     pts_card.check()
     expect(batch.get_by_role("combobox", name="Cargo PTS")).to_be_visible()
     pts_card.uncheck()
-    batch.get_by_role("button", name=re.compile("^Subcontratos")).click()
+    # Company formats remain part of the same selection; no route leaves the lot.
+    for title in ("Inducción de contratista", "Reglamento interno"):
+        card = batch.locator(".jx-batch-docs label").filter(has_text=re.compile("^"+title+"$")).get_by_role("checkbox")
+        card.check()
+        expect(batch.get_by_role("button", name="Preparar documentos")).to_be_visible()
+        card.uncheck()
     expect(batch.locator(".jx-batch-docs").get_by_text("Contrato de trabajo", exact=True)).to_be_visible()
-    batch.get_by_role("button", name=re.compile("^Prevención")).click()
     expect(batch.locator(".jx-batch-docs").get_by_text("IRL", exact=True)).to_be_visible()
     for i in range(2):
-        batch.get_by_role("button", name="Agregar", exact=True).click()
+        batch.get_by_role("button", name="Crear trabajador", exact=True).click()
         row = batch.locator(".jx-worker-row").nth(i)
         row.get_by_role("textbox", name="Nombre completo").fill("Persona lote QA " + uuid4().hex[:6])
         row.get_by_role("textbox", name="RUT trabajador").fill(rut(22000000 + int(uuid4().hex[:4], 16)))
@@ -180,6 +183,30 @@ def check(browser, base, output):
         assert sum("Identifica los procedimientos entregados por el contratista antes de firmar" in t for t in texts)==2
         assert sum("DPR-IRL-03" in t and "Antecedentes de la faena" not in t for t in texts)==2
         assert not dialogs, dialogs
+    # Real browser click: one authorized response and one popup for all eight.
+    import hashlib
+    def pages_fingerprint(raw):
+        with fitz.open(stream=raw, filetype="pdf") as pdf:
+            return [(tuple(p.rect), hashlib.sha256(p.get_text().encode()).hexdigest(),
+                     hashlib.sha256(p.get_pixmap(matrix=fitz.Matrix(.4,.4),alpha=False).samples).hexdigest())
+                    for p in pdf]
+    with ZipFile(bulk.value.path()) as archive:
+        expected = [p for name in archive.namelist() for p in pages_fingerprint(archive.read(name))]
+    printer = batch.get_by_role("button", name="Imprimir todos los PDF", exact=True)
+    expect(printer).to_be_enabled()
+    with second.expect_popup(timeout=60000) as popup, second.expect_response(
+            lambda r: r.request.method == "POST" and r.url.endswith("/issues/download")
+            and r.request.post_data_json.get("format") == "pdf", timeout=60000) as response:
+        printer.click()
+    assert response.value.status == 200
+    assert response.value.headers["content-type"] == "application/pdf"
+    assert len(response.value.request.post_data_json["ids"]) == 8
+    combined = response.value.body()
+    assert pages_fingerprint(combined) == expected
+    (output / "impresion-conjunta.pdf").write_bytes(combined)
+    expect(printer).to_be_enabled(timeout=60000)
+    popup.value.close()
+    assert not dialogs, dialogs
     # Large batches collapse this list by default; open it like a real user.
     individual_list = batch.locator("details.jx-download-list").filter(
         has_text="Descargar documentos individuales (8)"
