@@ -22,10 +22,11 @@ const companyCodes=["pts","sworn_declaration"];
 const MAX_WORKERS=30;
 const short:Record<string,string>={irl:"IRL",ppe_delivery:"Entrega de EPP",pts_receipt:"Recepción de PTS",internal_rules_receipt:"Recepción de reglamento",labor_contract:"Contrato de trabajo",transfer_addendum:"Anexo de traslado",extension_addendum:"Anexo de prórroga",pts:"PTS",sworn_declaration:"Declaración jurada"};
 async function draftsFor(id:string){
-  const all:BatchDraft[]=[];
+  const all=new Map<string,BatchDraft>();
   for(let offset=0;;offset+=100){
     const page=await request<BatchDraft[]>(root+"/dossiers/"+encodeURIComponent(id)+"/drafts?offset="+offset+"&limit=100");
-    all.push(...page);if(page.length<100)return all;
+    for(const draft of page){if(all.has(draft.id))throw new Error("La lista de borradores cambió. Reintenta.");all.set(draft.id,draft);}
+    if(page.length<100)return [...all.values()];
   }
 }
 export default function JavieraBatch({company,catalog,active,onEdit,onInduction,onRegulation,onLocked}:{company:CompanyContext;catalog:Catalog[];active:boolean;onEdit:(item:BatchItem,items:BatchItem[])=>void;onInduction:()=>void;onRegulation:()=>void;onLocked:(locked:boolean)=>void}){
@@ -56,12 +57,17 @@ export default function JavieraBatch({company,catalog,active,onEdit,onInduction,
   useEffect(()=>{
     let live=true;setLoading(true);setError("");
     const q=new URLSearchParams({site_id:company.siteId,company_id:company.companyId,active_only:String(company.mode==="active")});
-    request<{people:Person[];operational_people:Person[]}>(base+"/sources?"+q).then(data=>{
+    type Sources={people:Person[];operational_people:Person[]};
+    const source=request<Sources>(base+"/sources?"+q);
+    // A worker created for documents is not automatically operational. Keep
+    // those local fichas selectable next time, never include inactive linked staff.
+    const local=company.mode==="active"?request<Sources>(base+"/sources?"+new URLSearchParams({site_id:company.siteId,company_id:company.companyId,active_only:"false"})):source;
+    Promise.all([source,local]).then(([data,documentary])=>{
       if(!live)return;
       const op=data.operational_people;
       const identities=new Set(op.map(p=>rutKey(p.rut)).filter(Boolean));
       const ids=new Set(op.map(p=>p.id));
-      setPeople([...op,...data.people.filter(p=>!ids.has(p.source_worker_id||"")&&!identities.has(rutKey(p.rut)))]);
+      setPeople([...op,...documentary.people.filter(p=>(company.mode!=="active"||!p.source_worker_id)&&!ids.has(p.source_worker_id||"")&&!identities.has(rutKey(p.rut)))]);
     }).catch(e=>{if(live)setError(msg(e))}).finally(()=>{if(live)setLoading(false)});
     return()=>{live=false};
   },[company.companyId,company.siteId,company.mode,retry]);
@@ -103,7 +109,9 @@ export default function JavieraBatch({company,catalog,active,onEdit,onInduction,
       if(i===0&&normalized(cols[0]).startsWith("nombre")&&normalized(cols[1]||"")==="rut")continue;
       const [name,rut,rawRole]=cols;const role=canonical(rawRole||"");
       if(cols.length!==3||!name||!rutValid(rut)||!role||seen.has(rutKey(rut))){invalid.push(i+1);continue;}
-      seen.add(rutKey(rut));const known=people.find(p=>rutKey(p.rut)===rutKey(rut));
+      const known=people.find(p=>rutKey(p.rut)===rutKey(rut));
+      if(known&&normalized(name)!==normalized(known.name)){invalid.push(i+1);continue;}
+      seen.add(rutKey(rut));
       added.push({key:known?personKey(known):"new:"+ ++serial.current,name:known?.name||name,rut:known?.rut||rut,role,person:known});
     }
     if(invalid.length||added.length+workers.length>MAX_WORKERS){setError(invalid.length?"Revisa las filas "+invalid.join(", ")+". Se requieren nombre, RUT válido y cargo del catálogo, sin repetidos.":"Máximo "+MAX_WORKERS+" trabajadores por lote.");return;}
@@ -266,7 +274,7 @@ export default function JavieraBatch({company,catalog,active,onEdit,onInduction,
           <h2 className="jx-batch-subhead">Documentos de empresa</h2>
           <div className="jx-batch-docs">{catalog.filter(c=>companyCodes.includes(c.code)).map(c=><label key={c.code} className={companyDocs.includes(c.code)?"checked":""}><input type="checkbox" checked={companyDocs.includes(c.code)} onChange={e=>setCompanyDocs(old=>e.target.checked?[...old,c.code]:old.filter(x=>x!==c.code))}/>{short[c.code]}</label>)}</div>
           {companyDocs.includes("pts")&&<div className="jx-pts-fields"><select aria-label="Cargo PTS" value={companyRole} onChange={e=>setCompanyRole(e.target.value)}><option value="">Cargo del PTS</option>{ptsRoles.map(r=><option key={r}>{r}</option>)}</select><input aria-label="Actividad PTS" maxLength={180} placeholder="Actividad específica" value={activity} onChange={e=>setActivity(e.target.value)}/></div>}
-          <div className="jx-company-actions"><button onClick={onInduction}>Inducción <ArrowRight size={14}/></button><button onClick={onRegulation}>Reglamento interno <ArrowRight size={14}/></button></div>
+          <div className="jx-company-actions"><button disabled={paste!==null} onClick={onInduction}>Inducción <ArrowRight size={14}/></button><button disabled={paste!==null} onClick={onRegulation}>Reglamento interno <ArrowRight size={14}/></button></div>
         </section>
       </div>
       <div className="jx-batch-footer"><span><strong>{count} documentos</strong> · {workers.length} trabajadores</span><button className="primary" disabled={!ready||loading||!!busy||paste!==null} onClick={start}>Revisar pendientes <ArrowRight size={16}/></button></div>

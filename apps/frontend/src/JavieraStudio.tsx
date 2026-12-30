@@ -420,17 +420,6 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
         </div>
 
       </>}
-      {companyContext&&!legacy&&(step==="select"||step==="edit")&&
-        <JavieraBatch key={companyContext.companyId} company={companyContext} catalog={catalog} active={step==="select"} onLocked={setBatchLocked}
-          onInduction={()=>setStep("induction")} onRegulation={()=>setStep("regulation")}
-          onEdit={(item,items)=>{
-            setBatchEdit(true);setRoleOverride(item.role);setDossier(item.dossier.id);
-            setDossiers(old=>[item.dossier,...old.filter(x=>x.id!==item.dossier.id)]);
-            const selectedDrafts=items.filter(x=>x.dossier.id===item.dossier.id).map(x=>x.draft as Draft);
-            setDrafts(selectedDrafts);setPrevious([]);setSelected(selectedDrafts.map(x=>x.code));
-            setActivity(item.draft.content.values["extra.activity"]||"");setNewWorker(false);
-            choose(item.draft as Draft,selectedDrafts);setAutoSave(true);setStep("edit");
-          }}/>}
       {step==="dossier"&&<>
         {busy?<JavieraLoading title="Preparando documentos" detail="Recuperando datos y formatos para esta selección."/>:<JavieraStudioNewDossier initialSite={companyContext?.siteId||siteId} companyContext={companyContext||undefined} newWorker={newWorker} selected={selected}
           needsRole={catalog.some(c=>selected.includes(c.code)&&c.fields.some(f=>f.key==="role"))}
@@ -550,6 +539,17 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
           <div className="js-note">La emisión no acredita firma ni entrega.</div>{current.code!=="irl"&&current.provenance.reference&&<div className="js-note">Datos del cargo {current.provenance.reference.role}. Comprueba que correspondan al cargo y actividad actuales.</div>}{current.provenance.historical_template_revision&&<div className="js-note">Texto histórico recuperado.</div>}</>:<p>Los faltantes aparecerán al seleccionar un documento.</p>}</aside>}
       </div></>}
     </>}
+      {companyContext&&!legacy&&(step==="select"||step==="edit"||step==="induction"||step==="regulation")&&
+        <JavieraBatch key={companyContext.companyId} company={companyContext} catalog={catalog} active={step==="select"} onLocked={setBatchLocked}
+          onInduction={()=>setStep("induction")} onRegulation={()=>setStep("regulation")}
+          onEdit={(item,items)=>{
+            setBatchEdit(true);setRoleOverride(item.role);setDossier(item.dossier.id);
+            setDossiers(old=>[item.dossier,...old.filter(x=>x.id!==item.dossier.id)]);
+            const selectedDrafts=items.filter(x=>x.dossier.id===item.dossier.id).map(x=>x.draft as Draft);
+            setDrafts(selectedDrafts);setPrevious([]);setSelected(selectedDrafts.map(x=>x.code));
+            setActivity(item.draft.content.values["extra.activity"]||"");setNewWorker(false);
+            choose(item.draft as Draft,selectedDrafts);setAutoSave(true);setStep("edit");
+          }}/>}
     </div>
     {generating&&<div className="jx-generation-overlay"><JavieraLoading title={generating}/></div>}
     {previewPdf&&<JavieraPdfViewer {...previewPdf} onClose={()=>setPreviewPdf(null)}/>}
