@@ -143,8 +143,11 @@ def test_native_ten_documents_and_batch(env, tmp_path, monkeypatch):
             selection["revision"] = bad["revision"]
             content["values"]["contract.schedule"] = examples["contract.schedule"]
         if code == "irl":
+            # Optional legacy metadata is not exposed in the guided form. Supply a
+            # known plan explicitly to keep testing its preservation in the PDF.
+            content["values"]["event.emergency_plan"] = examples["event.emergency_plan"]
             substances = next(block for block in content["blocks"] if block["section"] == SECTIONS["irl"][3])
-            assert "H280" not in substances["text"]
+            assert not content["values"].get("event.hds_reference")
             hds_example = (
                 "Marcador industrial base agua QA-M14",
                 "Rotulador de trazado base acuosa",

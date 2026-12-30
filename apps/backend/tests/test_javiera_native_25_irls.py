@@ -5,7 +5,7 @@ import pytest
 from app.javiera_studio_catalog import catalog_reference
 from app.javiera_studio import import_reference, render_document, status, SECTIONS, studio_role, _references
 from app.javiera_formats import initial, integrate
-from app.javiera_irl_dpr import components, PRODUCT, _key
+from app.javiera_irl_dpr import components, PRODUCT, _key, prepare_products
 from app.javiera_irl_corrective_drafts import CARPINTERO_ROW40_DRAFT
 
 SOURCE = catalog_reference()
@@ -21,21 +21,13 @@ def test_each_irl_renders_every_risk(role):
     form = initial("irl", {
         "role": role, "worker": {"name": "Persona QA", "rut": "10000112-8"},
         "employer": {"name": "Empresa QA", "rut": "10000111-K"}, "site": {"name": "Obra QA"},
-        "event": {"date": "2026-12-23", "effective_start_date": "2026-12-24",
-                  "risk_matrix": "MIPER QA rev 1", "preventive_program": "Programa QA rev 1",
-                  "work_front": "Frente QA", "emergency_plan": "Plan QA",
-                  "hds_reference": "HDS QA", "instructor": "Instructor QA"},
+        "event": {"date": "2026-12-23"},
     })
     integrate(form, "irl", import_reference("irl", role, SOURCE))
-    hds = next(b for b in form.blocks if b.section == SECTIONS["irl"][3])
     records, _ = _references("irl", role, SOURCE)
     chemicals = [r["sections"] for r in records if r["kind"] == "SUSTANCIAS"]
-    if chemicals:
-        assert len(chemicals) == 1
-        hds.text = "\n\n".join(f"{label}:\n{value}" for label, value in zip(PRODUCT, chemicals[0]))
-    else:
-        assert role == "PAISAJISTA"
-        hds.text = "Sin productos ni sustancias aplicables: Caso de prueba sintético sin productos."
+    suggestion = "\n\n".join(f"{label}:\n{value}" for label, value in zip(PRODUCT, chemicals[0])) if len(chemicals) == 1 else None
+    prepare_products(form, suggestion)
     for block in form.blocks:
         if block.kind == "table":
             for row in block.rows[1:]:
@@ -50,7 +42,9 @@ def test_each_irl_renders_every_risk(role):
         alltext = _key("".join(page.get_text() for page in pdf))
         assert all(_key(value) in alltext for row in rows for value in row)
         assert _key("Antecedentes de la faena") not in alltext
-        assert _key("Plan QA") in alltext
+        assert _key("Referencia técnica") in alltext
+        assert _key("Antes de iniciar, identificar con la supervisión") in alltext
+        assert not form.values["event.hds_reference"]  # no fabricated verification
         assert all(page.rect.width > 0 and page.rect.height > 0 for page in pdf)
 
 

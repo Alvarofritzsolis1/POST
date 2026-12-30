@@ -14,9 +14,9 @@ test("company facts may be entered once; personal fields stay isolated by worker
   assert.deepEqual(rows.filter(x=>x.field.key==="extra.worker_address").map(x=>x.targets.length).sort(),[1,2]);
   assert.equal(rows.filter(x=>x.field.key==="event.date").length,3);
 });
-test("risk contexts never merge across role, front or document type",()=>{
+test("IRL administrative front never appears in pending groups",()=>{
   const rows=pendingGroups([item("a","A"),item("b","B"),item("c","C","ELECTRICO"),item("d","D","CARPINTERO",{"event.work_front":"Otro"}),item("e","E","CARPINTERO",{},"ppe_delivery")],catalog);
-  assert.deepEqual(rows.filter(x=>x.field.key==="event.work_front").map(x=>x.targets.length).sort(),[1,1,1,2]);
+  assert.deepEqual(rows.filter(x=>x.field.key==="event.work_front").map(x=>x.targets.length).sort(),[1]);
 });
 test("locked identity, internal metadata and already issued documents are omitted",()=>{
   const a=item("a","A","CARPINTERO",{},"irl",["worker.rut"]);
@@ -30,7 +30,7 @@ test("conflicting values never merge even for stable company fields",()=>{
   const b=item("b","B","CARPINTERO",{"extra.employer_address":"dos"});
   assert.equal(pendingGroups([a,b],catalog).filter(x=>x.field.key==="extra.employer_address").length,2);
 });
-test("same-front IRL emergency is entered once across roles, never for another front or PTS",()=>{
+test("IRL emergency never blocks the batch; the PTS retains its own requirement",()=>{
   const emergency="event.emergency_plan";
   const cat=["irl","pts"].map(code=>({code,fields:[field(emergency)]}));
   const rows=[item("a","A","CARPINTERO",{"event.work_front":"Norte"}),
@@ -38,7 +38,7 @@ test("same-front IRL emergency is entered once across roles, never for another f
               item("c","C","CARPINTERO",{"event.work_front":"Sur"}),
               item("d","D","CARPINTERO",{"event.work_front":"Norte"},"pts")];
   for(const row of rows)row.draft.status.missing_fields=[emergency];
-  assert.deepEqual(pendingGroups(rows,cat).map(x=>x.targets.length).sort(),[1,1,2]);
+  assert.deepEqual(pendingGroups(rows,cat).map(x=>x.targets.length).sort(),[1]);
 });
 
 test("PTS belongs to the company and reception to the worker",()=>{
@@ -49,4 +49,13 @@ test("PTS belongs to the company and reception to the worker",()=>{
   assert.equal(isWorkerDocument("pts_receipt"),true);
   assert.match(HDS_ABSENT,/^Sin productos ni sustancias aplicables:/);
   assert.match(HDS_ABSENT_REFERENCE,/^No aplica:/);
+});
+
+
+test("stale IRL metadata and optional receipt folio never become input prompts",()=>{
+  const unnecessary=["event.effective_start_date","event.work_front","event.risk_matrix","event.preventive_program","event.instructor","event.emergency_plan","event.hds_reference","extra.principal_company","extra.principal_rut"];
+  const a=item("a","A"),b=item("b","B","HOJALATERO",{},"pts_receipt");
+  a.draft.status.missing_fields=unnecessary;
+  b.draft.status.missing_fields=["event.pts_folio"];
+  assert.deepEqual(pendingGroups([a,b],[{code:"irl",fields:unnecessary.map(field)},{code:"pts_receipt",fields:[field("event.pts_folio")]}]),[]);
 });

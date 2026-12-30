@@ -352,6 +352,8 @@ jobs:
           tests/test_javiera_native_issue.py::test_native_ten_documents_and_batch
           tests/test_javiera_registered_flow.py::test_prevention_context_reuse_is_explicit_and_does_not_copy_event_facts
           tests/test_javiera_studio_api.py::test_irl_automated_context_and_documentary_delete
+          tests/test_javiera_studio_api.py::test_legacy_irl_blank_product_and_obsolete_metadata_are_recovered
+          tests/test_javiera_registered_flow.py::test_correction_and_hds_are_visible_without_claiming_verification
           tests/test_javiera_company_pts_batch.py
           tests/test_javiera_document_privacy.py
       - name: Verificar IRL completo — 13 riesgos, cinco imágenes y HTML aprobado

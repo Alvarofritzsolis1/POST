@@ -58,6 +58,48 @@ def _split(value, labels):
     return result
 
 
+HDS_PAPER_MARKER = "Referencia preventiva por familia de productos"
+
+
+def prepare_products(content, suggestion=None):
+    """Prepare the original catalog or conservative family-level guidance, never assert HDS verification.
+    Only an unedited, empty product skeleton may be filled automatically.
+    """
+    from .javiera_studio import SECTIONS
+    sections = [b for b in content.blocks if (b.section or b.title) == SECTIONS["irl"][3]]
+    if len(sections) != 1 or sections[0].kind != "text":
+        return
+    section = sections[0]
+    if section.text.strip() and not re.fullmatch(r"\s*".join(re.escape(name + ":") for name in PRODUCT) + r"\s*", section.text.strip()):
+        return
+    if suggestion and not _split_result(suggestion, PRODUCT)[1]:
+        section.text = suggestion
+    else:
+        from .javiera_studio import studio_role
+        role = studio_role(content.values.get("role")) or "cargo"
+        families = {
+            "PAISAJISTA": "combustibles y lubricantes de equipos motorizados; fertilizantes y productos fitosanitarios únicamente si la tarea los utiliza",
+            "HOJALATERO": "selladores, adhesivos, lubricantes y materiales de unión si se utilizan",
+            "ESTRUCTURERO METALICO": "consumibles de unión, lubricantes y recubrimientos si se utilizan",
+        }
+        examples = families.get(role, "productos propios de la tarea, materiales auxiliares y residuos según el método de trabajo")
+        guidance = (
+            f"{HDS_PAPER_MARKER} ({role}): {examples}. No implica uso efectivo.",
+            "Denominación comercial y sinónimos según identificación del envase y la HDS vigente.",
+            "Composición y concentración según sección 3 de la HDS; no se presupone una formulación.",
+            "Estado físico y color según sección 9 de la HDS.",
+            "Olor según sección 9 de la HDS. No utilizar el olor como indicador de seguridad.",
+            "Utilizar solo para el uso previsto, con instrucciones del proveedor y controles de la tarea.",
+            "Aplicar los límites pertinentes de la sección 8 de la HDS y la evaluación de exposición.",
+            "Conservar según sección 7 de la HDS, en envase identificado y separado de incompatibles.",
+            "Seleccionar protección según sección 8 de la HDS y evaluación del riesgo de exposición.",
+            "Aplicar sección 4 de la HDS; dar aviso y solicitar atención según el protocolo de la obra.",
+            "Consultar pictogramas, palabra de advertencia e indicaciones H y P de la etiqueta vigente.",
+            "Antes del uso, contrastar el producto real con su HDS del proveedor y comunicar las medidas al trabajador.",
+        )
+        section.text = "\n\n".join(f"{name}:\n{value}" for name, value in zip(PRODUCT, guidance))
+
+
 def components_result(content):
     """Validate the ordered IRL and return only deliberately constructed messages."""
     from .javiera_studio import SECTIONS
@@ -432,11 +474,13 @@ def risk_page(s, z, rows, start, texts):
     return y - 4
 
 
-def products(s, z, hds, texts):
+def products(s, z, hds, texts, verified=False):
     y = s.heading(
         texts["products.title"],
         "03    /    CARACTERÍSTICAS Y FICHAS DE SEGURIDAD",
     )
+    if not verified or any(HDS_PAPER_MARKER in value for value in hds):
+        y = s.text(L, y, "Referencia técnica. Contrastar los productos y las HDS reales antes de informar y firmar.", z, "helv", INK, 520, 1.2) + 8
     for i, value in enumerate(hds):
         s.rule(y)
         s.text(L, y + 6, chr(97 + i) + ")", z, "hebo", BRASS)
@@ -455,9 +499,11 @@ def rules(s, z, first, last, title, texts, emergency=""):
     y = s.heading(title, "04    /    NORMAS GENERALES DE SEGURIDAD")
     if first == 1:
         y = s.text(L, y, texts["notice"], z, "tiit", INK, 520, 1.33) + 14
-        if emergency.strip():
+        if emergency.strip() and emergency.strip().casefold().rstrip(".") not in {"no existe", "no aplica", "pendiente", "n/a", "pdf"}:
             y = s.text(L, y, "Respuesta ante emergencias de la obra", z, "hebo", TEAL, 520) + 4
             y = s.text(L, y, emergency, z, "helv", INK, 520, 1.25) + 12
+        else:
+            y = s.text(L, y, "Antes de iniciar, identificar con la supervisión el plan vigente, alarma, ruta de evacuación, punto de encuentro y contacto de la obra.", z, "helv", INK, 520, 1.25) + 12
     for number in range(first, last + 1):
         heading, *items = [texts[f"rule.{number-1}.{j}"] for j in range(len(DATA["rules"][number-1]))]
         s.rule(y)
@@ -528,7 +574,7 @@ def render(content, folio):
         )
         start = end
     sheets.extend([
-        _fit(lambda s, z: products(s, z, hds, texts)),
+        _fit(lambda s, z: products(s, z, hds, texts, bool(content.values.get("event.hds_reference", "").strip()))),
     ])
     for first, last, title in [
         (1, 5, "Accidentes, emergencias y protección personal"),
@@ -555,4 +601,5 @@ def render(content, folio):
         raw = doc.tobytes(garbage=4, deflate=True)
     verify_irl_print_layout(raw)
     return raw
+
 

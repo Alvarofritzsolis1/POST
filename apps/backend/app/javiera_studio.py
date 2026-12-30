@@ -66,7 +66,7 @@ LABELS.update({
     "event.hds_reference": "Productos y HDS verificadas (proveedor y revisión), o justificación si no aplica",
     "event.pts_code": "Código del PTS",
     "event.pts_version": "Revisión del PTS",
-    "event.pts_folio": "PTS emitido en este expediente",
+    "event.pts_folio": "PTS de GALANT (opcional)",
     "event.pts_title": "Título del PTS recibido",
     "event.technical_owner": "Responsable técnico (nombre y cargo)",
     "event.control_references": "Planos, permisos y controles previos aplicables",
@@ -229,7 +229,8 @@ NATIVE_NONBLOCKING = {
     # A typed document reference is not the instrument itself. Keep it when
     # known, without blocking preparation of the physical IRL form solely
     # because an internal code has not been recorded in JAVIERA.
-    "irl": ("event.risk_matrix", "event.preventive_program", "event.instructor", "event.effective_start_date"),
+    "irl": ("event.risk_matrix", "event.preventive_program", "event.instructor", "event.effective_start_date",
+            "event.work_front", "event.emergency_plan", "event.hds_reference"),
     "labor_contract": ("extra.employer_city",),
     "transfer_addendum": ("extra.employer_city",),
     "sworn_declaration": ("extra.representative_nationality", "extra.employer_address",
@@ -238,7 +239,7 @@ NATIVE_NONBLOCKING = {
                                "extra.regulation_effective_date", "extra.regulation_type", "extra.regulation_reference"),
     "pts": ("extra.representative_name", "extra.representative_rut", "worker.name", "worker.rut",
             "event.technical_owner", "event.risk_matrix"),
-    "pts_receipt": ("extra.representative_name", "extra.representative_rut", "event.instructor"),
+    "pts_receipt": ("extra.representative_name", "extra.representative_rut", "event.instructor", "event.pts_folio"),
 }
 
 
@@ -256,6 +257,8 @@ def _date_field(key: str) -> bool:
     return key.endswith((".date", "_date", ".start", ".end", ".new_end", "_birthdate"))
 
 
+IRL_LEGACY_FORM_FIELDS = frozenset(EXTRA["irl"])
+
 def catalog() -> list[dict]:
     return [{"code": code, "area": area, "title": NATIVE_TITLES.get(code, title),
              **({"equipment": PAPER_OPTIONS} if code == "ppe_delivery" else {}),
@@ -267,7 +270,8 @@ def catalog() -> list[dict]:
                          else "textarea" if key in LONG_FIELDS
                          else "select" if key in CHOICES else "text",
                          **({"options": CHOICES[key]} if key in CHOICES else {})}
-                        for key in document_fields(code) if key not in PTS_RECEIPT_DERIVED or code != "pts_receipt"]}
+                        for key in document_fields(code) if (key not in PTS_RECEIPT_DERIVED or code != "pts_receipt")
+                        and (code != "irl" or key not in IRL_LEGACY_FORM_FIELDS)]}
             for code, area, title, _, _ in DOCUMENTS]
 
 
@@ -804,6 +808,11 @@ def _record_fields(code, values, labels):
             heading = "Datos del trabajador"
             keys = tuple(key for key in keys if key in COMMON or key in {"role", "event.date", "worker.name", "worker.rut"})
         parts.append('<h2>' + _safe(heading) + '</h2>')
+        if code == "pts_receipt" and title == "Procedimiento recibido" and not values.get("event.pts_folio", "").strip():
+            parts.append('<p>Identifica los procedimientos entregados por el contratista antes de firmar:</p>')
+            for number in range(1, 5):
+                parts.append(f'<p>{number}. ____________________________________________________________</p>')
+            continue
         if (code == "induction" and index < 3) or (code == "pts" and title == "Control del procedimiento") or (code not in {"irl", "induction", "pts"} and title not in {"Equipos entregados", "Alcance específico", "Verificaciones previas de la faena"}):
             keys = tuple(key for key in keys if values.get(key, "").strip() or key in required_fields(code) or key in PTS_RECEIPT_DERIVED)
             full_folio = code == "pts_receipt" and "event.pts_folio" in keys
