@@ -262,7 +262,7 @@ def check(browser, base, output):
         "Nombre del representante legal":"Representante QA",
         "RUT del representante legal":rut(18000101),
         "Dirección de la empresa":"Avenida QA 456",
-        "Correo electrónico":"qa-mixed@example.test",
+        "Correo electrónico":"qa-mixed@example.com",
         "Teléfono":"+56 9 1234 5678",
         "Especialidad":"Carpintería",
         "Organismo administrador":"Organismo QA",
