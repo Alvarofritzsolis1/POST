@@ -163,7 +163,8 @@ def person_button(page, dossier):
 
 def prepare_person(page, dossier):
     person_button(page, dossier).check()
-    expect(page.locator(".js-role-grid label").filter(has_text=dossier["role"]).get_by_role("radio")).to_be_checked()
+    # EPP uses the worker's existing cargo (editable text), not the IRL/PTS catalogue.
+    expect(studio(page).get_by_role("textbox", name="Cargo", exact=True)).to_have_value(dossier["role"])
     return studio(page).get_by_role("button", name="Preparar documentos", exact=True)
 
 
@@ -717,8 +718,8 @@ def main():
             wizard_name = "QA STUDIO WIZARD PERSONA " + suffix
             studio(page).get_by_label("Nombre completo", exact=True).fill(wizard_name)
             studio(page).get_by_label("RUT trabajador", exact=True).fill(rut(21000000 + int(suffix, 16) % 999999))
-            studio(page).get_by_placeholder("Ej. Carpintero", exact=True).fill(role)
-            studio(page).locator(".js-role-grid label").filter(has_text=role).get_by_role("radio").check()
+            studio(page).get_by_role("textbox", name="Cargo", exact=True).fill(role)
+            expect(studio(page).get_by_role("textbox", name="Cargo", exact=True)).to_have_value(role)
             with page.expect_response(lambda r: r.request.method == "POST" and
                                       urlparse(r.url).path == API_PREFIX + LEGACY + "/dossiers") as created:
                 studio(page).get_by_role("button", name="Preparar documentos", exact=True).click()

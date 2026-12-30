@@ -799,6 +799,7 @@ jobs:
           export GALANT_SCROLL_QA_OUTPUT="$RUNNER_TEMP/galant-scroll-qa"
           python3 scripts/qa_v1502_scroll_browser.py
       - name: QA JAVIERA Studio nativo — API y base de datos reales en entorno aislado
+        id: javiera_studio_qa
         env:
           GALANT_JAVIERA_QA_EMAIL: qa-admin@example.test
         run: |
@@ -812,6 +813,9 @@ jobs:
           path: ${{ runner.temp }}/javiera-studio
           if-no-files-found: warn
       - name: QA JAVIERA nativo — dos sesiones, revisión, PDF, IRL, teclado y móvil
+        id: javiera_native_qa
+        # Keep the job failed if Studio fails, but collect independent lot/download results too.
+        if: ${{ !cancelled() && (success() || steps.javiera_studio_qa.outcome == 'failure') }}
         env:
           GALANT_JAVIERA_QA_EMAIL: qa-admin@example.test
           GALANT_JAVIERA_QA_REVIEWER_EMAIL: qa-reviewer@example.test
@@ -820,6 +824,7 @@ jobs:
           export GALANT_JAVIERA_QA_PASSWORD="$QA_SMOKE_PASSWORD"
           python3 scripts/qa_javiera_native_browser.py --url http://127.0.0.1:18612 --output "$RUNNER_TEMP/javiera-native"
       - name: QA Configuración unificada — navegación, documentos y permisos (Chromium)
+        if: ${{ !cancelled() && (success() || steps.javiera_studio_qa.outcome == 'failure' || steps.javiera_native_qa.outcome == 'failure') }}
         env:
           GALANT_QA_EMAIL: qa-admin@example.test
         run: |
