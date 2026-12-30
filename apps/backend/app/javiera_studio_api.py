@@ -328,6 +328,7 @@ class CreateDraft(BaseModel):
     activity: str = Field(default="", max_length=180)
     include_reference: bool = False
     guided: bool = False
+    use_contract_profile: bool = False
     role: str = Field(default="", max_length=160)
 
 
@@ -637,7 +638,7 @@ def guided_document_links(db, dossier, code, values, user):
                 values[key] = value
 
 
-def guided_defaults(db, dossier, code, content, user):
+def guided_defaults(db, dossier, code, content, user, *, use_contract_profile=False):
     """Reuse only stable fields. Never infer an attendance, receipt or signature."""
     today = datetime.now(ZoneInfo("America/Santiago")).date().isoformat()
     values = content.values
@@ -756,6 +757,13 @@ def guided_defaults(db, dossier, code, content, user):
                     value = contract.get(key) if isinstance(contract, dict) else None
                     if key in values and not values[key] and isinstance(value, str) and value.strip():
                         values[key] = value
+    if code == "labor_contract" and use_contract_profile and company:
+        profiles = (company.details or {}).get("javiera_contract_profiles", {})
+        profile = profiles.get(studio_role(values.get("role")), {}) if isinstance(profiles, dict) else {}
+        if isinstance(profile, dict):
+            for key in CONTRACT_DEFAULT_KEYS:
+                if key in values and not values[key] and isinstance(profile.get(key), str):
+                    values[key] = profile[key]
     for keys, scope_filter in ((personal, JavieraStudioDraft.dossier_id == dossier.id),
                                (common, JavieraLocalDossier.company_id == dossier.company_id)):
         pending = {k for k in keys if k in values and not values[k]}
@@ -806,6 +814,10 @@ CONTRACT_DEFAULT_KEYS = (
 class PreventionContextInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_revision: int = Field(ge=1)
+
+
+class DocumentDefaultsInput(PreventionContextInput):
+    save_role_profile: bool = False
 
 
 class BulkTarget(BaseModel):
@@ -872,7 +884,7 @@ def bulk_common(ident: str, payload: BulkCommonInput,
 
 
 @router.post("/drafts/{ident}/document-defaults")
-def save_document_defaults(ident: str, payload: PreventionContextInput,
+def save_document_defaults(ident: str, payload: DocumentDefaultsInput,
                            user: User = Depends(javiera_access), db: Session = Depends(get_db)):
     draft = owned(db, JavieraStudioDraft, ident, user)
     if draft.revision != payload.expected_revision:
@@ -895,6 +907,14 @@ def save_document_defaults(ident: str, payload: PreventionContextInput,
     if not common and not personal and not contract:
         raise HTTPException(422, "Este documento no contiene datos permanentes nuevos para reutilizar.")
     details = dict(company.details or {})
+    if payload.save_role_profile:
+        role = studio_role(values.get("role"))
+        if (draft.code != "labor_contract" or not role or not status(draft.code, content)["can_issue"]
+                or not all(key in contract for key in CONTRACT_DEFAULT_KEYS)):
+            raise HTTPException(422, "Completa y revisa el contrato antes de guardar sus condiciones como perfil del cargo.")
+        profiles = dict(details.get("javiera_contract_profiles") or {})
+        profiles[role] = contract
+        details["javiera_contract_profiles"] = profiles
     details["javiera_document_defaults"] = {**(details.get("javiera_document_defaults") or {}), **common}
     company.details = details
     if dossier.person_id and (personal or contract):
@@ -1090,8 +1110,13 @@ def create(ident: str, payload: CreateDraft, user: User = Depends(javiera_access
         else:
             content = initial(payload.code, data, payload.activity)
         if payload.guided:
-            guided_defaults(db, dossier, payload.code, content, user)
+            guided_defaults(db, dossier, payload.code, content, user,
+                            use_contract_profile=payload.use_contract_profile)
             provenance["guided"] = True
+            if payload.code == "labor_contract" and payload.use_contract_profile:
+                provenance["reference_warnings"] = [
+                    "Se solicitaron condiciones laborales guardadas del cargo. Confirma que coinciden con el acuerdo de este trabajador."
+                ]
         # JAVIERA's native workflow is self-contained: no Excel upload,
         # workbook service, LibreOffice or private file is needed to prepare drafts.
         # Keep original catalog evidence intact; user-edited designs live in the DB.

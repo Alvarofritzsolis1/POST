@@ -94,3 +94,64 @@ def test_declaration_prefills_purpose_not_period_or_evidence(env):
     assert draft["content"]["values"]["contract.declaration_reason"]
     assert {"extra.declaration_period","event.declaration_evidence"} <= set(draft["status"]["missing_fields"])
     assert not draft["status"]["can_issue"]
+
+
+def test_contract_profile_never_uses_other_workers_terms_without_opt_in(env):
+    client, sessions = env
+    headers = login(client, "a@example.cl")
+    firm, _, _, payload = setup_dossier(client, headers)
+    with sessions.begin() as db:
+        company = db.get(JavieraLocalCompany, firm["id"])
+        company.details = {"javiera_contract_profiles": {"CARPINTERO": {
+            "contract.kind": "indefinido", "contract.salary": "820000",
+            "contract.hours": "42", "contract.service": "Funciones de carpintería acordadas",
+            "contract.schedule": "Distribución de jornada acordada",
+            "contract.payment_method": "Transferencia", "extra.payment_frequency": "Mensual",
+            "contract.start": "2024-01-01", "extra.worker_address": "Dirección ajena",
+        }}}
+    from test_platform import rut
+    person = client.post(BASE+"/people",headers=headers,json={"company_id":firm["id"],
+        "origin":"new","name":"Segundo trabajador QA","rut":rut(10000115)}).json()
+    record = client.post(BASE+"/dossiers",headers=headers,json={"site_id":payload["site_id"],
+        "company_id":firm["id"],"person_id":person["id"],"relationship":"contractor",
+        "selected_codes":["labor_contract"],"shared":{"role":"CARPINTERO","contract":{"salary":"900000"}}}).json()
+    path=STUDIO+"/dossiers/"+record["id"]+"/drafts"
+    plain=client.post(path,headers=headers,json={"code":"labor_contract","guided":True}).json()
+    assert not plain["content"]["values"]["contract.service"]
+    applied=client.post(path,headers=headers,json={"code":"labor_contract","guided":True,"use_contract_profile":True}).json()
+    values=applied["content"]["values"]
+    assert values["contract.service"] == "Funciones de carpintería acordadas"
+    assert values["contract.salary"] == "900000"  # explicit personal agreement wins
+    assert not values["contract.start"] and not values["extra.worker_address"]
+
+
+def test_complete_contract_can_explicitly_save_role_profile(env):
+    client, sessions = env
+    headers = login(client, "a@example.cl")
+    firm, _, dossier, _ = setup_dossier(client, headers)
+    path=STUDIO+"/dossiers/"+dossier["id"]+"/drafts"
+    draft=client.post(path,headers=headers,json={"code":"labor_contract","guided":True}).json()
+    url=STUDIO+"/drafts/"+draft["id"]
+    assert client.post(url+"/document-defaults",headers=headers,json={
+        "expected_revision":draft["revision"],"save_role_profile":True}).status_code == 422
+    values=draft["content"]["values"]
+    from test_platform import rut
+    values.update({
+        "contract.kind":"indefinido","contract.service":"Instalación de estructuras de madera según planos.",
+        "contract.schedule":"Lunes a viernes, distribución acordada de 42 horas semanales.",
+        "contract.payment_method":"Transferencia","extra.payment_frequency":"Mensual",
+        "extra.contract_city":"Concepción","extra.employer_address":"Calle QA 100",
+        "extra.employer_commune":"Concepción","extra.site_address":"Obra QA 10",
+        "extra.representative_name":"Representante sintético","extra.representative_rut":rut(10000117),
+        "extra.worker_nationality":"Chilena","extra.worker_birthdate":"1990-01-01",
+        "extra.worker_address":"Calle trabajador 10","extra.worker_commune":"Concepción",
+    })
+    saved=client.put(url,headers=headers,json={"expected_revision":draft["revision"],"content":draft["content"]}).json()
+    assert saved["status"]["can_issue"],saved["status"]
+    response=client.post(url+"/document-defaults",headers=headers,json={
+        "expected_revision":saved["revision"],"save_role_profile":True})
+    assert response.status_code==200,response.text
+    with sessions() as db:
+        profile=db.get(JavieraLocalCompany,firm["id"]).details["javiera_contract_profiles"]["CARPINTERO"]
+        assert profile["contract.salary"]=="900000"
+        assert not any(k in profile for k in ("contract.start","contract.end","extra.worker_address","worker.rut"))

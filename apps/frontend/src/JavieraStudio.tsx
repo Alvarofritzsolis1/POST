@@ -224,13 +224,13 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
       setMessage(result.changed_fields+" campos actualizados en los documentos seleccionados.");
     }catch(e){setError(errorText(e))}finally{setBusy(false)}
   };
-  const rememberDefaults=async()=>{
+  const rememberDefaults=async(saveRoleProfile=false)=>{
     if(!current||busy||dirty)return;
-    if(!window.confirm("¿Guardar los antecedentes permanentes de la empresa y del trabajador para reutilizarlos? Revisa que estén vigentes. No se guardan fechas de eventos, firmas ni entregas."))return;
+    if(!window.confirm(saveRoleProfile?"¿Guardar las condiciones de este contrato (remuneración, funciones, jornada y modalidad) como perfil de este cargo? Úsalas únicamente cuando se hayan acordado con el trabajador. No se copian fechas ni datos personales.":"¿Guardar los antecedentes permanentes de la empresa y del trabajador para reutilizarlos? Revisa que estén vigentes. No se guardan fechas de eventos, firmas ni entregas."))return;
     setBusy(true);setError("");
     try{
-      const result=await request<{saved:number}>(root+"/drafts/"+encodeURIComponent(current.id)+"/document-defaults",json("POST",{expected_revision:current.revision}));
-      setMessage(result.saved+" antecedentes reutilizables guardados.");
+      const result=await request<{saved:number}>(root+"/drafts/"+encodeURIComponent(current.id)+"/document-defaults",json("POST",{expected_revision:current.revision,save_role_profile:saveRoleProfile}));
+      setMessage(saveRoleProfile?"Perfil laboral del cargo guardado.":result.saved+" antecedentes reutilizables guardados.");
     }catch(e){setError(errorText(e))}finally{setBusy(false)}
   };
   const rememberPrevention=async()=>{
@@ -472,7 +472,7 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
                 <button onClick={()=>{setPendingFilter(missing.map(f=>f.key));setOnlyMissing(v=>!v)}}>{onlyMissing?"Editar datos":"Solo pendientes"}</button>
                 {(!current.provenance.prevention_reused&&configuredDraftId!==current.id||!onlyMissing)&&
                   <button disabled={busy||fieldPaste!==null||missing.length>0||invalid} onClick={()=>void rememberPrevention()}>Guardar y reutilizar configuración</button>}
-              </div>:(current.status.reusable_count||0)>0&&<details className="js-note"><summary>Guardar datos para próximos documentos</summary><button disabled={busy||dirty} onClick={()=>void rememberDefaults()}>Guardar antecedentes</button></details>}
+              </div>:(current.status.reusable_count||0)>0&&<details className="js-note"><summary>Guardar datos para próximos documentos</summary><button disabled={busy||dirty} onClick={()=>void rememberDefaults()}>Guardar antecedentes</button>{current.code==="labor_contract"&&<button disabled={busy||dirty||!current.status.can_issue} onClick={()=>void rememberDefaults(true)}>Guardar perfil laboral del cargo</button>}</details>}
               {current.code==="pts_receipt"&&content.values["event.pts_folio"]&&<p>
                 PTS · {content.values["event.pts_title"]||content.values["event.pts_folio"]} <button onClick={()=>inspect("event.pts_folio")}>Cambiar PTS</button>
               </p>}

@@ -45,6 +45,7 @@ export default function JavieraBatch({company,catalog,active,onEdit,onInduction,
   const [codes,setCodes]=useState<string[]>([]);
   const [companyDocs,setCompanyDocs]=useState<string[]>([]);
   const [companyRole,setCompanyRole]=useState("");
+  const [useContractProfile,setUseContractProfile]=useState(false);
   const [activity,setActivity]=useState("");
   const [category,setCategory]=useState("prevencion");
   const [ptsSelection,setPtsSelection]=useState<PtsSelection[]>([]);
@@ -187,7 +188,7 @@ export default function JavieraBatch({company,catalog,active,onEdit,onInduction,
         let old=history.get(dossier.id);
         if(!old){old=await draftsFor(dossier.id);history.set(dossier.id,old);}
         const saved=old.find(d=>!d.status.is_issued&&d.code===task.code&&d.content.values["event.date"]===todayChile()&&(!task.role||normalized(d.content.values.role||"")===normalized(task.role))&&(!task.activity||normalized(d.content.values["extra.activity"]||"")===normalized(task.activity)));
-        let draft=saved||await post<BatchDraft>(root+"/dossiers/"+encodeURIComponent(dossier.id)+"/drafts",{code:task.code,guided:true,role:task.role,activity:task.activity||"",include_reference:true});
+        let draft=saved||await post<BatchDraft>(root+"/dossiers/"+encodeURIComponent(dossier.id)+"/drafts",{code:task.code,guided:true,role:task.role,activity:task.activity||"",include_reference:true,use_contract_profile:task.code==="labor_contract"&&useContractProfile});
         if(task.code==="pts_receipt"&&plan.some(p=>p.code==="pts"&&normalized(p.role)===normalized(task.role))&&draft.content.values["event.pts_folio"]){
           draft=await put<BatchDraft>(root+"/drafts/"+encodeURIComponent(draft.id),{expected_revision:draft.revision,content:{...draft.content,values:{...draft.content.values,"event.pts_folio":""}}});
         }
@@ -328,6 +329,7 @@ export default function JavieraBatch({company,catalog,active,onEdit,onInduction,
               if(code==="pts"&&e.target.checked){setShowPts(true);if(!companyRole&&workers[0]?.role)setCompanyRole(workers[0].role);}
             }}/>{short[code]||c.title}{code==="pts"&&<small>Empresa</small>}</label>;
           })}</div>
+          {category==="subcontratos"&&codes.includes("labor_contract")&&<label className="jx-pts-option"><input type="checkbox" checked={useContractProfile} onChange={e=>setUseContractProfile(e.target.checked)}/>Aplicar perfiles laborales guardados a los nuevos contratos, si corresponden a lo pactado.</label>}
           {category==="empresa"&&<><div className="jx-company-actions"><button disabled={paste!==null} onClick={onInduction}>Inducción <ArrowRight size={14}/></button><button disabled={paste!==null} onClick={onRegulation}>Reglamento interno <ArrowRight size={14}/></button></div>{workers.length>0&&<small className="jx-pending-note">La declaración sin trabajadores exige una selección sin personal.</small>}</>}
           {category==="prevencion"&&companyDocs.includes("pts")&&<div className="jx-pts-config">
             <button className="jx-text-button" aria-expanded={showPts} onClick={()=>setShowPts(v=>!v)}>{effectivePts.length} PTS · {new Set(effectivePts.map(p=>p.role)).size} cargos {showPts?"▴":"▾"}</button>
