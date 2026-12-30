@@ -523,6 +523,10 @@ def render(content, folio):
         value = content.values.get(k, "").strip()
         if k in {"event.date", "event.effective_start_date"} and value:
             return date.fromisoformat(value).strftime("%d/%m/%Y")
+        if not value and k == "event.instructor":
+            return "Nombre y cargo: __________________"
+        if not value and k in {"event.risk_matrix", "event.preventive_program"}:
+            return "Referencia no registrada en este documento; consultar el instrumento preventivo aplicable."
         return value or "Pendiente"
 
     texts = dpr_wording()
