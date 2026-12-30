@@ -6,7 +6,7 @@ from pathlib import Path
 
 from .javiera_studio import Block, SECTIONS, studio_role
 
-REVISION = "PTS-CARGO-02"
+REVISION = "PTS-CARGO-03"
 SOURCE = Path(__file__).with_name("templates") / "javiera_pts_por_cargo.json"
 BASIS = (
     "DS 44, arts. 7, 9, 10, 13, 15, 18, 19 y 20. Matriz, controles, máquinas, EPP, información, "
@@ -35,12 +35,12 @@ def apply_profile(content, profile, *, custom=False):
         title_objective: profile["scope"],
         title_personnel: (
             profile["prerequisites"] + "\n\n"
-            "Empleador: pone a disposición medios seguros, instrucciones, capacitación y controles definidos por la evaluación de riesgos.\n"
-            "Supervisor: coordina el frente, verifica condiciones y autoriza el inicio y la reanudación cuando proceda.\n"
-            "Trabajador: inspecciona su equipo, ejecuta solo las tareas autorizadas, comunica desviaciones y detiene la actividad ante peligro grave.\n"
-            "Prevención: asesora sobre la evaluación, controles y revisión del procedimiento cuando corresponda."
+            "Empleador: proporciona medios seguros, capacitación y controles según la evaluación.\n"
+            "Supervisor: coordina, verifica condiciones y autoriza inicio y reanudación.\n"
+            "Trabajador: inspecciona equipos, ejecuta tareas autorizadas y comunica o detiene ante peligro.\n"
+            "Prevención: asesora en riesgos, controles y revisión cuando corresponda."
         ),
-        title_sequence: "Verificar condiciones antes de iniciar; ejecutar las etapas siguientes en el orden aplicable y registrar la entrega. No sustituye los procedimientos complementarios ni las instrucciones de los equipos.",
+        title_sequence: "Ejecutar las etapas en orden, conforme a los procedimientos complementarios y manuales aplicables.",
         title_controls: "Contrastar las etapas con la MIPER. Priorizar eliminación, controles de ingeniería y protección colectiva antes de recurrir al EPP.",
         title_response: (
             profile["stop"] + "\n\n"
@@ -58,16 +58,11 @@ def apply_profile(content, profile, *, custom=False):
         for number, (method, hazards, controls, evidence) in enumerate(steps, 1)
     ]
     resources = Block(section="pts-recursos", title="Equipos, protección colectiva y EPP", text=(
-        profile["resources"] + "\n\nLa supervisión comprueba las protecciones, su funcionamiento y el "
-        "estado de los equipos antes del uso. Los equipos defectuosos se retiran y su mantenimiento se "
-        "registra según el fabricante y el procedimiento aplicable. El EPP se selecciona conforme a la "
-        "evaluación del riesgo residual y a las condiciones reales de la tarea."
+        profile["resources"] + "\n\nInspeccionar protecciones y equipos antes de usar; retirar defectuosos y registrar mantenimiento según fabricante. Seleccionar EPP según riesgo residual real."
     ))
     basis = Block(section="pts-base-tecnica", title="Referencias y control de cambios", text=(
         BASIS + ("\n" + profile["legal_basis"] if profile.get("legal_basis") else "")
-        + "\n\nRevisar el procedimiento cuando cambien la tarea, el método, los equipos, los "
-        "materiales, las condiciones del frente o las interferencias. Informar la revisión a la cuadrilla "
-        "y registrar la instrucción que efectivamente se realice."
+        + "\n\nRevisar ante cambios de tarea, método, equipos, materiales, frente o interferencias. Informar a la cuadrilla y registrar la instrucción realizada."
     ))
     if custom:
         content.blocks.extend([

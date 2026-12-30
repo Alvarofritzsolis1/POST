@@ -201,7 +201,7 @@ export default function JavieraBatch({company,catalog,active,onEdit,onLocked,can
     }catch(e){setDownloadError(msg(e))}finally{setDownloading("")}
   }
   async function printAll(){
-    if(!allFolios.length||downloading)return;
+    if(!allFolios.length||downloading||allFolios.length!==issuedCount)return;
     const tab=window.open("about:blank","_blank");
     if(!tab){setDownloadError("Permite ventanas emergentes para abrir la impresión.");return;}
     tab.opener=null;
@@ -493,7 +493,7 @@ export default function JavieraBatch({company,catalog,active,onEdit,onLocked,can
         <div className="jx-download-intro"><span className="jx-download-mark"><Check size={25}/></span><div><h2>{complete?"¡Documentos generados!":"Documentos ya emitidos"}</h2><p>{issuedCount} PDF {complete?"listos para descargar.":"disponibles; puedes seguir completando los restantes."}</p></div></div>
         <div className="jx-download-actions">
           <button className="primary" disabled={!!downloading||!allFolios.length} onClick={()=>void download([...new Set(allFolios.map(x=>x.folio))],allFolios.length===1?pdfName(allFolios[0].title,allFolios[0].label):"JAVIERA - Documentos.zip")}><Download size={18}/> {allFolios.length>1?"Descargar todos (ZIP)":"Descargar PDF"}</button>
-          <button className="jx-print-all" disabled={!!downloading||!allFolios.length} onClick={()=>void printAll()}><Printer size={18}/> Imprimir todos los PDF</button>
+          <button className="jx-print-all" disabled={!!downloading||!allFolios.length||allFolios.length!==issuedCount} onClick={()=>void printAll()}><Printer size={18}/> {complete?"Imprimir todos los PDF":"Imprimir PDF emitidos"}</button>
           {complete&&<button disabled={!!downloading} onClick={newLot}><Plus size={18}/> Generar más documentos</button>}
         </div>
         {downloading&&<p role="status">{downloading}</p>}{downloadError&&<p role="alert" className="js-error">{downloadError}</p>}

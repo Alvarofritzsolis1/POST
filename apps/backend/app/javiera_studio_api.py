@@ -1162,7 +1162,7 @@ def create(ident: str, payload: CreateDraft, user: User = Depends(javiera_access
             provenance["reference"] = {
                 "role": alias, "revision": PTS_PROFILE_REVISION, "status": "REFERENCE_PENDING_REVIEW",
                 "source": "javiera_pts_por_actividad" if specific else "javiera_pts_por_cargo", "imported_sections": len(profile["stages"]),
-                **({"activity": payload.activity, "activity_catalog_revision": "PTS-ACT-01"} if specific else {}),
+                **({"activity": payload.activity, "activity_catalog_revision": "PTS-ACT-02"} if specific else {}),
             }
             if payload.guided and specific:
                 if not format_row:

@@ -45,8 +45,9 @@ def inspect(raw, path, kind):
             pages.append({"page":i,"width":page.rect.width,"height":page.rect.height,
                           "text_chars":len(page.get_text()),"out_of_bounds":out,
                           "raster":[pix.width,pix.height]})
-    return {"kind":kind,"file":str(path.name),"pages":pages,
-            "automated_pass":bool(pages) and all(p["text_chars"]>10 and not p["out_of_bounds"] for p in pages)}
+        signature_only = (kind == "pts" or path.stem == "pts") and "Firmas\n" in doc[-1].get_text()
+    return {"kind":kind,"file":str(path.name),"pages":pages,"signature_only_last_page":signature_only,
+            "automated_pass":bool(pages) and not signature_only and all(p["text_chars"]>10 and not p["out_of_bounds"] for p in pages)}
 
 def pts(role, activity):
     p=activity_profile(role,activity)

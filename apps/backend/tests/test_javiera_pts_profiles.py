@@ -73,3 +73,22 @@ def test_pts_receipt_preserves_complete_source_folio():
     with fitz.open(stream=pdf, filetype="pdf") as proof:
         assert len(proof) == 1
         assert folio in proof[0].get_text()
+
+
+def test_catalog_53_activity_methods_are_independent():
+    from app.javiera_pts_activities import activity_catalog, activity_profile, EXTRA
+    from app.javiera_pts_methods import METHODS, CONDITIONS
+    catalog = activity_catalog()
+    assert len(catalog) == 25 and sum(map(len, catalog.values())) == 53
+    assert set(METHODS) == set(CONDITIONS) == {
+        activity for role, names in catalog.items() for activity in names if activity not in EXTRA.get(role, {})
+    }
+    profiles_by_activity = [activity_profile(role, name) for role, names in catalog.items() for name in names]
+    for key in ("scope", "resources", "prerequisites", "stop"):
+        assert len({profile[key] for profile in profiles_by_activity}) == 53
+    assert len({tuple(map(tuple, profile["stages"])) for profile in profiles_by_activity}) == 53
+    for profile in profiles_by_activity:
+        assert len(profile["stages"]) >= 3
+        assert all(len(stage) == 4 and all(str(value).strip() for value in stage) for stage in profile["stages"])
+    chamber = activity_profile("CAMARERO", "Evaluación previa de ingreso a cámara")
+    assert "no habilita ingreso" in chamber["stages"][-1][2]

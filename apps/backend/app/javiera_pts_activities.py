@@ -1,9 +1,9 @@
 """Activity-specific references. The checked-in role profiles remain unchanged.
 
-An activity uses only the relevant stages of the original role profile. These
+Each activity has a separately authored method and activity-specific conditions. These
 are technical proposals for a contractor, never evidence of controls in place.
 """
-from .javiera_pts_profiles import technical_profile
+from .javiera_pts_methods import METHODS, CONDITIONS
 from .javiera_studio import studio_role
 
 # Zero-based indexes of applicable stages in the established four-stage profile.
@@ -97,13 +97,16 @@ def activity_profile(role, activity):
     for name, variant in EXTRA.get(role, {}).items():
         if key == name.casefold():
             return variant
-    base = technical_profile(role)
-    if not base:
-        return None
-    for name, stages in ACTIVITIES.get(role, ()):
+    for name, _ in ACTIVITIES.get(role, ()):
         if key == name.casefold():
-            result = dict(base, scope=f"Actividad específica: {name}. Incluye las etapas descritas; excluye las demás operaciones del oficio salvo evaluación y procedimiento aplicable.",
-                          stages=[base["stages"][i] for i in stages])
+            prerequisites, resources, stop = CONDITIONS[name]
+            result = {
+                "scope": f"{name}. Comprende únicamente las etapas indicadas. No habilita labores fuera de este alcance ni sustituye permisos o procedimientos complementarios.",
+                "prerequisites": prerequisites + ". La supervisión verifica el frente, la evaluación de riesgos y las autorizaciones aplicables antes de iniciar.",
+                "resources": resources + ". Seleccionar EPP conforme a los riesgos residuales, HDS y método de trabajo; verificar compatibilidad y estado antes del uso.",
+                "stop": "Suspender ante: " + stop + ". Aislar cuando corresponda, informar a la supervisión y no reanudar hasta corregir y verificar las condiciones.",
+                "stages": METHODS[name],
+            }
             if role == "MOLDAJERO":
                 result["legal_basis"] = ("Para moldajes de aluminio verificar el sistema exacto, los planos, el manual del fabricante y los criterios de liberación aprobados. No presumir un sistema comercial determinado.")
             return result
