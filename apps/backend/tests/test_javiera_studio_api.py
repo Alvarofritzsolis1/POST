@@ -359,7 +359,9 @@ def test_irl_automated_context_and_documentary_delete(env):
     draft = client.post(path, headers=headers, json={"code": "irl", "guided": True}).json()
     values = draft["content"]["values"]
     today = datetime.now(ZoneInfo("America/Santiago")).date().isoformat()
-    assert values["event.date"] == values["event.effective_start_date"] == today
+    assert values["event.date"] == today
+    assert not values["event.effective_start_date"]
+    assert "event.effective_start_date" not in draft["status"]["missing_fields"]
     assert values["event.work_front"] == dossier["site_name"]
     # No false compliance or invented instructor when configuration is absent.
     for field in ("event.risk_matrix", "event.preventive_program", "event.instructor",

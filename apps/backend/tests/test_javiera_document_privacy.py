@@ -78,8 +78,10 @@ def test_private_history_and_drafts_for_two_preventionists(env, tmp_path, monkey
         assert {r["id"] for r in history["batches"]} == {batches[email]}
         assert client.get(BASE + "/issues/" + issues[email] + "/pdf", headers=headers).status_code == 200
         assert client.get(BASE + "/issues/" + issues[other] + "/pdf", headers=headers).status_code == 404
+        assert client.post(BASE + "/issues/download", json={"ids": [issues[email]]}).status_code == 403
         own = client.post(BASE + "/issues/download", headers=headers, json={"ids": [issues[email]]})
-        assert own.status_code == 200 and own.headers["content-type"] == "application/zip"
+        assert own.status_code == 200, own.text
+        assert own.headers["content-type"] == "application/zip"
         with ZipFile(BytesIO(own.content)) as bundle:
             assert len(bundle.namelist()) == 1
             assert bundle.read(bundle.namelist()[0]) == raw

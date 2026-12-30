@@ -74,7 +74,7 @@ def seed(context, base, suffix):
             "relationship": "contractor", "selected_codes": ["pts", "ppe_delivery"],
             "shared": {"role": role}, "document_data": {},
         })
-        dossiers.append({"id": record["id"], "name": person["name"], "rut": person_rut, "company": company["name"], "site": site["id"], "role": role,
+        dossiers.append({"id": record["id"], "name": person["name"], "rut": person_rut, "company": company["name"], "company_id": company["id"], "site": site["id"], "role": role,
                          "path": STUDIO + "/dossiers/" + record["id"] + "/drafts"})
     a, b = dossiers
     activity_a = "Actividad ALFA " + suffix
@@ -117,16 +117,27 @@ def select_documents(page, activity, dossier=None, new=False):
     if new:
         studio(page).get_by_role("button", name="Nuevo trabajador", exact=True).click()
     cards = studio(page).locator(".jx-document-list label")
-    expect(cards).to_have_count(8)
-    for title in ("Procedimiento de trabajo seguro", "Entrega de equipos de protección personal"):
-        card = cards.filter(has=page.get_by_text(title, exact=True))
-        expect(card).to_have_count(1)
-        card.locator("input[type=checkbox]").check()
+    expect(cards).to_have_count(7)
+    expect(cards.filter(has=page.get_by_text("Procedimiento de trabajo seguro", exact=True))).to_have_count(0)
     proceed = studio(page).get_by_role("button", name="Continuar", exact=True)
     expect(proceed).to_be_disabled()
-    studio(page).get_by_label("Actividad del PTS").fill(activity)
+    cards.filter(has=page.get_by_text("Entrega de equipos de protección personal", exact=True)).get_by_role("checkbox").check()
+    expect(proceed).to_be_enabled()
     proceed.click()
     expect(studio(page).get_by_role("heading", name="Seleccionar trabajador", exact=True)).to_be_visible()
+
+
+def prepare_company_pts(page, role, activities):
+    studio(page).get_by_role("button", name=re.compile("^PTS")).click()
+    batch = studio(page).locator(".jx-batch-workspace")
+    batch.locator(".jx-batch-docs label").filter(has_text=re.compile("^PTS$")).get_by_role("checkbox").check()
+    batch.get_by_role("combobox", name="Cargo PTS").select_option(role)
+    for activity in activities:
+        batch.get_by_role("textbox", name="Actividad PTS").fill(activity)
+        batch.locator(".jx-pts-config").get_by_role("button", name="Agregar", exact=True).click()
+    batch.get_by_role("button", name="Preparar documentos").click()
+    expect(batch.locator(".jx-batch-status > div")).to_have_count(len(activities), timeout=60000)
+    return batch
 
 
 def new_company(page, site, company, company_rut):
@@ -313,21 +324,37 @@ def main():
             a_records = call(context, base, a["path"])
             checks["wrong_person_late_response_guard"] = "PASS"
 
-            studio(page).get_by_label("Autoguardar").uncheck()
-            expect(page.locator(".js-side-list button")).to_have_count(2, timeout=20000)
-            records = call(context, base, b["path"])
-            assert {d["code"] for d in records} == {"pts", "ppe_delivery"}
-            corte = next(d for d in records if d["code"] == "pts")
+            # A/B remain worker-specific; PTS creation is a separate company workflow.
+            records_b = call(context, base, b["path"])
+            assert {d["code"] for d in records_b} == {"ppe_delivery"}
+            studio(page).get_by_role("button", name="Volver a documentos", exact=True).click()
+            company_batch = prepare_company_pts(page, role, [activity_corte, activity_moldaje])
+            # Resolve the company dossier without a person, never from the selected worker.
+            company_id=b["company_id"]
+            company_dossier=call(context,base,LEGACY+"/dossiers/lookup?"+urlencode({
+                "site_id":b["site"],"company_id":company_id}))["dossier"]
+            assert not company_dossier["person_name"]
+            company_path=STUDIO+"/dossiers/"+company_dossier["id"]+"/drafts"
+            records=call(context,base,company_path)
+            assert len(records)==2 and all(d["code"]=="pts" for d in records)
+            corte=next(d for d in records if d["content"]["values"]["extra.activity"]==activity_corte)
+            moldaje=next(d for d in records if d["content"]["values"]["extra.activity"]==activity_moldaje)
             assert corte["content"]["title"] == layout["title"]
             assert corte["provenance"]["format"]["revision"] == 2
-            draft_row(page, activity_corte).click()
-            assert_worker(page, b["name"], b["rut"])
+            assert moldaje["content"]["title"] != corte["content"]["title"]
+            assert all(not d["content"]["values"].get("worker.name") for d in records)
+            company_batch.locator(".jx-batch-status > div").filter(has_text=activity_corte).get_by_role("button",name="Corregir").click()
+            expect(page.locator(".js-context strong")).to_have_text("Expediente de empresa")
+            page.locator(".jx-editor-options").filter(has_text="Autoguardar").locator("summary").click()
+            studio(page).get_by_label("Autoguardar").uncheck()
+            studio(page).get_by_label("Ver todos los datos").check()
             expect(field(page, "role")).to_have_value(role)
             expect(field(page, "extra.activity")).to_have_value(activity_corte)
+            assert field(page, "worker.name").count() == 0
             assert field(page, "contract.salary").count() == 0
             assert field(page, "event.induction_topics").count() == 0
             expect(field(page, "custom.herramienta")).to_be_visible()
-            checks["batch_selected_types_role_activity_format"] = "PASS"
+            checks["company_pts_role_activity_format_and_worker_isolation"] = "PASS"
 
             # Required pending field is visible in red/control list and focuses the actual editor.
             control = page.locator(".js-control")
@@ -336,7 +363,8 @@ def main():
             required.click()
             expect(field(page, "custom.herramienta")).to_be_focused()
             field(page, "custom.herramienta").fill("Herramienta sintética " + suffix)
-            field(page, "event.date").fill("2026-12-20")
+            date_today=datetime.now(ZoneInfo("America/Santiago")).date().isoformat()
+            field(page, "event.date").fill(date_today)
             field(page, "extra.representative_name").fill("Representante QA")
             field(page, "extra.representative_rut").fill(rep_rut)
             for key, value in {
@@ -369,18 +397,18 @@ def main():
                 changed["values"][key] = wrong
                 call(context, base, STUDIO + "/drafts/" + corte["id"], "PUT",
                      {"expected_revision": corte["revision"], "content": changed}, status=409)
-            current = next(d for d in call(context, base, b["path"]) if d["id"] == corte["id"])
+            current = next(d for d in call(context, base, company_path) if d["id"] == corte["id"])
             assert current["revision"] == corte["revision"] and current["content"] == corte["content"]
             assert current["provenance"] == corte["provenance"]
             checks["role_activity_scope_locks_browser_and_api"] = "PASS"
 
             # A malformed nonempty value is not a complete/green state, even
             # before saving; save can retain a draft but never declare validation.
-            expect(field(page, "worker.rut")).to_have_attribute("readonly", "")
+            expect(field(page, "worker.rut")).to_have_count(0)
             changed = deepcopy(corte["content"])
             changed["values"]["worker.rut"] = "RUT-INVALIDO"
             call(context, base, STUDIO + "/drafts/" + corte["id"], "PUT",
-                 {"expected_revision": corte["revision"], "content": changed}, status=409)
+                 {"expected_revision": corte["revision"], "content": changed}, status=422)
             field(page, "extra.principal_rut").fill("RUT-INVALIDO")
             expect(control.locator(".js-count.green")).to_have_count(0)
             corte = saved(page, corte["id"])
@@ -393,33 +421,23 @@ def main():
             assert not corte["status"]["errors"]
             checks["invalid_nonempty_value_never_false_green"] = "PASS"
 
-            studio(page).get_by_text("Crear otra copia", exact=True).click()
-            studio(page).get_by_label("Cargar pauta técnica del cargo para PTS", exact=True).uncheck()
-            activity_input = studio(page).get_by_label("Actividad del PTS", exact=True)
-            pts_create = page.locator(".js-create").get_by_role("button", name="Procedimiento de trabajo seguro", exact=True)
-            activity_input.fill("")
-            expect(pts_create).to_be_disabled()
-            activity_input.fill(activity_moldaje)
-            pts_create.click()
-            expect(page.locator(".js-side-list button")).to_have_count(3, timeout=15000)
-            moldaje = next(d for d in call(context, base, b["path"]) if d["code"] == "pts" and d["id"] != corte["id"])
-            assert moldaje["content"]["values"]["extra.activity"] == activity_moldaje
-            assert moldaje["content"]["title"] != corte["content"]["title"], "Format leaked between PTS activities"
-            assert moldaje["content"]["values"]["worker.name"] == b["name"]
+            # The two company activities remain separate without worker associations.
             assert call(context, base, a["path"]) == a_records
+            assert call(context, base, b["path"]) == records_b
+            assert len(call(context,base,company_path)) == 2
             checks["multiple_pts_distinct_activity_and_worker_isolation"] = "PASS"
 
             # Browser reload must recover the saved revision; verify with stable
             # UI field values and API revision rather than client cache alone.
             open_studio(page, base)
-            select_documents(page, activity_corte, b)
-            open_person(page, b)
-            studio(page).get_by_text(re.compile("^Borradores anteriores")).click()
-            studio(page).locator("details").filter(has_text="Borradores anteriores").get_by_role("button", name=re.compile(re.escape(activity_corte))).click()
-            assert_worker(page, b["name"], b["rut"])
+            select_company(page,b)
+            company_batch=prepare_company_pts(page,role,[activity_corte,activity_moldaje])
+            company_batch.locator(".jx-batch-status > div").filter(has_text=activity_corte).get_by_role("button",name=re.compile("^(Ver|Corregir)$")).click()
+            expect(page.locator(".js-context strong")).to_have_text("Expediente de empresa")
+            studio(page).get_by_label("Ver todos los datos").check()
             expect(field(page, "custom.herramienta")).to_have_value("Herramienta sintética " + suffix)
-            expect(field(page, "event.date")).to_have_value("2026-12-20")
-            after = next(d for d in call(context, base, b["path"]) if d["id"] == corte["id"])
+            expect(field(page, "event.date")).to_have_value(date_today)
+            after = next(d for d in call(context, base, company_path) if d["id"] == corte["id"])
             assert after["revision"] == corte["revision"] and after["content"] == corte["content"]
             checks["saved_draft_recovered_after_reload"] = "PASS"
             page.screenshot(path=str(args.output / "studio-pts-recuperado.png"), full_page=True)
@@ -452,7 +470,7 @@ def main():
             expect(page.locator(".js-work")).to_be_visible()
             page.screenshot(path=str(args.output / "studio-mobile.png"), full_page=True)
             page.set_viewport_size({"width": 1440, "height": 940})
-            studio(page).get_by_role("button", name="Volver a documentos", exact=True).click()
+            studio(page).get_by_role("button", name="Volver al lote", exact=True).click()
             # The old induction is no longer a worker document. The new
             # company-only wizard must return the fixed PDF with only eight inputs.
             site = next(s for s in call(context, base, "/ops/sites") if s["name"] == "Brisas de Junquillar")
@@ -724,6 +742,7 @@ def main():
             checks["actual_new_documentary_wizard_no_operational_writes"] = "PASS"
             # Discard only private drafts / documentary intake, never the roster.
             page.once("dialog",lambda dialog:dialog.accept())
+            page.locator(".jx-editor-options").filter(has_text="Eliminar borrador").locator("summary").click()
             with page.expect_response(lambda r:r.request.method=="DELETE" and "/studio/drafts/" in r.url) as removed:
                 studio(page).get_by_role("button",name="Eliminar borrador",exact=True).click()
             assert removed.value.status==200,removed.value.text()
@@ -750,7 +769,7 @@ def main():
             initial_irl=call(context,base,STUDIO+"/dossiers/"+initial_dossier["id"]+"/drafts","POST",{"code":"irl","guided":True})
             auto=initial_irl["content"]["values"]
             today=datetime.now(ZoneInfo("America/Santiago")).date().isoformat()
-            assert auto["event.effective_start_date"]==today and auto["event.work_front"]==site["name"]
+            assert auto["event.date"]==today and not auto["event.effective_start_date"] and auto["event.work_front"]==site["name"]
             assert not auto["event.risk_matrix"] and not auto["event.instructor"]
             initial_irl["content"]["values"].update({
                 "event.instructor":"Responsable QA, supervisión",

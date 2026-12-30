@@ -16,6 +16,8 @@ ROUTES = [
     ("GET", "/api/v1/javiera/studio/catalog", VIEW),
     ("GET", "/api/v1/javiera/v166/history", VIEW),
     ("GET", "/api/v1/javiera/v166/issues/id/pdf", VIEW),
+    ("POST", "/api/v1/javiera/v166/issues/download", VIEW),
+    ("DELETE", "/api/v1/javiera/v166/issues/download", "__denied__"),
     ("GET", "/api/v1/javiera/v166/batches/id/pdf", VIEW),
     ("GET", "/api/v1/javiera/issued/id/pdf", VIEW),
     ("GET", "/api/v1/javiera/v166/sources", ISSUE),
