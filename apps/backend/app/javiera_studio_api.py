@@ -301,7 +301,12 @@ def serialize(row):
                         result["hds_suggestion"] = suggestion
         parts, validation_message = components_result(content)
         if validation_message:
-            result["errors"].append(validation_message)
+            # Link product validation to the same guided control as its provenance.
+            from .javiera_studio import SECTIONS
+            if any(label in validation_message for label in PRODUCT) or SECTIONS["irl"][3] in validation_message:
+                result["errors"].append("event.hds_reference: " + validation_message)
+            else:
+                result["errors"].append(validation_message)
         else:
             _, _, rows, _ = parts
             if content.values.get("event.hds_reference", "").strip():
@@ -645,8 +650,7 @@ def guided_defaults(db, dossier, code, content, user, *, use_contract_profile=Fa
     values["event.date"] = today
     # Suggested planned date for a new IRL; a real date already recorded is
     # preserved, and the existing chronological validation remains in force.
-    if code == "irl" and not values.get("event.effective_start_date"):
-        values["event.effective_start_date"] = today
+    # Do not infer the actual start of work from the draft date.
     if code == "sworn_declaration" and not values.get("contract.declaration_reason"):
         # The native instrument already concerns absence of personnel.
         # This describes the purpose only; actual period and reviewed records

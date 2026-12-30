@@ -229,13 +229,13 @@ NATIVE_NONBLOCKING = {
     # A typed document reference is not the instrument itself. Keep it when
     # known, without blocking preparation of the physical IRL form solely
     # because an internal code has not been recorded in JAVIERA.
-    "irl": ("event.risk_matrix", "event.preventive_program", "event.instructor"),
+    "irl": ("event.risk_matrix", "event.preventive_program", "event.instructor", "event.effective_start_date"),
     "labor_contract": ("extra.employer_city",),
     "transfer_addendum": ("extra.employer_city",),
     "sworn_declaration": ("extra.representative_nationality", "extra.employer_address",
                           "extra.employer_city", "extra.specialty"),
     "internal_rules_receipt": ("extra.employer_commune", "extra.employer_city", "extra.regulation_version",
-                               "extra.regulation_effective_date"),
+                               "extra.regulation_effective_date", "extra.regulation_type", "extra.regulation_reference"),
     "pts": ("extra.representative_name", "extra.representative_rut", "worker.name", "worker.rut",
             "event.technical_owner", "event.risk_matrix"),
     "pts_receipt": ("extra.representative_name", "extra.representative_rut", "event.instructor"),
@@ -701,7 +701,7 @@ def wording_defaults(code):
     if code == "irl":
         from .javiera_irl_dpr import dpr_wording
         texts.update(dpr_wording())
-        texts.update({"group.0": "Antecedentes de la faena", "worker.name": "Trabajador",
+        texts.update({"group.0": "Datos del trabajador", "worker.name": "Trabajador",
                       "worker.rut": "RUT", "employer.name": "Entidad empleadora", "site.name": "Obra",
                       "event.date": "Fecha de información", "employer.rut": "RUT empleadora"})
     if code == "ppe_delivery":
@@ -800,6 +800,9 @@ def _record_fields(code, values, labels):
             heading = labels["manual"]
         else:
             heading = labels[f"group.{index}"]
+        if code == "irl":
+            heading = "Datos del trabajador"
+            keys = tuple(key for key in keys if key in COMMON or key in {"role", "event.date", "worker.name", "worker.rut"})
         parts.append('<h2>' + _safe(heading) + '</h2>')
         if (code == "induction" and index < 3) or (code == "pts" and title == "Control del procedimiento") or (code not in {"irl", "induction", "pts"} and title not in {"Equipos entregados", "Alcance específico", "Verificaciones previas de la faena"}):
             keys = tuple(key for key in keys if values.get(key, "").strip() or key in required_fields(code) or key in PTS_RECEIPT_DERIVED)
@@ -828,6 +831,8 @@ def _record_fields(code, values, labels):
                 ]
                 parts.append("<tr>" + "".join(cells) + ("<td></td>" if len(cells) == 1 else "") + "</tr>")
             parts.append("</table>")
+            if code == "internal_rules_receipt" and title == "Ejemplar entregado" and not values.get("extra.regulation_reference", "").strip():
+                parts.append('<p>Identificación del ejemplar entregado (completar antes de firmar): __________________</p>')
             continue
         for key in keys:
             if manual and key == "event.epp_items":

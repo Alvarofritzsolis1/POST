@@ -49,6 +49,8 @@ def test_each_irl_renders_every_risk(role):
     with fitz.open(stream=render_document("irl", form, folio="QA"), filetype="pdf") as pdf:
         alltext = _key("".join(page.get_text() for page in pdf))
         assert all(_key(value) in alltext for row in rows for value in row)
+        assert _key("Antecedentes de la faena") not in alltext
+        assert _key("Plan QA") in alltext
         assert all(page.rect.width > 0 and page.rect.height > 0 for page in pdf)
 
 

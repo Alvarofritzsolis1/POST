@@ -9,7 +9,7 @@ REFS = {
     "labor_contract": {"extra.employer_city"},
     "transfer_addendum": {"extra.employer_city"},
     "sworn_declaration": {"extra.representative_nationality", "extra.employer_address", "extra.employer_city", "extra.specialty"},
-    "internal_rules_receipt": {"extra.employer_commune", "extra.employer_city", "extra.regulation_version"},
+    "internal_rules_receipt": {"extra.employer_commune", "extra.employer_city", "extra.regulation_version", "extra.regulation_type", "extra.regulation_reference"},
     "pts": {"extra.representative_name", "extra.representative_rut"},
     "pts_receipt": {"extra.representative_name", "extra.representative_rut"},
 }
@@ -75,3 +75,16 @@ def test_bulk_format_only_updates_appearance_and_rejects_stale_selection(env):
     assert updated["content"]["header"] == "Encabezado QA"
     assert updated["content"]["values"] == {}
     assert client.post(path + "bulk-design", headers=headers, json=body).status_code == 409
+
+def test_regulation_receipt_without_registered_edition_can_be_prepared_for_signature():
+    from unicodedata import normalize
+    content = initial("internal_rules_receipt", {
+        "worker": {"name": "Persona QA", "rut": "10000112-8"},
+        "employer": {"name": "Empresa QA", "rut": "10000111-K"},
+        "site": {"name": "Obra QA"}, "event": {"date": "2026-12-30"},
+    })
+    assert status("internal_rules_receipt", content)["can_issue"]
+    with fitz.open(stream=render_draft("internal_rules_receipt", content), filetype="pdf") as pdf:
+        text = normalize("NFKC", "".join(page.get_text() for page in pdf))
+        assert "completar antes de firmar" in text
+        assert "BORRADOR - NO VALIDADO" in text

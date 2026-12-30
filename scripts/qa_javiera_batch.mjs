@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {pendingGroups} from "../apps/frontend/src/javiera-batch.ts";
+import {categories,companyCodes,isWorkerDocument,HDS_ABSENT,HDS_ABSENT_REFERENCE,pendingGroups} from "../apps/frontend/src/javiera-batch.ts";
 const field=(key)=>({key,label:key,type:"text",required:true});
 const keys=["extra.employer_address","extra.worker_address","event.work_front","event.date","event.pts_code","event.pts_version","worker.rut"];
 const catalog=[{code:"irl",fields:keys.map(field)},{code:"ppe_delivery",fields:keys.map(field)}];
@@ -39,4 +39,14 @@ test("same-front IRL emergency is entered once across roles, never for another f
               item("d","D","CARPINTERO",{"event.work_front":"Norte"},"pts")];
   for(const row of rows)row.draft.status.missing_fields=[emergency];
   assert.deepEqual(pendingGroups(rows,cat).map(x=>x.targets.length).sort(),[1,1,2]);
+});
+
+test("PTS belongs to the company and reception to the worker",()=>{
+  assert.deepEqual(categories.filter(c=>c.codes.includes("pts")).map(c=>c.id),["empresa"]);
+  assert.deepEqual(categories.filter(c=>c.codes.includes("pts_receipt")).map(c=>c.id),["prevencion"]);
+  assert.deepEqual([...companyCodes].sort(),[...categories.find(c=>c.id==="empresa").codes].sort());
+  assert.equal(isWorkerDocument("pts"),false);
+  assert.equal(isWorkerDocument("pts_receipt"),true);
+  assert.match(HDS_ABSENT,/^Sin productos ni sustancias aplicables:/);
+  assert.match(HDS_ABSENT_REFERENCE,/^No aplica:/);
 });

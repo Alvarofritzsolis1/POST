@@ -392,3 +392,20 @@
   .js-studio button.jx-start-card, .jx-start-card>svg { transition: none; }
   .js-studio button.jx-start-card:hover:not(:disabled), .js-studio button.jx-start-card:active:not(:disabled), .jx-start-card:hover>svg { transform: none; }
 }
+
+/* Guided workspace: a single reading axis, status with text and colour. */
+.jx-guide-banner{border:1px solid #bfd9cf;background:#eef7f3;color:#174f42;border-radius:12px;padding:16px 20px;margin:12px 0;display:grid;gap:6px}
+.jx-guide-banner strong{font-size:20px;line-height:1.3}
+.jx-guide-banner p{font-size:14px;color:inherit}
+.jx-guide-pending{background:#fff7e3;border-color:#e7c677;color:#795400}
+.jx-guide-error{background:#fff0f0;border-color:#e9a4aa;color:#952a35}
+.jx-guide-success{background:#e8f6ed;border-color:#a9d6b6;color:#175d43}
+.jx-review-complete{grid-template-columns:minmax(0,1fr)}
+.jx-batch-status{max-height:none;overflow:visible}
+.jx-guided-question{display:grid;gap:10px;padding:12px;border-radius:10px;background:#f3f7f5;border:1px solid #c4d9d0}
+.jx-guided-question button{justify-content:flex-start;text-align:left;min-height:42px}
+.jx-editor-options{position:relative;cursor:pointer}
+.jx-editor-options[open]{background:#fff;padding:6px;border:1px solid var(--j-line);border-radius:8px}
+.jx-guide-banner,.jx-guided-question{animation:jx-guide-in .18s ease-out}
+@keyframes jx-guide-in{from{opacity:.8;transform:translateY(3px)}to{opacity:1;transform:none}}
+@media(prefers-reduced-motion:reduce){.jx-guide-banner,.jx-guided-question{animation:none}}
