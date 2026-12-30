@@ -53,8 +53,42 @@ EXTRA = {
     }
 }
 
+# Independent methods for the two audited steel activities. Do not reuse cutting
+# equipment or machine instructions in the assembly-only procedure.
+STEEL = {
+    "Descarga, corte y doblado de acero": {
+        "scope": "Recepción, acopio, corte y doblado de barras de acero en un área habilitada. No incluye armado de jaulas, montaje en altura ni maniobras de izaje sin procedimiento específico.",
+        "prerequisites": "Confirmar área, planillas de acero, maquinaria autorizada y sus manuales, capacidad de acopios, método de descarga y coordinación de tránsito. Si hay izaje, aplicar su procedimiento específico.",
+        "resources": "Calces y soportes estables, medios de traslado autorizados, cortadora y dobladora con resguardos, mandos y detención de emergencia. Casco, calzado de seguridad y protección ocular según evaluación; protección auditiva según exposición; guantes resistentes al corte para manipulación de barras, compatibles con el manual y nunca donde exista riesgo de arrastre.",
+        "stop": "Detener ante carga inestable, personas dentro de la zona de maniobra, resguardo ausente, cable dañado, mando defectuoso o barra sin apoyo. No intervenir equipos energizados ni reanudar sin verificar la corrección.",
+        "stages": [
+            ["Preparación del área", "Atropello, tropiezo e interferencias.", "Delimitar accesos; verificar superficie firme, iluminación y espacio para el recorrido completo de las barras. Coordinar tránsito con la supervisión.", "Supervisión confirma segregación y rutas despejadas."],
+            ["Recepción y descarga", "Aplastamiento, caída de carga, movimiento de paquetes.", "Verificar estabilidad antes de liberar sujeciones. Si se emplea izaje, utilizar personal, equipo y plan autorizados; mantener personas fuera de la trayectoria y bajo ninguna carga suspendida.", "Responsable de la maniobra confirma área excluida y estabilidad antes de liberar."],
+            ["Almacenamiento seguro", "Rodadura, golpes y sobreesfuerzo.", "Depositar en soportes adecuados con calces y sin invadir accesos. Mantener extremos protegidos en zonas de tránsito. Utilizar ayudas mecánicas según peso, longitud y evaluación.", "Comprobar apoyos, estabilidad y pasillos."],
+            ["Inspección de cortadora y dobladora", "Corte, atrapamiento, electricidad y amputación.", "Operador autorizado verifica manual, resguardos, mandos, parada y alimentación en condición segura. No operar con defectos; retirar de servicio y comunicar.", "Registrar inspección y autorización de equipos."],
+            ["Corte", "Proyección de partículas, amputación, ruido y golpes.", "Aplicar el método del fabricante y usar el equipo apropiado al diámetro. Mantener manos fuera del punto de operación, barra apoyada y terceros fuera de la proyección. No retirar resguardos.", "Confirmar protección, apoyo y zona de exclusión durante la operación."],
+            ["Doblado", "Atrapamiento, giro y golpe por barras.", "Aplicar límites del fabricante y apoyar la barra en toda la trayectoria prevista. Excluir a terceros del radio de movimiento. Ante atasco, detener y aislar energías según procedimiento autorizado.", "Comprobar zona de giro y estado del equipo antes de continuar."],
+            ["Cierre y entrega", "Cortes en residuos, puesta en marcha inesperada y acopio inestable.", "Detener equipos mediante el método aprobado; retirar residuos sin exposición a partes móviles. Acopiar piezas elaboradas con estabilidad y avisar defectos.", "Supervisor registra anomalías y verifica acopios, equipos detenidos y área limpia."],
+        ],
+    },
+    "Armado y amarre de armaduras": {
+        "scope": "Presentación, armado, amarre, estabilización e inspección de armaduras en el frente habilitado. Excluye corte y doblado de acero, izaje y altura sin sus procedimientos específicos.",
+        "prerequisites": "Verificar planos y secuencia de montaje, zonas de acopio y paso, apoyos y estabilidad temporal, protección de extremos y superficies de trabajo. Coordinar interferencias con moldajes y otras cuadrillas.",
+        "resources": "Banco o apoyos estables, herramientas manuales de amarre, separadores, protecciones de extremos aptas para el riesgo de empalamiento y plataformas autorizadas. Casco, calzado, protección ocular y guantes adecuados contra cortes y punciones. Protección de caída según evaluación y procedimiento autorizado.",
+        "stop": "Detener ante armadura sin estabilizar, extremo peligroso sin protección, apoyo o acceso intervenido, interferencia con izaje o riesgo de caída sin controlar. No liberar sujeciones sin autorización competente.",
+        "stages": [
+            ["Habilitación del frente", "Caídas, empalamiento, interferencias y golpes.", "Inspeccionar accesos y plataformas; proteger barras expuestas y delimitar área. Confirmar planos y apoyos previstos para cada armadura.", "Supervisión verifica protecciones y secuencia autorizada."],
+            ["Presentación de barras", "Sobreesfuerzo, golpes, atrapamiento y punciones.", "Trasladar con método y ayudas acordes a peso y longitud; coordinar movimientos y mantener los apoyos estables. No usar barras como pasarela.", "Verificar acopio, rutas y apoyos."],
+            ["Armado y estabilización", "Vuelco, aplastamiento y empalamiento.", "Aplicar planos y sistema de estabilidad temporal autorizado. No liberar medios de sujeción hasta verificar estabilidad. Si existe izaje, aplicar el procedimiento específico.", "Responsable competente comprueba estabilidad antes de liberar apoyos o aparejos."],
+            ["Amarre", "Cortes, punciones, posturas forzadas y caída.", "Utilizar herramientas de amarre en buen estado; controlar extremos de alambre. Mantener acceso seguro y organizar la tarea para limitar posturas forzadas y movimientos repetitivos.", "Supervisión verifica estabilidad, acceso e integridad de herramientas."],
+            ["Inspección y entrega", "Caídas, pérdida de estabilidad e interferencia con moldajes.", "Revisar protecciones, apoyos, separadores y acceso conforme al proyecto; coordinar liberación con la partida siguiente. No retirar apoyos ni transitar por zonas no autorizadas.", "Registrar liberación, anomalías y restricciones pendientes."],
+        ],
+    },
+}
+EXTRA.setdefault("ENFIERRADOR", {}).update(STEEL)
+
 def activity_catalog():
-    return {role: [name for name, _ in entries] + list(EXTRA.get(role, {}))
+    return {role: list(dict.fromkeys([name for name, _ in entries] + list(EXTRA.get(role, {}))))
             for role, entries in ACTIVITIES.items()}
 
 def activity_profile(role, activity):

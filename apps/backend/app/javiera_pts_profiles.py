@@ -6,7 +6,7 @@ from pathlib import Path
 
 from .javiera_studio import Block, SECTIONS, studio_role
 
-REVISION = "PTS-CARGO-01"
+REVISION = "PTS-CARGO-02"
 SOURCE = Path(__file__).with_name("templates") / "javiera_pts_por_cargo.json"
 BASIS = (
     "DS 44, arts. 7, 9, 10, 13, 15, 18, 19 y 20. Matriz, controles, máquinas, EPP, información, "
@@ -35,17 +35,13 @@ def apply_profile(content, profile, *, custom=False):
         title_objective: profile["scope"],
         title_personnel: (
             profile["prerequisites"] + "\n\n"
-            "Antes de iniciar, la supervisión confirma con la cuadrilla el alcance, los permisos "
-            "y los controles efectivos del frente. La persona a cargo de la tarea comprueba los equipos, "
-            "accesos y delimitación previstos. Cada integrante comunica desviaciones y se detiene "
-            "si falta un control crítico. La coordinación con otras empresas se registra cuando corresponda."
+            "Empleador: pone a disposición medios seguros, instrucciones, capacitación y controles definidos por la evaluación de riesgos.\n"
+            "Supervisor: coordina el frente, verifica condiciones y autoriza el inicio y la reanudación cuando proceda.\n"
+            "Trabajador: inspecciona su equipo, ejecuta solo las tareas autorizadas, comunica desviaciones y detiene la actividad ante peligro grave.\n"
+            "Prevención: asesora sobre la evaluación, controles y revisión del procedimiento cuando corresponda."
         ),
-        title_sequence: "\n".join(f"{number}. {step[0]}" for number, step in enumerate(steps, 1)),
-        title_controls: (
-            "Las fichas siguientes detallan el peligro principal, la medida antes y durante la etapa "
-            "y la comprobación que debe quedar registrada. Verificar su correspondencia con la MIPER y "
-            "priorizar eliminación, controles de ingeniería y protección colectiva antes de recurrir al EPP."
-        ),
+        title_sequence: "Verificar condiciones antes de iniciar; ejecutar las etapas siguientes en el orden aplicable y registrar la entrega. No sustituye los procedimientos complementarios ni las instrucciones de los equipos.",
+        title_controls: "Contrastar las etapas con la MIPER. Priorizar eliminación, controles de ingeniería y protección colectiva antes de recurrir al EPP.",
         title_response: (
             profile["stop"] + "\n\n"
             "Frente a un riesgo grave e inminente, interrumpir el trabajo, alejarse si procede y "
@@ -56,8 +52,8 @@ def apply_profile(content, profile, *, custom=False):
     details = [
         Block(
             section=f"pts-etapa-{number}",
-            title=f"Etapa {number}. {method}",
-            text=f"Peligros y consecuencias: {hazards}\nMétodo y controles: {controls}\nVerificación: {evidence}",
+            title=f"{number}. {method}",
+            text=f"Peligros y consecuencias: {hazards}\nMétodo seguro y controles: {controls}\nVerificación: {evidence}",
         )
         for number, (method, hazards, controls, evidence) in enumerate(steps, 1)
     ]

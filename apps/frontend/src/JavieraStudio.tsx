@@ -72,7 +72,6 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
   const [companyContext,setCompanyContext]=useState<CompanyContext|null>(null);
   const [batchEdit,setBatchEdit]=useState(false);
   const [legacy,setLegacy]=useState(false);
-  const [batchInitialCategory,setBatchInitialCategory]=useState<"empresa"|"prevencion">("prevencion");
   const [batchLocked,setBatchLocked]=useState(false);
   const [previewPdf,setPreviewPdf]=useState<{url:string;title:string;filename:string;issued:boolean}|null>(null);
   const [generating,setGenerating]=useState("");
@@ -81,11 +80,11 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
   const [equipment,setEquipment]=useState("");
   const companyOnly=selected.includes("sworn_declaration");
   const start=(mode:"new"|"active")=>{
-    setLegacy(false);setBatchInitialCategory("prevencion");setBatchEdit(false);setCompanyMode(mode);setCompanyContext(null);setActivity("");setSelected([]);setNewWorker(mode==="new");setStep("company");setDossier("");
+    setLegacy(false);setBatchEdit(false);setCompanyMode(mode);setCompanyContext(null);setActivity("");setSelected([]);setNewWorker(mode==="new");setStep("company");setDossier("");
     setMessage("");setError("");
   };
   const chooseCompany=(next:CompanyContext)=>{
-    setLegacy(false);setBatchInitialCategory("prevencion");setBatchEdit(false);setCompanyContext(next);setNewWorker(next.mode==="new");setSelected([]);setStep("select");setError("");setMessage("");
+    setLegacy(false);setBatchEdit(false);setCompanyContext(next);setNewWorker(next.mode==="new");setSelected([]);setStep("select");setError("");setMessage("");
   };
   useEffect(()=>{document.querySelector(".js-studio")?.scrollIntoView({block:"start"})},[step]);
   const [mode,setMode]=useState<"data"|"design">("data");
@@ -392,13 +391,13 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
       {step==="select"&&companyContext&&<>
         <div className="jx-company-context"><span className="jx-avatar"><Building2 size={23}/></span><div><strong>{companyContext.name}</strong><small>{companyContext.rut||"RUT pendiente"} · {companyContext.siteName}</small></div><button disabled={batchLocked} onClick={()=>{setStep("worker");setCompanyContext(null);setSelected([]);setActivity("")}}>Cambiar contratista</button></div>
       </>}
-      {step==="select"&&companyContext&&<div className="jx-legacy-toggle"><button disabled={batchLocked} onClick={()=>{setLegacy(v=>!v);setBatchInitialCategory("prevencion");setSelected(old=>old.filter(isWorkerDocument));setBatchEdit(false)}}>{legacy?"Generación múltiple":"Edición individual avanzada (compatibilidad)"}</button></div>}
+      {step==="select"&&companyContext&&<div className="jx-legacy-toggle"><button disabled={batchLocked} onClick={()=>{setLegacy(v=>!v);setSelected(old=>old.filter(isWorkerDocument));setBatchEdit(false)}}>{legacy?"Generación múltiple":"Edición avanzada"}</button></div>}
       {step==="select"&&companyContext&&legacy&&<>
         <div className="jx-document-groups">
           <section className="js-panel jx-document-group"><div className="jx-heading"><span className="jx-group-icon"><Building2 size={23}/></span><div><h2>Documentos de empresa</h2><p>Se preparan una vez para el contratista.</p></div></div>
             <div className="jx-document-list"><button onClick={()=>setStep("induction")}><FileText size={19}/><span><strong>Inducción de empresa contratista</strong><small>Antecedentes y condiciones de ingreso a la obra</small></span><ArrowRight size={17}/></button>
             <button onClick={()=>setStep("regulation")}><FileText size={19}/><span><strong>Reglamento interno de empresa</strong><small>Verificar que corresponda al régimen de la empresa</small></span><ArrowRight size={17}/></button>
-            {catalog.some(d=>d.code==="pts")&&<button onClick={()=>{setBatchInitialCategory("empresa");setSelected([]);setActivity("");setLegacy(false)}}><FileText size={19}/><span><strong>PTS</strong><small>Procedimiento de trabajo seguro de la empresa</small></span><ArrowRight size={17}/></button>}
+            {catalog.some(d=>d.code==="pts")&&<button onClick={()=>{setSelected([]);setActivity("");setLegacy(false)}}><FileText size={19}/><span><strong>PTS</strong><small>Procedimiento de trabajo seguro de la empresa</small></span><ArrowRight size={17}/></button>}
             {catalog.some(d=>d.code==="sworn_declaration")&&<button onClick={()=>{setSelected(["sworn_declaration"]);setNewWorker(companyContext.mode==="new");setRoleOverride("");setNewDossier(true);setStep("dossier")}}><FileText size={19}/><span><strong>{catalog.find(d=>d.code==="sworn_declaration")?.title}</strong><small>Declaración de la empresa</small></span><ArrowRight size={17}/></button>}</div>
           </section>
           <section className="js-panel jx-document-group"><div className="jx-heading"><span className="jx-group-icon"><UserRound size={23}/></span><div><h2>Documentos de trabajador</h2><p>Selecciona uno o varios documentos para una persona.</p></div></div>
@@ -531,8 +530,7 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
       </div></>}
     </>}
       {companyContext&&!legacy&&(step==="select"||step==="edit"||step==="induction"||step==="regulation")&&
-        <JavieraBatch key={companyContext.companyId} company={companyContext} catalog={catalog} active={step==="select"} initialCategory={batchInitialCategory} onLocked={setBatchLocked}
-          onInduction={()=>setStep("induction")} onRegulation={()=>setStep("regulation")}
+        <JavieraBatch key={companyContext.companyId} company={companyContext} catalog={catalog} canEditWorksite={canFormats} active={step==="select"} onLocked={setBatchLocked}
           onEdit={(item,items)=>{
             setBatchEdit(true);setRoleOverride(item.role);setDossier(item.dossier.id);
             setDossiers(old=>[item.dossier,...old.filter(x=>x.id!==item.dossier.id)]);

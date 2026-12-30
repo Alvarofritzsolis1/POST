@@ -44,7 +44,7 @@ def test_every_catalog_role_has_distinct_verified_printable_stages(tmp_path):
         with fitz.open(stream=pdf, filetype="pdf") as proof:
             pages = [compact(page.get_text()) for page in proof]
             assert all(compact(f"PTS-QA-{number:02}") in page for page in pages), role
-            assert len(pages) == 3, role
+            assert 2 <= len(pages) <= 6, role
             assert "Verificaciónalcierre" in pages[-1] and "Responsabletécnico" in pages[-1], role
             for step, hazards, controls, evidence in profile["stages"]:
                 assert any(all(compact(value) in page for value in (step, hazards, controls, evidence))

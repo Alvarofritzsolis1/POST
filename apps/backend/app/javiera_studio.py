@@ -901,8 +901,6 @@ def _render_draft(code: str, content: Content, *, folio: str, fresh_tables: bool
                 val = _safe(fragment, 27) if value else '<span class="missing">Por completar</span>'
                 parts.append('<tr><th>' + _safe(extra.label, 20) + '</th><td>' + val + '</td></tr>')
         parts.append('</table>')
-    has_pts_stages = code == "pts" and any(block.section.startswith("pts-etapa-") for block in content.blocks)
-    pts_page_sections = {SECTIONS["pts"][2], SECTIONS["pts"][4], "pts-respuesta-referencia"}
     for block in content.blocks:
         if (code == "pts" and block.section.startswith("pts-etapa-") and block.kind == "text"
                 and 0 < len(block.text) <= 1350):
@@ -914,7 +912,6 @@ def _render_draft(code: str, content: Content, *, folio: str, fresh_tables: bool
                          + "<br/>".join(lines) + "</td></tr></table>")
             continue
         separate = ((fresh_tables or len(block.rows) > 5) and block.kind == "table"
-                    or has_pts_stages and block.section in pts_page_sections
                     or code == "irl" and block.section in {"Productos, sustancias y fichas de seguridad", "Información de emergencia"}
                     and any(len(b.rows) > 5 for b in content.blocks))
         page_break = ' style="page-break-before:always"' if separate else ""
@@ -942,7 +939,7 @@ def _render_draft(code: str, content: Content, *, folio: str, fresh_tables: bool
     if content.footer.strip():
         parts.append('<p class="document-footer">'+_safe(content.footer)+'</p>')
     body = '<body class="formal-contract">' if instrument else "<body>"
-    modern = ("p {margin:1pt 0 3pt;} h2 {margin:7pt 0 3pt;}" if code == "pts" else "" if code in {"irl", "induction"} else PROFESSIONAL_CSS)
+    modern = (PROFESSIONAL_CSS + "p {margin:2pt 0 4pt;} h2 {margin:8pt 0 4pt;}" if code == "pts" else "" if code in {"irl", "induction"} else PROFESSIONAL_CSS)
     story = fitz.Story(html="<html>"+body+"".join(parts)+"</body></html>", user_css=PDF_CSS + modern + content.style.css())
     a4 = fitz.paper_rect("a4")
     margin = 54 if instrument else 48
