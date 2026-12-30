@@ -65,10 +65,16 @@ def check(browser, base, output):
         second.set_viewport_size({"width": width, "height": 844})
         second.goto(base + "/proyecto-javiera?modo=simple", wait_until="domcontentloaded")
         expect(studio(second).get_by_text("Creado por Control Contratistas", exact=True)).to_be_visible(timeout=15000)
-        hero = studio(second).locator(".jx-home-photo img")
-        expect(hero).to_be_visible()
-        second.wait_for_function("() => { const image = document.querySelector('.jx-home-photo img'); return image?.complete && image.naturalWidth > 0; }")
+        expect(studio(second).locator(".jx-home-intro")).to_be_visible()
+        expect(studio(second).locator(".jx-home-intro img, .jx-start-grid img")).to_have_count(0)
         expect(studio(second).locator(".jx-start-card")).to_have_count(2)
+        for label in ("Nuevo contratista", "Contratista activo"):
+            action = studio(second).get_by_role("button", name=re.compile("^" + label))
+            expect(action).to_be_visible()
+            action.focus()
+            expect(action).to_be_focused()
+        # Main actions must be visible without scrolling, even at 390px.
+        assert studio(second).locator(".jx-start-grid").bounding_box()["y"] + studio(second).locator(".jx-start-grid").bounding_box()["height"] <= 844
         assert_responsive(second, output, f"home-{width}")
         second.screenshot(path=output / f"home-{width}.png", full_page=True)
         select_company(second, b)
