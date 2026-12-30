@@ -1,0 +1,39 @@
+import type {Catalog,Content,Field} from "./javiera-studio-types";
+
+export type BatchDraft={id:string;code:string;revision:number;content:Content;provenance?:{format?:{role:string;activity:string}|null;reference?:{role:string}|null};status:{can_issue:boolean;is_issued?:boolean;missing_fields:string[];errors:string[];missing_blocks:number[];missing_sections?:string[];locked_fields?:string[];warnings?:string[]}};
+export type BatchDossier={id:string;revision:number;site_id?:string;person_rut?:string;company_name:string;person_name:string|null;site_name:string;relationship?:string;shared?:{role?:string}};
+export type BatchItem={key:string;dossier:BatchDossier;draft:BatchDraft;label:string;role:string};
+export type Pending={id:string;field:Field;label:string;scope:string;targets:BatchItem[];value:string;error:string};
+export const normalized=(v:string)=>v.normalize("NFD").replace(/[\u0300-\u036f]/g,"").trim().toLowerCase();
+const common=new Set(["extra.employer_address","extra.employer_commune","extra.employer_city","extra.employer_email","extra.employer_phone","extra.representative_name","extra.representative_rut","extra.representative_nationality","extra.site_address","extra.principal_company","extra.principal_rut","extra.regulation_type","extra.regulation_effective_date","extra.regulation_reference","extra.contract_city","extra.specialty"]);
+const prevention=new Set(["event.risk_matrix","event.preventive_program","event.work_front","event.emergency_plan","event.hds_reference","event.instructor"]);
+const personal=/^extra\.(worker_|afp$|health_provider$|bank_account$)/;
+
+// Do not share actual event dates, signature/receipt evidence, contract conditions,
+// custom fields, or conflicting values between independent people.
+export function pendingGroups(items:BatchItem[],catalog:Catalog[]):Pending[]{
+  const rows=new Map<string,Pending>();
+  for(const item of items){
+    const d=item.draft;
+    if(d.status.is_issued)continue;
+    const fields=[...(catalog.find(c=>c.code===d.code)?.fields||[]),...(d.content.extra_fields||[])];
+    for(const f of fields){
+      const errors=d.status.errors.filter(e=>e.startsWith(f.key+":"));
+      if(!d.status.missing_fields.includes(f.key)&&!errors.length)continue;
+      if(d.status.locked_fields?.includes(f.key)||f.key==="role"||f.key==="event.pts_code"||f.key==="event.pts_version")continue;
+      if(d.code==="pts_receipt"&&f.key==="event.pts_folio")continue; // verified choice, not free text
+      const value=d.content.values[f.key]||"";
+      const scope=common.has(f.key)?"Empresa y obra":personal.test(f.key)?item.label:
+        prevention.has(f.key)&&item.role?"Prevención · "+item.role:item.label+" · "+d.content.title;
+      // Prevention is shared only within same role and front, and only for the
+      // same document type. Nonempty conflicting values never merge.
+      const grouping=common.has(f.key)?"company":personal.test(f.key)?item.dossier.id:
+        prevention.has(f.key)&&item.role?d.code+":"+normalized(item.role)+":"+normalized(d.content.values["event.work_front"]||""):item.key;
+      const id=JSON.stringify([grouping,f.key,value,errors.join(" ")]);
+      const old=rows.get(id);
+      if(old)old.targets.push(item);
+      else rows.set(id,{id,field:f,label:f.label,scope,targets:[item],value,error:errors.map(e=>e.slice(f.key.length+1).trim()).join(" ")});
+    }
+  }
+  return [...rows.values()].sort((a,b)=>Number(b.scope==="Empresa y obra")-Number(a.scope==="Empresa y obra"));
+}

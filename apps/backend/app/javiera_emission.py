@@ -89,7 +89,7 @@ def validate(db, user, row, dossier):
         verify_declaration(db, dossier, content.values)
     if row.code in {"irl", "pts", "pts_receipt"}:
         role = studio_role((dossier.shared or {}).get("role"))
-        if role and role != studio_role(content.values.get("role")):
+        if role and (dossier.person_id or row.code != "pts") and role != studio_role(content.values.get("role")):
             raise HTTPException(409, "El cargo no coincide con el expediente.")
         for kind in ("irl", "pts"):
             event = ((dossier.document_data or {}).get(kind) or {}).get("event") or {}
@@ -173,3 +173,4 @@ def issue(ident: str, order: Order, user: User = Depends(javiera_access), db: Se
             raise HTTPException(422, "No se pudo imprimir el contenido completo. Comprueba las tablas y los textos.") from exc
         raise
     return {"url": "/api/v1/javiera/v166/" + target + "/pdf", "documents": results, "filename": filename}
+

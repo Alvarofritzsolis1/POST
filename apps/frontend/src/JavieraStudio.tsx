@@ -12,6 +12,7 @@ import JavieraStudioNewDossier from "./JavieraStudioNewDossier";
 import JavieraContractorInduction from "./JavieraContractorInduction";
 import JavieraCompanyRegulation from "./JavieraCompanyRegulation";
 import JavieraCompanyPicker from "./JavieraCompanyPicker";
+import JavieraBatch from "./JavieraBatch";
 import type {CompanyContext} from "./JavieraCompanyPicker";
 import JavieraPdfViewer,{JavieraLoading} from "./JavieraPdfViewer";
 import type {Catalog,Content} from "./javiera-studio-types";
@@ -59,7 +60,7 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
   const [catalog,setCatalog]=useState<Catalog[]>([]);
   const [dossiers,setDossiers]=useState<Dossier[]>([]);
   const [dossier,setDossier]=useState("");
-  const [issuedPts,setIssuedPts]=useState<{folio:string;label:string}[]>([]);
+  const [issuedPts,setIssuedPts]=useState<{folio:string;label:string;role?:string}[]>([]);
   const [selected,setSelected]=useState<string[]>([]);
   const [drafts,setDrafts]=useState<Draft[]>([]);
   const [current,setCurrent]=useState<Draft|null>(null);
@@ -68,6 +69,9 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
   const [newWorker,setNewWorker]=useState(false);
   const [companyMode,setCompanyMode]=useState<"new"|"active">("active");
   const [companyContext,setCompanyContext]=useState<CompanyContext|null>(null);
+  const [batchEdit,setBatchEdit]=useState(false);
+  const [legacy,setLegacy]=useState(false);
+  const [batchLocked,setBatchLocked]=useState(false);
   const [previewPdf,setPreviewPdf]=useState<{url:string;title:string;filename:string;issued:boolean}|null>(null);
   const [generating,setGenerating]=useState("");
   useEffect(()=>()=>{if(previewPdf)URL.revokeObjectURL(previewPdf.url)},[previewPdf]);
@@ -75,11 +79,11 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
   const [equipment,setEquipment]=useState("");
   const companyOnly=selected.includes("sworn_declaration");
   const start=(mode:"new"|"active")=>{
-    setCompanyMode(mode);setCompanyContext(null);setActivity("");setSelected([]);setNewWorker(mode==="new");setStep("company");setDossier("");
+    setLegacy(false);setBatchEdit(false);setCompanyMode(mode);setCompanyContext(null);setActivity("");setSelected([]);setNewWorker(mode==="new");setStep("company");setDossier("");
     setMessage("");setError("");
   };
   const chooseCompany=(next:CompanyContext)=>{
-    setCompanyContext(next);setNewWorker(next.mode==="new");setSelected([]);setStep("select");setError("");setMessage("");
+    setLegacy(false);setBatchEdit(false);setCompanyContext(next);setNewWorker(next.mode==="new");setSelected([]);setStep("select");setError("");setMessage("");
   };
   useEffect(()=>{document.querySelector(".js-studio")?.scrollIntoView({block:"start"})},[step]);
   const [mode,setMode]=useState<"data"|"design">("data");
@@ -116,7 +120,8 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
   useEffect(()=>{if(focusField&&mode==="data"){document.getElementById("studio-"+focusField)?.focus();setFocusField("")}},[focusField,mode,onlyMissing]);
   const config=catalog.find(c=>c.code===current?.code);
   const fields=[...(config?.fields||[]),...(content?.extra_fields||[])].filter(
-    f=>!f.key.startsWith("extra.direct_contractor")||activeDossier?.relationship==="subcontractor"||!!content?.values[f.key]);
+    f=>(!f.key.startsWith("extra.direct_contractor")||activeDossier?.relationship==="subcontractor"||!!content?.values[f.key])&&
+      !(current?.code==="pts"&&activeDossier&&!activeDossier.person_name&&["worker.name","worker.rut"].includes(f.key)));
   const paper=current?.code==="ppe_delivery"&&content?.values["event.epp_items"]?.startsWith("[ ]");
   const items=paper?content!.values["event.epp_items"].split("\n").map(line=>line.slice(4)):[];
   const required=(field:{key:string;required?:boolean})=>
@@ -154,7 +159,7 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
   const choose=(d:Draft, sources=drafts)=>{
     const values={...d.content.values};
     // Carry only stable values between this worker’s newly prepared documents.
-    if(drafts.some(x=>x.id===d.id)){
+    if(!batchEdit&&drafts.some(x=>x.id===d.id)){
       for(const key of Object.keys(values)){
         if(values[key]||!/^extra\.(employer_|worker_|representative_|site_address$|principal_)/.test(key))continue;
         const source=sources.find(x=>x.id!==d.id&&x.content.values[key]&&!x.status.errors.some(e=>e.startsWith(key+":")));
@@ -183,7 +188,7 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
     if(!validEquipment)return;
     updateItems([...items,equipment.trim()]);setEquipment("");
   }
-  const leave=()=>!(dirty||fieldPaste||equipment.trim())||window.confirm("Hay cambios sin guardar. ¿Descartarlos y salir de esta edición?");
+  const leave=()=>!batchLocked&&(!(dirty||fieldPaste||equipment.trim())||window.confirm("Hay cambios sin guardar. ¿Descartarlos y salir de esta edición?"));
   const requestDraft=(id:string,code:string,chosenRole=roleOverride)=>request<Draft>(root+"/dossiers/"+encodeURIComponent(id)+"/drafts",
     json("POST",{code,guided:true,role:chosenRole.trim(),activity:code==="pts"?activity.trim():"",include_reference:reference}));
   const loadDrafts=async(id:string,chosenRole:string)=>{
@@ -370,8 +375,8 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
     setIssuedPts([]);
     if(!dossier||current?.code!=="pts_receipt")return;
     let active=true;
-    request<{folio:string;label:string}[]>(root+"/dossiers/"+encodeURIComponent(dossier)+"/issued-pts")
-      .then(rows=>{if(active)setIssuedPts(rows)})
+    request<{folio:string;label:string;role?:string}[]>(root+"/dossiers/"+encodeURIComponent(dossier)+"/issued-pts")
+      .then(rows=>{if(active)setIssuedPts(rows.filter(r=>!r.role||searchKey(r.role)===searchKey(current?.content.values.role||"")))})
       .catch(e=>{if(active)setError(errorText(e))});
     return()=>{active=false};
   },[dossier,current?.code,issued]);
@@ -382,7 +387,7 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
     </header>
     <div className="js-page">
     {step==="induction"?<JavieraContractorInduction siteId={companyContext?.siteId||siteId} companyContext={companyContext||undefined} canEditWorksite={canFormats} onBack={()=>setStep(companyContext?"select":"worker")}/>:step==="regulation"?<JavieraCompanyRegulation siteId={companyContext?.siteId||siteId} companyContext={companyContext||undefined} onBack={()=>setStep(companyContext?"select":"worker")}/>:step==="formats"?<JavieraStudioFormats catalog={catalog.filter(d=>d.code!=="induction")} initialCode={initialCode} allowWorksiteCreate={allowWorksiteCreate} onBack={initialView==="formats"?onBack:()=>setStep("worker")}/>:<>
-      {step!=="worker"&&<nav className="jx-breadcrumb" aria-label="Ruta de generación"><button disabled={busy} onClick={()=>{if(leave()){setStep("worker");setCompanyContext(null);setCurrent(null);setContent(null);setDossier("");setNewDossier(false)}}}>Inicio</button><span> / </span><button disabled={busy||!companyContext} onClick={()=>{if(leave()){setStep("company");setCompanyContext(null);setCurrent(null);setContent(null);setDossier("");setNewDossier(false);setSelected([])}}}>Contratista</button>{companyContext&&<><span> / </span><button disabled={busy||step==="select"} onClick={()=>{if(leave()){setStep("select");setCurrent(null);setContent(null);setNewDossier(false)}}}>Documentos</button></>}{(step==="dossier"||step==="edit")&&<><span> / </span><strong>{step==="dossier"?"Datos":"Revisión"}</strong></>}</nav>}
+      {step!=="worker"&&<nav className="jx-breadcrumb" aria-label="Ruta de generación"><button disabled={busy||batchLocked} onClick={()=>{if(leave()){setStep("worker");setCompanyContext(null);setCurrent(null);setContent(null);setDossier("");setNewDossier(false)}}}>Inicio</button><span> / </span><button disabled={busy||batchLocked||!companyContext} onClick={()=>{if(leave()){setStep("company");setCompanyContext(null);setCurrent(null);setContent(null);setDossier("");setNewDossier(false);setSelected([])}}}>Contratista</button>{companyContext&&<><span> / </span><button disabled={busy||step==="select"} onClick={()=>{if(leave()){setStep("select");setCurrent(null);setContent(null);setNewDossier(false)}}}>Documentos</button></>}{(step==="dossier"||step==="edit")&&<><span> / </span><strong>{step==="dossier"?"Datos":"Revisión"}</strong></>}</nav>}
       <div className="js-head jx-page-head"><div><h1>{step==="worker"?(canIssue?"Generar documentos":"Documentos de JAVIERA"):step==="company"?"Seleccionar contratista":step==="select"?"Documentos del contratista":step==="dossier"?(companyOnly?"Datos de empresa":"Seleccionar trabajador"):"Revisar y generar documentos"}</h1>{step==="worker"&&<p>{canIssue?"Selecciona un contratista para comenzar. Reutilizaremos los datos disponibles en GALANT.":"Consulta los documentos emitidos"+(canFormats?" y administra los formatos autorizados.":".")}</p>}</div></div>
       {step==="worker"&&canIssue&&<>
         <div className="jx-start-grid">
@@ -394,7 +399,10 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
       {step==="company"&&<JavieraCompanyPicker initialSite={companyContext?.siteId||siteId} mode={companyMode} onBack={()=>setStep("worker")} onChoose={chooseCompany}/>}
       {error&&<div className="js-error" role="alert"><AlertCircle size={17}/>{error}</div>}{message&&<div className="js-success" role="status"><Check size={17}/>{message}</div>}
       {step==="select"&&companyContext&&<>
-        <div className="jx-company-context"><span className="jx-avatar"><Building2 size={23}/></span><div><strong>{companyContext.name}</strong><small>{companyContext.rut||"RUT pendiente"} · {companyContext.siteName}</small></div><button onClick={()=>{setStep("worker");setCompanyContext(null);setSelected([]);setActivity("")}}>Cambiar contratista</button></div>
+        <div className="jx-company-context"><span className="jx-avatar"><Building2 size={23}/></span><div><strong>{companyContext.name}</strong><small>{companyContext.rut||"RUT pendiente"} · {companyContext.siteName}</small></div><button disabled={batchLocked} onClick={()=>{setStep("worker");setCompanyContext(null);setSelected([]);setActivity("")}}>Cambiar contratista</button></div>
+      </>}
+      {step==="select"&&companyContext&&<div className="jx-legacy-toggle"><button disabled={batchLocked} onClick={()=>{setLegacy(v=>!v);setBatchEdit(false)}}>{legacy?"Generación múltiple":"Edición individual avanzada (compatibilidad)"}</button></div>}
+      {step==="select"&&companyContext&&legacy&&<>
         <div className="jx-document-groups">
           <section className="js-panel jx-document-group"><div className="jx-heading"><span className="jx-group-icon"><Building2 size={23}/></span><div><h2>Documentos de empresa</h2><p>Se preparan una vez para el contratista.</p></div></div>
             <div className="jx-document-list"><button onClick={()=>setStep("induction")}><FileText size={19}/><span><strong>Inducción de empresa contratista</strong><small>Antecedentes y condiciones de ingreso a la obra</small></span><ArrowRight size={17}/></button>
@@ -410,7 +418,19 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
             <div className="jx-selection-bar"><span>{selected.filter(x=>x!=="sworn_declaration").length} seleccionados</span><button className="primary" disabled={!selected.length||selected.includes("sworn_declaration")||(selected.includes("pts")&&!activity.trim())} onClick={()=>{setError("");setRoleOverride("");setNewDossier(true);setStep("dossier")}}>Continuar <ArrowRight size={17}/></button></div>
           </section>
         </div>
+
       </>}
+      {companyContext&&!legacy&&(step==="select"||step==="edit")&&
+        <JavieraBatch key={companyContext.companyId} company={companyContext} catalog={catalog} active={step==="select"} onLocked={setBatchLocked}
+          onInduction={()=>setStep("induction")} onRegulation={()=>setStep("regulation")}
+          onEdit={(item,items)=>{
+            setBatchEdit(true);setRoleOverride(item.role);setDossier(item.dossier.id);
+            setDossiers(old=>[item.dossier,...old.filter(x=>x.id!==item.dossier.id)]);
+            const selectedDrafts=items.filter(x=>x.dossier.id===item.dossier.id).map(x=>x.draft as Draft);
+            setDrafts(selectedDrafts);setPrevious([]);setSelected(selectedDrafts.map(x=>x.code));
+            setActivity(item.draft.content.values["extra.activity"]||"");setNewWorker(false);
+            choose(item.draft as Draft,selectedDrafts);setAutoSave(true);setStep("edit");
+          }}/>}
       {step==="dossier"&&<>
         {busy?<JavieraLoading title="Preparando documentos" detail="Recuperando datos y formatos para esta selección."/>:<JavieraStudioNewDossier initialSite={companyContext?.siteId||siteId} companyContext={companyContext||undefined} newWorker={newWorker} selected={selected}
           needsRole={catalog.some(c=>selected.includes(c.code)&&c.fields.some(f=>f.key==="role"))}
@@ -442,11 +462,11 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
           </details>}
           {previous.length>0&&<details><summary>Borradores anteriores ({previous.length})</summary>
             {previous.map(d=><button key={d.id} disabled={busy} onClick={()=>{if(leave()){choose(d);setAutoSave(false)}}}>{d.content.title}{d.code==="pts"&&d.content.values["extra.activity"]?" · "+d.content.values["extra.activity"]:""} · {d.content.values["event.date"]}</button>)}</details>}
-          <details open={!current||undefined}><summary>Crear otra copia</summary>{selected.includes("irl")&&<p className="js-note">Verifica la matriz y completa los datos del frente y sustancias.</p>}{selected.includes("pts")&&<label className="js-checkbox"><input type="checkbox" disabled={busy} checked={reference} onChange={e=>setReference(e.target.checked)}/> Cargar pauta técnica del cargo para PTS</label>}{selected.map(code=><div className="js-create" key={code}>{code==="pts"&&<label className="js-form-label">Actividad del PTS<input maxLength={180} disabled={busy} value={activity} onChange={e=>setActivity(e.target.value)} placeholder="Ej. Montaje de moldajes"/></label>}<button disabled={busy||(code==="pts"&&!activity.trim())} onClick={()=>void create(code)}><Plus size={15}/> {catalog.find(x=>x.code===code)?.title||code}</button></div>)}
-          <button className="primary" disabled={busy} onClick={()=>void prepareSelected()} style={{width:"100%"}}>Preparar seleccionados</button></details>
+          {!batchEdit&&<details open={!current||undefined}><summary>Crear otra copia</summary>{selected.includes("irl")&&<p className="js-note">Verifica la matriz y completa los datos del frente y sustancias.</p>}{selected.includes("pts")&&<label className="js-checkbox"><input type="checkbox" disabled={busy} checked={reference} onChange={e=>setReference(e.target.checked)}/> Cargar pauta técnica del cargo para PTS</label>}{selected.map(code=><div className="js-create" key={code}>{code==="pts"&&<label className="js-form-label">Actividad del PTS<input maxLength={180} disabled={busy} value={activity} onChange={e=>setActivity(e.target.value)} placeholder="Ej. Montaje de moldajes"/></label>}<button disabled={busy||(code==="pts"&&!activity.trim())} onClick={()=>void create(code)}><Plus size={15}/> {catalog.find(x=>x.code===code)?.title||code}</button></div>)}
+          <button className="primary" disabled={busy} onClick={()=>void prepareSelected()} style={{width:"100%"}}>Preparar seleccionados</button></details>}
           <JavieraHistory key={dossier+issued} dossier={dossier}/>
           {newWorker&&activeDossier&&!issued&&![...drafts,...previous].some(d=>d.status.is_issued)&&<button className="js-delete-draft" disabled={busy} onClick={()=>void removeDossier()}>Eliminar ingreso</button>}
-          <button className="js-back" disabled={busy} onClick={()=>{if(leave()){setStep(companyContext?"select":"worker");setSelected([]);setActivity("");setDossier("");setCurrent(null);setContent(null);setEquipment("");setFieldPaste(null);setMessage("");setError("")}}}>Volver a documentos</button>
+          <button className="js-back" disabled={busy} onClick={()=>{if(leave()){setStep(companyContext?"select":"worker");setSelected([]);setActivity("");setDossier("");setCurrent(null);setContent(null);setEquipment("");setFieldPaste(null);setMessage("");setError("")}}}>{batchEdit?"Volver al lote":"Volver a documentos"}</button>
         </aside>
         <main className="js-panel js-work">
           {!current||!content?<div className="js-empty"><FileText size={44}/><h2>Selecciona o crea un borrador</h2><p>Cada PTS puede ser un documento distinto para el mismo cargo y expediente.</p></div>:<>
@@ -535,5 +555,6 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
     {previewPdf&&<JavieraPdfViewer {...previewPdf} onClose={()=>setPreviewPdf(null)}/>}
   </div>
 }
+
 
 

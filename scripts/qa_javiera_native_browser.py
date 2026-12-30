@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from playwright.sync_api import expect, sync_playwright
 
-from qa_javiera_studio_browser import STUDIO, call, seed, studio, select_company
+from qa_javiera_studio_browser import STUDIO, call, seed, studio, select_company, rut
 
 
 def login(browser, base, email):
@@ -62,6 +62,30 @@ def check(browser, base, output):
         expect(second.locator(".js-role-grid label")).to_have_count(25)
         expect(second.locator(".js-role-grid label").filter(has_text=re.compile("^CARPINTERO$"))).to_be_visible()
         assert second.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    # Default workspace: multi-person × multi-document; no old dossier wizard.
+    second.set_viewport_size({"width": 1440, "height": 844})
+    second.goto(base + "/proyecto-javiera", wait_until="domcontentloaded")
+    select_company(second, b, legacy=False)
+    batch = studio(second).locator(".jx-batch-workspace")
+    expect(batch).to_be_visible()
+    expect(batch.locator(".jx-batch-docs label").filter(has_text=re.compile("^PTS$"))).to_have_count(1)
+    expect(batch.locator(".jx-batch-docs").first.get_by_text("PTS", exact=True)).to_have_count(0)
+    for i in range(2):
+        batch.get_by_role("button", name="Agregar", exact=True).click()
+        row = batch.locator(".jx-worker-row").nth(i)
+        row.get_by_role("textbox", name="Nombre completo").fill("Persona lote QA " + uuid4().hex[:6])
+        row.get_by_role("textbox", name="RUT trabajador").fill(rut(22000000 + int(uuid4().hex[:4], 16)))
+        row.get_by_role("combobox").select_option("CARPINTERO")
+    for title in ("Entrega de EPP", "Recepción de reglamento"):
+        batch.locator(".jx-batch-docs label").filter(has_text=re.compile("^" + title + "$")).get_by_role("checkbox").check()
+    expect(batch.get_by_text("4 documentos", exact=True)).to_be_visible()
+    batch.get_by_role("button", name="Revisar pendientes").click()
+    expect(batch.locator(".jx-batch-status > div")).to_have_count(4, timeout=60000)
+    expect(batch.get_by_role("heading", name=re.compile("Datos pendientes"))).to_be_visible()
+    assert second.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    second.screenshot(path=output / "generation-batch.png", full_page=True)
+    second.set_viewport_size({"width": 390, "height": 844})
+    assert second.evaluate("document.documentElement.scrollWidth <= innerWidth")
     print("PASS JAVIERA: two sessions, revision conflicts, PDF, IRL, keyboard and mobile")
 
 
@@ -77,4 +101,5 @@ if __name__ == "__main__":
         browser = pw.chromium.launch(executable_path=os.getenv("GALANT_QA_BROWSER_EXECUTABLE") or None)
         check(browser, args.url.rstrip("/"), args.output)
         browser.close()
+
 

@@ -162,6 +162,8 @@ def party_errors(content, relationship):
 
 
 def check_identity(code, content, data):
+    if code == "pts" and not data.get("worker") and any(content.values.get(key, "").strip() for key in ("worker.name", "worker.rut")):
+        raise HTTPException(422, "Un PTS de empresa no contiene identidad de trabajador.")
     for key in IDENTITY_FIELDS:
         actual = field(data, key)
         if actual and key in document_fields(code) and field_from_values(content, key) != str(actual).strip():
@@ -175,28 +177,45 @@ def field_from_values(content, key):
     return value
 
 
-def linked_pts_fields(issue, receipt):
+def linked_pts_fields(issue, receipt, *, company_scope=False):
     source = (issue.snapshot.get("content") or {}) if issue else {}
     values = source.get("values") or {}
     if (
         not values.get("event.pts_code") or not values.get("event.pts_version")
         or not source.get("title") or not values.get("event.date")
         or studio_role(values.get("role", "")) != studio_role(receipt.get("role", ""))
-        or any(values.get(key, "") != receipt.get(key, "") for key in PERSON_IDENTITY)
+        or any(values.get(key, "") != receipt.get(key, "") for key in (PERSON_IDENTITY[:3] if company_scope else PERSON_IDENTITY))
     ):
         return None
     return dict(zip(PTS_RECEIPT_DERIVED, (values["event.pts_code"], values["event.pts_version"], source["title"])))
 
 
+def eligible_pts(db, dossier):
+    """Company PTS are scoped to the exact organization, contractor and worksite.
+    Historical individual PTS remain visible only to their original dossier.
+    """
+    return select(JavieraLocalIssue, JavieraLocalDossier.person_id).join(
+        JavieraLocalDossier, JavieraLocalIssue.dossier_id == JavieraLocalDossier.id
+    ).where(
+        JavieraLocalIssue.org_id == dossier.org_id,
+        JavieraLocalDossier.org_id == dossier.org_id,
+        JavieraLocalDossier.company_id == dossier.company_id,
+        JavieraLocalDossier.site_id == dossier.site_id,
+        JavieraLocalIssue.code == "pts",
+        (JavieraLocalDossier.person_id.is_(None) | (JavieraLocalDossier.id == dossier.id)),
+    )
+
+
 def pts_receipt_values(db, org_id, dossier_id, content):
     folio = content.values.get("event.pts_folio", "").strip()
-    issue = db.scalar(select(JavieraLocalIssue).where(
-        JavieraLocalIssue.id == folio, JavieraLocalIssue.org_id == org_id,
-        JavieraLocalIssue.dossier_id == dossier_id, JavieraLocalIssue.code == "pts"
-    ))
-    derived = linked_pts_fields(issue, content.values)
+    dossier = db.get(JavieraLocalDossier, dossier_id)
+    match = db.execute(eligible_pts(db, dossier).where(
+        JavieraLocalIssue.id == folio
+    )).first() if dossier and dossier.org_id == org_id else None
+    issue, person_id = match if match else (None, None)
+    derived = linked_pts_fields(issue, content.values, company_scope=person_id is None)
     if derived is None:
-        raise HTTPException(422, "Selecciona un PTS con código y revisión emitido para la misma persona, obra y cargo.")
+        raise HTTPException(422, "Selecciona un PTS emitido para la misma empresa, obra y cargo.")
     receipt_date = content.values.get("event.date", "")
     if receipt_date and receipt_date < issue.snapshot["content"]["values"]["event.date"]:
         raise HTTPException(422, "La recepción no puede ser anterior a la fecha del PTS.")
@@ -490,20 +509,19 @@ def get_catalog(user: User = Depends(javiera_catalog_reader), db: Session = Depe
 
 @router.get("/dossiers/{ident}/issued-pts")
 def issued_pts(ident: str, user: User = Depends(javiera_access), db: Session = Depends(get_db)):
-    owned(db, JavieraLocalDossier, ident, user)
-    issues = db.scalars(select(JavieraLocalIssue).where(
-        JavieraLocalIssue.org_id == user.org_id, JavieraLocalIssue.dossier_id == ident,
-        JavieraLocalIssue.code == "pts",
-    ).order_by(JavieraLocalIssue.issued_at.desc(), JavieraLocalIssue.id.desc()))
+    dossier = owned(db, JavieraLocalDossier, ident, user)
+    issues = db.execute(eligible_pts(db, dossier).order_by(
+        JavieraLocalIssue.issued_at.desc(), JavieraLocalIssue.id.desc()))
     result = []
-    for issue in issues:
+    for issue, _ in issues:
         content = issue.snapshot.get("content") or {}
         values = content.get("values") or {}
         if values.get("event.pts_code") and values.get("event.pts_version"):
-            result.append({"folio": issue.id, "label": " · ".join([
-                values["event.pts_code"], "rev. " + values["event.pts_version"],
-                values.get("extra.activity") or content.get("title", "PTS"),
-            ])})
+            result.append({"folio": issue.id, "role": studio_role(values.get("role", "")),
+                           "activity": values.get("extra.activity") or content.get("title", "PTS"),
+                           "date": values.get("event.date", ""),
+                           "label": " · ".join([values["event.pts_code"], "rev. " + values["event.pts_version"],
+                                               values.get("extra.activity") or content.get("title", "PTS")])})
     return result
 
 
@@ -531,15 +549,18 @@ def guided_document_links(db, dossier, code, values):
     if code not in {"pts_receipt", "transfer_addendum", "extension_addendum"}:
         return
     source_code = "pts" if code == "pts_receipt" else "labor_contract"
-    issues = db.scalars(select(JavieraLocalIssue).where(
-        JavieraLocalIssue.org_id == dossier.org_id, JavieraLocalIssue.dossier_id == dossier.id,
-        JavieraLocalIssue.code == source_code,
-    ))
+    if code == "pts_receipt":
+        issues = db.execute(eligible_pts(db, dossier))
+    else:
+        issues = ((issue, dossier.person_id) for issue in db.scalars(select(JavieraLocalIssue).where(
+            JavieraLocalIssue.org_id == dossier.org_id, JavieraLocalIssue.dossier_id == dossier.id,
+            JavieraLocalIssue.code == source_code,
+        )))
     matches = []
-    for issue in issues:
+    for issue, person_id in issues:
         source = (issue.snapshot.get("content") or {}).get("values") or {}
         if code == "pts_receipt":
-            linked = linked_pts_fields(issue, values)
+            linked = linked_pts_fields(issue, values, company_scope=person_id is None)
             if linked and source["event.date"] <= values["event.date"]:
                 matches.append({**linked, "event.pts_folio": issue.id})
         elif all(source.get(key) and source[key] == values.get(key) for key in PERSON_IDENTITY):
@@ -574,9 +595,7 @@ def guided_defaults(db, dossier, code, content):
     if code == "labor_contract":
         if not values["employment_type"]:
             values["employment_type"] = "dependiente"
-        # Default only a new, unknown start date. Do not falsify an existing contract.
-        if not values.get("contract.start"):
-            values["contract.start"] = today
+        # Contract commencement is an agreed fact, not the emission date.
     if code == "pts_receipt":
         for key in ("event.pts_folio", *PTS_RECEIPT_DERIVED):
             values[key] = ""
@@ -943,9 +962,11 @@ def create(ident: str, payload: CreateDraft, user: User = Depends(javiera_access
     dossier = locked_dossier(db, user, ident)
     if payload.code == "sworn_declaration" and dossier.person_id:
         raise HTTPException(422, "La declaración de empresa sin trabajador exige un expediente de empresa separado")
-    if payload.code != "sworn_declaration" and not dossier.person_id:
+    if payload.code not in {"sworn_declaration", "pts"} and not dossier.person_id:
         raise HTTPException(422, "Selecciona un expediente individual para este documento")
     data = snapshot(db, user, dossier, payload.code)
+    if payload.code == "pts" and not dossier.person_id and not payload.role.strip():
+        raise HTTPException(422, "Selecciona el cargo para el PTS de empresa")
     if payload.role.strip():
         data["role"] = payload.role.strip()
     try:
@@ -1164,6 +1185,7 @@ def regulation_pdf(ident: str, payload: RegulationInput, user: User = Depends(ja
         raise HTTPException(422, "Confirma que la empresa tiene menos de diez trabajadores y revisa los datos de portada.") from None
     return Response(raw, media_type="application/pdf", headers={
         "Cache-Control": "no-store", "Content-Disposition": inline_disposition(document_filename("", {"title": "Reglamento interno", "values": {"employer.name": data["name"]}}), "attachment")})
+
 
 
 
