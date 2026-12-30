@@ -274,3 +274,33 @@
 .jx-activity-summary{display:flex;gap:12px;flex-wrap:wrap;padding:14px 24px;border-bottom:1px solid #e4e9f1;font-size:13px;color:#526277}
 .jx-activity-summary strong{font-size:19px;color:#075b59;margin-right:3px}
 @media(max-width:650px){.jx-history-nav,.jx-activity-summary{padding:9px 12px}.jx-status-summary{width:100%}}
+
+/* Keep the batch workspace within the available panel, even when an open
+   group contains long labels or select options. Wrap rather than crop. */
+.js-studio,.js-studio .js-page,.jx-batch-workspace,.jx-batch-review,
+.jx-batch-grid,.jx-batch-panel,.jx-batch-footer,.jx-status-summary{
+  min-width:0;max-width:100%;
+}
+.jx-batch-panel .js-fieldset,.jx-batch-panel details,.jx-batch-fields>*,
+.jx-batch-status>div,.jx-worker-row>*{min-width:0;max-width:100%}
+.jx-batch-heading h2,.jx-batch-heading-actions{min-width:0}
+.jx-batch-heading h2 svg{flex:none}
+.jx-batch-footer>span{min-width:0;max-width:100%;overflow-wrap:anywhere}
+.jx-batch-status>div>button{flex:none}
+@media(max-width:850px){
+  .jx-batch-grid,.jx-batch-review{grid-template-columns:minmax(0,1fr)}
+}
+@media(max-width:500px){
+  .jx-batch-docs,.jx-batch-fields{grid-template-columns:minmax(0,1fr)}
+  .jx-worker-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr) 30px}
+  .jx-batch-heading{flex-wrap:wrap}
+  .jx-batch-heading-actions{flex:1 1 auto;justify-content:flex-end}
+  .jx-batch-status>div{gap:6px;flex-wrap:wrap}
+  .jx-batch-status>div>span:first-child{flex:1 1 100%;overflow-wrap:anywhere}
+  .jx-batch-status>div>span:nth-child(2){margin-right:auto}
+  .js-studio .jx-batch-panel button{min-height:44px}
+  .jx-library-table tr{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .jx-library-table td{overflow-wrap:anywhere}
+  .jx-library-filters label{min-width:0;max-width:100%;flex-wrap:wrap}
+  .jx-library-footer{flex-wrap:wrap}
+}

@@ -22,6 +22,27 @@ def login(browser, base, email):
     return page
 
 
+def assert_responsive(page, output, label):
+    # Assert actual layout (including the shell), not just a clipped viewport.
+    geometry = page.evaluate("""() => {
+        const root = document.documentElement;
+        const elements = [...document.querySelectorAll(
+            '.platform .main, .js-studio, .js-page, .jx-batch-workspace, .jx-batch-review, .jx-batch-panel, .jx-batch-footer'
+        )].filter(el => el.getClientRects().length && el.getBoundingClientRect().width);
+        const boxes = elements.map(el => {
+            const r = el.getBoundingClientRect();
+            return {className: el.className, left: r.left, right: r.right,
+                    width: r.width, client: el.clientWidth, scroll: el.scrollWidth};
+        });
+        return {viewport: innerWidth, document: root.scrollWidth,
+            boxes, overflow: boxes.filter(b => b.left < -1 || b.right > innerWidth + 1 ||
+                b.scroll > b.client + 1)};
+    }""")
+    if geometry["document"] > geometry["viewport"] or geometry["overflow"]:
+        page.screenshot(path=output / f"{label}-overflow.png", full_page=True)
+        raise AssertionError(f"Desbordamiento en {label}: {geometry}")
+
+
 def check(browser, base, output):
     first = login(browser, base, os.environ["GALANT_JAVIERA_QA_EMAIL"])
     second = login(browser, base, os.environ["GALANT_JAVIERA_QA_REVIEWER_EMAIL"])
@@ -82,10 +103,15 @@ def check(browser, base, output):
     batch.get_by_role("button", name="Revisar pendientes").click()
     expect(batch.locator(".jx-batch-status > div")).to_have_count(4, timeout=60000)
     expect(batch.get_by_role("heading", name=re.compile("Datos pendientes"))).to_be_visible()
-    assert second.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    assert_responsive(second, output, "batch-desktop")
     second.screenshot(path=output / "generation-batch.png", full_page=True)
-    second.set_viewport_size({"width": 390, "height": 844})
-    assert second.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    # Live desktop-to-mobile resize must fit immediately, with all actions available.
+    for width in (390, 320, 390, 1440):
+        second.set_viewport_size({"width": width, "height": 844})
+        assert_responsive(second, output, f"batch-resize-{width}")
+        expect(batch.get_by_role("button", name=re.compile("^Emitir"))).to_be_visible()
+        expect(batch.locator(".jx-batch-status > div")).to_have_count(4)
+        second.screenshot(path=output / f"generation-batch-{width}.png", full_page=True)
     print("PASS JAVIERA: two sessions, revision conflicts, PDF, IRL, keyboard and mobile")
 
 
