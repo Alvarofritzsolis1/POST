@@ -93,7 +93,7 @@ def main():
             return render_draft(code,content)
         generate("formatos",code,make)
     generate("formatos","company_regulation",lambda: render_regulation(
-        {k:COMPANY[k] for k in ("name","rut","specialty","address","email")}|{"administrator":"Organismo ficticio QA"},fewer_than_ten=True))
+        {k:COMPANY[k] for k in ("name","rut","specialty","address","email")}|{"administrator":"Organismo ficticio QA","other_measures":"Canal confidencial QA"},fewer_than_ten=True))
     for role,activities in activity_catalog().items():
         for activity in activities:
             generate("pts",role+"__"+activity,lambda:pts(role,activity))

@@ -1332,6 +1332,7 @@ class RegulationInput(BaseModel):
     address: str = Field(default="", max_length=240)
     email: str = Field(default="", max_length=240)
     administrator: str = Field(default="", max_length=240)
+    other_measures: str = Field(min_length=2, max_length=60)
     fewer_than_ten: bool = False
 
 
@@ -1358,13 +1359,13 @@ def regulation_pdf(ident: str, payload: RegulationInput, user: User = Depends(ja
                    db: Session = Depends(get_db)):
     from .javiera_regulation import render_regulation
     data = regulation_defaults(db, user, ident)
-    for key in ("specialty", "address", "email", "administrator"):
+    for key in ("specialty", "address", "email", "administrator", "other_measures"):
         if getattr(payload, key).strip():
             data[key] = getattr(payload, key).strip()
     try:
         raw = render_regulation(data, fewer_than_ten=payload.fewer_than_ten)
-    except ValueError:
-        raise HTTPException(422, "Confirma que la empresa tiene menos de diez trabajadores y revisa los datos de portada.") from None
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
     return Response(raw, media_type="application/pdf", headers={
         "Cache-Control": "no-store", "Content-Disposition": inline_disposition(document_filename("", {"title": "Reglamento interno", "values": {"employer.name": data["name"]}}), "attachment")})
 

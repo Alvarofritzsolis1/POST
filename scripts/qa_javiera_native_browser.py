@@ -230,7 +230,75 @@ def check(browser, base, output):
     batch.get_by_role("button", name="Generar más documentos").click()
     expect(batch.get_by_role("button", name="Preparar documentos")).to_be_disabled()
     expect(batch.get_by_text("0 documentos", exact=True)).to_be_visible()
-    print("PASS JAVIERA: two sessions, revision conflicts, PDF, IRL, keyboard, mobile and downloads")
+    # Second real lot: company master PDFs and a worker receipt without a route change.
+    first.goto(base + "/proyecto-javiera", wait_until="domcontentloaded")
+    select_company(first, a, legacy=False)
+    mixed = studio(first).locator(".jx-batch-workspace")
+    expect(mixed).to_be_visible()
+    mixed.get_by_role("button", name="Crear trabajador", exact=True).click()
+    row=mixed.locator(".jx-worker-row").first
+    row.get_by_role("textbox", name="Nombre completo").fill("Persona lote mixto QA "+uuid4().hex[:6])
+    row.get_by_role("textbox", name="RUT trabajador").fill(rut(23000000 + int(uuid4().hex[:4],16)))
+    row.get_by_role("combobox").select_option("CARPINTERO")
+    for title in ("Inducción de contratista","Reglamento interno","Entrega de EPP"):
+        mixed.locator(".jx-batch-docs label").filter(has_text=re.compile("^"+title+"$")).get_by_role("checkbox").check()
+    expect(mixed.get_by_text("3 documentos",exact=True)).to_be_visible()
+    mixed.get_by_role("button",name="Preparar documentos").click()
+    panel=mixed.locator(".jx-special-panel")
+    expect(panel.get_by_role("heading",name="Antecedentes de empresa")).to_be_visible(timeout=60000)
+    # If the synthetic worksite has not previously been configured, the admin
+    # must be able to complete that prerequisite in the same view.
+    expect(panel.get_by_label("Organismo administrador",exact=True)).to_be_enabled(timeout=30000)
+    site_address=panel.get_by_label("Dirección de obra",exact=True)
+    if site_address.count():
+        site_address.fill("Avenida QA 123")
+        panel.get_by_label("Empresa principal",exact=True).fill("CONSTRUCTORA PEHUENCHE LIMITADA")
+        panel.get_by_role("button",name="Guardar datos de obra").click()
+        expect(site_address).to_have_count(0,timeout=30000)
+    fields={
+        "Nombre del representante legal":"Representante QA",
+        "RUT del representante legal":rut(18000101),
+        "Dirección de la empresa":"Avenida QA 456",
+        "Correo electrónico":"qa-mixed@example.test",
+        "Teléfono":"+56 9 1234 5678",
+        "Especialidad":"Carpintería",
+        "Organismo administrador":"Organismo QA",
+    }
+    for label,value in fields.items():
+        target=panel.get_by_label(label,exact=True)
+        expect(target).to_be_enabled(timeout=30000)
+        target.fill(value)
+    panel.get_by_label(re.compile("Confirmo que esta empresa tiene menos de diez")).check()
+    generate=mixed.get_by_role("button",name="Generar 3 documentos",exact=True)
+    expect(generate).to_be_disabled()
+    panel.get_by_label("Otras medidas de prevención del acoso y violencia").fill("Canal confidencial QA")
+    expect(generate).to_be_enabled(timeout=30000)
+    generate.click()
+    expect(mixed.get_by_role("heading",name="¡Documentos generados!")).to_be_visible(timeout=180000)
+    with first.expect_download(timeout=60000) as mixed_zip:
+        mixed.get_by_role("button",name="Descargar todos (ZIP)").click()
+    with ZipFile(mixed_zip.value.path()) as archive:
+        assert len(archive.namelist())==3
+        expected=[]
+        counts=[]
+        for name in archive.namelist():
+            data=archive.read(name);expected.extend(pages_fingerprint(data))
+            with fitz.open(stream=data,filetype="pdf") as pdf:
+                counts.append(len(pdf))
+                if len(pdf)==109:
+                    assert "Canal confidencial QA" in pdf[74].get_text()
+                    assert "Especificar aquí" not in pdf[74].get_text()
+        assert sorted(counts)==[1,13,109],counts
+    with first.expect_popup(timeout=60000) as mixed_popup, first.expect_response(
+            lambda r:r.request.method=="POST" and r.url.endswith("/issues/download")
+            and r.request.post_data_json.get("format")=="pdf",timeout=60000) as mixed_print:
+        mixed.get_by_role("button",name="Imprimir todos los PDF",exact=True).click()
+    assert mixed_print.value.status==200
+    assert pages_fingerprint(mixed_print.value.body())==expected
+    (output/"impresion-mixta-123-paginas.pdf").write_bytes(mixed_print.value.body())
+    mixed_popup.value.close()
+    first.screenshot(path=output/"lote-mixto-completo.png",full_page=True)
+    print("PASS JAVIERA: two sessions, revision conflicts, PDF, IRL, keyboard, mobile, mixed company/worker lot, ZIP and mass print")
 
 
 if __name__ == "__main__":

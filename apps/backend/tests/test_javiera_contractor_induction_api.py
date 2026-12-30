@@ -279,7 +279,7 @@ def test_full_regulation_from_contractor_without_worker(env):
                "name": "Empresa QA Reglamento", "rut": "12.345.678-5",
                "specialty": "Carpintería", "address": "Calle Modelo 123",
                "email": "qa@example.cl", "administrator": "Organismo QA",
-               "fewer_than_ten": True}
+               "other_measures":"Canal confidencial QA", "fewer_than_ten": True}
     route = ROOT + "/regulation/pdf"
     assert client.post(route, headers=headers, json={**payload, "fewer_than_ten":False}).status_code == 422
     assert client.post(route, headers=headers, json={**payload, "name":"Otra empresa"}).status_code == 409
@@ -315,7 +315,7 @@ def test_explicit_company_documents_are_archived_and_immutable(env):
         client.post(ROOT+"/pdf",headers=headers,json={**common,"representative_name":"Juan Pérez",
                     "representative_rut":"11111111-1","phone":"+56 9 1234 5678"}),
         client.post(ROOT+"/regulation/pdf",headers=headers,json={**common,
-                    "administrator":"Organismo QA","fewer_than_ten":True}),
+                    "administrator":"Organismo QA","other_measures":"Canal confidencial QA","fewer_than_ten":True}),
     ]
     for response in generated:
         assert response.status_code==200,response.text[:500]
@@ -346,6 +346,6 @@ def test_explicit_company_documents_are_archived_and_immutable(env):
     assert values["extra.regulation_reference"] == "Folio " + generated[1].headers["X-Javiera-Issue-Id"]
     assert not values["extra.regulation_effective_date"]  # do not invent a validity date
     assert client.post(ROOT+"/regulation/pdf",headers=headers,json={**common,
-        "name":"Otra empresa","administrator":"Organismo QA","fewer_than_ten":True}).status_code==409
+        "name":"Otra empresa","administrator":"Organismo QA","other_measures":"Canal confidencial QA","fewer_than_ten":True}).status_code==409
     login(client,"outside@example.cl")
     assert client.get("/api/v1/javiera/v166/issues/"+generated[0].headers["X-Javiera-Issue-Id"]+"/pdf").status_code==404

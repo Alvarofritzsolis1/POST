@@ -21,6 +21,7 @@ export default function JavieraCompanyRegulation({siteId,onBack,companyContext}:
   const [contractor,setContractor]=useState(companyContext?.operationalId||"");
   const [query,setQuery]=useState("");
   const [values,setValues]=useState<Values>(empty);
+  const [otherMeasures,setOtherMeasures]=useState("");
   const [confirmed,setConfirmed]=useState(false);
   const [loading,setLoading]=useState(true);
   const [loadingIdentity,setLoadingIdentity]=useState(false);
@@ -30,10 +31,10 @@ export default function JavieraCompanyRegulation({siteId,onBack,companyContext}:
   const [archived,setArchived]=useState(false);
   const [showPdf,setShowPdf]=useState(false);
   const selected=sources.contractors.find(c=>c.id===contractor)||(companyContext?{id:companyContext.operationalId,name:companyContext.name,rut:companyContext.rut}:undefined);
-  const ready=!!site&&confirmed&&values.administrator.trim()&&fields.every(([key])=>
+  const ready=!!site&&confirmed&&otherMeasures.trim().length>=2&&values.administrator.trim()&&fields.every(([key])=>
     key==="administrator"||!inductionFieldProblem(key,values[key]));
   useEffect(()=>{
-    let active=true;setLoading(true);setError("");setContractor(companyContext?.operationalId||"");setQuery("");setConfirmed(false);setUrl("");
+    let active=true;setLoading(true);setError("");setContractor(companyContext?.operationalId||"");setQuery("");setConfirmed(false);setOtherMeasures("");setUrl("");
     request<Sources>(endpoint+"/sources?site_id="+encodeURIComponent(site))
       .then(data=>{if(active)setSources(data)})
       .catch(e=>{if(active)setError(message(e))})
@@ -41,7 +42,7 @@ export default function JavieraCompanyRegulation({siteId,onBack,companyContext}:
     return()=>{active=false};
   },[site]);
   useEffect(()=>{
-    let active=true;setValues({...empty(),name:companyContext?.name||"",rut:companyContext?.rut||""});setConfirmed(false);setUrl("");
+    let active=true;setValues({...empty(),name:companyContext?.name||"",rut:companyContext?.rut||""});setConfirmed(false);setOtherMeasures("");setUrl("");
     if(!site||(!contractor&&!companyContext?.companyId)){setLoadingIdentity(false);return;}
     setLoadingIdentity(true);setError("");
     request<Partial<InductionValues>&{administrator?:string}>(endpoint+"/defaults?site_id="+encodeURIComponent(site)+"&contractor_id="+encodeURIComponent(contractor)+"&documentary_company_id="+encodeURIComponent(companyContext?.companyId||""))
@@ -56,7 +57,7 @@ export default function JavieraCompanyRegulation({siteId,onBack,companyContext}:
     setBusy(true);setError("");setUrl("");
     try{
       const response=await requestResponse(endpoint+"/regulation/pdf",{method:"POST",body:JSON.stringify({
-        site_id:site,contractor_id:contractor||null,documentary_company_id:companyContext?.companyId||null,...values,fewer_than_ten:confirmed})});
+        site_id:site,contractor_id:contractor||null,documentary_company_id:companyContext?.companyId||null,...values,other_measures:otherMeasures,fewer_than_ten:confirmed})});
       if(!response.headers.get("content-type")?.includes("application/pdf"))throw new Error("No se recibió el PDF.");
       setArchived(!!response.headers.get("X-Javiera-Issue-Id"));setUrl(URL.createObjectURL(await response.blob()));setShowPdf(true);
     }catch(e){setError(message(e))}
@@ -81,6 +82,7 @@ export default function JavieraCompanyRegulation({siteId,onBack,companyContext}:
               readOnly={!!selected&&(key==="name"||(key==="rut"&&!!selected.rut))}
               onChange={e=>{setValues(v=>({...v,[key]:e.target.value}));setUrl("")}}/>
           </label>)}</div>
+          <label className="js-form-label">Otras medidas de prevención del acoso y violencia<input maxLength={60} aria-invalid={otherMeasures.trim().length<2} value={otherMeasures} placeholder="Ej. Canal confidencial; o Ninguna adicional" onChange={e=>{setOtherMeasures(e.target.value);setUrl("")}}/></label>
           <label className="js-checkbox"><input type="checkbox" checked={confirmed} onChange={e=>{setConfirmed(e.target.checked);setUrl("")}}/>
             Confirmo que la empresa tiene menos de diez trabajadores y que este reglamento le corresponde.</label>
           <div className="js-actions"><button className="primary" disabled={!ready} type="submit"><FileText size={16}/> Generar reglamento completo</button></div>
