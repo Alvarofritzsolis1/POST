@@ -22,7 +22,7 @@ createRoot(document.getElementById('root')).render(<Studio onBack={()=>{}}/>);""
         calls.append(req.url)
         if req.url.endswith("/drafts/Izaje/pdf?expected_revision=1"):
             return route.fulfill(content_type="application/pdf", body=pdf)
-        if req.url.endswith("/issued-pts"):
+        if req.url.endswith("/issued-pts") or "/issued-pts?" in req.url:
             return route.fulfill(json=[])
         if "/javiera/v166/history?" in req.url:
             return route.fulfill(json={"issues":[
@@ -35,6 +35,11 @@ createRoot(document.getElementById('root')).render(<Studio onBack={()=>{}}/>);""
             return route.fulfill(json=[{"code":"pts","title":"PTS de prueba","area":"Prevención",
                                         "roles":["CARPINTERO"], "fields":[{"key":"role","label":"Cargo","type":"text"}]}])
         if "/javiera/v166/sources?" in req.url:
+            # The default lot also queries documentary-only workers for the exact selected company.
+            if "active_only=false" in req.url:
+                assert "company_id=company" in req.url
+                return route.fulfill(json={"sites":[{"id":"site","name":"Obra"}],
+                    "companies":[], "people":[], "operational_companies":[], "operational_people":[]})
             assert "active_only=true" in req.url
             return route.fulfill(json={"sites":[{"id":"site","name":"Obra"}],
                 "companies":[], "people":[], "operational_companies":[

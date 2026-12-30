@@ -178,13 +178,20 @@ def field_from_values(content, key):
 
 
 def linked_pts_fields(issue, receipt, *, company_scope=False):
+    def identity_value(values, key):
+        value = str(values.get(key) or "").strip()
+        # Historic records may contain a RUT with or without dots/hyphen.
+        # IDs still scope the query to the exact company and worksite.
+        return re.sub(r"[^0-9K]", "", value.upper()) if key.endswith(".rut") else value
+
     source = (issue.snapshot.get("content") or {}) if issue else {}
     values = source.get("values") or {}
     if (
         not values.get("event.pts_code") or not values.get("event.pts_version")
         or not source.get("title") or not values.get("event.date")
         or studio_role(values.get("role", "")) != studio_role(receipt.get("role", ""))
-        or any(values.get(key, "") != receipt.get(key, "") for key in (PERSON_IDENTITY[:3] if company_scope else PERSON_IDENTITY))
+        or any(not identity_value(values, key) or identity_value(values, key) != identity_value(receipt, key)
+               for key in (PERSON_IDENTITY[:3] if company_scope else PERSON_IDENTITY))
     ):
         return None
     return dict(zip(PTS_RECEIPT_DERIVED, (values["event.pts_code"], values["event.pts_version"], source["title"])))
