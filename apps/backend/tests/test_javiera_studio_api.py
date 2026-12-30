@@ -367,7 +367,7 @@ def test_irl_automated_context_and_documentary_delete(env):
     for field in ("event.risk_matrix", "event.preventive_program", "event.instructor",
                   "event.emergency_plan", "event.hds_reference"):
         assert not values[field]
-    assert not draft["status"]["can_issue"]
+    assert draft["status"]["can_issue"], draft["status"]
     values.update({
         "event.instructor": "Persona QA, supervisión",
         "event.risk_matrix": "MIPER QA rev. 1",
@@ -417,3 +417,34 @@ def test_irl_automated_context_and_documentary_delete(env):
         assert db.get(JavieraLocalPerson, second["id"]) is None
         assert db.get(JavieraLocalPerson, person["id"]) is not None
         assert [len(db.scalars(select(x)).all()) for x in (Worker, WorkerAssignment)] == counts
+
+def test_legacy_irl_blank_product_and_obsolete_metadata_are_recovered(env):
+    from app.javiera_studio_models import JavieraStudioDraft
+    from app.javiera_irl_dpr import PRODUCT
+    from app.javiera_studio import SECTIONS
+    client, sessions = env
+    headers = login(client, "a@example.cl")
+    _, _, dossier, _ = setup_dossier(client, headers)
+    path = ROOT + "/dossiers/" + dossier["id"]
+    created = client.post(path + "/drafts", headers=headers, json={"code": "irl", "guided": True})
+    assert created.status_code == 200, created.text
+    draft = created.json()
+    with sessions.begin() as db:
+        row = db.get(JavieraStudioDraft, draft["id"])
+        data = dict(row.content)
+        data["values"] = {**data["values"], "event.hds_reference": "", "event.emergency_plan": "no existe"}
+        data["blocks"] = [{**b, "text": "\n\n".join(label+":\n" for label in PRODUCT)}
+                          if b["section"] == SECTIONS["irl"][3] else b for b in data["blocks"]]
+        row.content = data
+    listed = client.get(path + "/drafts", headers=headers).json()[0]
+    assert listed["status"]["can_issue"], listed["status"]
+    assert not listed["content"]["values"]["event.hds_reference"]
+    preview = client.get(ROOT + "/drafts/" + draft["id"] + "/pdf", headers=headers)
+    assert preview.status_code == 200, preview.text
+    import fitz
+    with fitz.open(stream=preview.content, filetype="pdf") as pdf:
+        text = " ".join(" ".join(page.get_text().split()) for page in pdf)
+        assert "Antecedentes de la faena" not in text
+        assert "no existe" not in text
+    fields = next(x for x in client.get(ROOT + "/catalog", headers=headers).json() if x["code"] == "irl")["fields"]
+    assert not {f["key"] for f in fields}.intersection({"event.emergency_plan","event.hds_reference","event.work_front","event.risk_matrix","event.preventive_program","event.effective_start_date","event.instructor"})

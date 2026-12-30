@@ -7,6 +7,8 @@ from pathlib import Path
 from urllib.parse import urlparse
 from uuid import uuid4
 from zipfile import ZipFile
+from unicodedata import normalize
+import fitz
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -122,13 +124,31 @@ def check(browser, base, output):
         row = batch.locator(".jx-worker-row").nth(i)
         row.get_by_role("textbox", name="Nombre completo").fill("Persona lote QA " + uuid4().hex[:6])
         row.get_by_role("textbox", name="RUT trabajador").fill(rut(22000000 + int(uuid4().hex[:4], 16)))
-        row.get_by_role("combobox").select_option("CARPINTERO")
-    for title in ("Entrega de EPP", "Recepción de reglamento"):
+        row.get_by_role("combobox").select_option(("HOJALATERO","CARPINTERO")[i])
+    for title in ("Entrega de EPP", "Recepción de reglamento", "IRL", "Recepción de PTS"):
         batch.locator(".jx-batch-docs label").filter(has_text=re.compile("^" + title + "$")).get_by_role("checkbox").check()
-    expect(batch.get_by_text("4 documentos", exact=True)).to_be_visible()
+    expect(batch.get_by_text("8 documentos", exact=True)).to_be_visible()
     batch.get_by_role("button", name="Preparar documentos").click()
-    expect(batch.locator(".jx-batch-status > div")).to_have_count(4, timeout=60000)
+    expect(batch.locator(".jx-batch-status > div")).to_have_count(8, timeout=60000)
     expect(batch.locator(".jx-guide-banner")).to_be_visible()
+    expect(batch.get_by_text("8 listos", exact=True)).to_be_visible()
+    expect(batch.locator(".jx-batch-panel").get_by_role("heading", name=re.compile("^Datos pendientes"))).to_have_count(0)
+    # Reproduce the reported individual-editor route on a ready receipt and IRL.
+    batch.locator(".jx-batch-status > div").filter(has_text="Recepción de PTS").first.get_by_role("button", name="Ver", exact=True).click()
+    expect(studio(second).get_by_text("Recepción de procedimientos del contratista", exact=True)).to_be_visible()
+    expect(studio(second).get_by_role("button", name="Generar y emitir PDF")).to_be_enabled()
+    studio(second).get_by_text("Vincular PTS de GALANT (opcional)", exact=True).click()
+    expect(studio(second).get_by_text("No hay PTS compatibles en GALANT.", exact=False)).to_be_visible()
+    expect(studio(second).locator("select[multiple]")).to_have_count(0)
+    studio(second).get_by_role("button", name="Volver al lote").click()
+    expect(batch.get_by_text("8 listos", exact=True)).to_be_visible()
+    batch.locator(".jx-batch-status > div").filter(has=second.get_by_text("IRL", exact=True)).first.get_by_role("button", name="Ver", exact=True).click()
+    expect(studio(second).get_by_role("button", name="Generar y emitir PDF")).to_be_enabled()
+    for label in ("Plan de emergencia", "Productos y HDS", "MIPER de la faena", "Programa preventivo", "Inicio efectivo"):
+        expect(studio(second).get_by_label(re.compile(label, re.I))).to_have_count(0)
+    expect(studio(second).get_by_role("button", name="Confirmar que no aplica")).to_have_count(0)
+    studio(second).get_by_role("button", name="Volver al lote").click()
+    expect(batch.get_by_text("8 listos", exact=True)).to_be_visible()
     assert_responsive(second, output, "batch-desktop")
     second.screenshot(path=output / "generation-batch.png", full_page=True)
     # Live desktop-to-mobile resize must fit immediately, with all actions available.
@@ -136,19 +156,30 @@ def check(browser, base, output):
         second.set_viewport_size({"width": width, "height": 844})
         assert_responsive(second, output, f"batch-resize-{width}")
         expect(batch.get_by_role("button", name=re.compile("^(Emitir|Generar)"))).to_be_visible()
-        expect(batch.locator(".jx-batch-status > div")).to_have_count(4)
+        expect(batch.locator(".jx-batch-status > div")).to_have_count(8)
         second.screenshot(path=output / f"generation-batch-{width}.png", full_page=True)
     # A fully ready batch must finish in the dedicated download screen.
-    generate = batch.get_by_role("button", name="Generar 4 documentos", exact=True)
+    generate = batch.get_by_role("button", name="Generar 8 documentos", exact=True)
     expect(generate).to_be_enabled()
-    second.once("dialog", lambda dialog: dialog.accept())
+    dialogs = []
+    def unexpected(dialog):
+        dialogs.append(dialog.message)
+        dialog.dismiss()
+    second.on("dialog", unexpected)
     generate.click()
     expect(batch.get_by_role("heading", name="¡Documentos generados!")).to_be_visible(timeout=120000)
     with second.expect_download(timeout=60000) as bulk:
         batch.get_by_role("button", name="Descargar todos (ZIP)").click()
     with ZipFile(bulk.value.path()) as archive:
-        assert len(archive.namelist()) == 4
+        assert len(archive.namelist()) == 8
         assert all(name.endswith(".pdf") and archive.read(name).startswith(b"%PDF") for name in archive.namelist())
+        texts = []
+        for name in archive.namelist():
+            with fitz.open(stream=archive.read(name), filetype="pdf") as document:
+                texts.append(normalize("NFKC", " ".join(" ".join(p.get_text().split()) for p in document)))
+        assert sum("Identifica los procedimientos entregados por el contratista antes de firmar" in t for t in texts)==2
+        assert sum("DPR-IRL-03" in t and "Antecedentes de la faena" not in t for t in texts)==2
+        assert not dialogs, dialogs
     with second.expect_download(timeout=60000) as individual:
         batch.locator(".jx-download-list button").first.click()
     assert Path(individual.value.path()).read_bytes().startswith(b"%PDF")

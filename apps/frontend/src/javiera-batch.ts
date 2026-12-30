@@ -11,7 +11,7 @@ export const categories=[
   {id:"subcontratos",label:"Subcontratos",codes:["labor_contract","transfer_addendum","extension_addendum"]},
 ];
 export const isWorkerDocument=(code:string)=>code!=="induction"&&!companyCodes.includes(code);
-export const IRL_ADMIN_FIELDS=new Set(["event.effective_start_date","event.work_front","event.risk_matrix","event.preventive_program","event.instructor","extra.principal_company","extra.principal_rut","extra.direct_contractor","extra.direct_contractor_rut"]);
+export const IRL_ADMIN_FIELDS=new Set(["event.effective_start_date","event.work_front","event.risk_matrix","event.preventive_program","event.instructor","event.emergency_plan","event.hds_reference","extra.principal_company","extra.principal_rut","extra.direct_contractor","extra.direct_contractor_rut"]);
 export const HDS_ABSENT="Sin productos ni sustancias aplicables: ausencia confirmada para las tareas informadas.";
 export const HDS_ABSENT_REFERENCE="No aplica: ausencia de productos y sustancias aplicables confirmada en la faena.";
 export const HDS_VERIFIED_REFERENCE="Antecedentes del cargo contrastados con productos y HDS vigentes de la faena.";
@@ -32,6 +32,7 @@ export function pendingGroups(items:BatchItem[],catalog:Catalog[]):Pending[]{
       const errors=d.status.errors.filter(e=>e.startsWith(f.key+":"));
       if(!d.status.missing_fields.includes(f.key)&&!errors.length)continue;
       if(d.status.locked_fields?.includes(f.key)||f.key==="role"||f.key==="event.pts_code"||f.key==="event.pts_version")continue;
+      if(d.code==="irl"&&IRL_ADMIN_FIELDS.has(f.key)&&!(/^extra\.(principal_|direct_contractor)/.test(f.key)&&item.dossier.relationship==="subcontractor"))continue;
       if(d.code==="pts_receipt"&&f.key==="event.pts_folio")continue; // verified choice, not free text
       const value=d.content.values[f.key]||"";
       const sharedEmergency=d.code==="irl"&&f.key==="event.emergency_plan"&&!!d.content.values["event.work_front"];

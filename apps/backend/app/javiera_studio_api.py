@@ -224,7 +224,11 @@ def pts_receipt_values(db, user, dossier_id, content):
     # New receipts may contain several UUIDs separated by newlines. Historical
     # receipts with a single UUID keep the same fields and output.
     folios = [v.strip() for v in content.values.get("event.pts_folio", "").splitlines() if v.strip()]
-    if not folios or len(folios) > 20 or len(set(folios)) != len(folios):
+    if not folios:
+        # A contractor may have its own PTS. The printed receipt identifies
+        # them before signature; no GALANT issuance or invented folio.
+        return {key: "" for key in PTS_RECEIPT_DERIVED}
+    if len(folios) > 20 or len(set(folios)) != len(folios):
         raise HTTPException(422, "Selecciona entre uno y veinte PTS emitidos, sin repetir.")
     dossier = db.get(JavieraLocalDossier, dossier_id)
     matches = dict()
@@ -261,8 +265,16 @@ def source_conflict(provenance, content):
     return None
 
 
-def serialize(row):
+def prepared_content(row):
     content = Content.model_validate(row.content)
+    if row.code == "irl":
+        from .javiera_irl_dpr import prepare_products
+        prepare_products(content, row.provenance.get("hds_suggestion"))
+    return content
+
+
+def serialize(row):
+    content = prepared_content(row)
     result = status(row.code, content)
     result["warnings"] = row.provenance.get("reference_warnings", [])
     if row.code == "pts_receipt" and content.values.get("event.pts_folio") and not all(
@@ -299,6 +311,10 @@ def serialize(row):
                 except ValueError:
                     if not section.text.strip().casefold().startswith("sin productos ni sustancias aplicables:"):
                         result["hds_suggestion"] = suggestion
+        from .javiera_irl_dpr import HDS_PAPER_MARKER
+        product = next((b for b in content.blocks if b.section == "Productos, sustancias y fichas de seguridad"), None)
+        if product and (HDS_PAPER_MARKER in product.text or not content.values.get("event.hds_reference", "").strip()):
+            result["warnings"] = [*result["warnings"], "Productos y HDS: referencia técnica, no acreditación de verificación. Identificar y contrastar los productos reales antes de informar y firmar."]
         parts, validation_message = components_result(content)
         if validation_message:
             # Link product validation to the same guided control as its provenance.
@@ -309,7 +325,7 @@ def serialize(row):
                 result["errors"].append(validation_message)
         else:
             _, _, rows, _ = parts
-            if content.values.get("event.hds_reference", "").strip():
+            if content.values.get("event.hds_reference", "").strip() and product and HDS_PAPER_MARKER not in product.text:
                 result["warnings"] = [w for w in result["warnings"]
                                       if not w.startswith("HDS pendiente de validación:")]
             source = (row.provenance.get("reference") or {}).get("source_rows", [])
@@ -323,7 +339,7 @@ def serialize(row):
     invalid_keys = {error.split(":", 1)[0] for error in result["errors"]}
     result["reusable_count"] = sum(1 for key in reusable if key not in invalid_keys and content.values.get(key, "").strip())
     result["can_issue"] = result["can_issue"] and not result["errors"]
-    return {"id": row.id, "code": row.code, "revision": row.revision, "content": row.content,
+    return {"id": row.id, "code": row.code, "revision": row.revision, "content": content.model_dump(),
             "provenance": row.provenance, "status": result}
 
 
@@ -577,6 +593,12 @@ def get_drafts(ident: str, user: User = Depends(javiera_access), db: Session = D
     result = []
     for row in rows:
         document = serialize(row)
+        if row.code == "pts_receipt" and row.id not in issued_drafts and document["content"]["values"].get("event.pts_folio"):
+            try:
+                pts_receipt_values(db, user, ident, Content.model_validate(document["content"]))
+            except HTTPException as exc:
+                document["status"]["errors"].append("event.pts_folio: " + str(exc.detail))
+                document["status"]["can_issue"] = False
         document["status"]["is_issued"] = row.id in issued_drafts
         document["status"]["issued_folio"] = issued_drafts.get(row.id)
         result.append(document)
@@ -984,12 +1006,12 @@ def save_prevention_context(ident: str, payload: PreventionContextInput,
     details["javiera_prevention_profiles"] = profiles
     if profile.get("event.instructor"):
         details["javiera_irl_instructor"] = profile["event.instructor"]
-    from .javiera_irl_dpr import PRODUCT, _split
+    from .javiera_irl_dpr import PRODUCT, _split, HDS_PAPER_MARKER
     from .javiera_studio import SECTIONS
     section = next((b for b in content.blocks if b.section == SECTIONS["irl"][3]), None)
     hds_profiles = dict(details.get("javiera_hds_profiles") or {})
     hds_profiles.pop(role, None)
-    if section and values.get("event.hds_reference","").strip() and values.get("event.work_front","").strip():
+    if section and HDS_PAPER_MARKER not in section.text and (section.text != draft.provenance.get("hds_suggestion") or values.get("event.hds_reference") == "Antecedentes del cargo contrastados con productos y HDS vigentes de la faena.") and values.get("event.hds_reference","").strip() and values.get("event.work_front","").strip():
         valid = False
         try:
             _split(section.text, PRODUCT)
@@ -1231,6 +1253,9 @@ def create(ident: str, payload: CreateDraft, user: User = Depends(javiera_access
                     "native_matrix_revisions": ref.get("native_matrix_revisions", [])}
     except (ValueError, OSError) as exc:
         raise HTTPException(422, "No se pudo preparar el contenido de origen; revisa la extensión y fuente.") from exc
+    if payload.code == "irl":
+        from .javiera_irl_dpr import prepare_products
+        prepare_products(content, provenance.get("hds_suggestion"))
     row = JavieraStudioDraft(org_id=user.org_id, dossier_id=dossier.id, code=payload.code,
                             content=content.model_dump(), provenance=provenance, updated_by=user.id)
     db.add(row)
@@ -1264,8 +1289,10 @@ def save(ident: str, payload: UpdateDraft, user: User = Depends(javiera_access),
     if row.code == "pts_receipt":
         for key in PTS_RECEIPT_DERIVED:
             payload.content.values.pop(key, None)
-        if payload.content.values.get("event.pts_folio", "").strip():
-            payload.content.values.update(pts_receipt_values(db, user, dossier.id, payload.content))
+        payload.content.values.update(pts_receipt_values(db, user, dossier.id, payload.content))
+    if row.code == "irl":
+        from .javiera_irl_dpr import prepare_products
+        prepare_products(payload.content, row.provenance.get("hds_suggestion"))
     row.content = payload.content.model_dump()
     row.revision += 1
     row.updated_by, row.updated_at = user.id, utcnow()
@@ -1281,10 +1308,12 @@ def pdf(ident: str, user: User = Depends(javiera_access), db: Session = Depends(
     if expected_revision is not None and row.revision != expected_revision:
         raise HTTPException(409, "El borrador cambió antes de previsualizar. Recarga la última revisión.")
     try:
-        content = Content.model_validate(row.content)
+        content = prepared_content(row)
         conflict = source_conflict(row.provenance, content)
         if conflict:
             raise HTTPException(409, conflict)
+        if row.code == "pts_receipt":
+            content.values.update(pts_receipt_values(db, user, row.dossier_id, content))
         if row.code == "irl":
             # Never present an incomplete free-layout proof as the official form.
             errors = serialize(row)["status"]["errors"]

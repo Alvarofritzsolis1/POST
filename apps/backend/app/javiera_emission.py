@@ -14,7 +14,7 @@ from .config import settings
 from .db import get_db
 from .javiera_records import _file, _locked_dossier, audit
 from .javiera_studio import Content, render_document, studio_role
-from .javiera_studio_api import check_identity, party_errors, pts_receipt_values, serialize, snapshot
+from .javiera_studio_api import check_identity, party_errors, pts_receipt_values, prepared_content, serialize, snapshot
 from .javiera_studio_models import JavieraStudioDraft
 from .javiera_filenames import document_filename
 from .javiera_v166_models import JavieraLocalCompany, JavieraLocalDossier, JavieraLocalIssue, JavieraLocalBatch
@@ -78,7 +78,7 @@ def validate(db, user, row, dossier):
         raise HTTPException(422, f"{row.code.upper()} · Completa los datos y apartados señalados.")
     if row.provenance.get("dossier_revision") != dossier.revision:
         raise HTTPException(409, "El expediente cambió. Crea un documento con los datos vigentes.")
-    content = Content.model_validate(row.content)
+    content = prepared_content(row)
     data = snapshot(db, user, dossier, row.code)
     check_identity(row.code, content, data)
     errors = party_errors(content, dossier.relationship)

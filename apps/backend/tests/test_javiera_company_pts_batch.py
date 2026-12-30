@@ -97,3 +97,39 @@ def test_company_pts_is_visible_to_two_workers_only_in_same_company(env):
         assert response.status_code == 200, response.text
         assert response.json()["content"]["values"]["event.pts_folio"] == folio
     assert client.get(ROOT + "/dossiers/" + outside["id"] + "/issued-pts", headers=headers).json() == []
+
+def test_external_pts_receipt_without_any_galant_pts(env, tmp_path, monkeypatch):
+    import fitz
+    from app.javiera_studio_models import JavieraStudioDraft
+    from app.config import settings
+    from unicodedata import normalize
+    monkeypatch.setattr(settings(), "document_dir", tmp_path)
+    client, sessions = env
+    headers = login(client, "a@example.cl")
+    _, _, person, _ = setup_dossier(client, headers, "Empresa PTS externo QA")
+    path = ROOT + "/dossiers/" + person["id"]
+    assert client.get(path + "/issued-pts", headers=headers).json() == []
+    response = client.post(path + "/drafts", headers=headers,
+                           json={"code": "pts_receipt", "guided": True, "role": "CARPINTERO"})
+    assert response.status_code == 200, response.text
+    draft = response.json()
+    assert draft["status"]["can_issue"], draft["status"]
+    assert not draft["content"]["values"]["event.pts_folio"]
+    # Existing blank receipt persisted before the repair must work too.
+    with sessions.begin() as db:
+        row = db.get(JavieraStudioDraft, draft["id"])
+        content = dict(row.content)
+        content["values"] = {**content["values"], "event.pts_code": "METADATO-ANTIGUO"}
+        row.content = content
+    preview = client.get(ROOT + "/drafts/" + draft["id"] + "/pdf", headers=headers)
+    assert preview.status_code == 200, preview.text
+    result = client.post(path + "/issue", headers=headers,
+                         json={"documents": [{"id": draft["id"], "revision": draft["revision"]}]})
+    assert result.status_code == 200, result.text
+    raw = client.get(result.json()["url"], headers=headers)
+    assert raw.status_code == 200
+    with fitz.open(stream=raw.content, filetype="pdf") as pdf:
+        text = normalize("NFKC", " ".join(" ".join(p.get_text().split()) for p in pdf))
+        assert "Identifica los procedimientos entregados por el contratista antes de firmar" in text
+        assert "METADATO-ANTIGUO" not in text
+        assert "Por completar" not in text
