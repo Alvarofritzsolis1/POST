@@ -41,7 +41,7 @@ const documentHelp: Record<string, string> = {
   internal_rules_receipt: "Identifica la versión del reglamento que se entregará.",
   irl: "Confirma solo los datos pendientes de la faena.",
   pts: "Ajusta la pauta a la actividad y a los controles de esta obra.",
-  pts_receipt: "Revisa el PTS vinculado e indica quién instruye.",
+  pts_receipt: "Revisa los PTS vinculados. Quien instruye puede identificarse al firmar.",
   induction: "Indica quién imparte la inducción y los temas que se abordarán.",
 };
 
@@ -504,9 +504,8 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
                     }
                     return {...old,values:next};
                   })
-                }};return <label key={f.key} className={"js-form-label "+(bad?"pending":errors.length?"invalid":"")}>{f.label}{f.key==="event.pts_folio"?<select id={"studio-"+f.key} value={v} onChange={e=>changeValue(e.target.value)}>
-                <option value="">{issuedPts.length?"Seleccionar PTS emitido":"Emite primero el PTS de este expediente"}</option>
-                {v&&!issuedPts.some(pts=>pts.folio===v)&&<option value={v}>{v}</option>}
+                }};return <label key={f.key} className={"js-form-label "+(bad?"pending":errors.length?"invalid":"")}>{f.label}{f.key==="event.pts_folio"?<select id={"studio-"+f.key} multiple size={Math.min(5,Math.max(2,issuedPts.length))} value={v.split("\n").filter(Boolean)} onChange={e=>changeValue(Array.from(e.target.selectedOptions,o=>o.value).join("\n"))}>
+                {v.split("\n").filter(folio=>folio&&!issuedPts.some(pts=>pts.folio===folio)).map(folio=><option key={folio} value={folio}>{folio}</option>)}
                 {issuedPts.map(pts=><option key={pts.folio} value={pts.folio}>{pts.label}</option>)}
               </select>:f.type==="textarea"?<textarea id={"studio-"+f.key} value={v} onChange={e=>changeValue(e.target.value)}/>:f.type==="select"?<select id={"studio-"+f.key} value={v} onChange={e=>changeValue(e.target.value)}>
                 <option value="">Seleccionar</option>{Object.entries("options" in f?(f.options||{}):{}).map(([key,label])=><option key={key} value={key}>{label}</option>)}

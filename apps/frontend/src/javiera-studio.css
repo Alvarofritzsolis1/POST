@@ -304,3 +304,23 @@
   .jx-library-filters label{min-width:0;max-width:100%;flex-wrap:wrap}
   .jx-library-footer{flex-wrap:wrap}
 }
+
+/* Small category tabs, persistent selections and bounded PTS list. */
+.jx-doc-tabs{display:flex;gap:6px;margin:0 0 8px;min-width:0}
+.js-studio .jx-doc-tabs button{flex:1;min-width:0;display:flex;justify-content:center;align-items:center;gap:5px;white-space:normal;line-height:1.2;border:0;border-bottom:2px solid transparent;border-radius:4px;background:transparent;padding:6px 3px;color:#667085}
+.js-studio .jx-doc-tabs button[data-category=empresa]{--tab-color:#265b90}
+.js-studio .jx-doc-tabs button[data-category=prevencion]{--tab-color:#28674f}
+.js-studio .jx-doc-tabs button[data-category=subcontratos]{--tab-color:#885b23}
+.js-studio .jx-doc-tabs button[aria-pressed=true]{color:var(--tab-color);border-bottom-color:var(--tab-color);font-weight:700;background:#f6f7f9}
+.jx-doc-tabs button span{display:inline-flex;min-width:17px;justify-content:center;font-size:10px;font-weight:700;color:var(--tab-color)}
+.jx-batch-docs[data-category=prevencion] label.checked{background:#edf7f1;border-color:#93bca6;color:#245b4a}
+.jx-batch-docs[data-category=subcontratos] label.checked{background:#fff6e8;border-color:#d5b487;color:#805522}
+.jx-batch-docs label small{margin-left:auto;font-size:10px;color:var(--j-muted)}
+.jx-pts-config{margin-top:7px;border:1px solid var(--j-line);border-radius:7px;padding:4px 7px}
+.jx-pts-config .jx-pts-fields>button{flex:0 0 auto;display:flex;align-items:center;gap:4px}
+.jx-pts-list{max-height:132px;overflow:auto}
+.jx-pts-list>div{display:flex;align-items:center;gap:5px;font-size:12px;border-top:1px solid var(--j-line);padding:4px 0}
+.jx-pts-list>div>span{flex:1;min-width:0;overflow-wrap:anywhere}
+.jx-pts-list small{display:block;color:var(--j-muted);font-size:10px}
+
+.jx-pts-option{display:flex;gap:6px;align-items:center;font-size:12px;padding:4px 0}

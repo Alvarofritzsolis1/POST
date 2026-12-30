@@ -327,6 +327,24 @@ def test_explicit_company_documents_are_archived_and_immutable(env):
     saved={r["code"]:r for r in history if r["company_name"]==company["name"]}
     assert set(saved)=={"contractor_induction","company_regulation"}
     assert all(r["company_rut"]==company["rut"] and not r["person_name"] for r in saved.values())
+    defaults = client.get(ROOT+"/defaults", headers=headers, params={"site_id":site,"documentary_company_id":company_id})
+    assert defaults.status_code == 200, defaults.text
+    assert defaults.json()["administrator"] == "Organismo QA"
+    assert defaults.json()["representative_name"] == "Juan Pérez"
+    person = client.post("/api/v1/javiera/v166/people", headers=headers, json={
+        "company_id":company_id,"origin":"new","name":"Persona de prueba","rut":"11111111-1"})
+    assert person.status_code == 200, person.text
+    dossier = client.post("/api/v1/javiera/v166/dossiers", headers=headers, json={
+        "site_id":site,"company_id":company_id,"person_id":person.json()["id"],"relationship":"contractor",
+        "selected_codes":["internal_rules_receipt"]})
+    assert dossier.status_code == 200, dossier.text
+    receipt = client.post("/api/v1/javiera/studio/dossiers/"+dossier.json()["id"]+"/drafts",
+                          headers=headers,json={"code":"internal_rules_receipt","guided":True})
+    assert receipt.status_code == 200, receipt.text
+    values = receipt.json()["content"]["values"]
+    assert values["extra.regulation_type"] == "RIHS"
+    assert values["extra.regulation_reference"] == "Folio " + generated[1].headers["X-Javiera-Issue-Id"]
+    assert not values["extra.regulation_effective_date"]  # do not invent a validity date
     assert client.post(ROOT+"/regulation/pdf",headers=headers,json={**common,
         "name":"Otra empresa","administrator":"Organismo QA","fewer_than_ten":True}).status_code==409
     login(client,"outside@example.cl")

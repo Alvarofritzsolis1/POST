@@ -233,8 +233,10 @@ NATIVE_NONBLOCKING = {
     "transfer_addendum": ("extra.employer_city",),
     "sworn_declaration": ("extra.representative_nationality", "extra.employer_address",
                           "extra.employer_city", "extra.specialty"),
-    "internal_rules_receipt": ("extra.employer_commune", "extra.employer_city", "extra.regulation_version"),
-    "pts": ("extra.representative_name", "extra.representative_rut", "worker.name", "worker.rut"),
+    "internal_rules_receipt": ("extra.employer_commune", "extra.employer_city", "extra.regulation_version",
+                               "extra.regulation_effective_date"),
+    "pts": ("extra.representative_name", "extra.representative_rut", "worker.name", "worker.rut",
+            "event.technical_owner", "event.risk_matrix"),
     "pts_receipt": ("extra.representative_name", "extra.representative_rut", "event.instructor"),
 }
 
@@ -805,7 +807,18 @@ def _record_fields(code, values, labels):
                 keys = tuple(key for key in keys if key != "event.pts_folio")
             if full_folio:
                 key = "event.pts_folio"
-                parts.append('<p><b>' + _safe(labels[key]) + '.</b> ' + _print_field(values, key) + '</p>')
+                folios = values.get(key, "").strip().splitlines()
+                if len(folios) > 1:
+                    derived = [values.get(k, "").splitlines() for k in PTS_RECEIPT_DERIVED]
+                    if any(len(items) != len(folios) for items in derived):
+                        raise ValueError("Los folios y datos de recepción deben corresponder.")
+                    for i, folio in enumerate(folios):
+                        parts.append('<p><b>' + _safe(derived[2][i]) + '.</b> ' +
+                                     _safe(derived[0][i]) + ' · Rev. ' + _safe(derived[1][i]) +
+                                     '<br/><code>' + _safe(folio, 40) + '</code></p>')
+                    keys = tuple(k for k in keys if k not in PTS_RECEIPT_DERIVED)
+                else:
+                    parts.append('<p><b>' + _safe(labels[key]) + '.</b> ' + _print_field(values, key) + '</p>')
             parts.append('<table class="compact">')
             for i in range(0, len(keys), 2):
                 cells = [
@@ -962,7 +975,7 @@ def _render_draft(code: str, content: Content, *, folio: str, fresh_tables: bool
                 last.draw_line((x, y), (x + 213, y), color=ink, width=.6)
                 last.insert_text((x, y+14), caption, fontsize=8.6, color=ink)
                 name = content.values.get(key, "").strip()
-                if not name and code == "pts_receipt" and key == "event.instructor":
+                if not name and (code, key) in {("pts_receipt", "event.instructor"), ("pts", "event.technical_owner")}:
                     name = "Nombre y cargo: __________________"
                 if name and last.insert_textbox(fitz.Rect(x, y+20, x+213, y+52), name, fontsize=8.5, color=ink) < 0:
                     raise ValueError("La identificación de la persona firmante supera el espacio disponible.")

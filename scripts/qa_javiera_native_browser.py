@@ -89,8 +89,11 @@ def check(browser, base, output):
     select_company(second, b, legacy=False)
     batch = studio(second).locator(".jx-batch-workspace")
     expect(batch).to_be_visible()
-    expect(batch.locator(".jx-batch-docs label").filter(has_text=re.compile("^PTS$"))).to_have_count(1)
-    expect(batch.locator(".jx-batch-docs").first.get_by_text("PTS", exact=True)).to_have_count(0)
+    expect(batch.locator(".jx-batch-docs label").filter(has_text=re.compile("^PTS.*Empresa$"))).to_have_count(1)
+    batch.get_by_role("button", name=re.compile("^Subcontratos")).click()
+    expect(batch.locator(".jx-batch-docs").get_by_text("Contrato de trabajo", exact=True)).to_be_visible()
+    batch.get_by_role("button", name=re.compile("^Prevención")).click()
+    expect(batch.locator(".jx-batch-docs").get_by_text("IRL", exact=True)).to_be_visible()
     for i in range(2):
         batch.get_by_role("button", name="Agregar", exact=True).click()
         row = batch.locator(".jx-worker-row").nth(i)

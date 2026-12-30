@@ -18,6 +18,7 @@ from .javiera_contractor_induction_api import router as contractor_induction_rou
 from .javiera_logic import DOCUMENT_BY_CODE, field, normalize_cargo
 from .javiera_formats import initial, integrate
 from .javiera_pts_profiles import REVISION as PTS_PROFILE_REVISION, apply_profile, technical_profile
+from .javiera_pts_activities import activity_catalog, activity_profile
 from .javiera_studio import (
     Content, PTS_RECEIPT_DERIVED, catalog, document_fields, import_reference, reference_warnings, render_draft,
     seed_content, status, studio_role, validate_design,
@@ -218,19 +219,30 @@ def eligible_pts(db, dossier, user):
 
 
 def pts_receipt_values(db, user, dossier_id, content):
-    folio = content.values.get("event.pts_folio", "").strip()
+    # New receipts may contain several UUIDs separated by newlines. Historical
+    # receipts with a single UUID keep the same fields and output.
+    folios = [v.strip() for v in content.values.get("event.pts_folio", "").splitlines() if v.strip()]
+    if not folios or len(folios) > 20 or len(set(folios)) != len(folios):
+        raise HTTPException(422, "Selecciona entre uno y veinte PTS emitidos, sin repetir.")
     dossier = db.get(JavieraLocalDossier, dossier_id)
-    match = db.execute(eligible_pts(db, dossier, user).where(
-        JavieraLocalIssue.id == folio
-    )).first() if dossier and dossier.org_id == user.org_id else None
-    issue, person_id = match if match else (None, None)
-    derived = linked_pts_fields(issue, content.values, company_scope=person_id is None)
-    if derived is None:
-        raise HTTPException(422, "Selecciona un PTS emitido para la misma empresa, obra y cargo.")
-    receipt_date = content.values.get("event.date", "")
-    if receipt_date and receipt_date < issue.snapshot["content"]["values"]["event.date"]:
-        raise HTTPException(422, "La recepción no puede ser anterior a la fecha del PTS.")
-    return derived
+    matches = dict()
+    if dossier and dossier.org_id == user.org_id:
+        matches = {issue.id: (issue, person_id) for issue, person_id in db.execute(
+            eligible_pts(db, dossier, user).where(JavieraLocalIssue.id.in_(folios)))}
+    lines = []
+    for folio in folios:
+        issue, person_id = matches.get(folio, (None, None))
+        derived = linked_pts_fields(issue, content.values, company_scope=person_id is None)
+        if derived is None:
+            raise HTTPException(422, "Selecciona PTS emitidos para la misma empresa, obra y cargo.")
+        receipt_date = content.values.get("event.date", "")
+        source = issue.snapshot["content"]["values"]
+        if receipt_date and receipt_date < source["event.date"]:
+            raise HTTPException(422, "La recepción no puede ser anterior a la fecha del PTS.")
+        if len(folios) > 1 and source.get("extra.activity"):
+            derived["event.pts_title"] = source["extra.activity"]
+        lines.append(derived)
+    return {key: "\n".join(line[key] for line in lines) for key in PTS_RECEIPT_DERIVED}
 
 
 def source_conflict(provenance, content):
@@ -242,7 +254,7 @@ def source_conflict(provenance, content):
         if source.get("role") and studio_role(source["role"]) != role:
             return "El cargo difiere de las referencias o del diseño. Crea otro borrador con el cargo correcto."
     activity = content.values.get("extra.activity", "").strip().casefold()
-    if design.get("activity") and design["activity"].strip().casefold() != activity:
+    if (design.get("activity") and design["activity"].strip().casefold() != activity) or (reference.get("activity") and reference["activity"].strip().casefold() != activity):
         return "La actividad difiere del diseño. Crea otro PTS para esa actividad."
     return None
 
@@ -515,7 +527,7 @@ def get_catalog(user: User = Depends(javiera_catalog_reader), db: Session = Depe
             roles[code] = sorted(canonical)
         else:
             roles[code] = sorted(canonical | set(roles.get(code, [])))
-    return [dict(item, roles=roles.get(item["code"], [])) for item in catalog()]
+    return [dict(item, roles=roles.get(item["code"], []), **({"activities": activity_catalog()} if item["code"] == "pts" else {})) for item in catalog()]
 
 
 @router.get("/dossiers/{ident}/issued-pts")
@@ -644,7 +656,7 @@ def guided_defaults(db, dossier, code, content, user):
                     values["event.instructor"] = instructor
     # The worksite is the broad area, not an invented floor or sector. A
     # saved specific front (or explicit dossier value) always takes precedence.
-    if code == "irl" and not values.get("event.work_front"):
+    if code in {"irl", "pts"} and not values.get("event.work_front"):
         values["event.work_front"] = values.get("site.name", "")
     common = {"extra.employer_address", "extra.employer_city", "extra.employer_commune",
               "extra.employer_phone", "extra.employer_email", "extra.site_address",
@@ -662,6 +674,21 @@ def guided_defaults(db, dossier, code, content, user):
             value = known.get(key) if isinstance(known, dict) else None
             if key in values and not values[key] and isinstance(value, str) and value.strip():
                 values[key] = value
+    if code == "internal_rules_receipt" and not values.get("extra.regulation_reference"):
+        issued = db.scalars(select(JavieraLocalIssue).join(
+            JavieraLocalDossier, JavieraLocalDossier.id == JavieraLocalIssue.dossier_id
+        ).where(JavieraLocalIssue.org_id == dossier.org_id,
+                JavieraLocalDossier.org_id == dossier.org_id,
+                JavieraLocalDossier.company_id == dossier.company_id,
+                JavieraLocalDossier.site_id == dossier.site_id,
+                JavieraLocalDossier.person_id.is_(None),
+                JavieraLocalIssue.code == "company_regulation",
+                private_scope(user, JavieraLocalIssue.issued_by))).all()
+        candidates = [(item.snapshot.get("content") or {}).get("values") or {} for item in issued]
+        if len(candidates) == 1 and candidates[0].get("extra.regulation_type") and candidates[0].get("extra.regulation_reference"):
+            for key in ("extra.regulation_type", "extra.regulation_reference"):
+                if not values.get(key):
+                    values[key] = candidates[0][key]
     if dossier.person_id:
         person = db.get(JavieraLocalPerson, dossier.person_id)
         if person and person.org_id == dossier.org_id and person.company_id == dossier.company_id:
@@ -1019,16 +1046,41 @@ def create(ident: str, payload: CreateDraft, user: User = Depends(javiera_access
         ref = (overlay_native_catalog(db, user.org_id, payload.code, base_role, catalog_reference())
                if payload.code in {"irl", "pts"} else None)
         use_reference = payload.include_reference or payload.guided
-        profile = technical_profile(base_role) if payload.code == "pts" and use_reference else None
+        specific = activity_profile(base_role, payload.activity) if payload.code == "pts" and use_reference else None
+        profile = (specific or technical_profile(base_role)) if payload.code == "pts" and use_reference else None
         if profile and not (ref or {}).get("native_matrix_revisions"):
             apply_profile(content, profile, custom=bool(format_row))
             content = Content.model_validate(content.model_dump())
             provenance["reference"] = {
                 "role": alias, "revision": PTS_PROFILE_REVISION, "status": "REFERENCE_PENDING_REVIEW",
-                "source": "javiera_pts_por_cargo", "imported_sections": len(profile["stages"]),
+                "source": "javiera_pts_por_actividad" if specific else "javiera_pts_por_cargo", "imported_sections": len(profile["stages"]),
+                **({"activity": payload.activity, "activity_catalog_revision": "PTS-ACT-01"} if specific else {}),
             }
+            if payload.guided and specific:
+                if not format_row:
+                    content.title = "PTS — " + payload.activity
+                values = content.values
+                suggestions = {
+                    "event.work_front": values.get("site.name", ""),
+                    "event.pts_scope": profile["scope"],
+                    "event.control_references": profile["prerequisites"],
+                    "event.stop_conditions": profile["stop"],
+                    "event.work_closeout": profile["stages"][-1][-1],
+                }
+                # A proposal describes what to verify; it does not represent an
+                # approved worksite plan, actual authorization or inspection.
+                for key, value in suggestions.items():
+                    if key != "event.work_front" or not values.get(key):
+                        values[key] = value
+                if not values.get("event.emergency_plan"):
+                    values["event.emergency_plan"] = (
+                        "Antes de iniciar, confirmar con la supervisión el plan de emergencia vigente, alarma, "
+                        "ruta de evacuación, punto de encuentro y contacto del frente. No iniciar sin instrucción "
+                        "sobre estos datos. Ante una emergencia, detener la tarea, dar aviso y aplicar el plan "
+                        "de la obra; no intervenir fuera de la competencia y medios autorizados."
+                    )
             provenance["reference_warnings"] = [
-                "Pauta técnica del cargo. Define las tareas incluidas y excluidas para este frente "
+                ("Pauta técnica por actividad. Los controles son requisitos a comprobar; no acreditan autorización ni condiciones reales. " if specific else "Pauta técnica del cargo. ") + "Define las tareas incluidas y excluidas para este frente "
                 "y adapta las etapas, controles y verificaciones antes de emitir."
             ]
         elif payload.code == "irl" or (use_reference and payload.code == "pts"):

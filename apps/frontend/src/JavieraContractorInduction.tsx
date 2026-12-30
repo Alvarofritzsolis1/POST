@@ -103,9 +103,9 @@ export default function JavieraContractorInduction({siteId,onBack,companyContext
     let active=true;
     const initial={...empty(),name:companyContext?.name||"",rut:companyContext?.rut||""};setValues(initial);setRecovered(initial);setShowAll(false);setPaste(null);setUrl("");setAttempted(false);
     setSpecialMode("manual");setSpecialName("");setSpecialRut("");setContractStart(formatChileDate(todayChile()));
-    if(!site||!contractor){setLoadingContractor(false);return}
+    if(!site||(!contractor&&!companyContext?.companyId)){setLoadingContractor(false);return}
     setLoadingContractor(true);setError("");
-    request<Defaults>(endpoint+"/defaults?site_id="+encodeURIComponent(site)+"&contractor_id="+encodeURIComponent(contractor))
+    request<Defaults>(endpoint+"/defaults?site_id="+encodeURIComponent(site)+"&contractor_id="+encodeURIComponent(contractor)+"&documentary_company_id="+encodeURIComponent(companyContext?.companyId||""))
       .then(data=>{if(active){
         const known=empty();for(const [key] of fields)known[key]=data[key]||"";
         setValues(known);setRecovered(known);
@@ -120,7 +120,7 @@ export default function JavieraContractorInduction({siteId,onBack,companyContext
       }})
       .finally(()=>{if(active)setLoadingContractor(false)});
     return()=>{active=false};
-  },[site,contractor]);
+  },[site,contractor,companyContext?.companyId]);
 
   useEffect(()=>()=>{if(url)URL.revokeObjectURL(url)},[url]);
 
