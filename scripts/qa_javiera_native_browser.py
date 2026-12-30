@@ -207,6 +207,7 @@ def check(browser, base, output):
     expect(printer).to_be_enabled(timeout=60000)
     popup.value.wait_for_url(re.compile(r"^blob:"), wait_until="commit", timeout=60000)
     assert not popup.value.is_closed()
+    popup.value.screenshot(path=output / "visor-impresion-conjunta.png", timeout=30000)
     popup.value.close()
     assert not dialogs, dialogs
     # Large batches collapse this list by default; open it like a real user.
@@ -300,6 +301,7 @@ def check(browser, base, output):
     (output/"impresion-mixta-123-paginas.pdf").write_bytes(mixed_print.value.body())
     mixed_popup.value.wait_for_url(re.compile(r"^blob:"),wait_until="commit",timeout=60000)
     assert not mixed_popup.value.is_closed()
+    mixed_popup.value.screenshot(path=output / "visor-impresion-mixta.png",timeout=30000)
     mixed_popup.value.close()
     first.screenshot(path=output/"lote-mixto-completo.png",full_page=True)
     print("PASS JAVIERA: two sessions, revision conflicts, PDF, IRL, keyboard, mobile, mixed company/worker lot, ZIP and mass print")
@@ -314,7 +316,16 @@ if __name__ == "__main__":
         raise SystemExit("Solo QA local aislado")
     args.output.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(executable_path=os.getenv("GALANT_QA_BROWSER_EXECUTABLE") or None)
+        executable = os.getenv("GALANT_QA_BROWSER_EXECUTABLE")
+        # The legacy headless shell cannot display top-level PDF navigation.
+        # Use the actual Chromium binary, with a virtual display in CI, so
+        # this gate tests the native PDF viewer rather than only the API.
+        launch = {"headless": os.getenv("GALANT_JAVIERA_QA_VISIBLE") != "1"}
+        if executable:
+            launch["executable_path"] = executable
+        else:
+            launch["channel"] = "chromium"
+        browser = pw.chromium.launch(**launch)
         check(browser, args.url.rstrip("/"), args.output)
         browser.close()
 
