@@ -57,7 +57,7 @@ async function readDrafts(id:string){
     if(page.length<100)return Array.from(results.values());
   }
 }
-export default function JavieraStudio({siteId="",onBack,initialView="select",initialCode,canIssue=true,canFormats=true,allowWorksiteCreate=true,showReturn=true}:{siteId?:string;onBack:()=>void;initialView?:"select"|"formats";initialCode?:string;canIssue?:boolean;canFormats?:boolean;allowWorksiteCreate?:boolean;showReturn?:boolean}){
+export default function JavieraStudio({siteId="",onBack,initialView="select",initialCode,canIssue=true,canFormats=true,allowWorksiteCreate=true,showReturn=true,account}:{siteId?:string;onBack:()=>void;initialView?:"select"|"formats";initialCode?:string;canIssue?:boolean;canFormats?:boolean;allowWorksiteCreate?:boolean;showReturn?:boolean;account?:{email:string;onLogout:()=>void}}){
   const [catalog,setCatalog]=useState<Catalog[]>([]);
   const [dossiers,setDossiers]=useState<Dossier[]>([]);
   const [dossier,setDossier]=useState("");
@@ -383,9 +383,10 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
     return()=>{active=false};
   },[dossier,current?.code,issued]);
   return <div className="js-studio">
-    <header className="js-top jx-top jx-workspace-header">
+    <header className={"js-top jx-top jx-workspace-header"+(account?" jx-unified-account":"")}>
       <div className="jx-workspace-brand">{step==="worker"&&showReturn&&<button type="button" className="jx-back-icon" disabled={busy} onClick={()=>{if(leave())onBack()}}><ArrowLeft size={18}/> <span>Volver</span></button>}<span className="jx-workspace-separator" aria-hidden="true"/><span className="jx-brand-mark"><FileText size={21}/></span><div className="jx-brand-copy"><span className="jx-creator">Creado por Control Contratistas</span><div className="jx-brand-title"><strong>Javiera</strong><span className="jx-workspace-label">Documentos</span></div></div></div>
       {step==="worker"&&canIssue&&<div className="jx-workspace-actions"><JavieraHistory/>{canFormats&&<button disabled={!catalog.length} onClick={()=>setStep("formats")}><Settings2 size={17}/> <span>Configurar formatos y matrices</span></button>}</div>}
+      {account&&<div className="jx-account-inline"><div className="jx-account-text"><strong>GALANT · Prevencionista</strong><small title={account.email}>{account.email}</small></div><button type="button" onClick={()=>{if(batchLocked&&!window.confirm("Hay cambios o una operación en curso. ¿Cerrar sesión?"))return;if(leave())account.onLogout()}}>Cerrar sesión</button></div>}
     </header>
     <div className="js-page">
     {step==="induction"?<JavieraContractorInduction siteId={companyContext?.siteId||siteId} companyContext={companyContext||undefined} canEditWorksite={canFormats} onBack={()=>setStep(companyContext?"select":"worker")}/>:step==="regulation"?<JavieraCompanyRegulation siteId={companyContext?.siteId||siteId} companyContext={companyContext||undefined} onBack={()=>setStep(companyContext?"select":"worker")}/>:step==="formats"?<JavieraStudioFormats catalog={catalog.filter(d=>d.code!=="induction")} initialCode={initialCode} allowWorksiteCreate={allowWorksiteCreate} onBack={initialView==="formats"?onBack:()=>setStep("worker")}/>:<>

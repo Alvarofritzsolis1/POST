@@ -23,3 +23,25 @@ body:has(.javiera-account-shell) { background: #f4f5f2; }
   .javiera-account-identity strong { font-size: 12px; }
   .javiera-account-bar button { min-height: 44px; padding: 7px 9px; }
 }
+
+/* The account bar remains as a logout fallback on loading, denied access or errors.
+   Once JAVIERA is mounted, the account controls are in the same workspace header. */
+.javiera-account-shell:has(.jx-unified-account) > .javiera-account-bar { display:none; }
+.javiera-account-shell { padding: 8px 12px; }
+.javiera-account-shell .js-studio .jx-unified-account { min-height: 54px; padding: 7px 14px; gap: 12px; }
+.javiera-account-shell .js-studio .jx-unified-account .jx-brand-mark { width:34px; height:34px; }
+.js-studio .jx-account-inline { display:flex; align-items:center; gap:10px; flex:0 1 auto; min-width:0; }
+.jx-account-text { min-width:0; max-width:240px; text-align:right; }
+.js-studio .jx-account-text strong { display:block; font-size:11px; line-height:1.2; }
+.js-studio .jx-account-text small { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.js-studio .jx-account-inline button { min-height:38px; white-space:nowrap; flex:none; }
+@media(max-width:650px) {
+ .javiera-account-shell .js-studio .jx-unified-account { padding:7px 9px; gap:6px; }
+ .javiera-account-shell .js-studio .jx-unified-account .jx-workspace-actions { order:2; }
+ .javiera-account-shell .js-studio .jx-unified-account .jx-workspace-brand { flex:1 1 auto; }
+ .js-studio .jx-account-inline { flex:0 0 auto; }
+ .jx-account-text { display:none; }
+ .js-studio .jx-account-inline button { min-height:44px; padding:7px 9px; font-size:11px; }
+ .jx-unified-account .jx-creator { font-size:10px; }
+ .jx-unified-account .jx-workspace-label { display:none; }
+}

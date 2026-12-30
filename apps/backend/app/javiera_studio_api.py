@@ -566,14 +566,19 @@ def get_drafts(ident: str, user: User = Depends(javiera_access), db: Session = D
         JavieraStudioDraft.org_id == user.org_id, JavieraStudioDraft.dossier_id == ident, draft_scope(user)
     ).order_by(JavieraStudioDraft.updated_at.desc(), JavieraStudioDraft.id.desc())
       .offset(offset).limit(limit)).all()
-    issued_draft_ids = {
-        (issue.snapshot or {}).get("draft") for issue in db.scalars(select(JavieraLocalIssue).where(
-            JavieraLocalIssue.org_id == user.org_id, JavieraLocalIssue.dossier_id == ident, private_scope(user, JavieraLocalIssue.issued_by)))
-    }
+    issued_drafts = {}
+    for issue in db.scalars(select(JavieraLocalIssue).where(
+        JavieraLocalIssue.org_id == user.org_id, JavieraLocalIssue.dossier_id == ident,
+        private_scope(user, JavieraLocalIssue.issued_by)
+    ).order_by(JavieraLocalIssue.issued_at.desc(), JavieraLocalIssue.id.desc())):
+        draft_id = (issue.snapshot or {}).get("draft")
+        if draft_id:
+            issued_drafts.setdefault(draft_id, issue.id)
     result = []
     for row in rows:
         document = serialize(row)
-        document["status"]["is_issued"] = row.id in issued_draft_ids
+        document["status"]["is_issued"] = row.id in issued_drafts
+        document["status"]["issued_folio"] = issued_drafts.get(row.id)
         result.append(document)
     return result
 
@@ -1333,6 +1338,7 @@ def regulation_pdf(ident: str, payload: RegulationInput, user: User = Depends(ja
         raise HTTPException(422, "Confirma que la empresa tiene menos de diez trabajadores y revisa los datos de portada.") from None
     return Response(raw, media_type="application/pdf", headers={
         "Cache-Control": "no-store", "Content-Disposition": inline_disposition(document_filename("", {"title": "Reglamento interno", "values": {"employer.name": data["name"]}}), "attachment")})
+
 
 
 

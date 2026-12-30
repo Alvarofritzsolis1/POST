@@ -1,6 +1,8 @@
 import {useEffect,useMemo,useRef,useState} from "react";
-import {ArrowRight,Check,FileText,Plus,Search,Users} from "lucide-react";
-import {request} from "./api";
+import {ArrowRight,Check,Download,FileText,Plus,Search,Users} from "lucide-react";
+import {request,requestResponse} from "./api";
+import {pdfName} from "./javiera-pdf-name";
+import JavieraHistory from "./JavieraHistory";
 import {rutValid,todayChile} from "./javiera-induction-state";
 import type {CompanyContext} from "./JavieraCompanyPicker";
 import type {Catalog} from "./javiera-studio-types";
@@ -55,6 +57,8 @@ export default function JavieraBatch({company,catalog,active,initialCategory="pr
   const [edits,setEdits]=useState<Record<string,string>>({});
   const [verifiedHds,setVerifiedHds]=useState<Record<string,boolean>>({});
   const [results,setResults]=useState<Result[]>([]);
+  const [downloading,setDownloading]=useState("");
+  const [downloadError,setDownloadError]=useState("");
   const [expanded,setExpanded]=useState<string|null>(null);
   const [pts,setPts]=useState<Record<string,Pts[]>>({});
   const serial=useRef(0);
@@ -144,6 +148,28 @@ export default function JavieraBatch({company,catalog,active,initialCategory="pr
   const readyDocs=items.filter(x=>x.draft.status.can_issue&&!x.draft.status.is_issued);
   const issuedCount=items.filter(x=>x.draft.status.is_issued).length;
   const blocked=items.filter(x=>!x.draft.status.can_issue&&!x.draft.status.is_issued);
+  const downloadable=items.flatMap(x=>{const folio=x.draft.status.issued_folio||issuedFolios[x.key];return x.draft.status.is_issued&&folio?[{item:x,folio}]:[]});
+  const complete=!busy&&tasks.length>0&&issuedCount===tasks.length&&Object.keys(failed).length===0;
+  const titleOf=(item:BatchItem)=>item.draft.code==="pts"?"PTS · "+(item.draft.content.values["extra.activity"]||item.draft.content.title):short[item.draft.code]||item.draft.content.title;
+  function newLot(){
+    setWorkers([]);setQuery("");setShowPts(false);setUseContractProfile(false);setExpanded(null);setVerifiedHds({});setCodes([]);setCompanyDocs([]);setPtsSelection([]);setCompanyRole("");setActivity("");setCategory("prevencion");
+    setItems([]);setTasks([]);setResults([]);setIssuedFolios({});setReceiptChoices({});setFailed({});setEdits({});setError("");setDownloadError("");setPhase("select");
+    document.querySelector(".jx-batch-workspace")?.scrollIntoView({block:"start"});
+  }
+  async function download(ids:string[],filename:string){
+    if(!ids.length||downloading)return;
+    const many=ids.length>1;
+    setDownloading(many?"Descargando paquete…":"Descargando PDF…");setDownloadError("");
+    try{
+      const response=await requestResponse(many?base+"/issues/download":base+"/issues/"+encodeURIComponent(ids[0])+"/pdf",
+        many?{method:"POST",body:JSON.stringify({ids})}:{});
+      const mime=many?"application/zip":"application/pdf";
+      if(!response.headers.get("content-type")?.includes(mime))throw new Error("El servidor no devolvió el archivo solicitado.");
+      const url=URL.createObjectURL(await response.blob());
+      const a=document.createElement("a");a.href=url;a.download=filename;document.body.appendChild(a);a.click();a.remove();
+      window.setTimeout(()=>URL.revokeObjectURL(url),30000);
+    }catch(e){setDownloadError(msg(e))}finally{setDownloading("")}
+  }
   useEffect(()=>{onLocked(!!busy||dirty||paste!==null);return()=>onLocked(false)},[busy,dirty,paste,onLocked]);
   useEffect(()=>{
     if(!dirty&&!busy)return;
@@ -251,7 +277,7 @@ export default function JavieraBatch({company,catalog,active,initialCategory="pr
     if(!readyDocs.length||dirty)return;
     if(!window.confirm("¿Emitir "+readyDocs.length+" PDF revisados? Los documentos incompletos no se emitirán."))return;
     setBusy("Emitiendo documentos…");setError("");
-    const next=[...items],out=[...results],problems:string[]=[],folios={...issuedFolios};
+    const next=[...items],out=[...results],problems:string[]=[],folios={...Object.fromEntries(items.flatMap(x=>x.draft.status.issued_folio?[[x.key,x.draft.status.issued_folio]]:[])),...issuedFolios};
     // The existing endpoint is atomic per dossier, not across dossiers.
     for(const id of new Set(readyDocs.map(x=>x.dossier.id))){
       const all=readyDocs.filter(x=>x.dossier.id===id);
@@ -260,7 +286,10 @@ export default function JavieraBatch({company,catalog,active,initialCategory="pr
         try{
           const r=await post<{url:string;filename:string;documents:{id:string;ok:boolean;code:string}[]}>(root+"/dossiers/"+encodeURIComponent(id)+"/issue",{documents:group.map(x=>({id:x.draft.id,revision:x.draft.revision}))});
           out.push({key:id+":"+group.map(x=>x.draft.id).join(","),label:group[0].label,url:r.url,filename:r.filename});
-          for(const [index,x] of group.entries()){const i=next.findIndex(n=>n.key===x.key);next[i]={...x,draft:{...x.draft,status:{...x.draft.status,is_issued:true}}};if(r.documents?.[index]?.ok)folios[x.key]=r.documents[index].id;}
+          for(const [index,x] of group.entries()){
+            const issued=r.documents?.[index];if(!issued?.ok||!issued.id||issued.code!==x.draft.code){problems.push(x.label+": No se confirmó la emisión de "+titleOf(x)+".");continue;}
+            const i=next.findIndex(n=>n.key===x.key);next[i]={...x,draft:{...x.draft,status:{...x.draft.status,is_issued:true,issued_folio:issued.id}}};folios[x.key]=issued.id;
+          }
           setItems([...next]);setResults([...out]);setIssuedFolios({...folios});
         }catch(e){problems.push(group[0].label+": "+msg(e));}
       }
@@ -350,6 +379,7 @@ export default function JavieraBatch({company,catalog,active,initialCategory="pr
       </div>
       <div className="jx-batch-footer"><span><strong>{count} documentos</strong> · {workers.length} trabajadores</span><button className="primary" disabled={!ready||loading||!!busy||paste!==null} onClick={start}>Preparar documentos <ArrowRight size={16}/></button></div>
     </>:<>
+      {!complete&&<>
       <div className={"jx-guide-banner "+(Object.keys(failed).length?"jx-guide-error":blocked.length?"jx-guide-pending":"jx-guide-success")} role="status">
         <strong>{Object.keys(failed).length?"No se pudieron preparar todos los documentos":blocked.length?"2. Completa lo que falta":readyDocs.length?"3. ¡Todo listo para emitir!":"3. Documentos emitidos"}</strong>
         <p>{Object.keys(failed).length?"Reintenta los documentos que no se pudieron preparar.":pending.length?`Completa ${pending.length} dato(s) compartidos. No necesitas revisar cada documento.`:blocked.length?"Abre el documento marcado para resolver su pendiente o vincular el PTS.":readyDocs.length?`Revisa y genera ${readyDocs.length} documento(s).`:"Descarga los archivos disponibles abajo."}</p>
@@ -377,7 +407,22 @@ export default function JavieraBatch({company,catalog,active,initialCategory="pr
         </section>
       </div>
       <div className="jx-batch-footer"><span>{blocked.length?blocked.length+" documento(s) necesitan revisión":"Sin documentos pendientes"}</span><button className={blocked.length?"":"primary"} disabled={!!busy||dirty||!readyDocs.length} onClick={()=>void issueReady()}>{blocked.length?`Emitir ${readyDocs.length} listos por ahora`:`Generar ${readyDocs.length} documentos`}</button></div>
-      {!!results.length&&<section className="js-panel jx-batch-panel"><h2>PDF emitidos</h2>{results.map(r=><div className="jx-batch-result" key={r.key}><span>{r.label}</span><a className="jx-issued-link" href={r.url} target="_blank" rel="noopener noreferrer">Abrir PDF</a></div>)}</section>}
+      </>}
+      {!!issuedCount&&<section className={"js-panel jx-download-panel "+(complete?"jx-download-complete":"")}>
+        <div className="jx-download-intro"><span className="jx-download-mark"><Check size={25}/></span><div><h2>{complete?"¡Documentos generados!":"Documentos ya emitidos"}</h2><p>{issuedCount} PDF {complete?"listos para descargar.":"disponibles; puedes seguir completando los restantes."}</p></div></div>
+        <div className="jx-download-actions">
+          <button className="primary" disabled={!!downloading||!downloadable.length} onClick={()=>void download([...new Set(downloadable.map(x=>x.folio))],downloadable.length===1?pdfName(titleOf(downloadable[0].item),downloadable[0].item.label):"JAVIERA - Documentos.zip")}><Download size={18}/> {downloadable.length>1?"Descargar todos (ZIP)":"Descargar PDF"}</button>
+          {complete&&<button disabled={!!downloading} onClick={newLot}><Plus size={18}/> Generar más documentos</button>}
+        </div>
+        {downloading&&<p role="status">{downloading}</p>}{downloadError&&<p role="alert" className="js-error">{downloadError}</p>}
+        {downloadable.length<issuedCount&&<p className="js-note">Algunos archivos se pueden recuperar desde el historial.</p>}
+        <details className="jx-download-list" open={!complete||downloadable.length<=6}>
+          <summary>Descargar documentos individuales ({downloadable.length})</summary>
+          {downloadable.map(({item,folio})=><div className="jx-batch-result" key={item.key}><span><strong>{titleOf(item)}</strong><small>{item.label}</small></span><button disabled={!!downloading} onClick={()=>void download([folio],pdfName(titleOf(item),item.label))} aria-label={"Descargar "+titleOf(item)+" de "+item.label}><Download size={16}/> Descargar PDF</button></div>)}
+        </details>
+        {!!results.length&&<details className="jx-download-list"><summary>Ver paquetes PDF por expediente</summary>{results.map(r=><div className="jx-batch-result" key={r.key}><span>{r.label}</span><a className="jx-issued-link" href={r.url} target="_blank" rel="noopener noreferrer">Ver paquete</a></div>)}</details>}
+        <JavieraHistory/>
+      </section>}
     </>}
   </div>;
 }

@@ -1,6 +1,6 @@
 import type {Catalog,Content,Field} from "./javiera-studio-types";
 
-export type BatchDraft={id:string;code:string;revision:number;content:Content;provenance?:{format?:{role:string;activity:string}|null;reference?:{role:string}|null};status:{hds_suggestion?:string;can_issue:boolean;is_issued?:boolean;missing_fields:string[];errors:string[];missing_blocks:number[];missing_sections?:string[];locked_fields?:string[];warnings?:string[]}};
+export type BatchDraft={id:string;code:string;revision:number;content:Content;provenance?:{format?:{role:string;activity:string}|null;reference?:{role:string}|null};status:{hds_suggestion?:string;can_issue:boolean;is_issued?:boolean;issued_folio?:string|null;missing_fields:string[];errors:string[];missing_blocks:number[];missing_sections?:string[];locked_fields?:string[];warnings?:string[]}};
 export type BatchDossier={id:string;revision:number;site_id?:string;person_rut?:string;company_name:string;person_name:string|null;site_name:string;relationship?:string;shared?:{role?:string}};
 export type BatchItem={key:string;dossier:BatchDossier;draft:BatchDraft;label:string;role:string};
 export type Pending={id:string;field:Field;label:string;scope:string;targets:BatchItem[];value:string;error:string};
@@ -50,3 +50,4 @@ export function pendingGroups(items:BatchItem[],catalog:Catalog[]):Pending[]{
   }
   return [...rows.values()].sort((a,b)=>Number(b.scope==="Empresa y obra")-Number(a.scope==="Empresa y obra"));
 }
+

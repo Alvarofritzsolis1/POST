@@ -409,3 +409,17 @@
 .jx-guide-banner,.jx-guided-question{animation:jx-guide-in .18s ease-out}
 @keyframes jx-guide-in{from{opacity:.8;transform:translateY(3px)}to{opacity:1;transform:none}}
 @media(prefers-reduced-motion:reduce){.jx-guide-banner,.jx-guided-question{animation:none}}
+
+.jx-download-panel { margin-top:12px; display:grid; gap:14px; }
+.jx-download-complete { border-color:#a9d6b6; background:#f7fbf8; }
+.jx-download-intro { display:flex; align-items:center; gap:12px; }
+.jx-download-intro h2{font-size:21px;color:#175d43}
+.jx-download-intro p{font-size:14px}
+.jx-download-mark{width:48px;height:48px;border-radius:50%;display:grid;place-items:center;background:#d8f0e1;color:#175d43;flex:none}
+.jx-download-actions{display:flex;flex-wrap:wrap;gap:10px}
+.jx-download-actions button{min-height:44px;padding:12px 18px}
+.jx-download-list{padding:10px;border:1px solid #d5e3d9;border-radius:9px;background:white}
+.jx-download-list summary{cursor:pointer;font-weight:650;padding:5px;list-style-position:inside}
+.jx-download-list .jx-batch-result small{display:block}
+.jx-download-panel>.jx-library-trigger{justify-self:start}
+@media(max-width:560px){.jx-download-actions button{flex:1 1 100%}.jx-download-intro h2{font-size:18px}}

@@ -552,7 +552,7 @@ function App() {
         <div className="javiera-account-identity"><span className="javiera-account-mark"><ShieldCheck size={19}/></span><div><strong>GALANT · Prevencionista</strong><small>{user.email}</small></div></div>
         <button type="button" onClick={()=>void logout()}>Cerrar sesión</button>
       </div>
-      {allowed("javiera_view") ? <ErrorBoundary name="Proyecto JAVIERA"><Suspense fallback={<PageSkeleton title="Cargando Proyecto JAVIERA"/>}><Javiera canIssue={allowed("javiera_issue")} canFormats={allowed("javiera_formats")} allowWorksiteCreate={false} showReturn={false}/></Suspense></ErrorBoundary>:
+      {allowed("javiera_view") ? <ErrorBoundary name="Proyecto JAVIERA"><Suspense fallback={<PageSkeleton title="Cargando Proyecto JAVIERA"/>}><Javiera canIssue={allowed("javiera_issue")} canFormats={allowed("javiera_formats")} allowWorksiteCreate={false} showReturn={false} account={{email:user.email,onLogout:()=>void logout()}}/></Suspense></ErrorBoundary>:
         <section className="panel"><h1>Acceso a JAVIERA desactivado</h1><p>Solicita al administrador que revise tus permisos.</p></section>}
     </main>;
   }
