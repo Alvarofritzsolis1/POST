@@ -94,15 +94,19 @@ def make_archive(fetch, manifest_digest, expected_id, tag, dest, trusted_manifes
             raise ValueError("invalid image config layers")
         for d in c["rootfs"]["diff_ids"]:
             validate_digest(d)
+        platform = {k: c[k] for k in ("os", "architecture", "variant", "os.version", "os.features") if k in c}
+        if platform.get("os") != "linux" or not isinstance(platform.get("architecture"), str) or not platform["architecture"]:
+            raise ValueError("missing or unsupported image platform")
         pending = temp / "recovery.tar"
         blobpath = lambda digest: "blobs/sha256/" + digest.split(":", 1)[1]
         with tarfile.open(pending, "w") as tar:
             add_json(tar, "oci-layout", {"imageLayoutVersion": "1.0.0"})
-            add_json(tar, "index.json", {"schemaVersion": 2, "manifests": [{"mediaType": m["mediaType"], "digest": manifest_digest, "size": manifest_path.stat().st_size, "annotations": {"org.opencontainers.image.ref.name": tag, "io.containerd.image.name": tag}}]})
+            add_json(tar, "index.json", {"schemaVersion": 2, "mediaType": "application/vnd.oci.image.index.v1+json", "manifests": [{"mediaType": m["mediaType"], "digest": manifest_digest, "size": manifest_path.stat().st_size, "platform": platform, "annotations": {"org.opencontainers.image.ref.name": tag, "io.containerd.image.name": "docker.io/library/" + tag}}]})
             tar.add(manifest_path, arcname=blobpath(manifest_digest), recursive=False)
             tar.add(config_path, arcname=blobpath(config), recursive=False)
-            # Docker legacy tar compatibility; layer bytes are still verified exactly.
-            add_json(tar, "manifest.json", [{"Config": blobpath(config), "RepoTags": [tag], "Layers": [blobpath(d) for d, _ in layers]}])
+            # Containerd must import the OCI descriptor unchanged. Do not
+            # include a legacy manifest that could select another conversion.
+            # Classic-store recovery uses the verified Docker save archive.
             seen = {manifest_digest, config}
             for d, size in layers:
                 if d in seen:
@@ -410,14 +414,17 @@ def candidate_archive_config(path, revision):
 
 def image_config_matches(ref, config, revision=None):
     try:
-        if cmd("docker", "image", "inspect", "--format", "{{.Id}}", ref) == config:
+        local_id = cmd("docker", "image", "inspect", "--format", "{{.Id}}", ref)
+        if local_id == config:
             if revision is None:
                 return True
             return cmd("docker", "image", "inspect", "--format",
                        '{{index .Config.Labels "org.opencontainers.image.revision"}}', ref) == revision
+        if manifest_config_matches(local_id, config, revision, allow_index=True):
+            return True
         descriptor = cmd("docker", "image", "inspect", "--format",
                          "{{if .Descriptor}}{{.Descriptor.Digest}}{{end}}", ref)
-        if manifest_config_matches(descriptor, config, revision, allow_index=True):
+        if descriptor != local_id and manifest_config_matches(descriptor, config, revision, allow_index=True):
             return True
     except (OSError, subprocess.SubprocessError):
         pass
@@ -472,6 +479,8 @@ def recover_content(service, identity, manifest, target, temp):
                             subprocess.run([*base, "get", digest], stdout=stream, stderr=subprocess.DEVNULL,
                                            check=True, timeout=180)
                     alias = "galant-recovered-" + service + ":" + identity.split(":")[1]
+                    # Recovery from this content store uses OCI. Classic Docker
+                    # has no orphaned containerd descriptor to recover.
                     config = make_archive(fetch, candidate, identity, alias, archive, manifest)
                     cmd("docker", "image", "load", "--quiet", "--input", str(archive), timeout=600)
                     if pin(alias, target, identity, manifest):
@@ -556,3 +565,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

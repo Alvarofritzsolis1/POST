@@ -230,6 +230,13 @@ class ExactArchive(unittest.TestCase):
             else:
                 make_archive(self.fetch,self.manifest,expect,self.tag,dest)
                 with tarfile.open(dest) as tar:
+                    index = json.load(tar.extractfile("index.json"))
+                    self.assertEqual(index["mediaType"], "application/vnd.oci.image.index.v1+json")
+                    desc = index["manifests"][0]
+                    self.assertEqual(desc["digest"], self.manifest)
+                    self.assertEqual(desc["platform"], {"os": "linux", "architecture": "amd64"})
+                    self.assertEqual(desc["annotations"]["io.containerd.image.name"], "docker.io/library/" + self.tag)
+                    self.assertNotIn("manifest.json", tar.getnames())
                     for digest, raw in self.blobs.items():
                         self.assertEqual(tar.extractfile('blobs/sha256/'+digest.split(':')[1]).read(),raw)
     def test_exact_config(self): self.produce(self.config)
@@ -424,3 +431,4 @@ class SavedConfigIdentity(unittest.TestCase):
             proof.assert_called_once_with(["docker", "image", "save", "recovered:test"], None)
             proof.return_value = index
             self.assertFalse(store.image_config_matches("recovered:test", config))
+
