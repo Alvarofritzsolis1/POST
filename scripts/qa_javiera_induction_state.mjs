@@ -54,3 +54,7 @@ test("fecha chilena inequívoca y validación del calendario", () => {
   assert.equal(parseChileDate("29/02/2028"),"2028-02-29");
   assert.equal(parseChileDate("2026-13-01"),null);
 });
+
+
+// Same CI job covers the default batch workflow
+import "./qa_javiera_batch.mjs";

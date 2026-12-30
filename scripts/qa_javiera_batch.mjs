@@ -1,0 +1,32 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {pendingGroups} from "../apps/frontend/src/javiera-batch.ts";
+const field=(key)=>({key,label:key,type:"text",required:true});
+const keys=["extra.employer_address","extra.worker_address","event.work_front","event.date","event.pts_code","event.pts_version","worker.rut"];
+const catalog=[{code:"irl",fields:keys.map(field)},{code:"ppe_delivery",fields:keys.map(field)}];
+function item(key,dossier,role="CARPINTERO",values={},code="irl",locked=[]){
+  return {key,label:dossier,role,dossier:{id:dossier},draft:{id:key,code,revision:1,content:{title:code,values,blocks:[]},status:{can_issue:false,missing_fields:keys,errors:[],missing_blocks:[],locked_fields:locked}}};
+}
+test("company facts may be entered once; personal fields stay isolated by worker",()=>{
+  const rows=pendingGroups([item("a1","A"),item("a2","A","CARPINTERO",{},"ppe_delivery"),item("b1","B")],catalog);
+  assert.equal(rows.filter(x=>x.field.key==="extra.employer_address").length,1);
+  assert.equal(rows.find(x=>x.field.key==="extra.employer_address").targets.length,3);
+  assert.deepEqual(rows.filter(x=>x.field.key==="extra.worker_address").map(x=>x.targets.length).sort(),[1,2]);
+  assert.equal(rows.filter(x=>x.field.key==="event.date").length,3);
+});
+test("risk contexts never merge across role, front or document type",()=>{
+  const rows=pendingGroups([item("a","A"),item("b","B"),item("c","C","ELECTRICO"),item("d","D","CARPINTERO",{"event.work_front":"Otro"}),item("e","E","CARPINTERO",{},"ppe_delivery")],catalog);
+  assert.deepEqual(rows.filter(x=>x.field.key==="event.work_front").map(x=>x.targets.length).sort(),[1,1,1,2]);
+});
+test("locked identity, internal metadata and already issued documents are omitted",()=>{
+  const a=item("a","A","CARPINTERO",{},"irl",["worker.rut"]);
+  const b=item("b","B");b.draft.status.is_issued=true;
+  const rows=pendingGroups([a,b],catalog);
+  assert.ok(!rows.some(x=>["event.pts_code","event.pts_version","worker.rut"].includes(x.field.key)));
+  assert.ok(rows.every(x=>x.targets.every(t=>t.key==="a")));
+});
+test("conflicting values never merge even for stable company fields",()=>{
+  const a=item("a","A","CARPINTERO",{"extra.employer_address":"uno"});
+  const b=item("b","B","CARPINTERO",{"extra.employer_address":"dos"});
+  assert.equal(pendingGroups([a,b],catalog).filter(x=>x.field.key==="extra.employer_address").length,2);
+});

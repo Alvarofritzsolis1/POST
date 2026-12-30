@@ -21,6 +21,7 @@ from .javiera_v166_models import JavieraLocalCompany, JavieraLocalDossier, Javie
 from .ops_models import WorkerAssignment
 from .models import User
 from .security import javiera_access
+from .javiera_document_scope import draft_scope
 
 router = APIRouter(prefix="/api/v1/javiera/studio")
 
@@ -84,12 +85,12 @@ def validate(db, user, row, dossier):
     if errors:
         raise HTTPException(422, errors[0])
     if row.code == "pts_receipt":
-        content.values.update(pts_receipt_values(db, user.org_id, dossier.id, content))
+        content.values.update(pts_receipt_values(db, user, dossier.id, content))
     if row.code == "sworn_declaration":
         verify_declaration(db, dossier, content.values)
     if row.code in {"irl", "pts", "pts_receipt"}:
         role = studio_role((dossier.shared or {}).get("role"))
-        if role and role != studio_role(content.values.get("role")):
+        if role and (dossier.person_id or row.code != "pts") and role != studio_role(content.values.get("role")):
             raise HTTPException(409, "El cargo no coincide con el expediente.")
         for kind in ("irl", "pts"):
             event = ((dossier.document_data or {}).get(kind) or {}).get("event") or {}
@@ -106,7 +107,7 @@ def issue(ident: str, order: Order, user: User = Depends(javiera_access), db: Se
         raise HTTPException(422, "Documento repetido.")
     rows = {row.id: row for row in db.scalars(select(JavieraStudioDraft).where(
         JavieraStudioDraft.org_id == user.org_id, JavieraStudioDraft.dossier_id == dossier.id,
-        JavieraStudioDraft.id.in_(wanted)).order_by(JavieraStudioDraft.id).with_for_update())}
+        JavieraStudioDraft.id.in_(wanted), draft_scope(user)).order_by(JavieraStudioDraft.id).with_for_update())}
     if rows.keys() != wanted.keys():
         raise HTTPException(404, "Documento no encontrado en el expediente.")
     folder = settings().document_dir / user.org_id / "javiera-v166" / dossier.id
@@ -136,6 +137,9 @@ def issue(ident: str, order: Order, user: User = Depends(javiera_access), db: Se
                 edition = "/formatos-faena-2"
                 uid = str(uuid5(NAMESPACE_URL, f"javiera/{user.org_id}/{key}/{revision}{edition}"))
                 previous = db.get(JavieraLocalIssue, uid)
+                if previous and previous.issued_by != user.id:
+                    uid = str(uuid5(NAMESPACE_URL, f"javiera/{user.org_id}/{key}/{revision}{edition}/{user.id}"))
+                    previous = db.get(JavieraLocalIssue, uid)
                 if previous:
                     _, path = _file(db, user, uid)
                     raw = path.read_bytes()
@@ -173,3 +177,4 @@ def issue(ident: str, order: Order, user: User = Depends(javiera_access), db: Se
             raise HTTPException(422, "No se pudo imprimir el contenido completo. Comprueba las tablas y los textos.") from exc
         raise
     return {"url": "/api/v1/javiera/v166/" + target + "/pdf", "documents": results, "filename": filename}
+

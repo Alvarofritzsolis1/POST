@@ -205,3 +205,102 @@
 @media(max-width:900px) and (min-width:601px){.jx-pdf-pages{width:112px;padding:6px}.js-studio .jx-pdf-pages .jx-page-thumb{padding:7px 3px}}
 
 .js-studio .jx-issued-link{display:inline-flex;justify-content:center;align-items:center;padding:9px 13px;border-radius:8px;text-decoration:none;font-size:12px;font-weight:650;color:#254eb6;background:#fff;border:1px solid #cddbf7}.jx-issued-link:focus-visible{outline:3px solid #9bb3f8;outline-offset:2px}.jx-result small{font-size:13px;line-height:1.4;margin-top:3px}
+
+
+/* JAVIERA: compact batch workspace; no forced viewport-height or oversized cards. */
+.js-studio{min-height:0}
+.js-studio .js-page{padding:14px 20px;max-width:1440px}
+.js-studio .jx-workspace-header{min-height:48px;padding:7px 16px}
+.js-studio .jx-page-head{margin-bottom:12px}
+.js-studio .jx-page-head h1{font-size:22px;line-height:1.2}
+.js-studio .jx-page-head p{margin-top:4px;font-size:12px}
+.js-studio button.jx-start-card{min-height:76px;padding:12px;gap:12px}
+.jx-start-icon{width:42px;height:42px}
+.jx-company-context{padding:7px 10px;margin-bottom:10px;gap:9px}
+.jx-company-context strong{font-size:13px}
+.jx-company-context small{margin-top:2px}
+.jx-batch-workspace[hidden]{display:none!important}
+.jx-batch-grid,.jx-batch-review{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:10px;align-items:start}
+.js-studio .jx-batch-panel{padding:12px;border-radius:9px;box-shadow:none}
+.jx-batch-heading{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:9px}
+.jx-batch-heading h2{display:flex;align-items:center;gap:7px;font-size:15px;margin:0}
+.jx-batch-heading h2 small{font-size:11px;color:var(--j-muted);font-weight:500}
+.js-studio .jx-batch-panel button{padding:6px 9px;min-height:30px;font-size:12px}
+.js-studio .jx-batch-panel input:not([type=checkbox]),.js-studio .jx-batch-panel select,.js-studio .jx-batch-panel textarea{padding:7px 8px;font-size:12px}
+.jx-batch-roster{max-height:176px;overflow:auto;margin:8px 0;border:1px solid var(--j-line);border-radius:7px}
+.jx-batch-roster>label{display:flex;align-items:center;gap:8px;padding:6px 9px;border-bottom:1px solid #edf0f5;font-size:12px;min-height:38px;cursor:pointer}
+.jx-batch-roster>label:has(input:checked){background:#edf3ff}
+.jx-batch-roster small,.jx-worker-row small,.jx-batch-status small{display:block;font-size:11px;font-weight:400;color:var(--j-muted);margin-top:2px}
+.jx-batch-roster>small{display:block;padding:8px}
+.jx-worker-row{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,.75fr) minmax(0,1fr) 30px;gap:5px;align-items:center;margin:5px 0}
+.jx-worker-row>div{grid-column:span 2;font-size:12px}
+.jx-batch-selected{padding-top:6px;border-top:1px solid var(--j-line);max-height:240px;overflow:auto;margin-top:6px}
+.jx-batch-docs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
+.jx-batch-docs label{display:flex;align-items:center;gap:7px;border:1px solid var(--j-line);border-radius:6px;min-height:37px;padding:6px 8px;font-size:12px;cursor:pointer}
+.jx-batch-docs label.checked{background:#eef3ff;border-color:#9eb5ee;color:#254eb6}
+.js-studio .jx-batch-subhead{margin:12px 0 6px;font-size:14px}
+.jx-company-actions,.jx-pts-fields{display:flex;gap:5px;flex-wrap:wrap;margin-top:7px}
+.jx-pts-fields>*{flex:1 1 120px}
+.js-studio .jx-text-button{background:transparent;border:0;color:var(--j-blue)}
+.jx-pending-note,.jx-status-pending{color:#8a5a08}
+.jx-status-ok,.jx-batch-clear{color:#147447}
+.jx-batch-clear{display:flex;align-items:center;gap:6px;font-size:13px}
+.jx-batch-footer{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;background:#fff;border:1px solid var(--j-line);border-radius:8px;padding:8px 12px;margin-top:10px;font-size:12px;position:sticky;bottom:0;z-index:2;box-shadow:0 -3px 12px #17243a08}
+.jx-batch-summary{position:static;margin:0 0 10px;box-shadow:none}
+.jx-batch-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px 9px;padding:4px 0}
+.jx-batch-fields .js-form-label{margin:0}
+.jx-batch-review details{margin:5px 0;padding:8px;border:1px solid var(--j-line);border-radius:7px}
+.jx-batch-review summary{cursor:pointer;font-size:12px;font-weight:650}
+.jx-batch-status{max-height:410px;overflow:auto}
+.jx-batch-status>div,.jx-batch-result{display:flex;gap:8px;align-items:center;padding:7px 0;border-bottom:1px solid #edf0f5;font-size:12px}
+.jx-batch-status>div>span:first-child,.jx-batch-result>span{flex:1;min-width:0}
+.jx-batch-status>div>span:nth-child(2){white-space:nowrap;font-size:11px;font-weight:600}
+@media(max-width:850px){.jx-batch-grid,.jx-batch-review{grid-template-columns:1fr}.js-studio .js-page{padding:10px}.jx-batch-roster{max-height:145px}}
+@media(max-width:500px){.jx-batch-docs,.jx-batch-fields{grid-template-columns:1fr}.jx-worker-row{grid-template-columns:1fr 1fr 30px}.jx-worker-row>input:first-child{grid-column:1/-1}.jx-worker-row>div{grid-column:1/-1}.jx-worker-row>select{grid-column:auto}}
+.jx-legacy-toggle{display:flex;justify-content:flex-end;margin:-3px 0 6px}
+.js-studio .jx-legacy-toggle button{border:0;background:transparent;color:var(--j-muted);font-size:11px;min-height:26px;padding:3px 5px}
+.jx-batch-heading-actions{display:flex;gap:5px;flex-wrap:wrap}
+
+/* Document states: readable labels and semantic color, never color alone. */
+.jx-state{display:inline-flex;align-items:center;gap:4px;border-radius:5px;padding:4px 7px;font-size:11px;font-weight:700;line-height:1.4;white-space:nowrap}
+.jx-state-ready{background:#e5f5e9;color:#155b32}
+.jx-state-pending{background:#fff0cd;color:#795000}
+.jx-state-issued{background:#def3f1;color:#075b59}
+.jx-state-error{background:#fce6e6;color:#9e232c}
+.jx-status-summary{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.jx-processing{padding:10px 12px;border-radius:7px;background:#eaf1ff;color:#244d9b;border-left:3px solid #3564c5;font-size:13px}
+.jx-history-nav{display:flex;gap:5px;padding:9px 24px;border-bottom:1px solid #e4e9f1}
+.js-studio .jx-history-nav button[aria-pressed=true]{background:#edf3ff;border-color:#b9cafa;color:#244d9b}
+.jx-activity-summary{display:flex;gap:12px;flex-wrap:wrap;padding:14px 24px;border-bottom:1px solid #e4e9f1;font-size:13px;color:#526277}
+.jx-activity-summary strong{font-size:19px;color:#075b59;margin-right:3px}
+@media(max-width:650px){.jx-history-nav,.jx-activity-summary{padding:9px 12px}.jx-status-summary{width:100%}}
+
+/* Keep the batch workspace within the available panel, even when an open
+   group contains long labels or select options. Wrap rather than crop. */
+.js-studio,.js-studio .js-page,.jx-batch-workspace,.jx-batch-review,
+.jx-batch-grid,.jx-batch-panel,.jx-batch-footer,.jx-status-summary{
+  min-width:0;max-width:100%;
+}
+.jx-batch-panel .js-fieldset,.jx-batch-panel details,.jx-batch-fields>*,
+.jx-batch-status>div,.jx-worker-row>*{min-width:0;max-width:100%}
+.jx-batch-heading h2,.jx-batch-heading-actions{min-width:0}
+.jx-batch-heading h2 svg{flex:none}
+.jx-batch-footer>span{min-width:0;max-width:100%;overflow-wrap:anywhere}
+.jx-batch-status>div>button{flex:none}
+@media(max-width:850px){
+  .jx-batch-grid,.jx-batch-review{grid-template-columns:minmax(0,1fr)}
+}
+@media(max-width:500px){
+  .jx-batch-docs,.jx-batch-fields{grid-template-columns:minmax(0,1fr)}
+  .jx-worker-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr) 30px}
+  .jx-batch-heading{flex-wrap:wrap}
+  .jx-batch-heading-actions{flex:1 1 auto;justify-content:flex-end}
+  .jx-batch-status>div{gap:6px;flex-wrap:wrap}
+  .jx-batch-status>div>span:first-child{flex:1 1 100%;overflow-wrap:anywhere}
+  .jx-batch-status>div>span:nth-child(2){margin-right:auto}
+  .js-studio .jx-batch-panel button{min-height:44px}
+  .jx-library-table tr{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .jx-library-table td{overflow-wrap:anywhere}
+  .jx-library-filters label{min-width:0;max-width:100%;flex-wrap:wrap}
+  .jx-library-footer{flex-wrap:wrap}
+}

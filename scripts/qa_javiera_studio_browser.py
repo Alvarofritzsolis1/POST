@@ -90,10 +90,12 @@ def studio(page):
     return page.locator(".js-studio")
 
 
-def select_company(page, dossier):
+def select_company(page, dossier, legacy=True):
     # Company is selected once, before documents; re-use current context on return.
     context = studio(page).locator(".jx-company-context")
     if context.count() and dossier["company"] in context.inner_text():
+        if legacy and studio(page).get_by_role("button", name="Edición individual avanzada (compatibilidad)").count():
+            studio(page).get_by_role("button", name="Edición individual avanzada (compatibilidad)").click()
         return
     if context.count():
         studio(page).get_by_role("button", name="Cambiar contratista", exact=True).click()
@@ -104,6 +106,8 @@ def select_company(page, dossier):
     expect(company).to_have_count(1)
     company.click()
     expect(context).to_contain_text(dossier["company"])
+    if legacy:
+        studio(page).get_by_role("button", name="Edición individual avanzada (compatibilidad)").click()
 
 
 def select_documents(page, activity, dossier=None, new=False):
@@ -134,6 +138,7 @@ def new_company(page, site, company, company_rut):
     studio(page).get_by_label("RUT de la empresa",exact=True).fill(company_rut)
     studio(page).get_by_role("button",name="Continuar",exact=True).click()
     expect(studio(page).locator(".jx-company-context")).to_contain_text(company)
+    studio(page).get_by_role("button", name="Edición individual avanzada (compatibilidad)").click()
 
 
 def close_pdf(page):
@@ -765,6 +770,7 @@ def main():
             studio(page).get_by_label("Obra",exact=True).select_option(site["id"])
             studio(page).get_by_placeholder("Buscar razón social o RUT").fill("QA STUDIO WIZARD EMPRESA "+suffix)
             studio(page).locator(".jx-company-row").filter(has_text="QA STUDIO WIZARD EMPRESA "+suffix).click()
+            studio(page).get_by_role("button",name="Edición individual avanzada (compatibilidad)").click()
             studio(page).locator(".jx-document-list label").filter(has=page.get_by_text("Información de riesgos laborales",exact=True)).locator("input[type=checkbox]").check()
             studio(page).get_by_role("button",name="Continuar",exact=True).click()
             worker_name="QA IRL AUTO "+suffix
@@ -819,6 +825,7 @@ def main():
 
 if __name__ == "__main__":
     main()
+
 
 
 

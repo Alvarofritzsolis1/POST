@@ -230,7 +230,7 @@ NATIVE_NONBLOCKING = {
     "sworn_declaration": ("extra.representative_nationality", "extra.employer_address",
                           "extra.employer_city", "extra.specialty"),
     "internal_rules_receipt": ("extra.employer_commune", "extra.employer_city", "extra.regulation_version"),
-    "pts": ("extra.representative_name", "extra.representative_rut"),
+    "pts": ("extra.representative_name", "extra.representative_rut", "worker.name", "worker.rut"),
     "pts_receipt": ("extra.representative_name", "extra.representative_rut"),
 }
 
@@ -991,5 +991,6 @@ def _page_frame(page, code, folio, number, total, content, margin):
              if folio else "BORRADOR - NO VALIDADO · Pendiente de firma")
     page.insert_text((margin, y), label, fontsize=8, color=gray)
     align_right(y, f"Página {number} de {total}", 8)
+
 
 

@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from playwright.sync_api import expect, sync_playwright
 
-from qa_javiera_studio_browser import STUDIO, call, seed, studio, select_company
+from qa_javiera_studio_browser import STUDIO, call, seed, studio, select_company, rut
 
 
 def login(browser, base, email):
@@ -20,6 +20,27 @@ def login(browser, base, email):
     page.get_by_role("button", name="Ingresar a GALANT").click()
     expect(page.get_by_role("button", name="Menú de usuario")).to_be_visible(timeout=15000)
     return page
+
+
+def assert_responsive(page, output, label):
+    # Assert actual layout (including the shell), not just a clipped viewport.
+    geometry = page.evaluate("""() => {
+        const root = document.documentElement;
+        const elements = [...document.querySelectorAll(
+            '.platform .main, .js-studio, .js-page, .jx-batch-workspace, .jx-batch-review, .jx-batch-panel, .jx-batch-footer'
+        )].filter(el => el.getClientRects().length && el.getBoundingClientRect().width);
+        const boxes = elements.map(el => {
+            const r = el.getBoundingClientRect();
+            return {className: el.className, left: r.left, right: r.right,
+                    width: r.width, client: el.clientWidth, scroll: el.scrollWidth};
+        });
+        return {viewport: innerWidth, document: root.scrollWidth,
+            boxes, overflow: boxes.filter(b => b.left < -1 || b.right > innerWidth + 1 ||
+                b.scroll > b.client + 1)};
+    }""")
+    if geometry["document"] > geometry["viewport"] or geometry["overflow"]:
+        page.screenshot(path=output / f"{label}-overflow.png", full_page=True)
+        raise AssertionError(f"Desbordamiento en {label}: {geometry}")
 
 
 def check(browser, base, output):
@@ -62,6 +83,35 @@ def check(browser, base, output):
         expect(second.locator(".js-role-grid label")).to_have_count(25)
         expect(second.locator(".js-role-grid label").filter(has_text=re.compile("^CARPINTERO$"))).to_be_visible()
         assert second.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    # Default workspace: multi-person × multi-document; no old dossier wizard.
+    second.set_viewport_size({"width": 1440, "height": 844})
+    second.goto(base + "/proyecto-javiera", wait_until="domcontentloaded")
+    select_company(second, b, legacy=False)
+    batch = studio(second).locator(".jx-batch-workspace")
+    expect(batch).to_be_visible()
+    expect(batch.locator(".jx-batch-docs label").filter(has_text=re.compile("^PTS$"))).to_have_count(1)
+    expect(batch.locator(".jx-batch-docs").first.get_by_text("PTS", exact=True)).to_have_count(0)
+    for i in range(2):
+        batch.get_by_role("button", name="Agregar", exact=True).click()
+        row = batch.locator(".jx-worker-row").nth(i)
+        row.get_by_role("textbox", name="Nombre completo").fill("Persona lote QA " + uuid4().hex[:6])
+        row.get_by_role("textbox", name="RUT trabajador").fill(rut(22000000 + int(uuid4().hex[:4], 16)))
+        row.get_by_role("combobox").select_option("CARPINTERO")
+    for title in ("Entrega de EPP", "Recepción de reglamento"):
+        batch.locator(".jx-batch-docs label").filter(has_text=re.compile("^" + title + "$")).get_by_role("checkbox").check()
+    expect(batch.get_by_text("4 documentos", exact=True)).to_be_visible()
+    batch.get_by_role("button", name="Revisar pendientes").click()
+    expect(batch.locator(".jx-batch-status > div")).to_have_count(4, timeout=60000)
+    expect(batch.get_by_role("heading", name=re.compile("Datos pendientes"))).to_be_visible()
+    assert_responsive(second, output, "batch-desktop")
+    second.screenshot(path=output / "generation-batch.png", full_page=True)
+    # Live desktop-to-mobile resize must fit immediately, with all actions available.
+    for width in (390, 320, 390, 1440):
+        second.set_viewport_size({"width": width, "height": 844})
+        assert_responsive(second, output, f"batch-resize-{width}")
+        expect(batch.get_by_role("button", name=re.compile("^Emitir"))).to_be_visible()
+        expect(batch.locator(".jx-batch-status > div")).to_have_count(4)
+        second.screenshot(path=output / f"generation-batch-{width}.png", full_page=True)
     print("PASS JAVIERA: two sessions, revision conflicts, PDF, IRL, keyboard and mobile")
 
 
@@ -77,4 +127,5 @@ if __name__ == "__main__":
         browser = pw.chromium.launch(executable_path=os.getenv("GALANT_QA_BROWSER_EXECUTABLE") or None)
         check(browser, args.url.rstrip("/"), args.output)
         browser.close()
+
 
