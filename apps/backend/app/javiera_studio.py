@@ -225,13 +225,17 @@ class Content(BaseModel):
 # Imported Excel mappings include fields that the native instrument does not use.
 # Keep them available for historical edits, but never block a simplified draft.
 NATIVE_NONBLOCKING = {
+    # A typed document reference is not the instrument itself. Keep it when
+    # known, without blocking preparation of the physical IRL form solely
+    # because an internal code has not been recorded in JAVIERA.
+    "irl": ("event.risk_matrix", "event.preventive_program", "event.instructor"),
     "labor_contract": ("extra.employer_city",),
     "transfer_addendum": ("extra.employer_city",),
     "sworn_declaration": ("extra.representative_nationality", "extra.employer_address",
                           "extra.employer_city", "extra.specialty"),
     "internal_rules_receipt": ("extra.employer_commune", "extra.employer_city", "extra.regulation_version"),
     "pts": ("extra.representative_name", "extra.representative_rut", "worker.name", "worker.rut"),
-    "pts_receipt": ("extra.representative_name", "extra.representative_rut"),
+    "pts_receipt": ("extra.representative_name", "extra.representative_rut", "event.instructor"),
 }
 
 
@@ -958,6 +962,8 @@ def _render_draft(code: str, content: Content, *, folio: str, fresh_tables: bool
                 last.draw_line((x, y), (x + 213, y), color=ink, width=.6)
                 last.insert_text((x, y+14), caption, fontsize=8.6, color=ink)
                 name = content.values.get(key, "").strip()
+                if not name and code == "pts_receipt" and key == "event.instructor":
+                    name = "Nombre y cargo: __________________"
                 if name and last.insert_textbox(fitz.Rect(x, y+20, x+213, y+52), name, fontsize=8.5, color=ink) < 0:
                     raise ValueError("La identificación de la persona firmante supera el espacio disponible.")
             for number, page in enumerate(pdf, 1):
