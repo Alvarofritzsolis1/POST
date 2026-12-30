@@ -65,6 +65,8 @@ def preventionist_permission(path, method):
     if read and (resource in {"studio/catalog", "v166/history"} or
                  re.fullmatch(r"(?:v166/(?:issues|batches)/[^/]+|issued/[^/]+)/pdf", resource)):
         return "javiera_view"
+    if method == "POST" and resource == "v166/issues/download":
+        return "javiera_view"  # read-only ZIP; per-folio access and CSRF are still enforced
     if ((read or method == "PUT") and re.fullmatch(r"studio/formats/[^/]+", resource)) or (
             method == "POST" and (resource == "studio/formats/bulk-design" or
                                   re.fullmatch(r"studio/formats/[^/]+/preview", resource))) or (

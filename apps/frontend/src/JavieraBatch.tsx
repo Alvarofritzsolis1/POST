@@ -1,10 +1,12 @@
 import {useEffect,useMemo,useRef,useState} from "react";
-import {ArrowRight,Check,FileText,Plus,Search,Users} from "lucide-react";
-import {request} from "./api";
+import {ArrowRight,Check,Download,FileText,Plus,Search,Users} from "lucide-react";
+import {request,requestResponse} from "./api";
+import {pdfName} from "./javiera-pdf-name";
+import JavieraHistory from "./JavieraHistory";
 import {rutValid,todayChile} from "./javiera-induction-state";
 import type {CompanyContext} from "./JavieraCompanyPicker";
 import type {Catalog} from "./javiera-studio-types";
-import {normalized,pendingGroups} from "./javiera-batch";
+import {categories,companyCodes,HDS_ABSENT,HDS_ABSENT_REFERENCE,HDS_VERIFIED_REFERENCE,normalized,pendingGroups} from "./javiera-batch";
 import type {BatchDraft,BatchDossier,BatchItem,Pending} from "./javiera-batch";
 
 type Person={id:string;name:string;rut:string;role?:string;details?:{role?:string};origin:"operational"|"documentary";source_worker_id?:string};
@@ -18,12 +20,6 @@ const put=<T,>(url:string,data:unknown)=>request<T>(url,{method:"PUT",body:JSON.
 const msg=(e:unknown)=>e instanceof Error?e.message:String(e);
 const personKey=(p:Person)=>p.origin+":"+p.id;
 const rutKey=(s:string)=>s.replace(/[^0-9k]/gi,"").toUpperCase();
-const companyCodes=["pts","sworn_declaration"];
-const categories=[
-  {id:"empresa",label:"Empresa",codes:["sworn_declaration"]},
-  {id:"prevencion",label:"Prevención",codes:["irl","ppe_delivery","internal_rules_receipt","pts_receipt","pts"]},
-  {id:"subcontratos",label:"Subcontratos",codes:["labor_contract","transfer_addendum","extension_addendum"]},
-];
 type PtsSelection={role:string;activity:string};
 const MAX_WORKERS=30;
 const short:Record<string,string>={irl:"IRL",ppe_delivery:"Entrega de EPP",pts_receipt:"Recepción de PTS",internal_rules_receipt:"Recepción de reglamento",labor_contract:"Contrato de trabajo",transfer_addendum:"Anexo de traslado",extension_addendum:"Anexo de prórroga",pts:"PTS",sworn_declaration:"Declaración jurada"};
@@ -35,7 +31,7 @@ async function draftsFor(id:string){
     if(page.length<100)return [...all.values()];
   }
 }
-export default function JavieraBatch({company,catalog,active,onEdit,onInduction,onRegulation,onLocked}:{company:CompanyContext;catalog:Catalog[];active:boolean;onEdit:(item:BatchItem,items:BatchItem[])=>void;onInduction:()=>void;onRegulation:()=>void;onLocked:(locked:boolean)=>void}){
+export default function JavieraBatch({company,catalog,active,initialCategory="prevencion",onEdit,onInduction,onRegulation,onLocked}:{company:CompanyContext;initialCategory?:"empresa"|"prevencion";catalog:Catalog[];active:boolean;onEdit:(item:BatchItem,items:BatchItem[])=>void;onInduction:()=>void;onRegulation:()=>void;onLocked:(locked:boolean)=>void}){
   const [people,setPeople]=useState<Person[]>([]);
   const [loading,setLoading]=useState(true);
   const [retry,setRetry]=useState(0);
@@ -47,7 +43,7 @@ export default function JavieraBatch({company,catalog,active,onEdit,onInduction,
   const [companyRole,setCompanyRole]=useState("");
   const [useContractProfile,setUseContractProfile]=useState(false);
   const [activity,setActivity]=useState("");
-  const [category,setCategory]=useState("prevencion");
+  const [category,setCategory]=useState<string>(initialCategory);
   const [ptsSelection,setPtsSelection]=useState<PtsSelection[]>([]);
   const [showPts,setShowPts]=useState(false);
   const [receiptChoices,setReceiptChoices]=useState<Record<string,string[]>>({});
@@ -61,6 +57,8 @@ export default function JavieraBatch({company,catalog,active,onEdit,onInduction,
   const [edits,setEdits]=useState<Record<string,string>>({});
   const [verifiedHds,setVerifiedHds]=useState<Record<string,boolean>>({});
   const [results,setResults]=useState<Result[]>([]);
+  const [downloading,setDownloading]=useState("");
+  const [downloadError,setDownloadError]=useState("");
   const [expanded,setExpanded]=useState<string|null>(null);
   const [pts,setPts]=useState<Record<string,Pts[]>>({});
   const serial=useRef(0);
@@ -150,6 +148,28 @@ export default function JavieraBatch({company,catalog,active,onEdit,onInduction,
   const readyDocs=items.filter(x=>x.draft.status.can_issue&&!x.draft.status.is_issued);
   const issuedCount=items.filter(x=>x.draft.status.is_issued).length;
   const blocked=items.filter(x=>!x.draft.status.can_issue&&!x.draft.status.is_issued);
+  const downloadable=items.flatMap(x=>{const folio=x.draft.status.issued_folio||issuedFolios[x.key];return x.draft.status.is_issued&&folio?[{item:x,folio}]:[]});
+  const complete=!busy&&tasks.length>0&&issuedCount===tasks.length&&Object.keys(failed).length===0;
+  const titleOf=(item:BatchItem)=>item.draft.code==="pts"?"PTS · "+(item.draft.content.values["extra.activity"]||item.draft.content.title):short[item.draft.code]||item.draft.content.title;
+  function newLot(){
+    setWorkers([]);setQuery("");setShowPts(false);setUseContractProfile(false);setExpanded(null);setVerifiedHds({});setCodes([]);setCompanyDocs([]);setPtsSelection([]);setCompanyRole("");setActivity("");setCategory("prevencion");
+    setItems([]);setTasks([]);setResults([]);setIssuedFolios({});setReceiptChoices({});setFailed({});setEdits({});setError("");setDownloadError("");setPhase("select");
+    document.querySelector(".jx-batch-workspace")?.scrollIntoView({block:"start"});
+  }
+  async function download(ids:string[],filename:string){
+    if(!ids.length||downloading)return;
+    const many=ids.length>1;
+    setDownloading(many?"Descargando paquete…":"Descargando PDF…");setDownloadError("");
+    try{
+      const response=await requestResponse(many?base+"/issues/download":base+"/issues/"+encodeURIComponent(ids[0])+"/pdf",
+        many?{method:"POST",body:JSON.stringify({ids})}:{});
+      const mime=many?"application/zip":"application/pdf";
+      if(!response.headers.get("content-type")?.includes(mime))throw new Error("El servidor no devolvió el archivo solicitado.");
+      const url=URL.createObjectURL(await response.blob());
+      const a=document.createElement("a");a.href=url;a.download=filename;document.body.appendChild(a);a.click();a.remove();
+      window.setTimeout(()=>URL.revokeObjectURL(url),30000);
+    }catch(e){setDownloadError(msg(e))}finally{setDownloading("")}
+  }
   useEffect(()=>{onLocked(!!busy||dirty||paste!==null);return()=>onLocked(false)},[busy,dirty,paste,onLocked]);
   useEffect(()=>{
     if(!dirty&&!busy)return;
@@ -213,8 +233,10 @@ export default function JavieraBatch({company,catalog,active,onEdit,onInduction,
       if(!(p.id in edits))continue;
       for(const item of p.targets){
         const v=updates.get(item.draft.id)||{};v[p.field.key]=edits[p.id];updates.set(item.draft.id,v);
-        if(p.field.key==="event.hds_reference"&&verifiedHds[p.id]&&edits[p.id].trim()&&item.draft.status.hds_suggestion)
-          hds.set(item.draft.id,item.draft.status.hds_suggestion);
+        if(p.field.key==="event.hds_reference"&&verifiedHds[p.id]){
+          if(edits[p.id]===HDS_ABSENT_REFERENCE)hds.set(item.draft.id,HDS_ABSENT);
+          else if(edits[p.id]===HDS_VERIFIED_REFERENCE&&item.draft.status.hds_suggestion)hds.set(item.draft.id,item.draft.status.hds_suggestion);
+        }
       }
     }
     const next=[...items],problems:string[]=[];
@@ -255,7 +277,7 @@ export default function JavieraBatch({company,catalog,active,onEdit,onInduction,
     if(!readyDocs.length||dirty)return;
     if(!window.confirm("¿Emitir "+readyDocs.length+" PDF revisados? Los documentos incompletos no se emitirán."))return;
     setBusy("Emitiendo documentos…");setError("");
-    const next=[...items],out=[...results],problems:string[]=[],folios={...issuedFolios};
+    const next=[...items],out=[...results],problems:string[]=[],folios={...Object.fromEntries(items.flatMap(x=>x.draft.status.issued_folio?[[x.key,x.draft.status.issued_folio]]:[])),...issuedFolios};
     // The existing endpoint is atomic per dossier, not across dossiers.
     for(const id of new Set(readyDocs.map(x=>x.dossier.id))){
       const all=readyDocs.filter(x=>x.dossier.id===id);
@@ -264,7 +286,10 @@ export default function JavieraBatch({company,catalog,active,onEdit,onInduction,
         try{
           const r=await post<{url:string;filename:string;documents:{id:string;ok:boolean;code:string}[]}>(root+"/dossiers/"+encodeURIComponent(id)+"/issue",{documents:group.map(x=>({id:x.draft.id,revision:x.draft.revision}))});
           out.push({key:id+":"+group.map(x=>x.draft.id).join(","),label:group[0].label,url:r.url,filename:r.filename});
-          for(const [index,x] of group.entries()){const i=next.findIndex(n=>n.key===x.key);next[i]={...x,draft:{...x.draft,status:{...x.draft.status,is_issued:true}}};if(r.documents?.[index]?.ok)folios[x.key]=r.documents[index].id;}
+          for(const [index,x] of group.entries()){
+            const issued=r.documents?.[index];if(!issued?.ok||!issued.id||issued.code!==x.draft.code){problems.push(x.label+": No se confirmó la emisión de "+titleOf(x)+".");continue;}
+            const i=next.findIndex(n=>n.key===x.key);next[i]={...x,draft:{...x.draft,status:{...x.draft.status,is_issued:true,issued_folio:issued.id}}};folios[x.key]=issued.id;
+          }
           setItems([...next]);setResults([...out]);setIssuedFolios({...folios});
         }catch(e){problems.push(group[0].label+": "+msg(e));}
       }
@@ -288,16 +313,29 @@ export default function JavieraBatch({company,catalog,active,onEdit,onInduction,
   const showPending=(p:Pending)=>{
     const value=edits[p.id]??p.value;
     const onChange=(v:string)=>setEdits(old=>({...old,[p.id]:v}));
-    return <div className={"js-form-label "+(p.error?"invalid":"")} key={p.id}><label className="js-form-label">{p.label}{p.targets.length>1&&<small>{p.targets.length} documentos</small>}
+    if(p.field.key==="event.hds_reference"){
+      const suggestion=p.targets[0]?.draft.status.hds_suggestion;
+      const same=!!suggestion&&p.targets.every(t=>t.draft.status.hds_suggestion===suggestion);
+      const select=(v:string)=>{setVerifiedHds(old=>({...old,[p.id]:true}));onChange(v)};
+      return <div key={p.id} className="jx-guided-question">
+        <strong>¿Qué productos se utilizan en este cargo?</strong>
+        <small>Confirma una vez para {p.targets.length} documento(s) de esta faena. No se inventarán datos de seguridad.</small>
+        {same&&<details><summary>Ver propuesta del catálogo</summary><div className="jx-hds-text">{suggestion}</div></details>}
+        {same&&<button type="button" className={value===HDS_VERIFIED_REFERENCE?"primary":""} onClick={()=>{if(window.confirm("¿Confirmas que la propuesta coincide con los productos y HDS vigentes de esta faena?"))select(HDS_VERIFIED_REFERENCE)}}>Usar antecedentes verificados</button>}
+        <button type="button" className={value===HDS_ABSENT_REFERENCE?"primary":""} onClick={()=>{if(window.confirm("¿Confirmas que las tareas informadas no utilizan productos ni sustancias aplicables?"))select(HDS_ABSENT_REFERENCE)}}>No aplica</button>
+        {verifiedHds[p.id]&&<small role="status">✓ Selección confirmada. Continúa para guardar.</small>}
+        <small>Si se usan otros productos, abre el documento para registrar su información real.</small>
+      </div>;
+    }
+    return <div className={"js-form-label "+(p.error?"invalid":"")} key={p.id}><label className="js-form-label">{p.field.key==="event.emergency_plan"?"Plan de emergencia de la obra (configurar una sola vez)":p.label}{p.targets.length>1&&<small>{p.targets.length} documentos</small>}
       {p.field.type==="select"?<select value={value} onChange={e=>onChange(e.target.value)}><option value="">Seleccionar</option>{Object.entries(p.field.options||{}).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select>:p.field.type==="textarea"?<textarea rows={2} value={value} onChange={e=>onChange(e.target.value)}/>:<input type={p.field.type==="date"||p.field.type==="month"?p.field.type:"text"} value={value} onChange={e=>onChange(e.target.value)}/>}
       {p.error&&<small>{p.error}</small>}</label>
-      {p.field.key==="event.hds_reference"&&!!p.targets[0]?.draft.status.hds_suggestion&&p.targets.every(t=>t.draft.status.hds_suggestion===p.targets[0].draft.status.hds_suggestion)&&
-        <details className="jx-hds-review"><summary>Revisar antecedentes HDS del cargo</summary><div className="jx-hds-text">{p.targets[0].draft.status.hds_suggestion}</div><label className="jx-pts-option"><input type="checkbox" checked={!!verifiedHds[p.id]} onChange={e=>{setVerifiedHds(old=>({...old,[p.id]:e.target.checked}));if(!(p.id in edits))onChange(value)}}/>Verifiqué estos antecedentes contra los productos y fichas vigentes de la faena.</label></details>}
       </div>;
   };
   return <div className="jx-batch-workspace" hidden={!active}>
     {error&&<div className="js-error" role="alert">{error}</div>}
     {phase==="select"?<>
+      <div className="jx-guide-banner"><strong>1. Selecciona qué necesitas preparar</strong><p>Elige documentos de la empresa o de los trabajadores. JAVIERA recuperará los datos ya registrados.</p></div>
       <div className="jx-batch-grid">
         <section className="js-panel jx-batch-panel">
           <div className="jx-batch-heading"><h2><Users size={18}/> Trabajadores <small>{workers.length} seleccionados</small></h2><div className="jx-batch-heading-actions"><button disabled={workers.length>=MAX_WORKERS} onClick={()=>setPaste("")}>Pegar Excel</button><button disabled={workers.length>=MAX_WORKERS} onClick={add}><Plus size={15}/> Agregar</button></div></div>
@@ -326,12 +364,12 @@ export default function JavieraBatch({company,catalog,active,onEdit,onInduction,
             const enterprise=companyCodes.includes(code), checked=(enterprise?companyDocs:codes).includes(code);
             return <label key={code} className={checked?"checked":""}><input type="checkbox" checked={checked} disabled={code==="sworn_declaration"&&workers.length>0&&!checked} onChange={e=>{
               const set=enterprise?setCompanyDocs:setCodes;set(old=>e.target.checked?[...old,code]:old.filter(x=>x!==code));
-              if(code==="pts"&&e.target.checked){setShowPts(true);if(!companyRole&&workers[0]?.role)setCompanyRole(workers[0].role);}
-            }}/>{short[code]||c.title}{code==="pts"&&<small>Empresa</small>}</label>;
+              if(code==="pts"&&e.target.checked)setShowPts(true);
+            }}/>{short[code]||c.title}</label>;
           })}</div>
           {category==="subcontratos"&&codes.includes("labor_contract")&&<label className="jx-pts-option"><input type="checkbox" checked={useContractProfile} onChange={e=>setUseContractProfile(e.target.checked)}/>Aplicar perfiles laborales guardados a los nuevos contratos, si corresponden a lo pactado.</label>}
           {category==="empresa"&&<><div className="jx-company-actions"><button disabled={paste!==null} onClick={onInduction}>Inducción <ArrowRight size={14}/></button><button disabled={paste!==null} onClick={onRegulation}>Reglamento interno <ArrowRight size={14}/></button></div>{workers.length>0&&<small className="jx-pending-note">La declaración sin trabajadores exige una selección sin personal.</small>}</>}
-          {category==="prevencion"&&companyDocs.includes("pts")&&<div className="jx-pts-config">
+          {category==="empresa"&&companyDocs.includes("pts")&&<div className="jx-pts-config">
             <button className="jx-text-button" aria-expanded={showPts} onClick={()=>setShowPts(v=>!v)}>{effectivePts.length} PTS · {new Set(effectivePts.map(p=>p.role)).size} cargos {showPts?"▴":"▾"}</button>
             {showPts&&<><div className="jx-pts-fields"><select aria-label="Cargo PTS" value={companyRole} onChange={e=>{setCompanyRole(e.target.value);setActivity("")}}><option value="">Cargo del PTS</option>{ptsRoles.map(r=><option key={r}>{r}</option>)}</select>{!offered.length&&<><input aria-label="Actividad PTS" maxLength={180} placeholder="Actividad específica" value={activity} onChange={e=>setActivity(e.target.value)}/><button disabled={!companyRole||!activity.trim()} onClick={addPts}><Plus size={14}/> Agregar</button></>}</div>
               {offered.map(a=><label className="jx-pts-option" key={a}><input type="checkbox" checked={ptsSelection.some(p=>p.role===companyRole&&p.activity===a)} onChange={e=>setPtsSelection(old=>e.target.checked?[...old,{role:companyRole,activity:a}]:old.filter(p=>p.role!==companyRole||p.activity!==a))}/>{a}</label>)}
@@ -339,17 +377,22 @@ export default function JavieraBatch({company,catalog,active,onEdit,onInduction,
           </div>}
         </section>
       </div>
-      <div className="jx-batch-footer"><span><strong>{count} documentos</strong> · {workers.length} trabajadores</span><button className="primary" disabled={!ready||loading||!!busy||paste!==null} onClick={start}>Revisar pendientes <ArrowRight size={16}/></button></div>
+      <div className="jx-batch-footer"><span><strong>{count} documentos</strong> · {workers.length} trabajadores</span><button className="primary" disabled={!ready||loading||!!busy||paste!==null} onClick={start}>Preparar documentos <ArrowRight size={16}/></button></div>
     </>:<>
+      {!complete&&<>
+      <div className={"jx-guide-banner "+(Object.keys(failed).length?"jx-guide-error":blocked.length?"jx-guide-pending":"jx-guide-success")} role="status">
+        <strong>{Object.keys(failed).length?"No se pudieron preparar todos los documentos":blocked.length?"2. Completa lo que falta":readyDocs.length?"3. ¡Todo listo para emitir!":"3. Documentos emitidos"}</strong>
+        <p>{Object.keys(failed).length?"Reintenta los documentos que no se pudieron preparar.":pending.length?`Completa ${pending.length} dato(s) compartidos. No necesitas revisar cada documento.`:blocked.length?"Abre el documento marcado para resolver su pendiente o vincular el PTS.":readyDocs.length?`Revisa y genera ${readyDocs.length} documento(s).`:"Descarga los archivos disponibles abajo."}</p>
+      </div>
       <div className="jx-batch-footer jx-batch-summary"><span className="jx-status-summary"><strong>{items.length}/{tasks.length} preparados</strong><span className="jx-state jx-state-ready">{readyDocs.length} listos</span><span className="jx-state jx-state-pending">{blocked.length} pendientes</span><span className="jx-state jx-state-issued">{issuedCount} emitidos</span>{Object.keys(failed).length>0&&<span className="jx-state jx-state-error">{Object.keys(failed).length} errores</span>}</span><button disabled={!!busy||dirty} onClick={()=>{if(window.confirm("Volver a la selección conserva los borradores guardados. ¿Continuar?"))setPhase("select")}}>Cambiar selección</button></div>
       {busy&&<div className="jx-processing" role="status">{busy}</div>}
       {Object.keys(failed).length>0&&<section className="js-panel"><h2>No se pudieron preparar {Object.keys(failed).length}</h2>{tasks.filter(t=>failed[t.key]).map(t=><p className="js-error" key={t.key}>{t.label} · {short[t.code]||t.code}: {failed[t.key]}</p>)}<button disabled={!!busy||dirty} onClick={()=>void prepare(tasks,items)}>Reintentar pendientes</button></section>}
-      <div className="jx-batch-review">
-        <section className="js-panel jx-batch-panel">
+      <div className={"jx-batch-review "+(!blocked.length&&!pending.length?"jx-review-complete":"")}>
+        {(!!blocked.length||!!pending.length)&&<section className="js-panel jx-batch-panel">
           <div className="jx-batch-heading"><h2>Datos pendientes <small>{pending.length}</small></h2></div>
           {!pending.length&&<p className="jx-batch-clear"><Check size={17}/> No hay campos pendientes de completar.</p>}
           <fieldset className="js-fieldset" disabled={!!busy}>{sections.map(s=><details key={s} open={currentSection===s} onToggle={e=>{if(e.currentTarget.open&&currentSection!==s)setExpanded(s);}}><summary>{s} · {pending.filter(p=>p.scope===s).length}</summary><div className="jx-batch-fields">{pending.filter(p=>p.scope===s).map(showPending)}</div></details>)}</fieldset>
-          {dirty&&<div className="jx-batch-heading-actions"><button disabled={!!busy} onClick={()=>void savePending()}>Guardar</button><button className="primary" disabled={!!busy} onClick={()=>void savePending(true)}>Guardar y reutilizar datos estables</button></div>}
+          {dirty&&<div className="jx-batch-heading-actions"><button className="primary" disabled={!!busy} onClick={()=>void savePending(true)}>Guardar y continuar <ArrowRight size={16}/></button></div>}
           {items.filter(x=>x.draft.code==="pts_receipt"&&(!x.draft.content.values["event.pts_folio"]||x.draft.status.errors.some(e=>e.startsWith("event.pts_folio:")))&&!x.draft.status.is_issued).map(item=>{
             const planned=tasks.filter(t=>t.code==="pts"&&normalized(t.role)===normalized(item.role));
             const options=(pts[item.dossier.id]||[]).filter(p=>normalized(p.role||"")===normalized(item.role)&&(!p.date||p.date<=item.draft.content.values["event.date"]));
@@ -358,13 +401,28 @@ export default function JavieraBatch({company,catalog,active,onEdit,onInduction,
             return <details key={item.key}><summary>PTS de {item.label} · {options.length} disponibles</summary>{options.map(p=><label className="jx-pts-option" key={p.folio}><input type="checkbox" checked={selected.includes(p.folio)} disabled={!!busy||dirty} onChange={e=>setReceiptChoices(old=>({...old,[item.key]:e.target.checked?[...selected,p.folio]:selected.filter(f=>f!==p.folio)}))}/>{p.label}</label>)}{!options.length&&<small>Emite primero el PTS de la empresa para este cargo.</small>}<button disabled={!!busy||dirty||!selected.length||selected.length>20} onClick={()=>void linkPts(item,selected.join("\n"))}>Vincular {selected.length} PTS</button></details>;
           })}
 
-        </section>
-        <section className="js-panel jx-batch-panel"><div className="jx-batch-heading"><h2>Documentos</h2></div>
-          <div className="jx-batch-status">{items.map(item=><div key={item.key}><span><strong>{item.draft.code==="pts"?(item.draft.content.values["extra.activity"]||"PTS"):short[item.draft.code]||item.draft.content.title}</strong><small>{item.label}{item.role?" · "+item.role:""}</small>{!!item.draft.status.warnings?.length&&!item.draft.status.is_issued&&<details><summary>Avisos de revisión ({item.draft.status.warnings.length})</summary>{item.draft.status.warnings.map((w,i)=><small key={i}>{w}</small>)}</details>}</span><span className={"jx-state "+(item.draft.status.is_issued?"jx-state-issued":item.draft.status.can_issue?"jx-state-ready":"jx-state-pending")}>{item.draft.status.is_issued?"Emitido":item.draft.status.can_issue?"Listo":"Revisar"}</span><button disabled={!!busy||dirty} onClick={()=>onEdit(item,items)}>Abrir</button></div>)}</div>
+        </section>}
+        <section className="js-panel jx-batch-panel"><div className="jx-batch-heading"><h2>{blocked.length?"Estado de los documentos":"Documentos preparados"}</h2></div>
+          <div className="jx-batch-status">{items.map(item=><div key={item.key}><span><strong>{item.draft.code==="pts"?(item.draft.content.values["extra.activity"]||"PTS"):short[item.draft.code]||item.draft.content.title}</strong><small>{item.label}{item.role?" · "+item.role:""}</small>{!!item.draft.status.warnings?.length&&!item.draft.status.is_issued&&<details><summary>Avisos de revisión ({item.draft.status.warnings.length})</summary>{item.draft.status.warnings.map((w,i)=><small key={i}>{w}</small>)}</details>}</span><span className={"jx-state "+(item.draft.status.is_issued?"jx-state-issued":item.draft.status.can_issue?"jx-state-ready":"jx-state-pending")}>{item.draft.status.is_issued?"Emitido":item.draft.status.can_issue?(item.draft.status.warnings?.length?"Listo · aviso":"Listo"):"Revisar"}</span><button disabled={!!busy||dirty} onClick={()=>onEdit(item,items)}>{item.draft.status.is_issued||item.draft.status.can_issue?"Ver":"Corregir"}</button></div>)}</div>
         </section>
       </div>
-      <div className="jx-batch-footer"><span>{blocked.length?blocked.length+" documentos necesitan revisión":"Sin documentos pendientes"}</span><button className="primary" disabled={!!busy||dirty||!readyDocs.length} onClick={()=>void issueReady()}>Emitir {readyDocs.length} listos</button></div>
-      {!!results.length&&<section className="js-panel jx-batch-panel"><h2>PDF emitidos</h2>{results.map(r=><div className="jx-batch-result" key={r.key}><span>{r.label}</span><a className="jx-issued-link" href={r.url} target="_blank" rel="noopener noreferrer">Abrir PDF</a></div>)}</section>}
+      <div className="jx-batch-footer"><span>{blocked.length?blocked.length+" documento(s) necesitan revisión":"Sin documentos pendientes"}</span><button className={blocked.length?"":"primary"} disabled={!!busy||dirty||!readyDocs.length} onClick={()=>void issueReady()}>{blocked.length?`Emitir ${readyDocs.length} listos por ahora`:`Generar ${readyDocs.length} documentos`}</button></div>
+      </>}
+      {!!issuedCount&&<section className={"js-panel jx-download-panel "+(complete?"jx-download-complete":"")}>
+        <div className="jx-download-intro"><span className="jx-download-mark"><Check size={25}/></span><div><h2>{complete?"¡Documentos generados!":"Documentos ya emitidos"}</h2><p>{issuedCount} PDF {complete?"listos para descargar.":"disponibles; puedes seguir completando los restantes."}</p></div></div>
+        <div className="jx-download-actions">
+          <button className="primary" disabled={!!downloading||!downloadable.length} onClick={()=>void download([...new Set(downloadable.map(x=>x.folio))],downloadable.length===1?pdfName(titleOf(downloadable[0].item),downloadable[0].item.label):"JAVIERA - Documentos.zip")}><Download size={18}/> {downloadable.length>1?"Descargar todos (ZIP)":"Descargar PDF"}</button>
+          {complete&&<button disabled={!!downloading} onClick={newLot}><Plus size={18}/> Generar más documentos</button>}
+        </div>
+        {downloading&&<p role="status">{downloading}</p>}{downloadError&&<p role="alert" className="js-error">{downloadError}</p>}
+        {downloadable.length<issuedCount&&<p className="js-note">Algunos archivos se pueden recuperar desde el historial.</p>}
+        <details className="jx-download-list" open={!complete||downloadable.length<=6}>
+          <summary>Descargar documentos individuales ({downloadable.length})</summary>
+          {downloadable.map(({item,folio})=><div className="jx-batch-result" key={item.key}><span><strong>{titleOf(item)}</strong><small>{item.label}</small></span><button disabled={!!downloading} onClick={()=>void download([folio],pdfName(titleOf(item),item.label))} aria-label={"Descargar "+titleOf(item)+" de "+item.label}><Download size={16}/> Descargar PDF</button></div>)}
+        </details>
+        {!!results.length&&<details className="jx-download-list"><summary>Ver paquetes PDF por expediente</summary>{results.map(r=><div className="jx-batch-result" key={r.key}><span>{r.label}</span><a className="jx-issued-link" href={r.url} target="_blank" rel="noopener noreferrer">Ver paquete</a></div>)}</details>}
+        <JavieraHistory/>
+      </section>}
     </>}
   </div>;
 }

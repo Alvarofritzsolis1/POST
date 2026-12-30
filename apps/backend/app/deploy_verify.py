@@ -105,7 +105,7 @@ def verify_native_pdf():
     raw = render_document("irl", sample, folio="QA")
     with fitz.open(stream=raw, filetype="pdf") as document:
         text = "\n".join(page.get_text() for page in document)
-        if len(document) != 12 or "DPR-IRL-03" not in text or "GALANT QA" not in text or "Folio QA" not in text or "BORRADOR" in text:
+        if len(document) != 11 or "Antecedentes de la faena" in text or "NORMAS GENERALES DE SEGURIDAD" not in text or "DPR-IRL-03" not in text or "GALANT QA" not in text or "Folio QA" not in text or "BORRADOR" in text:
             raise RuntimeError("El PDF nativo no contiene los datos esperados")
         if any(f"QA-{index:02d}" not in text for index in range(1, len(PRODUCT) + 1)):
             raise RuntimeError("El PDF nativo omitió datos de la ficha de seguridad")

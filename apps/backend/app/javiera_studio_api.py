@@ -301,7 +301,12 @@ def serialize(row):
                         result["hds_suggestion"] = suggestion
         parts, validation_message = components_result(content)
         if validation_message:
-            result["errors"].append(validation_message)
+            # Link product validation to the same guided control as its provenance.
+            from .javiera_studio import SECTIONS
+            if any(label in validation_message for label in PRODUCT) or SECTIONS["irl"][3] in validation_message:
+                result["errors"].append("event.hds_reference: " + validation_message)
+            else:
+                result["errors"].append(validation_message)
         else:
             _, _, rows, _ = parts
             if content.values.get("event.hds_reference", "").strip():
@@ -561,14 +566,19 @@ def get_drafts(ident: str, user: User = Depends(javiera_access), db: Session = D
         JavieraStudioDraft.org_id == user.org_id, JavieraStudioDraft.dossier_id == ident, draft_scope(user)
     ).order_by(JavieraStudioDraft.updated_at.desc(), JavieraStudioDraft.id.desc())
       .offset(offset).limit(limit)).all()
-    issued_draft_ids = {
-        (issue.snapshot or {}).get("draft") for issue in db.scalars(select(JavieraLocalIssue).where(
-            JavieraLocalIssue.org_id == user.org_id, JavieraLocalIssue.dossier_id == ident, private_scope(user, JavieraLocalIssue.issued_by)))
-    }
+    issued_drafts = {}
+    for issue in db.scalars(select(JavieraLocalIssue).where(
+        JavieraLocalIssue.org_id == user.org_id, JavieraLocalIssue.dossier_id == ident,
+        private_scope(user, JavieraLocalIssue.issued_by)
+    ).order_by(JavieraLocalIssue.issued_at.desc(), JavieraLocalIssue.id.desc())):
+        draft_id = (issue.snapshot or {}).get("draft")
+        if draft_id:
+            issued_drafts.setdefault(draft_id, issue.id)
     result = []
     for row in rows:
         document = serialize(row)
-        document["status"]["is_issued"] = row.id in issued_draft_ids
+        document["status"]["is_issued"] = row.id in issued_drafts
+        document["status"]["issued_folio"] = issued_drafts.get(row.id)
         result.append(document)
     return result
 
@@ -645,8 +655,7 @@ def guided_defaults(db, dossier, code, content, user, *, use_contract_profile=Fa
     values["event.date"] = today
     # Suggested planned date for a new IRL; a real date already recorded is
     # preserved, and the existing chronological validation remains in force.
-    if code == "irl" and not values.get("event.effective_start_date"):
-        values["event.effective_start_date"] = today
+    # Do not infer the actual start of work from the draft date.
     if code == "sworn_declaration" and not values.get("contract.declaration_reason"):
         # The native instrument already concerns absence of personnel.
         # This describes the purpose only; actual period and reviewed records
@@ -1329,6 +1338,7 @@ def regulation_pdf(ident: str, payload: RegulationInput, user: User = Depends(ja
         raise HTTPException(422, "Confirma que la empresa tiene menos de diez trabajadores y revisa los datos de portada.") from None
     return Response(raw, media_type="application/pdf", headers={
         "Cache-Control": "no-store", "Content-Disposition": inline_disposition(document_filename("", {"title": "Reglamento interno", "values": {"employer.name": data["name"]}}), "attachment")})
+
 
 
 

@@ -451,35 +451,13 @@ def products(s, z, hds, texts):
     return y
 
 
-def evidence(s, z, content, v):
-    y = s.heading(content.wording.get("group.0", ["Antecedentes de la faena"])[0], "04    /    INFORMACIÓN Y COORDINACIÓN")
-    fields = [
-        ("Inicio efectivo de las labores", "event.effective_start_date"),
-        ("Frente de trabajo", "event.work_front"),
-        ("MIPER de la faena", "event.risk_matrix"),
-        ("Programa preventivo", "event.preventive_program"),
-        ("Plan, alarma, ruta, punto de encuentro y contacto", "event.emergency_plan"),
-        ("Productos y fichas de seguridad verificadas", "event.hds_reference"),
-    ]
-    for label, key in [
-        ("Empresa principal", "extra.principal_company"),
-        ("RUT empresa principal", "extra.principal_rut"),
-        ("Contratista que encarga la subcontrata", "extra.direct_contractor"),
-        ("RUT contratista que encarga la subcontrata", "extra.direct_contractor_rut"),
-    ]:
-        if content.values.get(key, "").strip():
-            fields.append((label, key))
-    for label, key in fields:
-        s.rule(y)
-        y = s.text(L, y + 7, content.wording.get(key, [label])[0], z, "hebo", TEAL, 520) + 3
-        y = s.text(L, y, v(key), z, "helv", INK, 520, 1.25) + 9
-    return y
-
-
-def rules(s, z, first, last, title, texts):
-    y = s.heading(title, "05    /    NORMAS GENERALES DE SEGURIDAD")
+def rules(s, z, first, last, title, texts, emergency=""):
+    y = s.heading(title, "04    /    NORMAS GENERALES DE SEGURIDAD")
     if first == 1:
         y = s.text(L, y, texts["notice"], z, "tiit", INK, 520, 1.33) + 14
+        if emergency.strip():
+            y = s.text(L, y, "Respuesta ante emergencias de la obra", z, "hebo", TEAL, 520) + 4
+            y = s.text(L, y, emergency, z, "helv", INK, 520, 1.25) + 12
     for number in range(first, last + 1):
         heading, *items = [texts[f"rule.{number-1}.{j}"] for j in range(len(DATA["rules"][number-1]))]
         s.rule(y)
@@ -493,7 +471,7 @@ def rules(s, z, first, last, title, texts):
 
 
 def sign(s, z, v, texts):
-    y = s.heading(texts["sign.title"], "06    /    DECLARACIÓN Y FIRMA")
+    y = s.heading(texts["sign.title"], "05    /    DECLARACIÓN Y FIRMA")
     y = s.text(L, y, texts["sign.duty"], 14, "tibo", NAVY) + 10
     for i in range(len(DATA["duties"])):
         duty = texts[f"duties.{i}"]
@@ -551,7 +529,6 @@ def render(content, folio):
         start = end
     sheets.extend([
         _fit(lambda s, z: products(s, z, hds, texts)),
-        _fit(lambda s, z: evidence(s, z, content, field)),
     ])
     for first, last, title in [
         (1, 5, "Accidentes, emergencias y protección personal"),
@@ -561,7 +538,7 @@ def render(content, folio):
         sheets.append(
             _fit(
                 lambda s, z, first=first, last=last, title=title: rules(
-                    s, z, first, last, title, texts
+                    s, z, first, last, title, texts, content.values.get("event.emergency_plan", "")
                 ),
                 11.5,
             )

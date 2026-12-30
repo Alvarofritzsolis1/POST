@@ -109,7 +109,9 @@ def test_prevention_context_reuse_is_explicit_and_does_not_copy_event_facts(env)
     # a recorded act of instruction. Dates always start fresh in Chile.
     assert values["event.instructor"] == "Instructor QA"
     today = datetime.now(ZoneInfo("America/Santiago")).date().isoformat()
-    assert values["event.effective_start_date"] == values["event.date"] == today
+    assert values["event.date"] == today
+    assert not values["event.effective_start_date"]  # No inventar el inicio efectivo de las labores.
+    assert "event.effective_start_date" not in next_draft["status"]["missing_fields"]
 
 
 

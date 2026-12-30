@@ -1,9 +1,20 @@
 import type {Catalog,Content,Field} from "./javiera-studio-types";
 
-export type BatchDraft={id:string;code:string;revision:number;content:Content;provenance?:{format?:{role:string;activity:string}|null;reference?:{role:string}|null};status:{hds_suggestion?:string;can_issue:boolean;is_issued?:boolean;missing_fields:string[];errors:string[];missing_blocks:number[];missing_sections?:string[];locked_fields?:string[];warnings?:string[]}};
+export type BatchDraft={id:string;code:string;revision:number;content:Content;provenance?:{format?:{role:string;activity:string}|null;reference?:{role:string}|null};status:{hds_suggestion?:string;can_issue:boolean;is_issued?:boolean;issued_folio?:string|null;missing_fields:string[];errors:string[];missing_blocks:number[];missing_sections?:string[];locked_fields?:string[];warnings?:string[]}};
 export type BatchDossier={id:string;revision:number;site_id?:string;person_rut?:string;company_name:string;person_name:string|null;site_name:string;relationship?:string;shared?:{role?:string}};
 export type BatchItem={key:string;dossier:BatchDossier;draft:BatchDraft;label:string;role:string};
 export type Pending={id:string;field:Field;label:string;scope:string;targets:BatchItem[];value:string;error:string};
+export const companyCodes=["pts","sworn_declaration"];
+export const categories=[
+  {id:"empresa",label:"Empresa",codes:["sworn_declaration","pts"]},
+  {id:"prevencion",label:"Prevención",codes:["irl","ppe_delivery","internal_rules_receipt","pts_receipt"]},
+  {id:"subcontratos",label:"Subcontratos",codes:["labor_contract","transfer_addendum","extension_addendum"]},
+];
+export const isWorkerDocument=(code:string)=>code!=="induction"&&!companyCodes.includes(code);
+export const IRL_ADMIN_FIELDS=new Set(["event.effective_start_date","event.work_front","event.risk_matrix","event.preventive_program","event.instructor","extra.principal_company","extra.principal_rut","extra.direct_contractor","extra.direct_contractor_rut"]);
+export const HDS_ABSENT="Sin productos ni sustancias aplicables: ausencia confirmada para las tareas informadas.";
+export const HDS_ABSENT_REFERENCE="No aplica: ausencia de productos y sustancias aplicables confirmada en la faena.";
+export const HDS_VERIFIED_REFERENCE="Antecedentes del cargo contrastados con productos y HDS vigentes de la faena.";
 export const normalized=(v:string)=>v.normalize("NFD").replace(/[\u0300-\u036f]/g,"").trim().toLowerCase();
 const common=new Set(["extra.employer_address","extra.employer_commune","extra.employer_city","extra.employer_email","extra.employer_phone","extra.representative_name","extra.representative_rut","extra.representative_nationality","extra.site_address","extra.principal_company","extra.principal_rut","extra.regulation_type","extra.regulation_effective_date","extra.regulation_reference","extra.contract_city","extra.specialty"]);
 const prevention=new Set(["event.risk_matrix","event.preventive_program","event.work_front","event.emergency_plan","event.hds_reference","event.instructor"]);
@@ -39,3 +50,4 @@ export function pendingGroups(items:BatchItem[],catalog:Catalog[]):Pending[]{
   }
   return [...rows.values()].sort((a,b)=>Number(b.scope==="Empresa y obra")-Number(a.scope==="Empresa y obra"));
 }
+

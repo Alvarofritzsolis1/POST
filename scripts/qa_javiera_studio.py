@@ -49,20 +49,19 @@ createRoot(document.getElementById('root')).render(<Studio onBack={()=>{}}/>);""
         if req.url.endswith("/javiera/v166/companies") and req.method=="POST":
             assert req.post_data_json["active_only"]
             return route.fulfill(json={"id":"company","name":"Empresa de prueba","rut":"123","origin":"documentary","source_contractor_id":"op-company"})
-        if req.url.endswith("/javiera/v166/people") and req.method=="POST":
-            assert req.post_data_json["active_only"] and req.post_data_json["source_id"]=="Beta"
-            return route.fulfill(json={"id":"Beta","name":"Beta","rut":"123","origin":"documentary"})
         if "/javiera/v166/dossiers/lookup?" in req.url:
-            assert "person_id=Beta" in req.url
-            return route.fulfill(json={"found":True,"dossier":{"id":"Beta","person_name":"Beta",
-                "company_name":"Empresa de prueba","site_name":"Obra","shared":{"role":"CARPINTERO"}}})
-        if "/dossiers/Beta/drafts" in req.url:
-            activity = req.post_data_json["activity"] if req.method == "POST" else "Corte"
+            assert "person_id=" not in req.url, "El PTS no debe vincularse a un trabajador"
+            return route.fulfill(json={"found":True,"dossier":{"id":"company-dossier","person_name":"",
+                "company_name":"Empresa de prueba","site_name":"Obra","shared":{}}})
+        if "/dossiers/company-dossier/drafts" in req.url:
+            if req.method == "GET":
+                return route.fulfill(json=[])
+            activity = req.post_data_json["activity"]
             data = dict(id=activity, revision=1, code="pts", provenance={"reference":None},
-                        content=dict(title="PTS "+activity, values={"role":"Carpintero","extra.activity":activity},
+                        content=dict(title="PTS "+activity, values={"role":"CARPINTERO","extra.activity":activity},
                                      blocks=[], header="", footer=""),
-                        status=dict(missing_fields=[], missing_blocks=[], errors=[]))
-            return route.fulfill(json=data if req.method == "POST" else [data])
+                        status=dict(missing_fields=[], missing_blocks=[], errors=[], can_issue=True))
+            return route.fulfill(json=data)
         errors.append("Unexpected request " + req.url)
         route.abort()
 
@@ -103,22 +102,22 @@ createRoot(document.getElementById('root')).render(<Studio onBack={()=>{}}/>);""
         expect(page.get_by_role("heading",name="Documentos de empresa")).to_be_visible()
         expect(page.get_by_role("heading",name="Documentos de trabajador")).to_be_visible()
         expect(button("Continuar")).to_be_disabled()
-        page.get_by_role("checkbox", name=re.compile("PTS de prueba")).check()
-        expect(button("Continuar")).to_be_disabled()
-        page.get_by_label("Actividad del PTS").fill("Izaje")
-        button("Continuar").click()
-        alfa = page.locator(".js-roster-option").filter(has_text="Alfa")
-        expect(alfa).to_be_visible()
-        page.get_by_placeholder("Buscar nombre o RUT").fill("Beta")
-        expect(alfa).to_have_count(0)
-        page.locator(".js-roster-option").filter(has_text="Beta").get_by_role("radio").check()
-        expect(page.locator(".js-role-grid label").filter(has_text="CARPINTERO").get_by_role("radio")).to_be_checked()
-        with page.expect_request(lambda req: req.method == "POST" and req.url.endswith("/dossiers/Beta/drafts")) as creation:
+        expect(page.locator(".jx-document-list label").filter(has_text="PTS de prueba")).to_have_count(0)
+        page.get_by_role("button", name=re.compile("^PTS")).click()
+        batch = page.locator(".jx-batch-workspace")
+        batch.locator(".jx-batch-docs label").filter(has_text=re.compile("^PTS$")).get_by_role("checkbox").check()
+        expect(button("Preparar documentos")).to_be_disabled()
+        batch.get_by_role("combobox", name="Cargo PTS").select_option("CARPINTERO")
+        batch.get_by_role("textbox", name="Actividad PTS").fill("Izaje")
+        batch.locator(".jx-pts-config").get_by_role("button", name="Agregar", exact=True).click()
+        with page.expect_request(lambda req: req.method == "POST" and req.url.endswith("/dossiers/company-dossier/drafts")) as creation:
             button("Preparar documentos").click()
         payload = creation.value.post_data_json
         assert payload["guided"] and payload["code"] == "pts" and payload["activity"] == "Izaje"
-        assert not any("/dossiers/Alfa/" in url for url in calls)
-        expect(page.locator(".js-context strong")).to_have_text("Beta")
+        assert not any("/dossiers/Alfa/" in url or "/dossiers/Beta/" in url for url in calls)
+        expect(batch.locator(".jx-batch-status")).to_contain_text("Izaje")
+        batch.get_by_role("button", name="Ver", exact=True).click()
+        expect(page.locator(".js-context")).to_contain_text("Empresa de prueba")
         expect(page.locator(".js-side-list")).to_contain_text("PTS Izaje")
         button("Vista previa").click()
         viewer=page.locator(".jx-pdf-dialog[open]")

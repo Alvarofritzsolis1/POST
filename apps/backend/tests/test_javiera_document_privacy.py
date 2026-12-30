@@ -1,5 +1,7 @@
 """Private documents, direct URLs, and administrator activity in a shared organization."""
 from hashlib import sha256
+from io import BytesIO
+from zipfile import ZipFile
 
 from sqlalchemy import select
 from app.config import settings
@@ -76,6 +78,14 @@ def test_private_history_and_drafts_for_two_preventionists(env, tmp_path, monkey
         assert {r["id"] for r in history["batches"]} == {batches[email]}
         assert client.get(BASE + "/issues/" + issues[email] + "/pdf", headers=headers).status_code == 200
         assert client.get(BASE + "/issues/" + issues[other] + "/pdf", headers=headers).status_code == 404
+        assert client.post(BASE + "/issues/download", json={"ids": [issues[email]]}).status_code == 403
+        own = client.post(BASE + "/issues/download", headers=headers, json={"ids": [issues[email]]})
+        assert own.status_code == 200, own.text
+        assert own.headers["content-type"] == "application/zip"
+        with ZipFile(BytesIO(own.content)) as bundle:
+            assert len(bundle.namelist()) == 1
+            assert bundle.read(bundle.namelist()[0]) == raw
+        assert client.post(BASE + "/issues/download", headers=headers, json={"ids": [issues[email], issues[other]]}).status_code == 404
         assert client.get(BASE + "/batches/" + batches[email] + "/pdf", headers=headers).status_code == 200
         assert client.get(BASE + "/batches/" + batches[other] + "/pdf", headers=headers).status_code == 404
         assert client.get(BASE + "/batches/" + mixed_id + "/pdf", headers=headers).status_code == 404
@@ -94,6 +104,12 @@ def test_private_history_and_drafts_for_two_preventionists(env, tmp_path, monkey
     for email in accounts:
         assert client.get(BASE + "/issues/" + issues[email] + "/pdf", headers=headers).status_code == 200
 
+    package = client.post(BASE + "/issues/download", headers=headers, json={"ids": list(issues.values())})
+    assert package.status_code == 200
+    with ZipFile(BytesIO(package.content)) as bundle:
+        assert len(bundle.namelist()) == len(set(bundle.namelist())) == 2
+        assert all(bundle.read(name) == raw for name in bundle.namelist())
     headers = login(client, "outside@example.cl")
     assert client.get(BASE + "/history", headers=headers).json()["issues"] == []
     assert client.get(BASE + "/issues/" + issues[accounts[0]] + "/pdf", headers=headers).status_code == 404
+    assert client.post(BASE + "/issues/download", headers=headers, json={"ids": [issues[accounts[0]]]}).status_code == 404

@@ -11,10 +11,12 @@ from datetime import timezone
 from .javiera_document_quality import LayoutError, verify_irl_print_layout
 import json
 from pathlib import Path
+from tempfile import SpooledTemporaryFile
+from zipfile import ZipFile, ZIP_STORED
 
 import fitz
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -657,6 +659,54 @@ def issued_pdf(ident: str, user: User = Depends(javiera_access), db: Session = D
     return FileResponse(path, media_type="application/pdf",
                         filename=snapshot_filename(row.code, row.snapshot),
                         content_disposition_type="inline", headers={"Cache-Control": "no-store"})
+
+
+class DownloadIssues(Strict):
+    ids: list[str] = Field(min_length=1, max_length=300)
+
+
+@router.post("/issues/download")
+def download_issues(payload: DownloadIssues, user: User = Depends(javiera_access), db: Session = Depends(get_db)):
+    """Download only explicitly authorized immutable individual PDFs, across dossiers."""
+    if len(set(payload.ids)) != len(payload.ids) or any(not ident or len(ident) > 100 for ident in payload.ids):
+        raise HTTPException(422, "Selecciona documentos distintos y válidos.")
+    archive = SpooledTemporaryFile(max_size=8 * 1024 * 1024, mode="w+b")
+    total = 0
+    try:
+        with ZipFile(archive, mode="w", compression=ZIP_STORED) as bundle:
+            for index, ident in enumerate(payload.ids, 1):
+                row, path = _file(db, user, ident)
+                total += path.stat().st_size
+                if total > 512 * 1024 * 1024:
+                    raise HTTPException(413, "El paquete supera 512 MB. Descarga los documentos en grupos más pequeños.")
+                raw = path.read_bytes()
+                if hashlib.sha256(raw).hexdigest() != row.sha256:
+                    raise HTTPException(409, "Un PDF histórico cambió. No se generó el paquete.")
+                if row.code == "irl" and (row.snapshot or {}).get("source") != "native":
+                    try:
+                        verify_irl_print_layout(raw)
+                    except LayoutError as error:
+                        raise HTTPException(409, "Un IRL histórico necesita regenerarse.") from error
+                # Numbered, server-generated safe names prevent duplicates and path traversal.
+                name = Path(snapshot_filename(row.code, row.snapshot)).name.replace("\\", "_")
+                bundle.writestr(f"{index:03d} - {name}", raw)
+        size = archive.tell()
+        archive.seek(0)
+    except BaseException:
+        archive.close()
+        raise
+
+    def chunks():
+        try:
+            while chunk := archive.read(65536):
+                yield chunk
+        finally:
+            archive.close()
+
+    return StreamingResponse(chunks(), media_type="application/zip", headers={
+        "Content-Disposition": 'attachment; filename="JAVIERA-documentos.zip"',
+        "Content-Length": str(size), "Cache-Control": "no-store",
+    })
 
 
 def history_identity(snapshot: dict | None) -> dict:

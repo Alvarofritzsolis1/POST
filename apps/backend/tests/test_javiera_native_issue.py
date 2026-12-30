@@ -248,11 +248,12 @@ def test_native_ten_documents_and_batch(env, tmp_path, monkeypatch):
             if code == "pts":
                 assert "Detención y reanudación" in all_text and "Verificación al cierre" in all_text
             if code == "irl":
-                assert len(pdf) == 12
-                assert "ANTECEDENTES DE LA FAENA" in pdf[7].get_text().upper()
+                assert len(pdf) == 11
+                assert "ANTECEDENTES DE LA FAENA" not in all_text.upper()
                 assert "Grupo Sanguíneo" not in all_text
                 assert "Inspección del Trabajo y a la SEREMI" in all_text.replace("\n", " ")
-                assert "NORMAS GENERALES DE SEGURIDAD" in pdf[8].get_text()
+                assert "NORMAS GENERALES DE SEGURIDAD" in pdf[7].get_text()
+                assert "Plan simulado" in all_text
                 assert "FIRMA TRABAJADOR" in pdf[-1].get_text()
             for page in pdf:
                 text = page.get_text()
@@ -273,7 +274,8 @@ def test_native_ten_documents_and_batch(env, tmp_path, monkeypatch):
                 ROOT + "/drafts/" + doc["id"] + f"/pdf?expected_revision={selection['revision']}"
             )
             with fitz.open(stream=preview.content, filetype="pdf") as proof:
-                assert len(proof) == 12
+                assert len(proof) == 11
+                assert all("Antecedentes de la faena" not in page.get_text() for page in proof)
                 assert all("DPR-IRL-03" in page.get_text() for page in proof)
             irl_id, irl_content, irl_url, irl_bytes, irl_revision = (
                 doc["id"],
