@@ -1,6 +1,6 @@
 import type {Catalog,Content,Field} from "./javiera-studio-types";
 
-export type BatchDraft={id:string;code:string;revision:number;content:Content;provenance?:{format?:{role:string;activity:string}|null;reference?:{role:string}|null};status:{can_issue:boolean;is_issued?:boolean;missing_fields:string[];errors:string[];missing_blocks:number[];missing_sections?:string[];locked_fields?:string[];warnings?:string[]}};
+export type BatchDraft={id:string;code:string;revision:number;content:Content;provenance?:{format?:{role:string;activity:string}|null;reference?:{role:string}|null};status:{hds_suggestion?:string;can_issue:boolean;is_issued?:boolean;missing_fields:string[];errors:string[];missing_blocks:number[];missing_sections?:string[];locked_fields?:string[];warnings?:string[]}};
 export type BatchDossier={id:string;revision:number;site_id?:string;person_rut?:string;company_name:string;person_name:string|null;site_name:string;relationship?:string;shared?:{role?:string}};
 export type BatchItem={key:string;dossier:BatchDossier;draft:BatchDraft;label:string;role:string};
 export type Pending={id:string;field:Field;label:string;scope:string;targets:BatchItem[];value:string;error:string};
@@ -23,11 +23,13 @@ export function pendingGroups(items:BatchItem[],catalog:Catalog[]):Pending[]{
       if(d.status.locked_fields?.includes(f.key)||f.key==="role"||f.key==="event.pts_code"||f.key==="event.pts_version")continue;
       if(d.code==="pts_receipt"&&f.key==="event.pts_folio")continue; // verified choice, not free text
       const value=d.content.values[f.key]||"";
-      const scope=common.has(f.key)?"Empresa y obra":personal.test(f.key)?item.label:
+      const sharedEmergency=d.code==="irl"&&f.key==="event.emergency_plan"&&!!d.content.values["event.work_front"];
+      const scope=sharedEmergency?"Emergencias · "+d.content.values["event.work_front"]:common.has(f.key)?"Empresa y obra":personal.test(f.key)?item.label:
         prevention.has(f.key)&&item.role?"Prevención · "+item.role:item.label+" · "+d.content.title;
-      // Prevention is shared only within same role and front, and only for the
+      // Emergency plans are front-specific across roles. Other prevention is shared
+      // only within same role and front, and only for the
       // same document type. Nonempty conflicting values never merge.
-      const grouping=common.has(f.key)?"company":personal.test(f.key)?item.dossier.id:
+      const grouping=sharedEmergency?"emergency:"+normalized(d.content.values["event.work_front"]):common.has(f.key)?"company":personal.test(f.key)?item.dossier.id:
         prevention.has(f.key)&&item.role?d.code+":"+normalized(item.role)+":"+normalized(d.content.values["event.work_front"]||""):item.key;
       const id=JSON.stringify([grouping,f.key,value,errors.join(" ")]);
       const old=rows.get(id);

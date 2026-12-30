@@ -41,7 +41,7 @@ const documentHelp: Record<string, string> = {
   internal_rules_receipt: "Identifica la versión del reglamento que se entregará.",
   irl: "Confirma solo los datos pendientes de la faena.",
   pts: "Ajusta la pauta a la actividad y a los controles de esta obra.",
-  pts_receipt: "Revisa el PTS vinculado e indica quién instruye.",
+  pts_receipt: "Revisa los PTS vinculados. Quien instruye puede identificarse al firmar.",
   induction: "Indica quién imparte la inducción y los temas que se abordarán.",
 };
 
@@ -224,13 +224,13 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
       setMessage(result.changed_fields+" campos actualizados en los documentos seleccionados.");
     }catch(e){setError(errorText(e))}finally{setBusy(false)}
   };
-  const rememberDefaults=async()=>{
+  const rememberDefaults=async(saveRoleProfile=false)=>{
     if(!current||busy||dirty)return;
-    if(!window.confirm("¿Guardar los antecedentes permanentes de la empresa y del trabajador para reutilizarlos? Revisa que estén vigentes. No se guardan fechas de eventos, firmas ni entregas."))return;
+    if(!window.confirm(saveRoleProfile?"¿Guardar las condiciones de este contrato (remuneración, funciones, jornada y modalidad) como perfil de este cargo? Úsalas únicamente cuando se hayan acordado con el trabajador. No se copian fechas ni datos personales.":"¿Guardar los antecedentes permanentes de la empresa y del trabajador para reutilizarlos? Revisa que estén vigentes. No se guardan fechas de eventos, firmas ni entregas."))return;
     setBusy(true);setError("");
     try{
-      const result=await request<{saved:number}>(root+"/drafts/"+encodeURIComponent(current.id)+"/document-defaults",json("POST",{expected_revision:current.revision}));
-      setMessage(result.saved+" antecedentes reutilizables guardados.");
+      const result=await request<{saved:number}>(root+"/drafts/"+encodeURIComponent(current.id)+"/document-defaults",json("POST",{expected_revision:current.revision,save_role_profile:saveRoleProfile}));
+      setMessage(saveRoleProfile?"Perfil laboral del cargo guardado.":result.saved+" antecedentes reutilizables guardados.");
     }catch(e){setError(errorText(e))}finally{setBusy(false)}
   };
   const rememberPrevention=async()=>{
@@ -382,17 +382,17 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
   },[dossier,current?.code,issued]);
   return <div className="js-studio">
     <header className="js-top jx-top jx-workspace-header">
-      <div className="jx-workspace-brand">{step==="worker"&&showReturn&&<button type="button" className="jx-back-icon" disabled={busy} onClick={()=>{if(leave())onBack()}}><ArrowLeft size={18}/> <span>Volver</span></button>}<span className="jx-workspace-separator" aria-hidden="true"/><span className="jx-brand-mark"><FileText size={20}/></span><strong>Javiera</strong><span className="jx-workspace-label">Documentos</span></div>
+      <div className="jx-workspace-brand">{step==="worker"&&showReturn&&<button type="button" className="jx-back-icon" disabled={busy} onClick={()=>{if(leave())onBack()}}><ArrowLeft size={18}/> <span>Volver</span></button>}<span className="jx-workspace-separator" aria-hidden="true"/><span className="jx-brand-mark"><FileText size={21}/></span><div className="jx-brand-copy"><span className="jx-creator">Creado por Control Contratistas</span><div className="jx-brand-title"><strong>Javiera</strong><span className="jx-workspace-label">Documentos</span></div></div></div>
       {step==="worker"&&canIssue&&<div className="jx-workspace-actions"><JavieraHistory/>{canFormats&&<button disabled={!catalog.length} onClick={()=>setStep("formats")}><Settings2 size={17}/> <span>Configurar formatos y matrices</span></button>}</div>}
     </header>
     <div className="js-page">
     {step==="induction"?<JavieraContractorInduction siteId={companyContext?.siteId||siteId} companyContext={companyContext||undefined} canEditWorksite={canFormats} onBack={()=>setStep(companyContext?"select":"worker")}/>:step==="regulation"?<JavieraCompanyRegulation siteId={companyContext?.siteId||siteId} companyContext={companyContext||undefined} onBack={()=>setStep(companyContext?"select":"worker")}/>:step==="formats"?<JavieraStudioFormats catalog={catalog.filter(d=>d.code!=="induction")} initialCode={initialCode} allowWorksiteCreate={allowWorksiteCreate} onBack={initialView==="formats"?onBack:()=>setStep("worker")}/>:<>
       {step!=="worker"&&<nav className="jx-breadcrumb" aria-label="Ruta de generación"><button disabled={busy||batchLocked} onClick={()=>{if(leave()){setStep("worker");setCompanyContext(null);setCurrent(null);setContent(null);setDossier("");setNewDossier(false)}}}>Inicio</button><span> / </span><button disabled={busy||batchLocked||!companyContext} onClick={()=>{if(leave()){setStep("company");setCompanyContext(null);setCurrent(null);setContent(null);setDossier("");setNewDossier(false);setSelected([])}}}>Contratista</button>{companyContext&&<><span> / </span><button disabled={busy||step==="select"} onClick={()=>{if(leave()){setStep("select");setCurrent(null);setContent(null);setNewDossier(false)}}}>Documentos</button></>}{(step==="dossier"||step==="edit")&&<><span> / </span><strong>{step==="dossier"?"Datos":"Revisión"}</strong></>}</nav>}
-      <div className="js-head jx-page-head"><div><h1>{step==="worker"?(canIssue?"Generar documentos":"Documentos de JAVIERA"):step==="company"?"Seleccionar contratista":step==="select"?"Documentos del contratista":step==="dossier"?(companyOnly?"Datos de empresa":"Seleccionar trabajador"):"Revisar y generar documentos"}</h1>{step==="worker"&&<p>{canIssue?"Selecciona un contratista para comenzar. Reutilizaremos los datos disponibles en GALANT.":"Consulta los documentos emitidos"+(canFormats?" y administra los formatos autorizados.":".")}</p>}</div></div>
+      <div className={"js-head jx-page-head"+(step==="worker"&&canIssue?" jx-home-intro":"")}><div><h1>{step==="worker"?(canIssue?"Generar documentos":"Documentos de JAVIERA"):step==="company"?"Seleccionar contratista":step==="select"?"Documentos del contratista":step==="dossier"?(companyOnly?"Datos de empresa":"Seleccionar trabajador"):"Revisar y generar documentos"}</h1>{step==="worker"&&<p>{canIssue?"Selecciona un contratista. Reutilizaremos los datos disponibles en GALANT.":"Consulta los documentos emitidos"+(canFormats?" y administra los formatos autorizados.":".")}</p>}</div></div>
       {step==="worker"&&canIssue&&<>
         <div className="jx-start-grid">
-          <button className="jx-start-card" onClick={()=>start("new")}><span className="jx-start-icon"><Plus size={30}/></span><span className="jx-start-text"><strong>Nuevo contratista</strong><small>Crear una ficha y preparar sus documentos desde el primer ingreso.</small></span><ArrowRight size={21}/></button>
-          <button className="jx-start-card" onClick={()=>start("active")}><span className="jx-start-icon"><Building2 size={30}/></span><span className="jx-start-text"><strong>Contratista activo</strong><small>Buscar una empresa de la obra y reutilizar sus datos registrados.</small></span><ArrowRight size={21}/></button>
+          <button className="jx-start-card" onClick={()=>start("new")}><span className="jx-start-icon"><Plus size={30}/></span><span className="jx-start-text"><strong>Nuevo contratista</strong><small>Crear una ficha y generar documentos para el primer ingreso.</small></span><ArrowRight size={21}/></button>
+          <button className="jx-start-card jx-start-card-active" onClick={()=>start("active")}><span className="jx-start-icon"><Building2 size={30}/></span><span className="jx-start-text"><strong>Contratista activo</strong><small>Buscar una empresa de la obra y utilizar sus datos registrados.</small></span><ArrowRight size={21}/></button>
         </div>
       </>}
       {step==="worker"&&!canIssue&&<section className="js-panel"><h2>Consulta documental</h2><p>Tu cuenta puede revisar los documentos emitidos. La emisión de documentos no está habilitada.</p><div className="js-actions"><JavieraHistory/>{canFormats&&<button className="primary" disabled={!catalog.length} onClick={()=>setStep("formats")}><Settings2 size={17}/> Modificar formatos</button>}</div></section>}
@@ -472,7 +472,7 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
                 <button onClick={()=>{setPendingFilter(missing.map(f=>f.key));setOnlyMissing(v=>!v)}}>{onlyMissing?"Editar datos":"Solo pendientes"}</button>
                 {(!current.provenance.prevention_reused&&configuredDraftId!==current.id||!onlyMissing)&&
                   <button disabled={busy||fieldPaste!==null||missing.length>0||invalid} onClick={()=>void rememberPrevention()}>Guardar y reutilizar configuración</button>}
-              </div>:(current.status.reusable_count||0)>0&&<details className="js-note"><summary>Guardar datos para próximos documentos</summary><button disabled={busy||dirty} onClick={()=>void rememberDefaults()}>Guardar antecedentes</button></details>}
+              </div>:(current.status.reusable_count||0)>0&&<details className="js-note"><summary>Guardar datos para próximos documentos</summary><button disabled={busy||dirty} onClick={()=>void rememberDefaults()}>Guardar antecedentes</button>{current.code==="labor_contract"&&<button disabled={busy||dirty||!current.status.can_issue} onClick={()=>void rememberDefaults(true)}>Guardar perfil laboral del cargo</button>}</details>}
               {current.code==="pts_receipt"&&content.values["event.pts_folio"]&&<p>
                 PTS · {content.values["event.pts_title"]||content.values["event.pts_folio"]} <button onClick={()=>inspect("event.pts_folio")}>Cambiar PTS</button>
               </p>}
@@ -504,9 +504,8 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
                     }
                     return {...old,values:next};
                   })
-                }};return <label key={f.key} className={"js-form-label "+(bad?"pending":errors.length?"invalid":"")}>{f.label}{f.key==="event.pts_folio"?<select id={"studio-"+f.key} value={v} onChange={e=>changeValue(e.target.value)}>
-                <option value="">{issuedPts.length?"Seleccionar PTS emitido":"Emite primero el PTS de este expediente"}</option>
-                {v&&!issuedPts.some(pts=>pts.folio===v)&&<option value={v}>{v}</option>}
+                }};return <label key={f.key} className={"js-form-label "+(bad?"pending":errors.length?"invalid":"")}>{f.label}{f.key==="event.pts_folio"?<select id={"studio-"+f.key} multiple size={Math.min(5,Math.max(2,issuedPts.length))} value={v.split("\n").filter(Boolean)} onChange={e=>changeValue(Array.from(e.target.selectedOptions,o=>o.value).join("\n"))}>
+                {v.split("\n").filter(folio=>folio&&!issuedPts.some(pts=>pts.folio===folio)).map(folio=><option key={folio} value={folio}>{folio}</option>)}
                 {issuedPts.map(pts=><option key={pts.folio} value={pts.folio}>{pts.label}</option>)}
               </select>:f.type==="textarea"?<textarea id={"studio-"+f.key} value={v} onChange={e=>changeValue(e.target.value)}/>:f.type==="select"?<select id={"studio-"+f.key} value={v} onChange={e=>changeValue(e.target.value)}>
                 <option value="">Seleccionar</option>{Object.entries("options" in f?(f.options||{}):{}).map(([key,label])=><option key={key} value={key}>{label}</option>)}

@@ -42,14 +42,14 @@ export default function JavieraCompanyRegulation({siteId,onBack,companyContext}:
   },[site]);
   useEffect(()=>{
     let active=true;setValues({...empty(),name:companyContext?.name||"",rut:companyContext?.rut||""});setConfirmed(false);setUrl("");
-    if(!site||!contractor){setLoadingIdentity(false);return;}
+    if(!site||(!contractor&&!companyContext?.companyId)){setLoadingIdentity(false);return;}
     setLoadingIdentity(true);setError("");
-    request<Partial<InductionValues>>(endpoint+"/defaults?site_id="+encodeURIComponent(site)+"&contractor_id="+encodeURIComponent(contractor))
-      .then(data=>{if(active)setValues({name:data.name||selected?.name||"",rut:data.rut||selected?.rut||"",specialty:data.specialty||"",address:data.address||"",email:data.email||"",administrator:""})})
+    request<Partial<InductionValues>&{administrator?:string}>(endpoint+"/defaults?site_id="+encodeURIComponent(site)+"&contractor_id="+encodeURIComponent(contractor)+"&documentary_company_id="+encodeURIComponent(companyContext?.companyId||""))
+      .then(data=>{if(active)setValues({name:data.name||selected?.name||"",rut:data.rut||selected?.rut||"",specialty:data.specialty||"",address:data.address||"",email:data.email||"",administrator:data.administrator||""})})
       .catch(e=>{if(active){setValues({...empty(),name:selected?.name||"",rut:selected?.rut||""});setError(message(e))}})
       .finally(()=>{if(active)setLoadingIdentity(false)});
     return()=>{active=false};
-  },[site,contractor]); 
+  },[site,contractor,companyContext?.companyId]);
   useEffect(()=>()=>{if(url)URL.revokeObjectURL(url)},[url]);
   async function generate(){
     if(!ready||busy||loading||loadingIdentity)return;

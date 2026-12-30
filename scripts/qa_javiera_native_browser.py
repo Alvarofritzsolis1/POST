@@ -64,6 +64,19 @@ def check(browser, base, output):
     for width in (1440, 390):
         second.set_viewport_size({"width": width, "height": 844})
         second.goto(base + "/proyecto-javiera?modo=simple", wait_until="domcontentloaded")
+        expect(studio(second).get_by_text("Creado por Control Contratistas", exact=True)).to_be_visible(timeout=15000)
+        expect(studio(second).locator(".jx-home-intro")).to_be_visible()
+        expect(studio(second).locator(".jx-home-intro img, .jx-start-grid img")).to_have_count(0)
+        expect(studio(second).locator(".jx-start-card")).to_have_count(2)
+        for label in ("Nuevo contratista", "Contratista activo"):
+            action = studio(second).get_by_role("button", name=re.compile("^" + label))
+            expect(action).to_be_visible()
+            action.focus()
+            expect(action).to_be_focused()
+        # Main actions must be visible without scrolling, even at 390px.
+        assert studio(second).locator(".jx-start-grid").bounding_box()["y"] + studio(second).locator(".jx-start-grid").bounding_box()["height"] <= 844
+        assert_responsive(second, output, f"home-{width}")
+        second.screenshot(path=output / f"home-{width}.png", full_page=True)
         select_company(second, b)
         cards = studio(second).locator(".jx-document-list label")
         expect(cards).to_have_count(8, timeout=15000)
@@ -89,8 +102,11 @@ def check(browser, base, output):
     select_company(second, b, legacy=False)
     batch = studio(second).locator(".jx-batch-workspace")
     expect(batch).to_be_visible()
-    expect(batch.locator(".jx-batch-docs label").filter(has_text=re.compile("^PTS$"))).to_have_count(1)
-    expect(batch.locator(".jx-batch-docs").first.get_by_text("PTS", exact=True)).to_have_count(0)
+    expect(batch.locator(".jx-batch-docs label").filter(has_text=re.compile("^PTS.*Empresa$"))).to_have_count(1)
+    batch.get_by_role("button", name=re.compile("^Subcontratos")).click()
+    expect(batch.locator(".jx-batch-docs").get_by_text("Contrato de trabajo", exact=True)).to_be_visible()
+    batch.get_by_role("button", name=re.compile("^Prevención")).click()
+    expect(batch.locator(".jx-batch-docs").get_by_text("IRL", exact=True)).to_be_visible()
     for i in range(2):
         batch.get_by_role("button", name="Agregar", exact=True).click()
         row = batch.locator(".jx-worker-row").nth(i)

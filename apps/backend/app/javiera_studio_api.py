@@ -9,15 +9,16 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
 from .db import get_db
 from .javiera_contractor_induction_api import router as contractor_induction_router, site_document_context, configured_worksite
-from .javiera_logic import DOCUMENT_BY_CODE, field, normalize_cargo
+from .javiera_logic import DOCUMENT_BY_CODE, field, normalize_cargo, rut_valid
 from .javiera_formats import initial, integrate
 from .javiera_pts_profiles import REVISION as PTS_PROFILE_REVISION, apply_profile, technical_profile
+from .javiera_pts_activities import activity_catalog, activity_profile
 from .javiera_studio import (
     Content, PTS_RECEIPT_DERIVED, catalog, document_fields, import_reference, reference_warnings, render_draft,
     seed_content, status, studio_role, validate_design,
@@ -85,6 +86,8 @@ def snapshot(db, user, dossier, code):
                 scoped = scopes.get(site.id, {}) if isinstance(scopes, dict) else {}
                 for target, origin in {
                     "employer_phone": "phone", "employer_email": "email",
+                    "employer_address": "address", "employer_city": "city",
+                    "employer_commune": "commune",
                     "representative_name": "legal_representative",
                     "representative_rut": "legal_representative_rut",
                     "specialty": "specialty",
@@ -218,19 +221,30 @@ def eligible_pts(db, dossier, user):
 
 
 def pts_receipt_values(db, user, dossier_id, content):
-    folio = content.values.get("event.pts_folio", "").strip()
+    # New receipts may contain several UUIDs separated by newlines. Historical
+    # receipts with a single UUID keep the same fields and output.
+    folios = [v.strip() for v in content.values.get("event.pts_folio", "").splitlines() if v.strip()]
+    if not folios or len(folios) > 20 or len(set(folios)) != len(folios):
+        raise HTTPException(422, "Selecciona entre uno y veinte PTS emitidos, sin repetir.")
     dossier = db.get(JavieraLocalDossier, dossier_id)
-    match = db.execute(eligible_pts(db, dossier, user).where(
-        JavieraLocalIssue.id == folio
-    )).first() if dossier and dossier.org_id == user.org_id else None
-    issue, person_id = match if match else (None, None)
-    derived = linked_pts_fields(issue, content.values, company_scope=person_id is None)
-    if derived is None:
-        raise HTTPException(422, "Selecciona un PTS emitido para la misma empresa, obra y cargo.")
-    receipt_date = content.values.get("event.date", "")
-    if receipt_date and receipt_date < issue.snapshot["content"]["values"]["event.date"]:
-        raise HTTPException(422, "La recepción no puede ser anterior a la fecha del PTS.")
-    return derived
+    matches = dict()
+    if dossier and dossier.org_id == user.org_id:
+        matches = {issue.id: (issue, person_id) for issue, person_id in db.execute(
+            eligible_pts(db, dossier, user).where(JavieraLocalIssue.id.in_(folios)))}
+    lines = []
+    for folio in folios:
+        issue, person_id = matches.get(folio, (None, None))
+        derived = linked_pts_fields(issue, content.values, company_scope=person_id is None)
+        if derived is None:
+            raise HTTPException(422, "Selecciona PTS emitidos para la misma empresa, obra y cargo.")
+        receipt_date = content.values.get("event.date", "")
+        source = issue.snapshot["content"]["values"]
+        if receipt_date and receipt_date < source["event.date"]:
+            raise HTTPException(422, "La recepción no puede ser anterior a la fecha del PTS.")
+        if len(folios) > 1 and source.get("extra.activity"):
+            derived["event.pts_title"] = source["extra.activity"]
+        lines.append(derived)
+    return {key: "\n".join(line[key] for line in lines) for key in PTS_RECEIPT_DERIVED}
 
 
 def source_conflict(provenance, content):
@@ -242,7 +256,7 @@ def source_conflict(provenance, content):
         if source.get("role") and studio_role(source["role"]) != role:
             return "El cargo difiere de las referencias o del diseño. Crea otro borrador con el cargo correcto."
     activity = content.values.get("extra.activity", "").strip().casefold()
-    if design.get("activity") and design["activity"].strip().casefold() != activity:
+    if (design.get("activity") and design["activity"].strip().casefold() != activity) or (reference.get("activity") and reference["activity"].strip().casefold() != activity):
         return "La actividad difiere del diseño. Crea otro PTS para esa actividad."
     return None
 
@@ -314,6 +328,7 @@ class CreateDraft(BaseModel):
     activity: str = Field(default="", max_length=180)
     include_reference: bool = False
     guided: bool = False
+    use_contract_profile: bool = False
     role: str = Field(default="", max_length=160)
 
 
@@ -515,7 +530,7 @@ def get_catalog(user: User = Depends(javiera_catalog_reader), db: Session = Depe
             roles[code] = sorted(canonical)
         else:
             roles[code] = sorted(canonical | set(roles.get(code, [])))
-    return [dict(item, roles=roles.get(item["code"], [])) for item in catalog()]
+    return [dict(item, roles=roles.get(item["code"], []), **({"activities": activity_catalog()} if item["code"] == "pts" else {})) for item in catalog()]
 
 
 @router.get("/dossiers/{ident}/issued-pts")
@@ -561,38 +576,69 @@ def get_drafts(ident: str, user: User = Depends(javiera_access), db: Session = D
 def guided_document_links(db, dossier, code, values, user):
     if code not in {"pts_receipt", "transfer_addendum", "extension_addendum"}:
         return
-    source_code = "pts" if code == "pts_receipt" else "labor_contract"
     if code == "pts_receipt":
-        issues = db.execute(eligible_pts(db, dossier, user))
-    else:
-        issues = ((issue, dossier.person_id) for issue in db.scalars(select(JavieraLocalIssue).where(
-            JavieraLocalIssue.org_id == dossier.org_id, JavieraLocalIssue.dossier_id == dossier.id,
-            JavieraLocalIssue.code == source_code, private_scope(user, JavieraLocalIssue.issued_by),
-        )))
-    matches = []
-    for issue, person_id in issues:
-        source = (issue.snapshot.get("content") or {}).get("values") or {}
-        if code == "pts_receipt":
+        matches = []
+        for issue, person_id in db.execute(eligible_pts(db, dossier, user)):
+            source = (issue.snapshot.get("content") or {}).get("values") or {}
             linked = linked_pts_fields(issue, values, company_scope=person_id is None)
             if linked and source["event.date"] <= values["event.date"]:
                 matches.append({**linked, "event.pts_folio": issue.id})
-        elif all(source.get(key) and source[key] == values.get(key) for key in PERSON_IDENTITY):
-            signed_on = source.get("event.date", "")
-            if re.fullmatch(r"\d{4}-\d{2}-\d{2}", signed_on):
-                matches.append({
-                    "contract.original_ref": f"Contrato del {signed_on} · folio {issue.id}",
-                    **{key: source.get(key, "") for key in ("contract.start", "contract.end") if key in values},
-                })
+        if len(matches) == 1:
+            values.update(matches[0])
+        return
+
+    # A transfer may have a new site/dossier. Only recover from an exact
+    # employer + worker RUT in the same organization and visible archive.
+    # Neither printed documents nor an empty history prove a signed renewal.
+    employer_rut, worker_rut = values.get("employer.rut"), values.get("worker.rut")
+    if not (rut_valid(employer_rut) and rut_valid(worker_rut)):
+        return
+    query = select(JavieraLocalIssue, JavieraLocalDossier).join(
+        JavieraLocalDossier, JavieraLocalDossier.id == JavieraLocalIssue.dossier_id
+    ).join(JavieraLocalCompany, JavieraLocalCompany.id == JavieraLocalDossier.company_id
+    ).join(JavieraLocalPerson, JavieraLocalPerson.id == JavieraLocalDossier.person_id
+    ).where(
+        JavieraLocalIssue.org_id == dossier.org_id, JavieraLocalDossier.org_id == dossier.org_id,
+        JavieraLocalCompany.org_id == dossier.org_id, JavieraLocalPerson.org_id == dossier.org_id,
+        func.upper(func.replace(func.replace(func.replace(JavieraLocalCompany.rut, ".", ""), "-", ""), " ", "")) == re.sub(r"[^0-9K]", "", employer_rut.upper()),
+        func.upper(func.replace(func.replace(func.replace(JavieraLocalPerson.rut, ".", ""), "-", ""), " ", "")) == re.sub(r"[^0-9K]", "", worker_rut.upper()),
+        JavieraLocalIssue.code == "labor_contract", private_scope(user, JavieraLocalIssue.issued_by),
+    )
+    if code == "extension_addendum":
+        query = query.where(JavieraLocalDossier.site_id == dossier.site_id)
+    else:
+        query = query.where(JavieraLocalDossier.site_id != dossier.site_id)
+    matches = []
+    for issue, origin in db.execute(query):
+        source = (issue.snapshot.get("content") or {}).get("values") or {}
+        if source.get("employer.rut") != employer_rut or source.get("worker.rut") != worker_rut:
+            continue
+        signed_on = source.get("event.date", "")
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", signed_on) or signed_on > values["event.date"]:
+            continue
+        if code == "extension_addendum" and source.get("contract.kind") != "plazo_fijo":
+            continue
+        # Do not match expired contracts or silently choose among histories.
+        if source.get("contract.end") and source["contract.end"] < values["event.date"]:
+            continue
+        if code == "transfer_addendum" and not source.get("site.name"):
+            continue
+        linked = {"contract.original_ref": f"Contrato del {signed_on} · folio {issue.id}"}
+        if code == "transfer_addendum":
+            linked["contract.origin"] = " · ".join(dict.fromkeys(
+                v for v in (source.get("site.name"), source.get("extra.site_address")) if v))
+        else:
+            linked.update({key: source.get(key, "") for key in ("contract.start", "contract.end")})
+        matches.append(linked)
         if len(matches) > 1:
             return
     if matches:
-        # An old receipt may point to a different procedure. Use the unique eligible PTS only.
         for key, value in matches[0].items():
-            if code == "pts_receipt" or not values.get(key, "").strip():
+            if not values.get(key, "").strip():
                 values[key] = value
 
 
-def guided_defaults(db, dossier, code, content, user):
+def guided_defaults(db, dossier, code, content, user, *, use_contract_profile=False):
     """Reuse only stable fields. Never infer an attendance, receipt or signature."""
     today = datetime.now(ZoneInfo("America/Santiago")).date().isoformat()
     values = content.values
@@ -601,6 +647,13 @@ def guided_defaults(db, dossier, code, content, user):
     # preserved, and the existing chronological validation remains in force.
     if code == "irl" and not values.get("event.effective_start_date"):
         values["event.effective_start_date"] = today
+    if code == "sworn_declaration" and not values.get("contract.declaration_reason"):
+        # The native instrument already concerns absence of personnel.
+        # This describes the purpose only; actual period and reviewed records
+        # remain mandatory and the legal representative signs the declaration.
+        values["contract.declaration_reason"] = "Dejar constancia de la ausencia de personal en el período declarado."
+    if code == "transfer_addendum" and not values.get("contract.transfer_date"):
+        values["contract.transfer_date"] = today
     if code == "pts" and not values.get("event.pts_code"):
         # A newly assigned unique document ID is metadata, never a technical approval.
         values["event.pts_code"] = "PTS-" + uuid4().hex[:12].upper()
@@ -644,8 +697,20 @@ def guided_defaults(db, dossier, code, content, user):
                     values["event.instructor"] = instructor
     # The worksite is the broad area, not an invented floor or sector. A
     # saved specific front (or explicit dossier value) always takes precedence.
-    if code == "irl" and not values.get("event.work_front"):
+    if code in {"irl", "pts"} and not values.get("event.work_front"):
         values["event.work_front"] = values.get("site.name", "")
+    if code == "irl" and not values.get("event.emergency_plan") and values.get("event.work_front"):
+        company = db.get(JavieraLocalCompany, dossier.company_id)
+        if company and company.org_id == dossier.org_id and company.site_id == dossier.site_id:
+            profiles = (company.details or {}).get("javiera_prevention_profiles", {})
+            if isinstance(profiles, dict):
+                plans = {profile["event.emergency_plan"] for profile in profiles.values()
+                         if isinstance(profile, dict)
+                         and profile.get("event.work_front") == values["event.work_front"]
+                         and isinstance(profile.get("event.emergency_plan"), str)
+                         and profile["event.emergency_plan"].strip()}
+                if len(plans) == 1:
+                    values["event.emergency_plan"] = plans.pop()
     common = {"extra.employer_address", "extra.employer_city", "extra.employer_commune",
               "extra.employer_phone", "extra.employer_email", "extra.site_address",
               "extra.representative_name", "extra.representative_rut", "extra.representative_nationality",
@@ -662,6 +727,21 @@ def guided_defaults(db, dossier, code, content, user):
             value = known.get(key) if isinstance(known, dict) else None
             if key in values and not values[key] and isinstance(value, str) and value.strip():
                 values[key] = value
+    if code == "internal_rules_receipt" and not values.get("extra.regulation_reference"):
+        issued = db.scalars(select(JavieraLocalIssue).join(
+            JavieraLocalDossier, JavieraLocalDossier.id == JavieraLocalIssue.dossier_id
+        ).where(JavieraLocalIssue.org_id == dossier.org_id,
+                JavieraLocalDossier.org_id == dossier.org_id,
+                JavieraLocalDossier.company_id == dossier.company_id,
+                JavieraLocalDossier.site_id == dossier.site_id,
+                JavieraLocalDossier.person_id.is_(None),
+                JavieraLocalIssue.code == "company_regulation",
+                private_scope(user, JavieraLocalIssue.issued_by))).all()
+        candidates = [(item.snapshot.get("content") or {}).get("values") or {} for item in issued]
+        if len(candidates) == 1 and candidates[0].get("extra.regulation_type") and candidates[0].get("extra.regulation_reference"):
+            for key in ("extra.regulation_type", "extra.regulation_reference"):
+                if not values.get(key):
+                    values[key] = candidates[0][key]
     if dossier.person_id:
         person = db.get(JavieraLocalPerson, dossier.person_id)
         if person and person.org_id == dossier.org_id and person.company_id == dossier.company_id:
@@ -677,6 +757,13 @@ def guided_defaults(db, dossier, code, content, user):
                     value = contract.get(key) if isinstance(contract, dict) else None
                     if key in values and not values[key] and isinstance(value, str) and value.strip():
                         values[key] = value
+    if code == "labor_contract" and use_contract_profile and company:
+        profiles = (company.details or {}).get("javiera_contract_profiles", {})
+        profile = profiles.get(studio_role(values.get("role")), {}) if isinstance(profiles, dict) else {}
+        if isinstance(profile, dict):
+            for key in CONTRACT_DEFAULT_KEYS:
+                if key in values and not values[key] and isinstance(profile.get(key), str):
+                    values[key] = profile[key]
     for keys, scope_filter in ((personal, JavieraStudioDraft.dossier_id == dossier.id),
                                (common, JavieraLocalDossier.company_id == dossier.company_id)):
         pending = {k for k in keys if k in values and not values[k]}
@@ -727,6 +814,10 @@ CONTRACT_DEFAULT_KEYS = (
 class PreventionContextInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_revision: int = Field(ge=1)
+
+
+class DocumentDefaultsInput(PreventionContextInput):
+    save_role_profile: bool = False
 
 
 class BulkTarget(BaseModel):
@@ -793,7 +884,7 @@ def bulk_common(ident: str, payload: BulkCommonInput,
 
 
 @router.post("/drafts/{ident}/document-defaults")
-def save_document_defaults(ident: str, payload: PreventionContextInput,
+def save_document_defaults(ident: str, payload: DocumentDefaultsInput,
                            user: User = Depends(javiera_access), db: Session = Depends(get_db)):
     draft = owned(db, JavieraStudioDraft, ident, user)
     if draft.revision != payload.expected_revision:
@@ -816,6 +907,14 @@ def save_document_defaults(ident: str, payload: PreventionContextInput,
     if not common and not personal and not contract:
         raise HTTPException(422, "Este documento no contiene datos permanentes nuevos para reutilizar.")
     details = dict(company.details or {})
+    if payload.save_role_profile:
+        role = studio_role(values.get("role"))
+        if (draft.code != "labor_contract" or not role or not status(draft.code, content)["can_issue"]
+                or not all(key in contract for key in CONTRACT_DEFAULT_KEYS)):
+            raise HTTPException(422, "Completa y revisa el contrato antes de guardar sus condiciones como perfil del cargo.")
+        profiles = dict(details.get("javiera_contract_profiles") or {})
+        profiles[role] = contract
+        details["javiera_contract_profiles"] = profiles
     details["javiera_document_defaults"] = {**(details.get("javiera_document_defaults") or {}), **common}
     company.details = details
     if dossier.person_id and (personal or contract):
@@ -1011,24 +1110,54 @@ def create(ident: str, payload: CreateDraft, user: User = Depends(javiera_access
         else:
             content = initial(payload.code, data, payload.activity)
         if payload.guided:
-            guided_defaults(db, dossier, payload.code, content, user)
+            guided_defaults(db, dossier, payload.code, content, user,
+                            use_contract_profile=payload.use_contract_profile)
             provenance["guided"] = True
+            if payload.code == "labor_contract" and payload.use_contract_profile:
+                provenance["reference_warnings"] = [
+                    "Se solicitaron condiciones laborales guardadas del cargo. Confirma que coinciden con el acuerdo de este trabajador."
+                ]
         # JAVIERA's native workflow is self-contained: no Excel upload,
         # workbook service, LibreOffice or private file is needed to prepare drafts.
         # Keep original catalog evidence intact; user-edited designs live in the DB.
         ref = (overlay_native_catalog(db, user.org_id, payload.code, base_role, catalog_reference())
                if payload.code in {"irl", "pts"} else None)
         use_reference = payload.include_reference or payload.guided
-        profile = technical_profile(base_role) if payload.code == "pts" and use_reference else None
+        specific = activity_profile(base_role, payload.activity) if payload.code == "pts" and use_reference else None
+        profile = (specific or technical_profile(base_role)) if payload.code == "pts" and use_reference else None
         if profile and not (ref or {}).get("native_matrix_revisions"):
             apply_profile(content, profile, custom=bool(format_row))
             content = Content.model_validate(content.model_dump())
             provenance["reference"] = {
                 "role": alias, "revision": PTS_PROFILE_REVISION, "status": "REFERENCE_PENDING_REVIEW",
-                "source": "javiera_pts_por_cargo", "imported_sections": len(profile["stages"]),
+                "source": "javiera_pts_por_actividad" if specific else "javiera_pts_por_cargo", "imported_sections": len(profile["stages"]),
+                **({"activity": payload.activity, "activity_catalog_revision": "PTS-ACT-01"} if specific else {}),
             }
+            if payload.guided and specific:
+                if not format_row:
+                    content.title = "PTS — " + payload.activity
+                values = content.values
+                suggestions = {
+                    "event.work_front": values.get("site.name", ""),
+                    "event.pts_scope": profile["scope"],
+                    "event.control_references": profile["prerequisites"],
+                    "event.stop_conditions": profile["stop"],
+                    "event.work_closeout": profile["stages"][-1][-1],
+                }
+                # A proposal describes what to verify; it does not represent an
+                # approved worksite plan, actual authorization or inspection.
+                for key, value in suggestions.items():
+                    if key != "event.work_front" or not values.get(key):
+                        values[key] = value
+                if not values.get("event.emergency_plan"):
+                    values["event.emergency_plan"] = (
+                        "Antes de iniciar, confirmar con la supervisión el plan de emergencia vigente, alarma, "
+                        "ruta de evacuación, punto de encuentro y contacto del frente. No iniciar sin instrucción "
+                        "sobre estos datos. Ante una emergencia, detener la tarea, dar aviso y aplicar el plan "
+                        "de la obra; no intervenir fuera de la competencia y medios autorizados."
+                    )
             provenance["reference_warnings"] = [
-                "Pauta técnica del cargo. Define las tareas incluidas y excluidas para este frente "
+                ("Pauta técnica por actividad. Los controles son requisitos a comprobar; no acreditan autorización ni condiciones reales. " if specific else "Pauta técnica del cargo. ") + "Define las tareas incluidas y excluidas para este frente "
                 "y adapta las etapas, controles y verificaciones antes de emitir."
             ]
         elif payload.code == "irl" or (use_reference and payload.code == "pts"):

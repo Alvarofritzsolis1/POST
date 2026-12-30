@@ -1,5 +1,5 @@
 export type Field = {key:string;label:string;type:string;required?:boolean;options?:Record<string,string>};
-export type Catalog = {wording?:Record<string,string>;roles?:string[];equipment?:{common:string[];welding:string[];height:string[]};code:string;area:string;title:string;fields:Field[];required_sections?:string[]};
+export type Catalog = {wording?:Record<string,string>;roles?:string[];activities?:Record<string,string[]>;equipment?:{common:string[];welding:string[];height:string[]};code:string;area:string;title:string;fields:Field[];required_sections?:string[]};
 export type Block = {section?:string;kind:"text"|"table";title:string;text:string;rows:string[][]};
 export type Content = {style?:{family?:string|null;size?:number|null;align?:string|null;accent?:string|null};wording?:Record<string,string[]>;equipment?:string[];title:string;header:string;footer:string;values:Record<string,string>;blocks:Block[];extra_fields?:Field[]};
 export const textBlock=():Block=>({kind:"text",title:"Nuevo apartado",text:"",rows:[]});

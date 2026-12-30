@@ -244,6 +244,7 @@ def contractor_data(db, user, site, contractor):
         "email": ("email", "employer_email"),
         "phone": ("phone", "employer_phone"),
         "specialty": ("specialty", "specialty"),
+        "administrator": ("administrator", "administrator"),
     }
     values = {"name": contractor.name, "rut": contractor.rut or ""}
     for field, (key, local_key) in aliases.items():
@@ -283,10 +284,24 @@ def sources(site_id: str = "", user: User = Depends(javiera_access), db: Session
 
 
 @router.get("/defaults")
-def defaults(site_id: str, contractor_id: str, user: User = Depends(javiera_access), db: Session = Depends(get_db)):
+def defaults(site_id: str, contractor_id: str = "", documentary_company_id: str = "",
+             user: User = Depends(javiera_access), db: Session = Depends(get_db)):
     site = get_site(db, user, site_id)
-    contractor = get_contractor(db, user, site, contractor_id)
-    return contractor_data(db, user, site, contractor)
+    if contractor_id:
+        contractor = get_contractor(db, user, site, contractor_id)
+        return contractor_data(db, user, site, contractor)
+    local = db.scalar(select(JavieraLocalCompany).where(
+        JavieraLocalCompany.id == documentary_company_id, JavieraLocalCompany.org_id == user.org_id,
+        JavieraLocalCompany.site_id == site.id, JavieraLocalCompany.source_contractor_id.is_(None)))
+    if not local:
+        raise HTTPException(404, "Empresa documental no encontrada.")
+    details = as_dict(local.details)
+    known = as_dict(details.get("javiera_document_defaults"))
+    fields = {"representative_name":"representative_name", "representative_rut":"representative_rut",
+              "address":"employer_address", "email":"employer_email", "phone":"employer_phone",
+              "specialty":"specialty", "administrator":"administrator"}
+    return {"name":local.name, "rut":local.rut or "", **{key: clean(details.get(source)) or
+             clean(known.get("extra." + source)) for key, source in fields.items()}}
 
 
 class InductionInput(BaseModel):
@@ -302,6 +317,9 @@ class InductionInput(BaseModel):
     email: str = Field(min_length=3, max_length=180)
     phone: str = Field(min_length=5, max_length=35)
     specialty: str = Field(min_length=2, max_length=180)
+    # Shared defaults include this regulation-only data. Accept it for
+    # backwards-compatible round trips; the induction master remains untouched.
+    administrator: str = Field(default="", max_length=240)
     contract_start_date: date | None = None
     special_representative: Literal["same", "different", "manual"] = "manual"
     special_name: str = Field(default="", max_length=180)
@@ -394,10 +412,22 @@ def archive_company_pdf(db, user, site, company, company_id, contractor_id, code
             created = True
             path.chmod(0o600)
             target.write(raw)
+        # Stable business inputs were explicitly supplied to generate this
+        # company document. Retain the exact company/site values for next use.
+        details = dict(local.details or {})
+        for source, key in {"address":"employer_address", "email":"employer_email", "phone":"employer_phone",
+                            "specialty":"specialty", "representative_name":"representative_name",
+                            "representative_rut":"representative_rut", "administrator":"administrator"}.items():
+            if clean(company.get(source)):
+                details[key] = clean(company[source])
+        local.details = details
+        values = {"employer.name":company["name"],"employer.rut":company["rut"],"site.name":site.name}
+        if code == "company_regulation":
+            # Generated exemplar, not a claim of effective date or actual delivery.
+            values.update({"extra.regulation_type":"RIHS", "extra.regulation_reference":"Folio " + ident})
         db.add(JavieraLocalIssue(id=ident, org_id=user.org_id, dossier_id=dossier.id,
             code=code, dossier_revision=dossier.revision, template_revision=1,
-            snapshot={"source":"company-native","content":{"title":title,"values":{
-                "employer.name":company["name"],"employer.rut":company["rut"],"site.name":site.name}}},
+            snapshot={"source":"company-native","content":{"title":title,"values":values}},
             sha256=sha256(raw).hexdigest(), storage_path=str(path), issued_by=user.id))
         db.add(AuditEvent(org_id=user.org_id,user_id=user.id,action="javiera.company_pdf_issued",resource_id=ident))
         db.commit()
