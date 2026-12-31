@@ -134,7 +134,7 @@ def issue(ident: str, order: Order, user: User = Depends(javiera_access), db: Se
                 if not filename:
                     filename = document_filename(row.code, content.model_dump(), batch=len(wanted) > 1)
                 # Preserve prior PDF snapshots. The updated renderer gets a distinct folio.
-                edition = "/formatos-faena-2"
+                edition = "/formatos-faena-3-a4" if row.code == "irl" else "/formatos-faena-2"
                 uid = str(uuid5(NAMESPACE_URL, f"javiera/{user.org_id}/{key}/{revision}{edition}"))
                 previous = db.get(JavieraLocalIssue, uid)
                 if previous and previous.issued_by != user.id:

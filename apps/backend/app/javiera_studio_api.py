@@ -1162,7 +1162,7 @@ def create(ident: str, payload: CreateDraft, user: User = Depends(javiera_access
             provenance["reference"] = {
                 "role": alias, "revision": PTS_PROFILE_REVISION, "status": "REFERENCE_PENDING_REVIEW",
                 "source": "javiera_pts_por_actividad" if specific else "javiera_pts_por_cargo", "imported_sections": len(profile["stages"]),
-                **({"activity": payload.activity, "activity_catalog_revision": "PTS-ACT-01"} if specific else {}),
+                **({"activity": payload.activity, "activity_catalog_revision": "PTS-ACT-02"} if specific else {}),
             }
             if payload.guided and specific:
                 if not format_row:
@@ -1332,6 +1332,8 @@ class RegulationInput(BaseModel):
     address: str = Field(default="", max_length=240)
     email: str = Field(default="", max_length=240)
     administrator: str = Field(default="", max_length=240)
+    complaint_contact: str = Field(min_length=2, max_length=120)
+    other_measures: str = Field(min_length=2, max_length=60)
     fewer_than_ten: bool = False
 
 
@@ -1345,7 +1347,8 @@ def regulation_defaults(db, user, ident):
     return {"name": company.name, "rut": company.rut or "",
             "specialty": extra.get("specialty") or "", "address": extra.get("employer_address") or "",
             "email": extra.get("employer_email") or "",
-            "administrator": (company.details or {}).get("risk_administrator") or ""}
+            "administrator": (company.details or {}).get("administrator") or (company.details or {}).get("risk_administrator") or "",
+            "complaint_contact": (company.details or {}).get("complaint_contact") or ""}
 
 
 @router.get("/dossiers/{ident}/regulation")
@@ -1358,13 +1361,13 @@ def regulation_pdf(ident: str, payload: RegulationInput, user: User = Depends(ja
                    db: Session = Depends(get_db)):
     from .javiera_regulation import render_regulation
     data = regulation_defaults(db, user, ident)
-    for key in ("specialty", "address", "email", "administrator"):
+    for key in ("specialty", "address", "email", "administrator", "other_measures", "complaint_contact"):
         if getattr(payload, key).strip():
             data[key] = getattr(payload, key).strip()
     try:
         raw = render_regulation(data, fewer_than_ten=payload.fewer_than_ten)
-    except ValueError:
-        raise HTTPException(422, "Confirma que la empresa tiene menos de diez trabajadores y revisa los datos de portada.") from None
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
     return Response(raw, media_type="application/pdf", headers={
         "Cache-Control": "no-store", "Content-Disposition": inline_disposition(document_filename("", {"title": "Reglamento interno", "values": {"employer.name": data["name"]}}), "attachment")})
 

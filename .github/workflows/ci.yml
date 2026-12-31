@@ -372,6 +372,17 @@ jobs:
           name: galant-pdf-a4-independiente
           path: ${{ runner.temp }}/javiera-pdf-independiente
           if-no-files-found: warn
+      - name: QA JAVIERA — catálogo maestro de 64 PDF sintéticos
+        run: |
+          PYTHONPATH=. python ../../scripts/qa_javiera_master_catalog.py "$RUNNER_TEMP/javiera-master-catalog"
+          JAVIERA_QA_CATALOG_DIR="$RUNNER_TEMP/javiera-master-catalog" python -m pytest -q tests/test_javiera_v166.py::test_print_complete_master_sample_catalog
+      - name: Guardar catálogo maestro sintético para revisión visual
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: javiera-master-catalog-synthetic
+          path: ${{ runner.temp }}/javiera-master-catalog
+          if-no-files-found: warn
   frontend:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -824,7 +835,9 @@ jobs:
         run: |
           set -Eeuo pipefail
           export GALANT_JAVIERA_QA_PASSWORD="$QA_SMOKE_PASSWORD"
-          python3 scripts/qa_javiera_native_browser.py --url http://127.0.0.1:18612 --output "$RUNNER_TEMP/javiera-native"
+          export GALANT_JAVIERA_QA_VISIBLE=1
+          command -v xvfb-run
+          xvfb-run -a python3 scripts/qa_javiera_native_browser.py --url http://127.0.0.1:18612 --output "$RUNNER_TEMP/javiera-native"
       - name: QA Configuración unificada — navegación, documentos y permisos (Chromium)
         if: ${{ !cancelled() && (success() || steps.javiera_studio_qa.outcome == 'failure' || steps.javiera_native_qa.outcome == 'failure') }}
         env:

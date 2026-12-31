@@ -598,6 +598,8 @@ def render(content, folio):
             {"title": content.title, "subject": "DPR-IRL-03 · Versión 9.1"}
         )
         doc.subset_fonts()
+        from .javiera_paper import normalize_letter_pages
+        normalize_letter_pages(doc)
         raw = doc.tobytes(garbage=4, deflate=True)
     verify_irl_print_layout(raw)
     return raw

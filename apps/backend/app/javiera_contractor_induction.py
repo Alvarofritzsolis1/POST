@@ -459,4 +459,6 @@ def render_contractor_induction(company, site_name, site_address, today: date, *
         manual_roots=" ".join(f"{xref} 0 R" for xref in roots if names[xref] not in automated)
         doc.xref_set_key(doc.pdf_catalog(),"AcroForm/Fields",f"[{manual_roots}]")
         doc.xref_set_key(doc.pdf_catalog(),"AcroForm/NeedAppearances","false")
+        from .javiera_paper import normalize_letter_pages
+        normalize_letter_pages(doc)
         return doc.tobytes(garbage=3,deflate=True)

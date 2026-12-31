@@ -47,6 +47,7 @@ def test_new_and_registered_induction(env):
     assert registered.headers["content-type"].startswith("application/pdf")
     with fitz.open(stream=registered.content, filetype="pdf") as doc:
         assert len(doc) == 13
+        assert all(abs(p.rect.width-595.28)<1 and abs(p.rect.height-841.89)<1 for p in doc)
         values = {w.field_name: w.field_value or "" for w in doc[0].widgets()}
         today = datetime.now(ZoneInfo("America/Santiago")).strftime("%d-%m-%Y")
         assert "Empresa de prueba" in doc[0].get_text()
@@ -278,12 +279,13 @@ def test_full_regulation_from_contractor_without_worker(env):
     payload = {"site_id": site, "contractor_id": contractor_id,
                "name": "Empresa QA Reglamento", "rut": "12.345.678-5",
                "specialty": "Carpintería", "address": "Calle Modelo 123",
-               "email": "qa@example.cl", "administrator": "Organismo QA",
-               "fewer_than_ten": True}
+               "email": "qa@example.cl", "administrator": "Organismo QA", "complaint_contact":"Persona designada QA",
+               "other_measures":"Canal confidencial QA", "fewer_than_ten": True}
     route = ROOT + "/regulation/pdf"
     assert client.post(route, headers=headers, json={**payload, "fewer_than_ten":False}).status_code == 422
     assert client.post(route, headers=headers, json={**payload, "name":"Otra empresa"}).status_code == 409
     assert client.post(route, headers=headers, json={**payload, "site_id":"no-existe"}).status_code == 404
+    assert client.post(route, headers=headers, json={**payload, "complaint_contact":""}).status_code == 422
     response = client.post(route, headers=headers, json=payload)
     assert response.status_code == 200, response.text[:500]
     from urllib.parse import unquote
@@ -292,6 +294,8 @@ def test_full_regulation_from_contractor_without_worker(env):
         assert len(doc)==109
         assert all(payload["name"] in p.get_text() for p in doc)
         assert payload["administrator"] in doc[0].get_text()
+        assert doc[71].get_text().count(payload["complaint_contact"]) == 2
+        assert all(abs(p.rect.width-595.28)<1 and abs(p.rect.height-841.89)<1 for p in doc)
     response = client.post(route, headers=headers, json={**payload, "contractor_id":None})
     assert response.status_code==200
 
@@ -315,7 +319,7 @@ def test_explicit_company_documents_are_archived_and_immutable(env):
         client.post(ROOT+"/pdf",headers=headers,json={**common,"representative_name":"Juan Pérez",
                     "representative_rut":"11111111-1","phone":"+56 9 1234 5678"}),
         client.post(ROOT+"/regulation/pdf",headers=headers,json={**common,
-                    "administrator":"Organismo QA","fewer_than_ten":True}),
+                    "administrator":"Organismo QA","complaint_contact":"Persona designada QA","other_measures":"Canal confidencial QA","fewer_than_ten":True}),
     ]
     for response in generated:
         assert response.status_code==200,response.text[:500]
@@ -330,6 +334,7 @@ def test_explicit_company_documents_are_archived_and_immutable(env):
     defaults = client.get(ROOT+"/defaults", headers=headers, params={"site_id":site,"documentary_company_id":company_id})
     assert defaults.status_code == 200, defaults.text
     assert defaults.json()["administrator"] == "Organismo QA"
+    assert defaults.json()["complaint_contact"] == "Persona designada QA"
     assert defaults.json()["representative_name"] == "Juan Pérez"
     person = client.post("/api/v1/javiera/v166/people", headers=headers, json={
         "company_id":company_id,"origin":"new","name":"Persona de prueba","rut":"11111111-1"})
@@ -346,6 +351,6 @@ def test_explicit_company_documents_are_archived_and_immutable(env):
     assert values["extra.regulation_reference"] == "Folio " + generated[1].headers["X-Javiera-Issue-Id"]
     assert not values["extra.regulation_effective_date"]  # do not invent a validity date
     assert client.post(ROOT+"/regulation/pdf",headers=headers,json={**common,
-        "name":"Otra empresa","administrator":"Organismo QA","fewer_than_ten":True}).status_code==409
+        "name":"Otra empresa","administrator":"Organismo QA","complaint_contact":"Persona designada QA","other_measures":"Canal confidencial QA","fewer_than_ten":True}).status_code==409
     login(client,"outside@example.cl")
     assert client.get("/api/v1/javiera/v166/issues/"+generated[0].headers["X-Javiera-Issue-Id"]+"/pdf").status_code==404
