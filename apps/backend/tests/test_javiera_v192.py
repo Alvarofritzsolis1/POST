@@ -307,7 +307,19 @@ def test_incomplete_preventive_matrices_cannot_be_approved():
     from fastapi import HTTPException
     from app.javiera_api import _check_preventive_matrix_before_approval
 
-    pts=SimpleNamespace(kind="PTS",source="GALANT 19.2 XLSX",sections=["Procedimiento"]*17)
+    from app.javiera_preventive_audit import task_proposal
+
+    # El formato anterior aceptaba 17 cadenas iguales; una matriz repetida
+    # no constituye un procedimiento diferenciado. Usar contenido de prueba
+    # completo y comprobar que el control nuevo rechaza el relleno.
+    pts=SimpleNamespace(kind="PTS",cargo="CARPINTERO",source="GALANT 19.2 XLSX",
+                        sections=["Procedimiento"]*17)
+    with pytest.raises(HTTPException) as exc:
+        _check_preventive_matrix_before_approval(pts)
+    assert exc.value.status_code==422
+    assert "duplicados" in exc.value.detail
+
+    pts.sections=list(task_proposal("CARPINTERO", "PTS")["sections"])
     _check_preventive_matrix_before_approval(pts)
     pts.sections[4]=""
     with pytest.raises(HTTPException) as exc:
@@ -316,7 +328,7 @@ def test_incomplete_preventive_matrices_cannot_be_approved():
 
     valid=("Tarea: Trabajo en altura\nPeligro: Desnivel\n"
            "Riesgo: Caída\nMedidas: Protección colectiva")
-    irl=SimpleNamespace(kind="IRL",source="GALANT 19.2 XLSX",sections=[valid])
+    irl=SimpleNamespace(kind="IRL",cargo="CARPINTERO",source="GALANT 19.2 XLSX",sections=[valid])
     _check_preventive_matrix_before_approval(irl)
     irl.sections=["Tarea: Trabajo en altura\nPeligro: \nRiesgo: Caída\nMedidas: Protección"]
     with pytest.raises(HTTPException) as exc:
