@@ -779,17 +779,19 @@ def main():
             today=datetime.now(ZoneInfo("America/Santiago")).date().isoformat()
             assert auto["event.date"]==today and not auto["event.effective_start_date"] and auto["event.work_front"]==site["name"]
             assert not auto["event.risk_matrix"] and not auto["event.instructor"]
+            assert not initial_irl["status"]["can_issue"] and any(e.startswith("event.hds_reference:") for e in initial_irl["status"]["errors"])
             initial_irl["content"]["values"].update({
                 "event.instructor":"Responsable QA, supervisión",
                 "event.risk_matrix":"MIPER sintética QA rev. 1",
                 "event.preventive_program":"Programa sintético QA rev. 1",
                 "event.emergency_plan":"Plan sintético QA, alarma A, ruta A, punto de encuentro A, contacto QA",
-                "event.hds_reference":"No aplica: ausencia confirmada para tareas sintéticas QA"})
+                "event.hds_reference":f"Acta: QA-SIN-PRODUCTOS | Responsable: QA sintética | Fecha: {today} | Frente: {auto['event.work_front']}"})
             for block in initial_irl["content"]["blocks"]:
                 if block["section"]=="Productos, sustancias y fichas de seguridad":
                     block["text"]="Sin productos ni sustancias aplicables: confirmado para tareas sintéticas QA."
             initial_saved=call(context,base,STUDIO+"/drafts/"+initial_irl["id"],"PUT",{
                 "expected_revision":initial_irl["revision"],"content":initial_irl["content"]})
+            assert initial_saved["status"]["can_issue"], initial_saved["status"]
             call(context,base,STUDIO+"/drafts/"+initial_irl["id"]+"/prevention-context","POST",{"expected_revision":initial_saved["revision"]})
 
             # Real browser: new worker, same company/site/role, no repeated preventive fields.
@@ -852,6 +854,7 @@ def main():
 
 if __name__ == "__main__":
     main()
+
 
 
 

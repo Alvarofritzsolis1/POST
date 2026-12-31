@@ -343,6 +343,12 @@ def serialize(row):
                 from .javiera_irl_role_drafts import proposal_for
                 baseline = proposal_for(studio_role(content.values.get("role", "")))
                 expected = row.provenance.get("technical_draft_row_count") or (len(baseline["sections"]) if baseline else expected)
+            required_tasks = row.provenance.get("technical_draft_required_tasks", [])
+            if required_tasks:
+                from .javiera_irl_coverage import missing_coverage_tasks
+                missing = missing_coverage_tasks(required_tasks, rows)
+                if missing:
+                    result["errors"].append("Cobertura IRL incompleta: faltan tareas o condiciones de revisión de la propuesta: " + "; ".join(missing) + ". Conservar los rótulos de cobertura y adecuar las medidas o justificar la no exposición según MIPER del frente.")
             if len(rows) < expected:
                 result["errors"].append(f"La matriz debe conservar al menos las {expected} filas de referencia del cargo; revisar alcance y controles antes de emitir.")
     conflict = source_conflict(row.provenance, content)
@@ -1292,6 +1298,8 @@ def create(ident: str, payload: CreateDraft, user: User = Depends(javiera_access
                         content.blocks.remove(table)
                     provenance["technical_draft_revision"] = proposal["revision"]
                     provenance["technical_draft_row_count"] = len(proposal["sections"])
+                    provenance["technical_draft_required_tasks"] = proposal["required_tasks"]
+                    provenance["technical_draft_activity_coverage"] = proposal["activity_coverage"]
                     provenance["reference_warnings"].append(
                         "IRL diferenciado por oficio; conserva trazabilidad del catálogo histórico. Propuesta técnica: confirmar tareas, MIPER, condiciones y HDS reales antes de emitir."
                     )

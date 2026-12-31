@@ -2,6 +2,8 @@
 import argparse
 import os
 import re
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from copy import deepcopy
 from pathlib import Path
 from urllib.parse import urlparse
@@ -12,7 +14,7 @@ import fitz
 
 from playwright.sync_api import expect, sync_playwright
 
-from qa_javiera_studio_browser import STUDIO, call, seed, studio, select_company, rut
+from qa_javiera_studio_browser import STUDIO, LEGACY, call, seed, studio, select_company, rut
 
 
 def login(browser, base, email):
@@ -101,6 +103,36 @@ def check(browser, base, output):
         expect(second.locator(".js-role-grid label")).to_have_count(25)
         expect(second.locator(".js-role-grid label").filter(has_text=re.compile("^CARPINTERO$"))).to_be_visible()
         assert second.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    # Review the new-role gate before issuing the batch. The isolated QA tasks
+    # are dry mechanical assembly, not chemical use; the acta is synthetic.
+    # Store independent, evidenced context per role and front.
+    for role in ("HOJALATERO", "CARPINTERO"):
+        qa_person = call(second.context, base, LEGACY+"/people", "POST", {
+            "company_id": b["company_id"], "origin": "new",
+            "name": "QA CONTEXTO "+role+" "+uuid4().hex[:6],
+            "rut": rut(24000000+int(uuid4().hex[:5],16))})
+        record = call(second.context, base, LEGACY+"/dossiers", "POST", {
+            "site_id": b["site"], "company_id": b["company_id"], "person_id": qa_person["id"],
+            "relationship": "contractor", "selected_codes": ["irl"], "shared": {"role": role}, "document_data": {}})
+        prepared = call(second.context, base, STUDIO+"/dossiers/"+record["id"]+"/drafts", "POST", {"code":"irl", "guided":True})
+        assert not prepared["status"]["can_issue"], prepared["status"]
+        assert any(e.startswith("event.hds_reference:") for e in prepared["status"]["errors"])
+        values = prepared["content"]["values"]
+        today = datetime.now(ZoneInfo("America/Santiago")).date().isoformat()
+        values.update({
+            "event.instructor":"QA sintética", "event.risk_matrix":"MIPER QA sintética",
+            "event.preventive_program":"Programa QA sintético",
+            "event.emergency_plan":"Alarma QA, ruta QA, punto de encuentro QA y responsable QA.",
+            "event.hds_reference":f"Acta: QA-{role} | Responsable: QA sintética | Fecha: {today} | Frente: {values['event.work_front']}"})
+        for block in prepared["content"]["blocks"]:
+            if block["section"]=="Productos, sustancias y fichas de seguridad":
+                block["text"]="Sin productos ni sustancias aplicables: tarea seca y mecánica de prueba sintética aislada."
+        saved_context=call(second.context, base, STUDIO+"/drafts/"+prepared["id"], "PUT", {
+            "expected_revision":prepared["revision"], "content":prepared["content"]})
+        assert saved_context["status"]["can_issue"], saved_context["status"]
+        call(second.context, base, STUDIO+"/drafts/"+prepared["id"]+"/prevention-context", "POST", {
+            "expected_revision":saved_context["revision"]})
+
     # Default workspace: multi-person × multi-document; no old dossier wizard.
     second.set_viewport_size({"width": 1440, "height": 844})
     second.goto(base + "/proyecto-javiera", wait_until="domcontentloaded")
@@ -147,7 +179,8 @@ def check(browser, base, output):
     expect(batch.get_by_text("8 listos", exact=True)).to_be_visible()
     batch.locator(".jx-batch-status > div").filter(has=second.get_by_text("IRL", exact=True)).first.get_by_role("button", name="Ver", exact=True).click()
     expect(studio(second).get_by_role("button", name="Generar y emitir PDF")).to_be_enabled()
-    for label in ("Plan de emergencia", "Productos y HDS", "MIPER de la faena", "Programa preventivo", "Inicio efectivo"):
+    expect(studio(second).get_by_label(re.compile("Referencias de HDS por producto", re.I))).to_be_visible()
+    for label in ("Plan de emergencia", "MIPER de la faena", "Programa preventivo", "Inicio efectivo"):
         expect(studio(second).get_by_label(re.compile(label, re.I))).to_have_count(0)
     expect(studio(second).get_by_role("button", name="Confirmar que no aplica")).to_have_count(0)
     studio(second).get_by_role("button", name="Volver al lote").click()
@@ -336,6 +369,7 @@ if __name__ == "__main__":
         browser = pw.chromium.launch(**launch)
         check(browser, args.url.rstrip("/"), args.output)
         browser.close()
+
 
 
 

@@ -58,12 +58,12 @@ def test_source_irl_incomplete_carpintero_must_remain_unapproved():
     assert not row["riesgo"] and not row["medidas"]
     irl = next(r for r in reference_matrices_for_kind("IRL") if r["cargo"] == "CARPINTERO")
     assert len(irl["sections"]) == 13
-    new_draft = SimpleNamespace(kind="IRL", source="Editor visual GALANT 19.4",
+    new_draft = SimpleNamespace(kind="IRL", cargo="CARPINTERO", source="Editor visual GALANT 19.4",
                                 sections=irl["sections"])
     with pytest.raises(HTTPException) as exc:
         _check_preventive_matrix_before_approval(new_draft)
     assert exc.value.status_code == 422
-    assert "Riesgo" in exc.value.detail
+    assert "riesgo" in exc.value.detail.casefold()
 
 
 def test_source_matrices_are_displayed_by_type_and_do_not_require_upload(env):
@@ -137,3 +137,4 @@ def test_v194_role_resolves_identical_sources_without_auto_approval(env):
         assert perfil["requires_disambiguation"] is False
         assert perfil["identical_reference_variants"] is True
         assert len(perfil["sections"]) == 1
+

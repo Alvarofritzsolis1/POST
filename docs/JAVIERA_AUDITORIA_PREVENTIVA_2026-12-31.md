@@ -118,3 +118,48 @@ nueva, sin despliegue. No declarar 100% por cobertura de catálogo.
   revisión profesional de HDS reales o aprobación de cada página a escala
   natural. La CI completa y la auditoría operativa siguen siendo condiciones
   de liberación. Sin fusión ni despliegue.
+
+## Tercera revisión — cobertura IRL, no cuota de filas
+
+- Se reemplazan las tres filas genéricas transversales por diez condiciones
+  diferenciadas: circulación, vehículos cuando exista exposición, interferencias
+  con otras partidas, manejo manual, exigencia biomecánica, factores psicosociales,
+  violencia/acoso, temperatura cuando exista exposición, incendio/evacuación y sismo.
+  No se convierten estas condiciones en labores nuevas del oficio. Se mantienen
+  controles UV condicionados y las filas específicas anteriores.
+- Un control de exposición adicional por oficio, con criterio de verificación:
+  ruido, adhesivos inflamables, vidrio roto, aporte de caudal, servicios ocultos,
+  corte húmedo, arco eléctrico, proyección de acero, caída de herramientas,
+  presión, vapores, contacto alcalino, izaje, caída de altura, vibración y otras
+  exposiciones identificadas. Confirmar aplicabilidad en MIPER y frente real.
+- 473 filas de catálogo para 25 IRL: 4 con 18 filas, 20 con 19 y 1 con 21;
+  promedio 18,92. No se fuerza una cifra uniforme ni se usan repeticiones como
+  indicador de exhaustividad. Con los cuatro riesgos por página del diseño A4,
+  24 PDF previstos de 12 páginas y uno de 13, promedio 12,04 antes de variantes
+  reales de sustancias y edición. Se mantienen los bloques de sustancias/HDS.
+- Cruce explícito de las 53 actividades PTS con las tareas preventivas de cada
+  oficio, mostrado en la propuesta editable. Todo rótulo de riesgo propio tiene
+  enlace a una o más actividades y se comprueba la cobertura de todas las filas
+  del oficio y de las condiciones comunes en nuevas IRL guiadas. La sustitución
+  de una fila por otra con igual recuento no satisface esa comprobación. La
+  trazabilidad no verifica que el texto editado sea suficiente, ni que exista
+  exposición, ni que el control se haya instalado; revisar in situ. Preservar
+  rótulos y documentar la no exposición según MIPER, no borrar sin revisión.
+- El artículo 7 del DS 44 exige considerar los riesgos reales y factores
+  ergonómicos, psicosociales, violencia/acoso y vigilancia ocupacional; el
+  artículo 15 exige instruir en los riesgos, controles y procedimientos conforme
+  a la matriz de riesgos y programa, y en las sustancias reales. Una cobertura
+  del 100 % de las actividades del catálogo NO acredita el 100 % de una obra.
+- No se fusiona/publica ni cambia la versión. Faltan evidencias reales de MIPER,
+  inventario HDS y condiciones de frente, además de controles de liberación.
+- Resultado local de la tercera revisión: 13/13 pruebas de auditoría, 25/25
+  IRL (301 páginas A4 con datos sintéticos) y 53/53 PTS renderizados. La prueba
+  de integridad de cobertura detecta sustitución de una tarea incluso si el
+  recuento se mantiene. Los 473 registros contienen 213 firmas distintas; las
+  260 instancias adicionales son condiciones comunes (240) y UV (20). No
+  representan nuevos peligros únicos ni se contabilizan como cobertura real.
+- La CI del candidato anterior reveló un fixture de matriz sin cargo y dos
+  escenarios Chromium que esperaban emitir IRL sin evidencia química válida.
+  Se corrigen los datos sintéticos de los escenarios y se conserva el rechazo
+  previo a disponer de acta o HDS; los PDF originales y controles de emisión
+  no se relajan para pasar pruebas. Esperar nueva CI. Sin liberación.

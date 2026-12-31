@@ -5,7 +5,7 @@ controles. Contrastar con las 53 actividades PTS, IPER de la faena, equipo
 real y HDS. No se agregan tareas opcionales a modo de obligación; seleccionar
 y adaptar solamente las efectivamente realizadas antes de aprobar.
 """
-REVISION = "IRL-CARGO-DRAFT-02"
+REVISION = "IRL-CARGO-DRAFT-03"
 BASIS = (
     "DS 44 arts. 7, 9 y 15: https://www.bcn.cl/leychile/navegar?idNorma=1205298",
     "DS 594: https://www.bcn.cl/leychile/navegar?idNorma=167766",
@@ -194,19 +194,12 @@ ROLE_ROWS = {
     ),
 }
 
-# Riesgos comunes legítimos: conservar separados y confirmar exposición real.
-COMMON_REVIEW_ROWS = (
-    ("Circular y coordinar con otras partidas", "Desniveles, materiales, interferencias y tránsito concurrente según el frente", "Caídas, golpes y exposición a trabajos de terceros", "Inspeccionar vías y coordinar segregación y simultaneidad; adaptar medidas al lugar."),
-    ("Organizar jornada y manipulación de cargas", "Exigencia física, repetición, tiempo y organización de tareas", "Sobrecarga musculoesquelética y riesgos psicosociales", "Evaluar factores ergonómicos y psicosociales, planificar ayudas y pausas y comunicar condiciones; respetar límites y factores agravantes de manejo manual."),
-    ("Interrumpir y responder ante emergencia", "Incendio, sismo u otra emergencia identificada en el plan de obra", "Lesiones por exposición o evacuación insegura", "Confirmar alarma, rutas, punto de encuentro y responsables; detener actividad y aplicar plan vigente sin improvisar rescates.")
-)
-
-
+from .javiera_irl_coverage import COMMON_REVIEW_ROWS, activity_coverage
 from .javiera_role_identity import role_key
-from .javiera_role_risk_details import DETAILS, OUTDOOR, UV_ROW
+from .javiera_role_risk_details import DETAILS, OUTDOOR, UV_ROW, EXPOSURE_GAPS
 
 def occupation_rows(role):
-    return ROLE_ROWS[role] + DETAILS[role] + ((UV_ROW,) if role in OUTDOOR else ())
+    return ROLE_ROWS[role] + DETAILS[role] + (EXPOSURE_GAPS[role],) + ((UV_ROW,) if role in OUTDOOR else ())
 
 
 def proposal_for(cargo: str) -> dict | None:
@@ -217,8 +210,10 @@ def proposal_for(cargo: str) -> dict | None:
     return {"revision": REVISION, "status": "draft_requires_site_validation",
             "role": role, "basis": list(BASIS),
             "shared_control_count": len(COMMON_REVIEW_ROWS) + int(role in OUTDOOR),
+            "activity_coverage": activity_coverage(role, ROLE_ROWS[role] + DETAILS[role] + (EXPOSURE_GAPS[role],)),
+            "required_tasks": [row[0] for row in rows],
             "sections": ["\n".join(f"{label}: {value}" for label, value in
                           zip(("Tarea", "Peligro", "Riesgo", "Medidas"), row)) for row in rows],
-            "requirements": ["Contrastar tareas y exclusiones con el PTS y la MIPER de obra.",
+            "requirements": ["Contrastar cada actividad vinculada, los riesgos transversales y las exclusiones con el PTS y la MIPER de obra. Las condiciones no aplicables deben justificarse con la evaluación del frente.",
                              "Verificar equipos, controles efectivos, emergencias y sustancias/HDS reales.",
                              "No aprobar por el solo hecho de cargar esta propuesta."]}

@@ -27,6 +27,27 @@ class PreventiveAuditTests(unittest.TestCase):
                     self.assertEqual(matrix_issues(kind, role, proposal["sections"]), [])
             self.assertIsNone(task_proposal(role, "SUSTANCIAS"))
 
+    def test_irl_coverage_crosswalk_and_task_integrity(self):
+        from app.javiera_irl_coverage import missing_coverage_tasks
+        from app.javiera_role_risk_details import DETAILS, EXPOSURE_GAPS
+        activity_count = 0
+        self.assertEqual(set(EXPOSURE_GAPS), set(ROLE_ROWS))
+        for role, base in ROLE_ROWS.items():
+            proposal = proposal_for(role)
+            rows = [parse_risk(section) for section in proposal["sections"]]
+            coverage = proposal["activity_coverage"]
+            self.assertEqual([item["activity"] for item in coverage], activity_catalog()[role])
+            self.assertEqual({task for item in coverage for task in item["tasks"]},
+                             {row[0] for row in base + DETAILS[role] + (EXPOSURE_GAPS[role],)})
+            self.assertEqual(len(set(proposal["required_tasks"])), len(rows))
+            self.assertEqual(missing_coverage_tasks(proposal["required_tasks"], rows), [])
+            self.assertEqual(missing_coverage_tasks(proposal["required_tasks"], list(reversed(rows))), [])
+            mutated = list(rows)
+            mutated[0] = ("Tarea no vinculada", *mutated[0][1:])
+            self.assertEqual(missing_coverage_tasks(proposal["required_tasks"], mutated), [rows[0][0]])
+            activity_count += len(coverage)
+        self.assertEqual(activity_count, 53)
+
     def test_activity_checks_complete_and_distinct(self):
         names = [name for names in ACTIVITY_NAMES.values() for name in names]
         self.assertEqual(len(names), 53)
