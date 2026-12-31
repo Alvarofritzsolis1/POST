@@ -875,7 +875,7 @@ def _record_fields(code, values, labels):
     return parts
 
 
-def _render_draft(code: str, content: Content, *, folio: str, fresh_tables: bool) -> bytes:
+def _render_draft(code: str, content: Content, *, folio: str, fresh_tables: bool, closeout_page: bool = False) -> bytes:
     if _date_errors(code, content):
         raise ValueError("Corrige las fechas y los períodos antes de imprimir.")
     instrument = code in INSTRUMENTS
@@ -901,8 +901,6 @@ def _render_draft(code: str, content: Content, *, folio: str, fresh_tables: bool
                 val = _safe(fragment, 27) if value else '<span class="missing">Por completar</span>'
                 parts.append('<tr><th>' + _safe(extra.label, 20) + '</th><td>' + val + '</td></tr>')
         parts.append('</table>')
-    has_pts_stages = code == "pts" and any(block.section.startswith("pts-etapa-") for block in content.blocks)
-    pts_page_sections = {SECTIONS["pts"][2], SECTIONS["pts"][4], "pts-respuesta-referencia"}
     for block in content.blocks:
         if (code == "pts" and block.section.startswith("pts-etapa-") and block.kind == "text"
                 and 0 < len(block.text) <= 1350):
@@ -914,7 +912,6 @@ def _render_draft(code: str, content: Content, *, folio: str, fresh_tables: bool
                          + "<br/>".join(lines) + "</td></tr></table>")
             continue
         separate = ((fresh_tables or len(block.rows) > 5) and block.kind == "table"
-                    or has_pts_stages and block.section in pts_page_sections
                     or code == "irl" and block.section in {"Productos, sustancias y fichas de seguridad", "Información de emergencia"}
                     and any(len(b.rows) > 5 for b in content.blocks))
         page_break = ' style="page-break-before:always"' if separate else ""
@@ -931,6 +928,8 @@ def _render_draft(code: str, content: Content, *, folio: str, fresh_tables: bool
             parts.extend(_table_parts(block.rows))
     if code == "pts":
         for key in PTS_OPERATION_FIELDS:
+            if closeout_page and key == PTS_OPERATION_FIELDS[0]:
+                parts.append('<div style="page-break-before:always"></div>')
             title = _safe(labels[key])
             if len(values.get(key, "")) <= 380:
                 parts.append('<table class="operational"><tr><td><b>' + title + '</b><br/>'
@@ -942,7 +941,12 @@ def _render_draft(code: str, content: Content, *, folio: str, fresh_tables: bool
     if content.footer.strip():
         parts.append('<p class="document-footer">'+_safe(content.footer)+'</p>')
     body = '<body class="formal-contract">' if instrument else "<body>"
-    modern = ("p {margin:1pt 0 3pt;} h2 {margin:7pt 0 3pt;}" if code == "pts" else "" if code in {"irl", "induction"} else PROFESSIONAL_CSS)
+    modern = (PROFESSIONAL_CSS + (
+        "body {line-height:1.23;} p {margin:1pt 0 3pt;} h2 {margin:5pt 0 3pt;}"
+        "table {margin:2pt 0 4pt;} .compact td {padding:4pt 6pt;} "
+        ".pts-stage td {padding:5pt 7pt;} .operational td {padding:4pt 6pt;} "
+        ".document-header {margin-bottom:6pt;padding-bottom:5pt;}"
+    ) if code == "pts" else "" if code in {"irl", "induction"} else PROFESSIONAL_CSS)
     story = fitz.Story(html="<html>"+body+"".join(parts)+"</body></html>", user_css=PDF_CSS + modern + content.style.css())
     a4 = fitz.paper_rect("a4")
     margin = 54 if instrument else 48
@@ -971,7 +975,11 @@ def _render_draft(code: str, content: Content, *, folio: str, fresh_tables: bool
                 raise _PdfParityError("El PDF perdería contenido. Revisa la tabla y los caracteres especiales.")
             ink = (.18, .18, .18)
             last = pdf[-1]
-            y = max((b[3] for b in last.get_text("blocks")), default=80) + 34
+            y = max((b[3] for b in last.get_text("blocks")), default=80) + (23 if code == "pts" else 34)
+            if y > a4.height - 99 and code == "pts" and not closeout_page:
+                # Keep the verification and signature on the same page rather
+                # than creating a mostly blank signing sheet.
+                return _render_draft(code, content, folio=folio, fresh_tables=fresh_tables, closeout_page=True)
             if y > a4.height - 99:
                 last = pdf.new_page(width=a4.width, height=a4.height)
                 last.insert_text((margin, 106), "Firmas", fontsize=16, fontname="hebo", color=ink)

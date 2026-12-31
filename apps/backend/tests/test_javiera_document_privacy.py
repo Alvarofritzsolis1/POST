@@ -39,7 +39,10 @@ def test_private_history_and_drafts_for_two_preventionists(env, tmp_path, monkey
         assert response.status_code == 200, response.text
         drafts[email] = response.json()
 
-    raw = b"%PDF-1.4\n% synthetic private access test\n"
+    import fitz
+    with fitz.open() as sample:
+        sample.new_page().insert_text((60, 60), "Documento de auditoría QA")
+        raw = sample.tobytes()
     digest = sha256(raw).hexdigest()
     folder = tmp_path / org / "javiera-v166" / dossier["id"]
     folder.mkdir(parents=True)
@@ -86,6 +89,11 @@ def test_private_history_and_drafts_for_two_preventionists(env, tmp_path, monkey
             assert len(bundle.namelist()) == 1
             assert bundle.read(bundle.namelist()[0]) == raw
         assert client.post(BASE + "/issues/download", headers=headers, json={"ids": [issues[email], issues[other]]}).status_code == 404
+        printed = client.post(BASE + "/issues/download", headers=headers, json={"ids": [issues[email]], "format": "pdf"})
+        assert printed.status_code == 200, printed.text
+        with fitz.open(stream=printed.content, filetype="pdf") as doc:
+            assert len(doc) == 1 and "Documento" in doc[0].get_text()
+        assert client.post(BASE + "/issues/download", headers=headers, json={"ids": [issues[email], issues[other]], "format": "pdf"}).status_code == 404
         assert client.get(BASE + "/batches/" + batches[email] + "/pdf", headers=headers).status_code == 200
         assert client.get(BASE + "/batches/" + batches[other] + "/pdf", headers=headers).status_code == 404
         assert client.get(BASE + "/batches/" + mixed_id + "/pdf", headers=headers).status_code == 404
@@ -104,6 +112,10 @@ def test_private_history_and_drafts_for_two_preventionists(env, tmp_path, monkey
     for email in accounts:
         assert client.get(BASE + "/issues/" + issues[email] + "/pdf", headers=headers).status_code == 200
 
+    printed = client.post(BASE + "/issues/download", headers=headers, json={"ids": list(issues.values()), "format": "pdf"})
+    assert printed.status_code == 200, printed.text
+    with fitz.open(stream=printed.content, filetype="pdf") as doc:
+        assert len(doc) == len(issues)
     package = client.post(BASE + "/issues/download", headers=headers, json={"ids": list(issues.values())})
     assert package.status_code == 200
     with ZipFile(BytesIO(package.content)) as bundle:
