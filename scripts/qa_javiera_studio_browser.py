@@ -94,8 +94,8 @@ def select_company(page, dossier, legacy=True):
     # Company is selected once, before documents; re-use current context on return.
     context = studio(page).locator(".jx-company-context")
     if context.count() and dossier["company"] in context.inner_text():
-        if legacy and studio(page).get_by_role("button", name="Edición individual avanzada (compatibilidad)").count():
-            studio(page).get_by_role("button", name="Edición individual avanzada (compatibilidad)").click()
+        if legacy and studio(page).get_by_role("button", name="Edición avanzada").count():
+            studio(page).get_by_role("button", name="Edición avanzada").click()
         return
     if context.count():
         studio(page).get_by_role("button", name="Cambiar contratista", exact=True).click()
@@ -107,7 +107,7 @@ def select_company(page, dossier, legacy=True):
     company.click()
     expect(context).to_contain_text(dossier["company"])
     if legacy:
-        studio(page).get_by_role("button", name="Edición individual avanzada (compatibilidad)").click()
+        studio(page).get_by_role("button", name="Edición avanzada").click()
 
 
 def select_documents(page, activity, dossier=None, new=False):
@@ -149,7 +149,7 @@ def new_company(page, site, company, company_rut):
     studio(page).get_by_label("RUT de la empresa",exact=True).fill(company_rut)
     studio(page).get_by_role("button",name="Continuar",exact=True).click()
     expect(studio(page).locator(".jx-company-context")).to_contain_text(company)
-    studio(page).get_by_role("button", name="Edición individual avanzada (compatibilidad)").click()
+    studio(page).get_by_role("button", name="Edición avanzada").click()
 
 
 def close_pdf(page):
@@ -691,6 +691,8 @@ def main():
                 if label not in ("Razón social","RUT empresa"):
                     studio(page).get_by_label(label,exact=True).fill(value)
             studio(page).get_by_label(re.compile("Confirmo que la empresa tiene menos de diez")).check()
+            expect(button).to_be_disabled()
+            studio(page).get_by_label("Otras medidas de prevención del acoso y violencia").fill("Canal confidencial QA")
             with page.expect_response(lambda r:r.request.method=="POST" and
                                       urlparse(r.url).path.endswith("/contractor-induction/regulation/pdf")) as regulation:
                 button.click()
@@ -700,6 +702,8 @@ def main():
                 assert len(rules)==109
                 assert all(compact(long_company) in compact(p.get_text()) for p in rules)
                 assert "Organismo QA" in rules[0].get_text()
+                assert "Canal confidencial QA" in rules[74].get_text()
+                assert "Especificar aquí" not in rules[74].get_text()
                 rules[0].get_pixmap(matrix=fitz.Matrix(1.5,1.5)).save(args.output/"studio-reglamento-portada.png")
             with page.expect_download() as rules_download:
                 studio(page).get_by_role("link",name="Descargar").click()
@@ -790,7 +794,7 @@ def main():
             studio(page).get_by_label("Obra",exact=True).select_option(site["id"])
             studio(page).get_by_placeholder("Buscar razón social o RUT").fill("QA STUDIO WIZARD EMPRESA "+suffix)
             studio(page).locator(".jx-company-row").filter(has_text="QA STUDIO WIZARD EMPRESA "+suffix).click()
-            studio(page).get_by_role("button",name="Edición individual avanzada (compatibilidad)").click()
+            studio(page).get_by_role("button",name="Edición avanzada").click()
             studio(page).locator(".jx-document-list label").filter(has=page.get_by_text("Información de riesgos laborales",exact=True)).locator("input[type=checkbox]").check()
             studio(page).get_by_role("button",name="Continuar",exact=True).click()
             worker_name="QA IRL AUTO "+suffix

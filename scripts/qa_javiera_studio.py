@@ -98,7 +98,7 @@ createRoot(document.getElementById('root')).render(<Studio onBack={()=>{}}/>);""
         page.get_by_placeholder("Buscar razón social o RUT").fill("Empresa de prueba")
         page.locator(".jx-company-row").filter(has_text="Empresa de prueba").click()
         expect(page.locator(".jx-company-context")).to_contain_text("Empresa de prueba")
-        page.get_by_role("button", name="Edición individual avanzada (compatibilidad)", exact=True).click()
+        page.get_by_role("button", name="Edición avanzada", exact=True).click()
         expect(page.get_by_role("heading",name="Documentos de empresa")).to_be_visible()
         expect(page.get_by_role("heading",name="Documentos de trabajador")).to_be_visible()
         expect(button("Continuar")).to_be_disabled()
