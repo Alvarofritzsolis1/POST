@@ -106,6 +106,8 @@ def hds_issues(sections):
         return ["Falta inventario real de productos/HDS o justificación de no utilización."]
     text = normalized("\n".join(sections))
     issues = []
+    if PLACEHOLDERS.search(text):
+        issues.append("HDS contiene campos pendientes de completar con evidencia real.")
     if any(marker in text for marker in GENERIC_HDS):
         issues.append("HDS de relleno: identificar producto comercial, fabricante y versión de ficha real; no sustituirla por una familia.")
     if "electrodos" in text and re.search(r"1 y 2\.?\s*atencion\s*/\s*h280", text):
@@ -131,9 +133,14 @@ def matrix_issues(kind: str, cargo: str, sections: list[str]) -> list[str]:
         if width is not None and (len(sections) != width or not all(s.strip() for s in sections)):
             issues.append(f"{kind}: requiere {width} apartados completos.")
         if kind == "PTS" and len(sections) == 17:
-            task, place = (re.sub(r"[\s•]+", "", normalized(sections[i])) for i in (3, 4))
-            if task and task == place:
-                issues.append("PTS: tareas y lugares de trabajo duplicados. Describir una secuencia operativa real.")
+            def semantic_lines(value):
+                return {re.sub(r"^(?:[0-9]+[.)]\s*|[•-]\s*|pts especifico:\s*)+", "", normalized(line)).strip(" .")
+                        for line in value.splitlines() if line.strip()}
+            for a, b, label in ((3, 4, "tareas y lugares de trabajo"), (3, 7, "tareas y subespecialidades"),
+                                (2, 3, "descripción y tareas")):
+                left, right = semantic_lines(sections[a]), semantic_lines(sections[b])
+                if left and right and (left == right or len(left & right) >= 2 and len(left & right) / min(len(left), len(right)) >= .9):
+                    issues.append(f"PTS: {label} duplicados. Diferenciar función y contenido del apartado.")
         if kind == "SUSTANCIAS":
             issues.extend(hds_issues(sections))
             if role_key(cargo) == "PAISAJISMO (REVISAR HDS)":
@@ -142,6 +149,43 @@ def matrix_issues(kind: str, cargo: str, sections: list[str]) -> list[str]:
     if PLACEHOLDERS.search(normalized(text)):
         issues.append("Existen instrucciones editoriales o datos pendientes.")
     issues.extend(wording_issues(text))
+    return list(dict.fromkeys(issues))
+
+
+def hds_reference_issues(substances, reference):
+    """Check evidence metadata, not the authenticity of the referenced document.
+
+    One record per product; the alternative is a documented absence of products.
+    Free text saying that HDS were checked is not evidence metadata.
+    """
+    from datetime import date
+    lines = [line.strip() for line in str(reference or "").splitlines() if line.strip()]
+    no_products = bool(substances and len(substances) == 12 and
+                       all(normalized(value) == "no aplica" for value in substances[1:]))
+    if not lines:
+        return ["event.hds_reference: registra HDS reales por producto o acta de no utilización."]
+    required = ("acta", "responsable", "fecha", "frente") if no_products else ("producto", "fabricante", "revision", "hds")
+    issues, products = [], set()
+    for i, line in enumerate(lines, 1):
+        parts = [part.partition(":") for part in line.split("|")]
+        labels = [normalized(label) for label, _, _ in parts]
+        fields = {normalized(label): value.strip() for label, separator, value in parts if separator}
+        if len(labels) != len(set(labels)) or any(not fields.get(key) or normalized(fields[key]) in {"no aplica", "pendiente", "sin datos", "n/a", "desconocido"} for key in required):
+            example = "Acta: … | Responsable: … | Fecha: AAAA-MM-DD | Frente: …" if no_products else "Producto: … | Fabricante: … | Revisión: … | HDS: identificador o enlace"
+            issues.append(f"event.hds_reference: registro {i} incompleto. Formato: {example}.")
+            continue
+        if no_products:
+            try:
+                date.fromisoformat(fields["fecha"])
+            except ValueError:
+                issues.append("event.hds_reference: fecha de acta inválida; usa AAAA-MM-DD.")
+        else:
+            key = normalized(fields["producto"])
+            if key in products:
+                issues.append("event.hds_reference: producto repetido; identificar cada ficha de manera independiente.")
+            products.add(key)
+            if substances and key not in normalized(substances[0]):
+                issues.append("event.hds_reference: el nombre del producto no coincide con el apartado químico declarado.")
     return list(dict.fromkeys(issues))
 
 
@@ -155,9 +199,7 @@ def irl_document_issues(cargo, rows, substances, hds_reference, *, unchanged_cat
     issues = risk_row_issues(cargo, rows)
     issues.extend(wording_issues("\n".join(str(v) for row in rows for v in row)))
     issues.extend(hds_issues(substances))
-    reference = normalized(hds_reference)
-    if not reference or reference == "antecedentes del cargo contrastados con productos y hds vigentes de la faena.":
-        issues.append("event.hds_reference: identifica las HDS reales, versión y fabricante o acta de no utilización del frente; una confirmación genérica no basta.")
+    issues.extend(hds_reference_issues(substances, hds_reference))
     if unchanged_catalog:
         issues.append("event.hds_reference: el texto químico inicial del catálogo no demuestra productos reales ni validación de fichas.")
     return list(dict.fromkeys(issues))

@@ -336,7 +336,7 @@ def serialize(row):
                                       if not w.startswith("HDS pendiente de validación:")]
             source = (row.provenance.get("reference") or {}).get("source_rows", [])
             expected = sum(item["kind"] == "IRL" for item in source)
-            if len(rows) < expected:
+            if len(rows) < expected and not row.provenance.get("technical_draft_revision"):
                 result["errors"].append(f"La matriz debe conservar las {expected} actividades del cargo.")
     conflict = source_conflict(row.provenance, content)
     if conflict:
@@ -1162,13 +1162,13 @@ def create(ident: str, payload: CreateDraft, user: User = Depends(javiera_access
         use_reference = payload.include_reference or payload.guided
         specific = activity_profile(base_role, payload.activity) if payload.code == "pts" and use_reference else None
         profile = (specific or technical_profile(base_role)) if payload.code == "pts" and use_reference else None
-        if profile and not (ref or {}).get("native_matrix_revisions"):
+        if profile and (specific or not (ref or {}).get("native_matrix_revisions")):
             apply_profile(content, profile, custom=bool(format_row))
             content = Content.model_validate(content.model_dump())
             provenance["reference"] = {
                 "role": alias, "revision": PTS_PROFILE_REVISION, "status": "REFERENCE_PENDING_REVIEW",
                 "source": "javiera_pts_por_actividad" if specific else "javiera_pts_por_cargo", "imported_sections": len(profile["stages"]),
-                **({"activity": payload.activity, "activity_catalog_revision": "PTS-ACT-02"} if specific else {}),
+                **({"activity": payload.activity, "activity_catalog_revision": "PTS-ACT-03"} if specific else {}),
             }
             if payload.guided and specific:
                 if not format_row:
@@ -1260,7 +1260,26 @@ def create(ident: str, payload: CreateDraft, user: User = Depends(javiera_access
     except (ValueError, OSError) as exc:
         raise HTTPException(422, "No se pudo preparar el contenido de origen; revisa la extensión y fuente.") from exc
     if payload.code == "irl":
-        from .javiera_irl_dpr import prepare_products
+        from .javiera_irl_dpr import prepare_products, WORK, COLUMNS
+        if payload.guided and not (ref or {}).get("native_matrix_revisions"):
+            from .javiera_irl_role_drafts import proposal_for
+            from .javiera_role_scope_drafts import ROLE_SCOPE, ROLE_LIMITS
+            from .javiera_preventive_audit import parse_risk
+            from .javiera_studio import SECTIONS
+            proposal = proposal_for(studio_role(base_role))
+            if proposal:
+                scope_data = ROLE_SCOPE[proposal["role"]]
+                job = next((b for b in content.blocks if b.section == SECTIONS["irl"][0]), None)
+                tables = [b for b in content.blocks if b.kind == "table" and b.rows and b.rows[0] == COLUMNS]
+                if job and tables:
+                    job.text = "\n\n".join(f"{label}:\n{value}" for label, value in zip(WORK, [scope_data[1] + " " + ROLE_LIMITS[proposal["role"]], *scope_data[2:]]))
+                    tables[0].rows = [COLUMNS, *[list(parse_risk(section)) for section in proposal["sections"]]]
+                    for table in tables[1:]:
+                        content.blocks.remove(table)
+                    provenance["technical_draft_revision"] = proposal["revision"]
+                    provenance["reference_warnings"].append(
+                        "IRL diferenciado por oficio; conserva trazabilidad del catálogo histórico. Propuesta técnica: confirmar tareas, MIPER, condiciones y HDS reales antes de emitir."
+                    )
         prepare_products(content, provenance.get("hds_suggestion"))
     row = JavieraStudioDraft(org_id=user.org_id, dossier_id=dossier.id, code=payload.code,
                             content=content.model_dump(), provenance=provenance, updated_by=user.id)

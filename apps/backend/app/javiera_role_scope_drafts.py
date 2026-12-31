@@ -5,7 +5,7 @@ cada instalación, herramienta o sustancia exista en todos los frentes.
 """
 from .javiera_irl_role_drafts import role_key, BASIS
 
-REVISION = "CARGO-ALCANCE-DRAFT-01"
+REVISION = "CARGO-ALCANCE-DRAFT-02"
 # Nombre, descripción técnica, espacio, ambiente, orden y aseo, herramientas.
 ROLE_SCOPE = {
 "ALBANIL": ("Albañil",
@@ -160,7 +160,37 @@ ROLE_SCOPE = {
     "Atornillador, herramientas de corte y fijación compatibles, niveles, medios de izaje y acceso autorizados, protección anticaídas según evaluación y rescate."),
 }
 
-SOURCE_ONLY = {"HOJALATERIA (ALIAS)", "PAISAJISMO (REVISAR HDS)"}
+# Distinguish each occupation's responsibility from adjacent trades. This
+# identifies what to assign and what to refer to another competent role.
+ROLE_LIMITS = {
+    "ALBANIL": "Entrega paños y remates de mampostería; no sustituye al operario de hormigón estructural ni ejecuta desmolde o desapuntalamiento.",
+    "ALFOMBRERO": "Entrega revestimiento textil y uniones; nivelación estructural y tratamiento especializado de sustratos se asignan separadamente.",
+    "ALUMINERO": "Entrega marcos, hojas y vidrios instalados; excluye montaje estructural metálico y manipulación de vidrio fuera del método autorizado.",
+    "CAMARERO": "Responsable del trabajo exterior de cámaras; no implica ingreso a espacio confinado ni habilitación para intervenir redes presurizadas.",
+    "CARPINTERIA EN TERMINACIONES": "Entrega ajuste funcional de puertas, marcos y remates; distinta de armado de tabiquería, estructuras o muebles especializados.",
+    "CARPINTERO": "Entrega componentes de carpintería de obra y estabilidad según diseño; no equivale a moldajero ni carpintero de terminaciones.",
+    "CERAMISTA": "Entrega revestimientos rígidos, juntas y fragüe; excluye reparación estructural del soporte no especificada.",
+    "ELECTRICO": "Entrega circuitos y comprobaciones acordes a su competencia; no autoriza energización ni intervención fuera del alcance técnico habilitado.",
+    "ENFIERRADOR": "Entrega acero de refuerzo conforme a planos y estabilidad de armado; no equivale a montaje de perfiles estructurales ni soldadura.",
+    "ESTRUCTURERO METALICO": "Entrega conexiones y estabilidad de perfiles de ingeniería; soldadura e izaje exigen competencias y procedimientos propios.",
+    "GASFITER": "Entrega redes y artefactos sanitarios con pruebas autorizadas; instalaciones de gas y acceso a cámaras requieren asignación especial.",
+    "HOJALATERO": "Entrega canaletas, bajadas, tapajuntas y remates de plancha; no presume instalación completa de cubierta ni montaje estructural.",
+    "IMPERMEABILIZADOR": "Entrega continuidad y protección de membranas o recubrimientos; no realiza reparación estructural sin evaluación y diseño.",
+    "INSTALADOR DE EIFS": "Entrega sistema de aislación exterior según detalles del sistema; no sustituye montaje de andamio ni reparación estructural de fachada.",
+    "INSTALADOR DE PANDERETAS / VIBRADOS": "Entrega montaje de postes y placas prefabricadas; excluye fabricar prefabricados, vibrar hormigón o dirigir izajes sin competencia.",
+    "MOLDAJERO": "Monta y mantiene sistema temporal de contención; liberación para vaciado y retirada depende de aceptación técnica, no de decisión unilateral.",
+    "MUEBLISTA": "Entrega módulos, herrajes y anclajes funcionales; no se confunde con carpintería estructural ni colocación general de marcos y puertas.",
+    "NIVELADOR DE PISOS": "Entrega soporte nivelado y protegido durante curado; excluye diseño estructural y colocación final de cerámica o alfombra.",
+    "OPERARIO DE HORMIGON": "Participa directamente en colocación y terminación de hormigón; la operación especializada de bomba y liberación de moldajes son responsabilidades distintas.",
+    "OPERARIO DE OBRA GRUESA": "Presta apoyo delimitado a cuadrillas de estructura; no sustituye operador de maquinaria, moldajero, enfierrador ni responsable técnico.",
+    "OPERARIO DE URBANIZACION": "Entrega partidas exteriores de terreno e infraestructura autorizadas; intervención de redes activas, ingreso a cámara y operación de maquinaria se asignan por separado.",
+    "PAISAJISTA": "Entrega suelo, riego y áreas verdes; no equivale a pintor ni utiliza plaguicidas por la sola denominación del cargo.",
+    "PINTOR": "Entrega recubrimientos y terminación según ficha del sistema; tratamiento de materiales peligrosos desconocidos requiere evaluación separada.",
+    "SOLDADOR": "Entrega uniones por proceso y competencia autorizados; no sustituye ingeniería, izaje o aprobación de estabilidad de montaje.",
+    "TECHADOR": "Entrega cubierta y fijaciones según diseño; no sustituye cálculo estructural ni montaje especializado de hojalatería o izaje.",
+}
+
+from .javiera_role_identity import SOURCE_ONLY
 
 
 def role_metadata(cargo):
@@ -179,6 +209,6 @@ def scope_proposal(cargo, kind):
         return None
     return {"revision": REVISION, "status": "draft_requires_site_validation",
             "role": role_key(cargo), "basis": list(BASIS),
-            "sections": [data[1]] if kind == "PERFILES" else list(data[2:]),
+            "sections": [data[1] + " " + ROLE_LIMITS[role_key(cargo)]] if kind == "PERFILES" else list(data[2:]),
             "requirements": ["Confirmar alcance, exclusiones, equipos y frente real.",
                              "No constituye acreditación de condiciones existentes."]}

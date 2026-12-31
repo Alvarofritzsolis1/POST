@@ -9,7 +9,7 @@ type Kind=typeof kinds[number];
 type Version={id:string;cargo:string;sections:string[];status:string;source:string;revision:number};
 type Proposal={revision:string;status:string;sections:string[];requirements:string[]};
 type Cell={kind:Kind;token:string;current:Version|null;approved:Version|null;variants:Version[];issues:string[];ambiguous:boolean;proposal?:Proposal|null};
-type Role={cargo:string;display_name?:string;source_only?:boolean;alias_note?:string|null;cells:Cell[]};
+type Role={cargo:string;display_name?:string;canonical_role?:string|null;source_only?:boolean;alias_note?:string|null;cells:Cell[]};
 type Snapshot={schema:string;kinds:Kind[];labels:Record<Kind,string>;columns:Record<Kind,string[]>;roles:Role[]};
 type Patch={cargo:string;kind:Kind;token:string;base_id:string|null;sections:string[]};
 const endpoint="/javiera/v194/master-matrices";
@@ -82,7 +82,7 @@ export default function JavieraMasterMatrices({onBack,onFormats}:{onBack:()=>voi
       return next;
     });
   }
-  const proposalEntries=entries.filter(e=>e.cell.proposal&&!e.cell.ambiguous&&!data?.roles.find(r=>r.cargo===e.cargo)?.source_only&&e.cell.current?.status==="reference"&&!patches[e.key]);
+  const proposalEntries=entries.filter(e=>e.cell.proposal&&!e.cell.ambiguous&&!data?.roles.find(r=>r.cargo===e.cargo)?.source_only&&(!e.cell.current||e.cell.current.status==="reference")&&!patches[e.key]);
   function prepareProposals(){
     if(!proposalEntries.length||busy)return;
     if(!window.confirm("Preparar "+proposalEntries.length+" propuestas técnicas revisables. No se publican ni acreditan las condiciones de la obra. Se mantienen las revisiones existentes y no se generarán HDS. ¿Continuar?"))return;

@@ -1083,7 +1083,7 @@ def _check_preventive_matrix_before_approval(row: JavieraMatrix):
     if sections and all(isinstance(part, str) for part in sections):
         findings = preventive_matrix_issues(row.kind, row.cargo, sections)
         if findings:
-            raise HTTPException(422, "Auditoría preventiva: " + " ".join(findings[:8]))
+            raise HTTPException(422, ("Auditoría preventiva — fichas de seguridad: " if row.kind == "SUSTANCIAS" else "Auditoría preventiva: ") + " ".join(findings[:8]))
     if not sections or any(not isinstance(part, str) or not part.strip() for part in sections):
         raise HTTPException(422, "Completa los apartados de la matriz antes de aprobarla.")
     if row.kind == "PTS" and len(sections) != 17:

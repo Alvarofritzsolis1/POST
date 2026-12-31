@@ -381,6 +381,7 @@ from .models import AuditEvent
 
 from .javiera_preventive_audit import matrix_issues as preventive_matrix_issues, task_proposal, catalog_findings
 from .javiera_role_scope_drafts import role_metadata
+from .javiera_role_identity import role_key
 
 MASTER_KINDS = ("IRL", "PTS", "PERFILES", "PUESTOS", "SUSTANCIAS")
 MASTER_LABELS = {"IRL": "Riesgos y medidas", "PTS": "Procedimiento seguro",
@@ -423,7 +424,7 @@ def _master_payload(db: Session, org_id: str, lock: bool = False) -> dict:
     lookup = defaultdict(list)
     for kind in MASTER_KINDS:
         for reference in reference_matrices_for_kind(kind):
-            lookup[(normalize_cargo(reference["cargo"]), kind)].append(reference)
+            lookup[(role_key(reference["cargo"]), kind)].append(reference)
     stmt = select(JavieraMatrix).where(JavieraMatrix.org_id == org_id,
         JavieraMatrix.kind.in_(MASTER_KINDS)).order_by(
         JavieraMatrix.created_at.desc(), JavieraMatrix.revision.desc(), JavieraMatrix.id.desc())
@@ -431,10 +432,12 @@ def _master_payload(db: Session, org_id: str, lock: bool = False) -> dict:
         stmt = stmt.with_for_update()
     latest = {}
     approved = {}
+    saved_spellings = defaultdict(set)
     for row in db.scalars(stmt).all():
-        key = (normalize_cargo(row.cargo), row.kind)
+        key = (role_key(row.cargo), row.kind)
         item = {"id": row.id, "cargo": row.cargo, "sections": list(row.sections or []),
                 "status": row.status, "source": row.source, "revision": row.revision}
+        saved_spellings[key].add(row.cargo)
         latest.setdefault(key, item)
         if row.status == "approved":
             approved.setdefault(key, item)
@@ -455,13 +458,15 @@ def _master_payload(db: Session, org_id: str, lock: bool = False) -> dict:
                       if ambiguous else master_issues(kind, current["sections"] if current else [], columns[kind]))
             if kind == "IRL" and current and current["status"] == "reference":
                 original_rows = [row["excel_row"] for row in catalog()["rows"]
-                                 if normalize_cargo(row["cargo"]) == cargo]
+                                 if role_key(row["cargo"]) == cargo]
                 issues = [re.sub(r"^Tarea (\d+):",
                     lambda m: f"Tarea {m.group(1)} (registro original {original_rows[int(m.group(1))-1]}):"
                     if 0 < int(m.group(1)) <= len(original_rows) else m.group(0), issue)
                     for issue in issues]
             if cargo == "PAISAJISTA" and kind == "SUSTANCIAS" and not current:
                 issues.append("No utilizar la fila PAISAJISMO (REVISAR HDS): no se acreditó equivalencia. Verificar productos y HDS reales.")
+            if len(saved_spellings[key]) > 1:
+                issues.append("Existen revisiones privadas con distintas denominaciones del mismo cargo. Revisar historial y equivalencia antes de aprobar; no se han eliminado registros.")
             if current:
                 issues.extend(preventive_matrix_issues(kind, cargo, current["sections"]))
                 if kind == "SUSTANCIAS" and current["status"] == "reference":
@@ -516,7 +521,7 @@ def save_master_matrices(payload: MasterBatch, user: User = Depends(javiera_acce
     seen = set()
     total = 0
     for change in payload.changes:
-        cargo = normalize_cargo(change.cargo)
+        cargo = role_key(change.cargo)
         key = (cargo, change.kind)
         if role_metadata(cargo)["source_only"]:
             raise HTTPException(422, "La fuente histórica no es un cargo activo; revisa su equivalencia sin copiar HDS por similitud.")

@@ -292,10 +292,12 @@ def seed_content(code: str, data: dict, source_text: str = "", *, activity: str 
 
 
 def studio_role(role: str | None) -> str:
-    key = normalize_cargo(role)
-    return {"ELETRICO": "ELECTRICO", "PAISAJISMO (REVISAR HDS)": "PAISAJISTA",
-            "PAISAJISMO": "PAISAJISTA", "HOJALATERIA (ALIAS)": "HOJALATERO",
-            "HOJALATERIA": "HOJALATERO"}.get(key, key)
+    from .javiera_role_identity import role_key
+    key = role_key(role)
+    # Historical labels are only mapped for retrieval of non-chemical evidence;
+    # unresolved_substance_alias excludes the chemical source explicitly.
+    return {"PAISAJISMO (REVISAR HDS)": "PAISAJISTA",
+            "HOJALATERIA (ALIAS)": "HOJALATERO"}.get(key, key)
 
 
 def unresolved_substance_alias(role, row):
@@ -1033,6 +1035,7 @@ def _page_frame(page, code, folio, number, total, content, margin):
              if folio else "BORRADOR - NO VALIDADO · Pendiente de firma")
     page.insert_text((margin, y), label, fontsize=8, color=gray)
     align_right(y, f"Página {number} de {total}", 8)
+
 
 
 

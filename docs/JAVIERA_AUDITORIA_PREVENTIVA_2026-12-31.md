@@ -56,3 +56,43 @@ privado ni sus tokens. El catálogo de origen y PDFs emitidos se conservan.
 La revisión técnica no sustituye obligaciones de la empleadora ni la
 evaluación y autorización de actividades de riesgo. La decisión de liberar
 requiere evidencia real, no solo estructura o palabras más extensas.
+
+## Segunda revisión — PR #311 (sin liberación)
+
+- Identidad centralizada: equivalencias por nomenclatura explícita, sin similitud difusa.
+  Se conservan los 25 cargos activos; se excluyen dos etiquetas históricas del
+  catálogo activo. No se elimina historial ni se heredan HDS de esos alias.
+  Si existen distintas grafías en revisiones privadas, el editor muestra el
+  conflicto para revisión. No se ha ejecutado migración de datos en producción.
+- 25 perfiles con ámbito y límites profesionales diferenciados; 25 puestos con
+  condiciones y equipos específicos. Se ofrecen también borradores cuando falta
+  una referencia, sin sobrescribir revisiones vigentes.
+- IRL: 273 filas propuestas, 181 firmas de contenido distintas. Las 92
+  repeticiones corresponden al conjunto común de revisión (75 instancias) y UV
+  solar condicional (21 instancias); no son los 288 duplicados de la fuente.
+  Los bloques comunes se definen una sola vez y se aplican en la documentación
+  solo cuando corresponda. Se agregaron filas específicas de exposición y
+  verificación; todavía hay riesgos agrupados que requieren evaluación de obra.
+  El flujo guiado usa la propuesta por oficio cuando no existe revisión privada
+  superpuesta, conservando referencias de origen.
+- 25 PTS de matriz: tareas y subespecialidades diferenciadas; secuencia,
+  criterios de liberación, suspensión y cierre. 53 PTS nativos: cada actividad
+  contiene sus propios criterios de aceptación, bloqueo y evidencia de cierre.
+  La actividad seleccionada no queda sustituida por la mera matriz general.
+- HDS: exige metadatos de evidencia por producto (producto, fabricante,
+  revisión, identificador/referencia de la ficha) o acta documentada de no
+  utilización, con fecha, responsable y frente. Se rechaza texto genérico.
+  La validación de formato no acredita autenticidad, totalidad del inventario
+  ni pertinencia de la ficha. No hay inventario real ni HDS aportadas.
+- Pruebas locales de la biblioteca de propuestas: 10/10, incluidas las 100
+  matrices propuestas y los 53 perfiles nativos con checks únicos, sintaxis
+  compilada. La CI del commit anterior mostró pruebas que esperaban emisión
+  con IRL/HDS de referencia; se mantiene el bloqueo preventivo (no se relaja
+  para aprobar la CI). Se requiere adaptar los escenarios de integración a
+  evidencia sintética explícita y comprobar la emisión legítima.
+- Falta validar CI del nuevo commit y probar la ruta completa con navegador,
+  PDFs A4, impresión masiva, firmas, permisos y aislamiento. No emitir ni
+  fusionar hasta que los bloqueos estén cerrados.
+
+**Estado de salida:** propuesta técnica, sin aprobación final, sin versión
+nueva, sin despliegue. No declarar 100% por cobertura de catálogo.

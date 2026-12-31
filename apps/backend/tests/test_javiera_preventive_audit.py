@@ -1,11 +1,15 @@
 import unittest
 
-from app.javiera_irl_role_drafts import ROLE_ROWS, COMMON_REVIEW_ROWS, proposal_for
+from app.javiera_irl_role_drafts import ROLE_ROWS, COMMON_REVIEW_ROWS, occupation_rows, proposal_for
 from app.javiera_preventive_audit import (
-    matrix_issues, risk_row_issues, parse_risk, task_proposal, catalog_findings, irl_document_issues,
+    matrix_issues, risk_row_issues, parse_risk, task_proposal, catalog_findings, irl_document_issues, hds_reference_issues,
 )
 from app.javiera_role_scope_drafts import ROLE_SCOPE, role_metadata
-from app.javiera_pts_role_drafts import PPE
+from app.javiera_pts_role_drafts import PPE, ACTIVITY_NAMES
+from app.javiera_pts_release_checks import CHECKS
+from app.javiera_pts_activities import activity_catalog, activity_profile
+from app.javiera_role_identity import role_key
+from app.javiera_role_risk_details import OUTDOOR, UV_ROW
 
 class PreventiveAuditTests(unittest.TestCase):
     def test_entire_catalog_has_differentiated_role_drafts(self):
@@ -14,7 +18,7 @@ class PreventiveAuditTests(unittest.TestCase):
         self.assertEqual(set(ROLE_ROWS), set(PPE))
         self.assertEqual(len({rows for rows in ROLE_ROWS.values()}), 25)
         for role in ROLE_ROWS:
-            for kind, expected in (("IRL", len(ROLE_ROWS[role]) + len(COMMON_REVIEW_ROWS)), ("PTS", 17),
+            for kind, expected in (("IRL", len(occupation_rows(role)) + len(COMMON_REVIEW_ROWS)), ("PTS", 17),
                                    ("PERFILES", 1), ("PUESTOS", 4)):
                 with self.subTest(role=role, kind=kind):
                     proposal = task_proposal(role, kind)
@@ -22,6 +26,42 @@ class PreventiveAuditTests(unittest.TestCase):
                     self.assertEqual(len(proposal["sections"]), expected)
                     self.assertEqual(matrix_issues(kind, role, proposal["sections"]), [])
             self.assertIsNone(task_proposal(role, "SUSTANCIAS"))
+
+    def test_activity_checks_complete_and_distinct(self):
+        names = [name for names in ACTIVITY_NAMES.values() for name in names]
+        self.assertEqual(len(names), 53)
+        self.assertEqual(len(set(names)), 53)
+        self.assertEqual(set(names), set(CHECKS))
+        self.assertEqual(activity_catalog(), {role: list(activities) for role, activities in ACTIVITY_NAMES.items()})
+        for role, activities in activity_catalog().items():
+            for name in activities:
+                profile = activity_profile(role, name)
+                self.assertTrue(all(all(str(value).strip() for value in stage) for stage in profile["stages"]))
+                self.assertIn(CHECKS[name][0], profile["prerequisites"])
+                self.assertIn(CHECKS[name][1], profile["stop"])
+                self.assertIn(CHECKS[name][2], profile["stages"][-1][3])
+                profile["stages"][0][3] = "modified"
+                self.assertIn(CHECKS[name][0], activity_profile(role, name)["stages"][0][3])
+        self.assertIsNone(activity_profile("PINTOR", "Instalación de paneles SIP"))
+        self.assertEqual(len(set(CHECKS.values())), 53)
+        for role, activities in ACTIVITY_NAMES.items():
+            pts = task_proposal(role, "PTS")["sections"]
+            for activity in activities:
+                self.assertIn(activity, pts[7])
+                self.assertIn(CHECKS[activity][0], pts[10])
+                self.assertIn(CHECKS[activity][1], pts[12])
+                self.assertIn(CHECKS[activity][2], pts[15])
+            self.assertNotEqual(pts[2], task_proposal(role, "PERFILES")["sections"][0])
+            self.assertNotEqual(pts[3], pts[7])
+
+    def test_role_distinctions_and_uv(self):
+        self.assertEqual(role_key(" Carpintero de terminaciones "), "CARPINTERIA EN TERMINACIONES")
+        self.assertNotEqual(role_key("Carpintero"), role_key("Carpintero de terminaciones"))
+        self.assertNotEqual(role_key("Soldador"), role_key("Estructurero metálico"))
+        self.assertNotEqual(role_key("Gasfíter"), role_key("Camarero de redes sanitarias"))
+        self.assertEqual(role_key("Instalador de panderetas/vibrados"), "INSTALADOR DE PANDERETAS / VIBRADOS")
+        for role in ROLE_ROWS:
+            self.assertEqual(UV_ROW in occupation_rows(role), role in OUTDOOR)
 
     def test_aliases_do_not_clone_chemical_records(self):
         self.assertEqual(role_metadata("ELETRICO")["display_name"], "Eléctrico")
@@ -54,6 +94,15 @@ class PreventiveAuditTests(unittest.TestCase):
         self.assertTrue(irl_document_issues("CARPINTERO", rows, ["Producto identificado"] * 12, "Ficha", unchanged_catalog=True))
         # No se puede convertir ausencia de hallazgos heurísticos en aprobación técnica.
         self.assertEqual(proposal_for("CARPINTERO")["status"], "draft_requires_site_validation")
+
+    def test_evidence_metadata_is_not_generic_confirmation(self):
+        fields = ["Producto QA"] + ["Campo de ficha QA"] * 11
+        self.assertTrue(hds_reference_issues(fields, "Ficha revisada"))
+        self.assertTrue(hds_reference_issues(fields, "Producto: Otro | Fabricante: QA | Revisión: 1 | HDS: QA-001"))
+        self.assertFalse(hds_reference_issues(fields, "Producto: Producto QA | Fabricante: QA | Revisión: 1 | HDS: QA-001"))
+        absence = ["Actividad sin productos documentada"] + ["No aplica"] * 11
+        self.assertTrue(hds_reference_issues(absence, "No usa productos"))
+        self.assertFalse(hds_reference_issues(absence, "Acta: QA-001 | Responsable: QA | Fecha: 2026-12-31 | Frente: QA"))
 
     def test_same_products_flag_for_cross_role_review(self):
         current = {"sections": ["Pintura"] * 12}

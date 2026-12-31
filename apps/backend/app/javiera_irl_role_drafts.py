@@ -5,7 +5,7 @@ controles. Contrastar con las 53 actividades PTS, IPER de la faena, equipo
 real y HDS. No se agregan tareas opcionales a modo de obligación; seleccionar
 y adaptar solamente las efectivamente realizadas antes de aprobar.
 """
-REVISION = "IRL-CARGO-DRAFT-01"
+REVISION = "IRL-CARGO-DRAFT-02"
 BASIS = (
     "DS 44 arts. 7, 9 y 15: https://www.bcn.cl/leychile/navegar?idNorma=1205298",
     "DS 594: https://www.bcn.cl/leychile/navegar?idNorma=167766",
@@ -202,22 +202,21 @@ COMMON_REVIEW_ROWS = (
 )
 
 
-def role_key(cargo: str) -> str:
-    import unicodedata
-    import re
-    value = unicodedata.normalize("NFD", (cargo or "").strip().upper())
-    value = re.sub(r"\s+", " ", "".join(c for c in value if unicodedata.category(c) != "Mn"))
-    return {"ELETRICO": "ELECTRICO", "GASFITERIA": "GASFITER",
-            "GASFINTERIA": "GASFITER", "ALBANILERIA": "ALBANIL"}.get(value, value)
+from .javiera_role_identity import role_key
+from .javiera_role_risk_details import DETAILS, OUTDOOR, UV_ROW
+
+def occupation_rows(role):
+    return ROLE_ROWS[role] + DETAILS[role] + ((UV_ROW,) if role in OUTDOOR else ())
 
 
 def proposal_for(cargo: str) -> dict | None:
     role = role_key(cargo)
     if role not in ROLE_ROWS:
         return None
-    rows = ROLE_ROWS[role] + COMMON_REVIEW_ROWS
+    rows = occupation_rows(role) + COMMON_REVIEW_ROWS
     return {"revision": REVISION, "status": "draft_requires_site_validation",
             "role": role, "basis": list(BASIS),
+            "shared_control_count": len(COMMON_REVIEW_ROWS) + int(role in OUTDOOR),
             "sections": ["\n".join(f"{label}: {value}" for label, value in
                           zip(("Tarea", "Peligro", "Riesgo", "Medidas"), row)) for row in rows],
             "requirements": ["Contrastar tareas y exclusiones con el PTS y la MIPER de obra.",
