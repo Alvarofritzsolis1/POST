@@ -367,13 +367,14 @@ def test_irl_automated_context_and_documentary_delete(env):
     for field in ("event.risk_matrix", "event.preventive_program", "event.instructor",
                   "event.emergency_plan", "event.hds_reference"):
         assert not values[field]
-    assert draft["status"]["can_issue"], draft["status"]
+    assert not draft["status"]["can_issue"], draft["status"]
+    assert any(error.startswith("event.hds_reference:") for error in draft["status"]["errors"])
     values.update({
         "event.instructor": "Persona QA, supervisión",
         "event.risk_matrix": "MIPER QA rev. 1",
         "event.preventive_program": "Programa QA rev. 2",
         "event.emergency_plan": "Plan QA, alarma A, ruta A, punto A, contacto QA",
-        "event.hds_reference": "No aplica: ausencia confirmada en la faena sintética QA",
+        "event.hds_reference": f"Acta: QA-01 | Responsable: Persona QA | Fecha: {today} | Frente: {dossier['site_name']}",
     })
     section = next(b for b in draft["content"]["blocks"] if b["section"] == SECTIONS["irl"][3])
     section["text"] = "Sin productos ni sustancias aplicables: confirmado para tareas sintéticas QA."
@@ -381,6 +382,7 @@ def test_irl_automated_context_and_documentary_delete(env):
                        json={"expected_revision": draft["revision"], "content": draft["content"]})
     assert saved.status_code == 200, saved.text
     saved = saved.json()
+    assert saved["status"]["can_issue"], saved["status"]
     config = client.post(ROOT + "/drafts/" + draft["id"] + "/prevention-context",
                          headers=headers, json={"expected_revision": saved["revision"]})
     assert config.status_code == 200, config.text
@@ -437,7 +439,8 @@ def test_legacy_irl_blank_product_and_obsolete_metadata_are_recovered(env):
                           if b["section"] == SECTIONS["irl"][3] else b for b in data["blocks"]]
         row.content = data
     listed = client.get(path + "/drafts", headers=headers).json()[0]
-    assert listed["status"]["can_issue"], listed["status"]
+    assert not listed["status"]["can_issue"], listed["status"]
+    assert any(error.startswith("event.hds_reference:") for error in listed["status"]["errors"])
     assert not listed["content"]["values"]["event.hds_reference"]
     preview = client.get(ROOT + "/drafts/" + draft["id"] + "/pdf", headers=headers)
     assert preview.status_code == 200, preview.text
@@ -447,4 +450,6 @@ def test_legacy_irl_blank_product_and_obsolete_metadata_are_recovered(env):
         assert "Antecedentes de la faena" not in text
         assert "no existe" not in text
     fields = next(x for x in client.get(ROOT + "/catalog", headers=headers).json() if x["code"] == "irl")["fields"]
-    assert not {f["key"] for f in fields}.intersection({"event.emergency_plan","event.hds_reference","event.work_front","event.risk_matrix","event.preventive_program","event.effective_start_date","event.instructor"})
+    assert "event.hds_reference" in {f["key"] for f in fields}
+    assert not {f["key"] for f in fields}.intersection({"event.emergency_plan","event.work_front","event.risk_matrix","event.preventive_program","event.effective_start_date","event.instructor"})
+

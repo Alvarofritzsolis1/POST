@@ -63,7 +63,7 @@ LABELS.update({
     "event.preventive_program": "Programa preventivo (código y revisión)",
     "event.work_front": "Frente o área de trabajo",
     "event.emergency_plan": "Plan de emergencia, alarma, ruta, punto de encuentro y contacto",
-    "event.hds_reference": "Productos y HDS verificadas (proveedor y revisión), o justificación si no aplica",
+    "event.hds_reference": "Referencias de HDS por producto (o acta de no utilización)",
     "event.pts_code": "Código del PTS",
     "event.pts_version": "Revisión del PTS",
     "event.pts_folio": "PTS de GALANT (opcional)",
@@ -257,7 +257,7 @@ def _date_field(key: str) -> bool:
     return key.endswith((".date", "_date", ".start", ".end", ".new_end", "_birthdate"))
 
 
-IRL_LEGACY_FORM_FIELDS = frozenset(EXTRA["irl"])
+IRL_LEGACY_FORM_FIELDS = frozenset(EXTRA["irl"]) - {"event.hds_reference"}
 
 def catalog() -> list[dict]:
     return [{"code": code, "area": area, "title": NATIVE_TITLES.get(code, title),

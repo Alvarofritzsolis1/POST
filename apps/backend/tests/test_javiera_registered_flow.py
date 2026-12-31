@@ -103,7 +103,8 @@ def test_prevention_context_reuse_is_explicit_and_does_not_copy_event_facts(env)
     # A reference label alone is not valid HDS evidence. The catalog supplies
     # preparatory content without pretending it was verified for the site.
     assert not values["event.hds_reference"]
-    assert next_draft["status"]["can_issue"], next_draft["status"]
+    assert not next_draft["status"]["can_issue"], next_draft["status"]
+    assert any(error.startswith("event.hds_reference:") for error in next_draft["status"]["errors"])
     assert "event.hds_reference" not in next_draft["status"]["missing_fields"]
     # Explicitly saved instructor is a reusable proposed identity, not
     # a recorded act of instruction. Dates always start fresh in Chile.
@@ -128,11 +129,12 @@ def test_correction_and_hds_are_visible_without_claiming_verification(env):
     assert all(all(cell.strip() for cell in row) for b in draft["content"]["blocks"] if b["kind"] == "table" for row in b["rows"][1:])
     assert not draft["content"]["values"]["event.hds_reference"]
     assert any("no acreditación" in w for w in draft["status"]["warnings"])
-    assert draft["status"]["can_issue"], draft["status"]
+    assert not draft["status"]["can_issue"], draft["status"]
+    assert any(error.startswith("event.hds_reference:") for error in draft["status"]["errors"])
     response = client.post(path, headers=headers, json={"code": "irl", "guided": True, "role": "PAISAJISTA"})
     assert response.status_code == 200, response.text
     assert not response.json()["status"].get("hds_suggestion")
-    assert response.json()["status"]["can_issue"], response.json()["status"]
+    assert not response.json()["status"]["can_issue"], response.json()["status"]
     assert not response.json()["content"]["values"]["event.hds_reference"]
 
 
@@ -184,3 +186,4 @@ def test_native_drafts_do_not_need_excel(env, monkeypatch):
         result = response.json()
         assert result["provenance"]["reference"]["source"] in {"javiera_native_catalog", "javiera_pts_por_cargo"}
         assert result["content"]["blocks"]
+

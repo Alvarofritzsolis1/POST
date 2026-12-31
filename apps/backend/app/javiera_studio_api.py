@@ -329,7 +329,9 @@ def serialize(row):
             result["errors"].extend(irl_document_issues(
                 content.values.get("role", ""), rows, substances,
                 content.values.get("event.hds_reference", ""),
-                unchanged_catalog=bool(product and suggestion and product.text.strip() == suggestion.strip()),
+                unchanged_catalog=bool(product and suggestion and product.text.strip() == suggestion.strip() and not any(
+                    rev.get("kind") == "SUSTANCIAS" for rev in (row.provenance.get("reference") or {}).get("native_matrix_revisions", [])
+                )),
             ))
             if content.values.get("event.hds_reference", "").strip() and product and HDS_PAPER_MARKER not in product.text:
                 result["warnings"] = [w for w in result["warnings"]
@@ -1017,15 +1019,17 @@ def save_prevention_context(ident: str, payload: PreventionContextInput,
     section = next((b for b in content.blocks if b.section == SECTIONS["irl"][3]), None)
     hds_profiles = dict(details.get("javiera_hds_profiles") or {})
     hds_profiles.pop(role, None)
-    if section and HDS_PAPER_MARKER not in section.text and (section.text != draft.provenance.get("hds_suggestion") or values.get("event.hds_reference") == "Antecedentes del cargo contrastados con productos y HDS vigentes de la faena.") and values.get("event.hds_reference","").strip() and values.get("event.work_front","").strip():
-        valid = False
+    approved_chemical = any(rev.get("kind") == "SUSTANCIAS" for rev in (draft.provenance.get("reference") or {}).get("native_matrix_revisions", []))
+    if section and HDS_PAPER_MARKER not in section.text and (section.text != draft.provenance.get("hds_suggestion") or approved_chemical) and values.get("event.hds_reference","").strip() and values.get("event.work_front","").strip():
+        from .javiera_preventive_audit import hds_issues, hds_reference_issues
+        substances = []
         try:
-            _split(section.text, PRODUCT)
-            valid = True
+            substances = _split(section.text, PRODUCT)
         except ValueError:
             prefix, sep, reason = section.text.strip().partition(":")
-            valid = bool(sep and reason.strip() and prefix.casefold() == "sin productos ni sustancias aplicables")
-        if valid:
+            if sep and reason.strip() and prefix.casefold() == "sin productos ni sustancias aplicables":
+                substances = [reason.strip()] + ["No aplica"] * (len(PRODUCT) - 1)
+        if substances and not hds_issues(substances) and not hds_reference_issues(substances, values["event.hds_reference"]):
             hds_profiles[role] = {"text": section.text, "front": values["event.work_front"],
                                   "reference": values["event.hds_reference"],
                                   "sha256": (draft.provenance.get("reference") or {}).get("sha256")}
@@ -1274,6 +1278,11 @@ def create(ident: str, payload: CreateDraft, user: User = Depends(javiera_access
                 if job and tables:
                     job.text = "\n\n".join(f"{label}:\n{value}" for label, value in zip(WORK, [scope_data[1] + " " + ROLE_LIMITS[proposal["role"]], *scope_data[2:]]))
                     tables[0].rows = [COLUMNS, *[list(parse_risk(section)) for section in proposal["sections"]]]
+                    from .javiera_pts_role_drafts import pts_proposal
+                    procedure = next((b for b in content.blocks if b.section == SECTIONS["irl"][2]), None)
+                    if procedure:
+                        pts = pts_proposal(proposal["role"], None)
+                        procedure.text = pts["sections"][3] + "\n\n" + pts["sections"][7] + "\n\nAntes de empezar, verificar los controles de la matriz y los criterios del PTS específico asignado; detener ante cambios o controles críticos ausentes."
                     for table in tables[1:]:
                         content.blocks.remove(table)
                     provenance["technical_draft_revision"] = proposal["revision"]
