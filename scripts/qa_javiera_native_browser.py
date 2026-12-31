@@ -271,10 +271,16 @@ def check(browser, base, output):
         target=panel.get_by_label(label,exact=True)
         expect(target).to_be_enabled(timeout=30000)
         target.fill(value)
+    contact=panel.get_by_label("Persona designada para prevención y recepción de denuncias",exact=True)
+    contact.fill("")
     panel.get_by_label(re.compile("Confirmo que esta empresa tiene menos de diez")).check()
     generate=mixed.get_by_role("button",name="Generar 3 documentos",exact=True)
     expect(generate).to_be_disabled()
     panel.get_by_label("Otras medidas de prevención del acoso y violencia").fill("Canal confidencial QA")
+    expect(generate).to_be_disabled()
+    contact.fill("Persona designada lote QA")
+    expect(generate).to_be_disabled()
+    panel.get_by_label(re.compile("Confirmo que esta empresa tiene menos de diez")).check()
     expect(generate).to_be_enabled(timeout=30000)
     generate.click()
     expect(mixed.get_by_role("heading",name="¡Documentos generados!")).to_be_visible(timeout=180000)
@@ -290,6 +296,8 @@ def check(browser, base, output):
                 counts.append(len(pdf))
                 if len(pdf)==109:
                     assert "Canal confidencial QA" in pdf[74].get_text()
+                    assert pdf[71].get_text().count("Persona designada lote QA")==2
+                    assert all(abs(p.rect.width-595.28)<1 and abs(p.rect.height-841.89)<1 for p in pdf)
                     assert "Especificar aquí" not in pdf[74].get_text()
         assert sorted(counts)==[1,13,109],counts
     with first.expect_popup(timeout=60000) as mixed_popup, first.expect_response(
