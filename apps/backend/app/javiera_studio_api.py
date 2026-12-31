@@ -324,14 +324,33 @@ def serialize(row):
             else:
                 result["errors"].append(validation_message)
         else:
-            _, _, rows, _ = parts
+            _, substances, rows, _ = parts
+            from .javiera_preventive_audit import irl_document_issues
+            result["errors"].extend(irl_document_issues(
+                content.values.get("role", ""), rows, substances,
+                content.values.get("event.hds_reference", ""),
+                work_front=content.values.get("event.work_front", ""),
+                unchanged_catalog=bool(product and suggestion and product.text.strip() == suggestion.strip() and not any(
+                    rev.get("kind") == "SUSTANCIAS" for rev in (row.provenance.get("reference") or {}).get("native_matrix_revisions", [])
+                )),
+            ))
             if content.values.get("event.hds_reference", "").strip() and product and HDS_PAPER_MARKER not in product.text:
                 result["warnings"] = [w for w in result["warnings"]
                                       if not w.startswith("HDS pendiente de validación:")]
             source = (row.provenance.get("reference") or {}).get("source_rows", [])
             expected = sum(item["kind"] == "IRL" for item in source)
+            if row.provenance.get("technical_draft_revision"):
+                from .javiera_irl_role_drafts import proposal_for
+                baseline = proposal_for(studio_role(content.values.get("role", "")))
+                expected = row.provenance.get("technical_draft_row_count") or (len(baseline["sections"]) if baseline else expected)
+            required_tasks = row.provenance.get("technical_draft_required_tasks", [])
+            if required_tasks:
+                from .javiera_irl_coverage import missing_coverage_tasks
+                missing = missing_coverage_tasks(required_tasks, rows)
+                if missing:
+                    result["errors"].append("Cobertura IRL incompleta: faltan tareas o condiciones de revisión de la propuesta: " + "; ".join(missing) + ". Conservar los rótulos de cobertura y adecuar las medidas o justificar la no exposición según MIPER del frente.")
             if len(rows) < expected:
-                result["errors"].append(f"La matriz debe conservar las {expected} actividades del cargo.")
+                result["errors"].append(f"La matriz debe conservar al menos las {expected} filas de referencia del cargo; revisar alcance y controles antes de emitir.")
     conflict = source_conflict(row.provenance, content)
     if conflict:
         result["errors"].append(conflict)
@@ -1011,15 +1030,17 @@ def save_prevention_context(ident: str, payload: PreventionContextInput,
     section = next((b for b in content.blocks if b.section == SECTIONS["irl"][3]), None)
     hds_profiles = dict(details.get("javiera_hds_profiles") or {})
     hds_profiles.pop(role, None)
-    if section and HDS_PAPER_MARKER not in section.text and (section.text != draft.provenance.get("hds_suggestion") or values.get("event.hds_reference") == "Antecedentes del cargo contrastados con productos y HDS vigentes de la faena.") and values.get("event.hds_reference","").strip() and values.get("event.work_front","").strip():
-        valid = False
+    approved_chemical = any(rev.get("kind") == "SUSTANCIAS" for rev in (draft.provenance.get("reference") or {}).get("native_matrix_revisions", []))
+    if section and HDS_PAPER_MARKER not in section.text and (section.text != draft.provenance.get("hds_suggestion") or approved_chemical) and values.get("event.hds_reference","").strip() and values.get("event.work_front","").strip():
+        from .javiera_preventive_audit import hds_issues, hds_reference_issues
+        substances = []
         try:
-            _split(section.text, PRODUCT)
-            valid = True
+            substances = _split(section.text, PRODUCT)
         except ValueError:
             prefix, sep, reason = section.text.strip().partition(":")
-            valid = bool(sep and reason.strip() and prefix.casefold() == "sin productos ni sustancias aplicables")
-        if valid:
+            if sep and reason.strip() and prefix.casefold() == "sin productos ni sustancias aplicables":
+                substances = [reason.strip()] + ["No aplica"] * (len(PRODUCT) - 1)
+        if substances and not hds_issues(substances) and not hds_reference_issues(substances, values["event.hds_reference"], work_front=values["event.work_front"]):
             hds_profiles[role] = {"text": section.text, "front": values["event.work_front"],
                                   "reference": values["event.hds_reference"],
                                   "sha256": (draft.provenance.get("reference") or {}).get("sha256")}
@@ -1156,13 +1177,13 @@ def create(ident: str, payload: CreateDraft, user: User = Depends(javiera_access
         use_reference = payload.include_reference or payload.guided
         specific = activity_profile(base_role, payload.activity) if payload.code == "pts" and use_reference else None
         profile = (specific or technical_profile(base_role)) if payload.code == "pts" and use_reference else None
-        if profile and not (ref or {}).get("native_matrix_revisions"):
+        if profile and (specific or not (ref or {}).get("native_matrix_revisions")):
             apply_profile(content, profile, custom=bool(format_row))
             content = Content.model_validate(content.model_dump())
             provenance["reference"] = {
                 "role": alias, "revision": PTS_PROFILE_REVISION, "status": "REFERENCE_PENDING_REVIEW",
                 "source": "javiera_pts_por_actividad" if specific else "javiera_pts_por_cargo", "imported_sections": len(profile["stages"]),
-                **({"activity": payload.activity, "activity_catalog_revision": "PTS-ACT-02"} if specific else {}),
+                **({"activity": payload.activity, "activity_catalog_revision": "PTS-ACT-03"} if specific else {}),
             }
             if payload.guided and specific:
                 if not format_row:
@@ -1254,7 +1275,34 @@ def create(ident: str, payload: CreateDraft, user: User = Depends(javiera_access
     except (ValueError, OSError) as exc:
         raise HTTPException(422, "No se pudo preparar el contenido de origen; revisa la extensión y fuente.") from exc
     if payload.code == "irl":
-        from .javiera_irl_dpr import prepare_products
+        from .javiera_irl_dpr import prepare_products, WORK, COLUMNS
+        if payload.guided and not (ref or {}).get("native_matrix_revisions"):
+            from .javiera_irl_role_drafts import proposal_for
+            from .javiera_role_scope_drafts import ROLE_SCOPE, ROLE_LIMITS
+            from .javiera_preventive_audit import parse_risk
+            from .javiera_studio import SECTIONS
+            proposal = proposal_for(studio_role(base_role))
+            if proposal:
+                scope_data = ROLE_SCOPE[proposal["role"]]
+                job = next((b for b in content.blocks if b.section == SECTIONS["irl"][0]), None)
+                tables = [b for b in content.blocks if b.kind == "table" and b.rows and b.rows[0] == COLUMNS]
+                if job and tables:
+                    job.text = "\n\n".join(f"{label}:\n{value}" for label, value in zip(WORK, [scope_data[1] + " " + ROLE_LIMITS[proposal["role"]], *scope_data[2:]]))
+                    tables[0].rows = [COLUMNS, *[list(parse_risk(section)) for section in proposal["sections"]]]
+                    from .javiera_pts_role_drafts import pts_proposal
+                    procedure = next((b for b in content.blocks if b.section == SECTIONS["irl"][2]), None)
+                    if procedure:
+                        pts = pts_proposal(proposal["role"], None)
+                        procedure.text = pts["sections"][3] + "\n\n" + pts["sections"][7] + "\n\nAntes de empezar, verificar los controles de la matriz y los criterios del PTS específico asignado; detener ante cambios o controles críticos ausentes."
+                    for table in tables[1:]:
+                        content.blocks.remove(table)
+                    provenance["technical_draft_revision"] = proposal["revision"]
+                    provenance["technical_draft_row_count"] = len(proposal["sections"])
+                    provenance["technical_draft_required_tasks"] = proposal["required_tasks"]
+                    provenance["technical_draft_activity_coverage"] = proposal["activity_coverage"]
+                    provenance["reference_warnings"].append(
+                        "IRL diferenciado por oficio; conserva trazabilidad del catálogo histórico. Propuesta técnica: confirmar tareas, MIPER, condiciones y HDS reales antes de emitir."
+                    )
         prepare_products(content, provenance.get("hds_suggestion"))
     row = JavieraStudioDraft(org_id=user.org_id, dossier_id=dossier.id, code=payload.code,
                             content=content.model_dump(), provenance=provenance, updated_by=user.id)
@@ -1315,10 +1363,18 @@ def pdf(ident: str, user: User = Depends(javiera_access), db: Session = Depends(
         if row.code == "pts_receipt":
             content.values.update(pts_receipt_values(db, user, row.dossier_id, content))
         if row.code == "irl":
-            # Never present an incomplete free-layout proof as the official form.
+            # A structurally complete IRL can be visually reviewed while its
+            # HDS remains unverified. Do not emit it or render it as verified.
+            from .javiera_irl_dpr import components_result
+            parts, error = components_result(content)
+            if error:
+                raise HTTPException(422, error)
             errors = serialize(row)["status"]["errors"]
+            non_hds = [e for e in errors if not e.startswith("event.hds_reference:")]
+            if non_hds:
+                raise HTTPException(422, non_hds[0])
             if errors:
-                raise HTTPException(422, errors[0])
+                content.values["event.hds_reference"] = ""
         raw = render_draft(row.code, content)
     except (RuntimeError, ValueError) as exc:
         raise HTTPException(422, "No se pudo paginar el borrador; revisa la extensión y las tablas.") from exc
@@ -1370,6 +1426,7 @@ def regulation_pdf(ident: str, payload: RegulationInput, user: User = Depends(ja
         raise HTTPException(422, str(exc)) from None
     return Response(raw, media_type="application/pdf", headers={
         "Cache-Control": "no-store", "Content-Disposition": inline_disposition(document_filename("", {"title": "Reglamento interno", "values": {"employer.name": data["name"]}}), "attachment")})
+
 
 
 

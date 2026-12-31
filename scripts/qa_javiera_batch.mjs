@@ -53,11 +53,22 @@ test("PTS belongs to the company and reception to the worker",()=>{
 
 
 test("stale IRL metadata and optional receipt folio never become input prompts",()=>{
-  const unnecessary=["event.effective_start_date","event.work_front","event.risk_matrix","event.preventive_program","event.instructor","event.emergency_plan","event.hds_reference","extra.principal_company","extra.principal_rut"];
+  const unnecessary=["event.effective_start_date","event.work_front","event.risk_matrix","event.preventive_program","event.instructor","event.emergency_plan","extra.principal_company","extra.principal_rut"];
   const a=item("a","A"),b=item("b","B","HOJALATERO",{},"pts_receipt");
   a.draft.status.missing_fields=unnecessary;
   b.draft.status.missing_fields=["event.pts_folio"];
   assert.deepEqual(pendingGroups([a,b],[{code:"irl",fields:unnecessary.map(field)},{code:"pts_receipt",fields:[field("event.pts_folio")]}]),[]);
+});
+
+test("HDS evidence is required when blocked and never copied across IRL chemical sections",()=>{
+  const a=item("a","A"),b=item("b","B");
+  for(const draft of [a,b]){
+    draft.draft.status.errors=["event.hds_reference: registra HDS reales por producto"];
+    draft.draft.status.missing_fields=[];
+  }
+  const rows=pendingGroups([a,b],[{code:"irl",fields:[field("event.hds_reference")]}]);
+  assert.equal(rows.length,2);
+  assert.ok(rows.every(row=>row.targets.length===1&&row.field.key==="event.hds_reference"));
 });
 
 test("all eleven document types are visible in one selection; masters are company scoped",()=>{
@@ -69,3 +80,4 @@ test("all eleven document types are visible in one selection; masters are compan
     assert.equal(isWorkerDocument(code),false);
   }
 });
+

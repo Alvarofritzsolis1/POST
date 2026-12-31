@@ -63,7 +63,7 @@ LABELS.update({
     "event.preventive_program": "Programa preventivo (código y revisión)",
     "event.work_front": "Frente o área de trabajo",
     "event.emergency_plan": "Plan de emergencia, alarma, ruta, punto de encuentro y contacto",
-    "event.hds_reference": "Productos y HDS verificadas (proveedor y revisión), o justificación si no aplica",
+    "event.hds_reference": "Referencias de HDS por producto (o acta de no utilización)",
     "event.pts_code": "Código del PTS",
     "event.pts_version": "Revisión del PTS",
     "event.pts_folio": "PTS de GALANT (opcional)",
@@ -257,7 +257,7 @@ def _date_field(key: str) -> bool:
     return key.endswith((".date", "_date", ".start", ".end", ".new_end", "_birthdate"))
 
 
-IRL_LEGACY_FORM_FIELDS = frozenset(EXTRA["irl"])
+IRL_LEGACY_FORM_FIELDS = frozenset(EXTRA["irl"]) - {"event.hds_reference"}
 
 def catalog() -> list[dict]:
     return [{"code": code, "area": area, "title": NATIVE_TITLES.get(code, title),
@@ -292,10 +292,12 @@ def seed_content(code: str, data: dict, source_text: str = "", *, activity: str 
 
 
 def studio_role(role: str | None) -> str:
-    key = normalize_cargo(role)
-    return {"ELETRICO": "ELECTRICO", "PAISAJISMO (REVISAR HDS)": "PAISAJISTA",
-            "PAISAJISMO": "PAISAJISTA", "HOJALATERIA (ALIAS)": "HOJALATERO",
-            "HOJALATERIA": "HOJALATERO"}.get(key, key)
+    from .javiera_role_identity import role_key
+    key = role_key(role)
+    # Historical labels are only mapped for retrieval of non-chemical evidence;
+    # unresolved_substance_alias excludes the chemical source explicitly.
+    return {"PAISAJISMO (REVISAR HDS)": "PAISAJISTA",
+            "HOJALATERIA (ALIAS)": "HOJALATERO"}.get(key, key)
 
 
 def unresolved_substance_alias(role, row):
@@ -672,11 +674,11 @@ def render_document(code: str, content: Content, *, folio: str = "") -> bytes:
     try:
         return _render_draft(code, content, folio=folio, fresh_tables=False)
     except _PdfParityError:
-        if not any(block.kind == "table" for block in content.blocks):
+        if code != "pts" and not any(block.kind == "table" for block in content.blocks):
             raise
-        # Story can silently skip several table rows when a long table starts
-        # part-way down a page. Retry ONCE with tables on a fresh page. The
-        # exact same parity check still applies; never return a partial PDF.
+        # Story can drop rows or all remaining content when a PTS stage card
+        # meets a page break. Retry once with printable flowing text for PTS
+        # cards and fresh pages for actual matrices; parity remains mandatory.
         return _render_draft(code, content, folio=folio, fresh_tables=True)
 
 
@@ -902,7 +904,7 @@ def _render_draft(code: str, content: Content, *, folio: str, fresh_tables: bool
                 parts.append('<tr><th>' + _safe(extra.label, 20) + '</th><td>' + val + '</td></tr>')
         parts.append('</table>')
     for block in content.blocks:
-        if (code == "pts" and block.section.startswith("pts-etapa-") and block.kind == "text"
+        if (code == "pts" and not fresh_tables and block.section.startswith("pts-etapa-") and block.kind == "text"
                 and 0 < len(block.text) <= 1350):
             lines = []
             for line in block.text.splitlines():
@@ -931,7 +933,7 @@ def _render_draft(code: str, content: Content, *, folio: str, fresh_tables: bool
             if closeout_page and key == PTS_OPERATION_FIELDS[0]:
                 parts.append('<div style="page-break-before:always"></div>')
             title = _safe(labels[key])
-            if len(values.get(key, "")) <= 380:
+            if not fresh_tables and len(values.get(key, "")) <= 380:
                 parts.append('<table class="operational"><tr><td><b>' + title + '</b><br/>'
                              + _print_field(values, key) + '</td></tr></table>')
             else:
@@ -1033,6 +1035,7 @@ def _page_frame(page, code, folio, number, total, content, margin):
              if folio else "BORRADOR - NO VALIDADO · Pendiente de firma")
     page.insert_text((margin, y), label, fontsize=8, color=gray)
     align_right(y, f"Página {number} de {total}", 8)
+
 
 
 

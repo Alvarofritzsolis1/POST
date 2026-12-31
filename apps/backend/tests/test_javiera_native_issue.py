@@ -54,6 +54,7 @@ def test_native_ten_documents_and_batch(env, tmp_path, monkeypatch):
             json={
                 "code": code,
                 "include_reference": True,
+                "guided": code == "irl",
                 "activity": "Montaje de estructuras" if code == "pts" else "",
             },
         )
@@ -162,9 +163,11 @@ def test_native_ten_documents_and_batch(env, tmp_path, monkeypatch):
                 "Verificar la etiqueta del proveedor antes de incorporar el producto al frente.",
                 "HDS ficticia QA-M14, rev. 3. Los insumos de soldadura se identifican antes de habilitar trabajos en caliente.",
             )
+            content["values"]["event.hds_reference"] = "Producto: Marcador industrial base agua QA-M14 | Fabricante: Proveedor sintético QA | Revisión: 3 | HDS: QA-M14"
             substances["text"] = "\n".join(
                 f"{label}:\n{value}" for label, value in zip(PRODUCT, hds_example, strict=True)
             )
+            content["values"]["event.date"] = "2026-11-09"
             content["values"]["event.effective_start_date"] = "2026-11-08"
             early = client.put(
                 ROOT + "/drafts/" + doc["id"], headers=headers,
@@ -251,11 +254,12 @@ def test_native_ten_documents_and_batch(env, tmp_path, monkeypatch):
             if code == "pts":
                 assert "Detención y reanudación" in all_text and "Verificación al cierre" in all_text
             if code == "irl":
-                assert len(pdf) == 11
+                risk_pages = (sum(len(b["rows"]) - 1 for b in content["blocks"] if b["kind"] == "table") + 3) // 4
+                assert len(pdf) == 7 + risk_pages
                 assert "ANTECEDENTES DE LA FAENA" not in all_text.upper()
                 assert "Grupo Sanguíneo" not in all_text
                 assert "Inspección del Trabajo y a la SEREMI" in all_text.replace("\n", " ")
-                assert "NORMAS GENERALES DE SEGURIDAD" in pdf[7].get_text()
+                assert "NORMAS GENERALES DE SEGURIDAD" in pdf[3 + risk_pages].get_text()
                 assert "Plan simulado" in all_text
                 assert "FIRMA TRABAJADOR" in pdf[-1].get_text()
             for page in pdf:
@@ -277,7 +281,7 @@ def test_native_ten_documents_and_batch(env, tmp_path, monkeypatch):
                 ROOT + "/drafts/" + doc["id"] + f"/pdf?expected_revision={selection['revision']}"
             )
             with fitz.open(stream=preview.content, filetype="pdf") as proof:
-                assert len(proof) == 11
+                assert len(proof) == 7 + risk_pages
                 assert all("Antecedentes de la faena" not in page.get_text() for page in proof)
                 assert all("DPR-IRL-03" in page.get_text() for page in proof)
             irl_id, irl_content, irl_url, irl_bytes, irl_revision = (
@@ -393,3 +397,4 @@ def test_full_regulation_uses_company_identity_and_requires_scope_confirmation(e
         assert company["name"] in document[0].get_text()
         assert document[71].get_text().count(params["complaint_contact"]) == 2
     assert client.get(ROOT + "/dossiers/nonexistent/regulation", headers=headers).status_code == 404
+

@@ -4,7 +4,9 @@ Each activity has a separately authored method and activity-specific conditions.
 are technical proposals for a contractor, never evidence of controls in place.
 """
 from .javiera_pts_methods import METHODS, CONDITIONS
-from .javiera_studio import studio_role
+from .javiera_pts_release_checks import CHECKS
+from .javiera_role_identity import role_key
+from copy import deepcopy
 
 # Zero-based indexes of applicable stages in the established four-stage profile.
 ACTIVITIES = {
@@ -91,12 +93,24 @@ def activity_catalog():
     return {role: list(dict.fromkeys([name for name, _ in entries] + list(EXTRA.get(role, {}))))
             for role, entries in ACTIVITIES.items()}
 
+def _with_release(role, name, profile):
+    result = deepcopy(profile)
+    check, stop, close = CHECKS[name]
+    result["scope"] += " Etapas incluidas: " + "; ".join(stage[0] for stage in result["stages"]) + ". Las demás actividades del cargo requieren su propio procedimiento."
+    result["prerequisites"] += " Control crítico a comprobar: " + check + "."
+    result["stop"] += " Bloqueo específico: " + stop + "."
+    result["stages"] = [list(stage) for stage in result["stages"]]
+    result["stages"][0][3] += " Antes de liberar el frente: " + check + "."
+    result["stages"][-1][3] += " Evidencia de cierre a registrar: " + close + "."
+    return result
+
+
 def activity_profile(role, activity):
-    role = studio_role(role)
+    role = role_key(role)
     key = activity.strip().casefold()
     for name, variant in EXTRA.get(role, {}).items():
         if key == name.casefold():
-            return variant
+            return _with_release(role, name, variant)
     for name, _ in ACTIVITIES.get(role, ()):
         if key == name.casefold():
             prerequisites, resources, stop = CONDITIONS[name]
@@ -109,5 +123,6 @@ def activity_profile(role, activity):
             }
             if role == "MOLDAJERO":
                 result["legal_basis"] = ("Para moldajes de aluminio verificar el sistema exacto, los planos, el manual del fabricante y los criterios de liberación aprobados. No presumir un sistema comercial determinado.")
-            return result
+            return _with_release(role, name, result)
     return None
+

@@ -122,7 +122,7 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
   const fields=[...(config?.fields||[]),...(content?.extra_fields||[])].filter(
     f=>(!f.key.startsWith("extra.direct_contractor")||activeDossier?.relationship==="subcontractor"||!!content?.values[f.key])&&
       !(current?.code==="pts"&&activeDossier&&!activeDossier.person_name&&["worker.name","worker.rut"].includes(f.key))&&
-      !(current?.code==="irl"&&IRL_ADMIN_FIELDS.has(f.key)&&!(activeDossier?.relationship==="subcontractor"&&/^extra\.(principal_|direct_contractor)/.test(f.key))));
+      !(current?.code==="irl"&&f.key!=="event.hds_reference"&&IRL_ADMIN_FIELDS.has(f.key)&&!(activeDossier?.relationship==="subcontractor"&&/^extra\.(principal_|direct_contractor)/.test(f.key))));
   const paper=current?.code==="ppe_delivery"&&content?.values["event.epp_items"]?.startsWith("[ ]");
   const items=paper?content!.values["event.epp_items"].split("\n").map(line=>line.slice(4)):[];
   const required=(field:{key:string;required?:boolean})=>
@@ -223,6 +223,15 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
       const result=await request<{changed_fields:number;drafts:Draft[]}>(root+"/dossiers/"+encodeURIComponent(dossier)+"/drafts/bulk-common",json("POST",{source:{id:current.id,revision:current.revision},targets:targets.map(d=>({id:d.id,revision:d.revision})),overwrite:true}));
       setDrafts(old=>old.map(d=>result.drafts.find(x=>x.id===d.id)||d));setCommonTargets([]);
       setMessage(result.changed_fields+" campos actualizados en los documentos seleccionados.");
+    }catch(e){setError(errorText(e))}finally{setBusy(false)}
+  };
+  const rememberPrevention=async()=>{
+    if(!current||current.code!=="irl"||dirty||busy||!current.status.can_issue)return;
+    if(!window.confirm("¿Confirmas que revisaste los productos, fichas y condiciones de este cargo y frente? Se conservará el contexto solo para esta empresa, obra y cargo."))return;
+    setBusy(true);setError("");setMessage("");
+    try{
+      const result=await request<{saved:number}>(root+"/drafts/"+encodeURIComponent(current.id)+"/prevention-context",json("POST",{expected_revision:current.revision}));
+      setMessage(result.saved+" antecedentes guardados para reutilización revisable.");
     }catch(e){setError(errorText(e))}finally{setBusy(false)}
   };
   const rememberDefaults=async(saveRoleProfile=false)=>{
@@ -456,9 +465,11 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
               {current.code!=="irl"&&current.code!=="ppe_delivery"&&documentHelp[current.code]&&<p>{documentHelp[current.code]}</p>}
               {current.status.corrective_suggestion&&<details className="js-note"><summary>Propuesta para completar la matriz de carpintero</summary><p><strong>Riesgo:</strong> {current.status.corrective_suggestion.risk}</p><p><strong>Medida:</strong> {current.status.corrective_suggestion.control}</p><p>Propuesta técnica no aprobada. Debe revisarla el responsable de prevención según la faena real.</p><button disabled={busy} onClick={()=>{const proposed=current.status.corrective_suggestion;if(!proposed||!window.confirm("¿El responsable de prevención revisó y confirmó que esta propuesta corresponde a la faena?"))return;change(old=>({...old,blocks:old.blocks.map(b=>b.kind==="table"?{...b,rows:b.rows.map(r=>r.length===4&&r[0]===proposed.task&&r[1]===proposed.hazard&&!r[2].trim()&&!r[3].trim()?[r[0],r[1],proposed.risk,proposed.control]:r)}:b)}));setMode("design")}}>Incorporar propuesta revisada</button></details>}
               {current.code==="irl"&&<div className="js-note">
-                <p>Datos y contenido preventivo recuperados automáticamente.</p>
+                <p>Contenido preventivo propuesto. Verifica cada actividad, producto y condición del frente antes de emitir.</p>
+                <p>HDS: registra una línea por producto: Producto: … | Fabricante: … | Revisión: … | HDS: identificador o enlace. Si no se usan productos, registra Acta: … | Responsable: … | Fecha: AAAA-MM-DD | Frente: … y justifica la ausencia en el apartado de sustancias.</p>
+                <button disabled={busy||dirty||!current.status.can_issue||current.status.is_issued} onClick={()=>void rememberPrevention()}>Guardar contexto preventivo revisado</button>
                 <button onClick={()=>setMode("design")}>Revisar o editar contenido del IRL</button>
-                {current.status.hds_suggestion&&current.status.errors.some(e=>e.startsWith("event.hds_reference:"))&&<button disabled={busy} onClick={()=>{const suggestion=current.status.hds_suggestion;if(suggestion)change(old=>({...old,blocks:old.blocks.map(b=>b.section==="Productos, sustancias y fichas de seguridad"?{...b,text:suggestion}:b)}))}}>Recuperar referencia del catálogo</button>}
+                {current.status.hds_suggestion&&current.status.errors.some(e=>e.startsWith("event.hds_reference:"))&&<button disabled={busy} onClick={()=>{const suggestion=current.status.hds_suggestion;if(suggestion)change(old=>({...old,blocks:old.blocks.map(b=>b.section==="Productos, sustancias y fichas de seguridad"?{...b,text:suggestion}:b)}))}}>Consultar referencia inicial (no acredita HDS)</button>}
               </div>}
               {current.code!=="irl"&&current.code!=="pts_receipt"&&(current.status.reusable_count||0)>0&&<details className="js-note"><summary>Guardar datos para próximos documentos</summary><button disabled={busy||dirty} onClick={()=>void rememberDefaults()}>Guardar antecedentes</button>{current.code==="labor_contract"&&<button disabled={busy||dirty||!current.status.can_issue} onClick={()=>void rememberDefaults(true)}>Guardar perfil laboral del cargo</button>}</details>}
               {current.code==="pts_receipt"&&<section className="js-note">
@@ -481,7 +492,7 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
                   <button disabled={!validEquipment} onClick={addEquipment}>Agregar</button></div>}
                 {equipment.trim()&&<p role="status">{validEquipment?"Pulsa Agregar o Enter para incluirlo.":"Revisa el nombre. Debe ser específico y no estar repetido."}</p>}
               </section>}
-              <div className="js-inline">{current.code!=="irl"&&<label className="js-checkbox"><input type="checkbox" checked={!onlyMissing} onChange={e=>{setPendingFilter(missing.map(f=>f.key));setOnlyMissing(!e.target.checked)}}/> Ver todos los datos</label>}{!paper&&!onlyMissing&&<button disabled={fieldPaste!==null} onClick={()=>setFieldPaste("")}>Pegar datos en bloque</button>}</div>{fieldPaste!==null&&<div className="js-paste"><strong>Pegar nombre de campo y valor</strong><p>Usa dos columnas separadas por tabulación, una fila por campo. Puedes utilizar el nombre mostrado o su clave. Los campos no reconocidos se rechazan.</p><textarea aria-label="Campos y valores" rows={5} value={fieldPaste} onChange={e=>setFieldPaste(e.target.value)}/><div className="js-actions"><button onClick={()=>setFieldPaste(null)}>Cancelar</button><button className="primary" onClick={()=>{const rows=fieldPaste.trim().split(/\r?\n/).filter(Boolean).map(x=>x.split("\t"));const values:Record<string,string>={};const unknown:string[]=[];for(const [key,...parts] of rows){const f=fields.find(f=>f.key===key.trim()||f.label.toLocaleLowerCase()===key.trim().toLocaleLowerCase());if(!f||locked(f.key)||parts.length!==1||f.key in values)unknown.push(key);else values[f.key]=parts.join("\t")}if(unknown.length){setError("Revisa las filas desconocidas, duplicadas, protegidas o con más de dos columnas. "+unknown.join(", "));return}if(Object.keys(values).length&&window.confirm("¿Actualizar "+Object.keys(values).length+" campos de este borrador?")){change(old=>({...old,values:{...old.values,...values}}));setFieldPaste(null);setError("")}}}>Aplicar datos</button></div></div>}<div className="js-fields">{fields.filter(f=>f.key!=="event.pts_folio"&&!(paper&&f.key==="event.epp_items")&&!(current.code==="irl"&&IRL_ADMIN_FIELDS.has(f.key)&&onlyMissing&&!missing.includes(f))&&!(current.code==="irl"&&f.key==="event.hds_reference"&&onlyMissing)&&(!onlyMissing||pendingFilter.includes(f.key)||missing.includes(f))).map(f=>{const v=content.values[f.key]||"";const bad=required(f)&&blank(v);const errors=errorsFor(f.key,f.type);const changeValue=(value:string)=>{if(!locked(f.key)){
+              <div className="js-inline">{current.code!=="irl"&&<label className="js-checkbox"><input type="checkbox" checked={!onlyMissing} onChange={e=>{setPendingFilter(missing.map(f=>f.key));setOnlyMissing(!e.target.checked)}}/> Ver todos los datos</label>}{!paper&&!onlyMissing&&<button disabled={fieldPaste!==null} onClick={()=>setFieldPaste("")}>Pegar datos en bloque</button>}</div>{fieldPaste!==null&&<div className="js-paste"><strong>Pegar nombre de campo y valor</strong><p>Usa dos columnas separadas por tabulación, una fila por campo. Puedes utilizar el nombre mostrado o su clave. Los campos no reconocidos se rechazan.</p><textarea aria-label="Campos y valores" rows={5} value={fieldPaste} onChange={e=>setFieldPaste(e.target.value)}/><div className="js-actions"><button onClick={()=>setFieldPaste(null)}>Cancelar</button><button className="primary" onClick={()=>{const rows=fieldPaste.trim().split(/\r?\n/).filter(Boolean).map(x=>x.split("\t"));const values:Record<string,string>={};const unknown:string[]=[];for(const [key,...parts] of rows){const f=fields.find(f=>f.key===key.trim()||f.label.toLocaleLowerCase()===key.trim().toLocaleLowerCase());if(!f||locked(f.key)||parts.length!==1||f.key in values)unknown.push(key);else values[f.key]=parts.join("\t")}if(unknown.length){setError("Revisa las filas desconocidas, duplicadas, protegidas o con más de dos columnas. "+unknown.join(", "));return}if(Object.keys(values).length&&window.confirm("¿Actualizar "+Object.keys(values).length+" campos de este borrador?")){change(old=>({...old,values:{...old.values,...values}}));setFieldPaste(null);setError("")}}}>Aplicar datos</button></div></div>}<div className="js-fields">{fields.filter(f=>f.key!=="event.pts_folio"&&!(paper&&f.key==="event.epp_items")&&!(current.code==="irl"&&f.key!=="event.hds_reference"&&IRL_ADMIN_FIELDS.has(f.key)&&onlyMissing&&!missing.includes(f))&&(!onlyMissing||pendingFilter.includes(f.key)||missing.includes(f)||current.code==="irl"&&f.key==="event.hds_reference")).map(f=>{const v=content.values[f.key]||"";const bad=required(f)&&blank(v);const errors=errorsFor(f.key,f.type);const changeValue=(value:string)=>{if(!locked(f.key)){
                   if(onlyMissing&&!pendingFilter.includes(f.key))setPendingFilter(old=>[...old,f.key]);
                   if(paper&&f.key==="role"&&config?.equipment&&!content.equipment?.length){
                     const next=roleEquipment(value);
@@ -544,6 +555,7 @@ export default function JavieraStudio({siteId="",onBack,initialView="select",ini
     {previewPdf&&<JavieraPdfViewer {...previewPdf} onClose={()=>setPreviewPdf(null)}/>}
   </div>
 }
+
 
 
 
