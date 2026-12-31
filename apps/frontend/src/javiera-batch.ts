@@ -4,9 +4,9 @@ export type BatchDraft={id:string;code:string;revision:number;content:Content;pr
 export type BatchDossier={id:string;revision:number;site_id?:string;person_rut?:string;company_name:string;person_name:string|null;site_name:string;relationship?:string;shared?:{role?:string}};
 export type BatchItem={key:string;dossier:BatchDossier;draft:BatchDraft;label:string;role:string};
 export type Pending={id:string;field:Field;label:string;scope:string;targets:BatchItem[];value:string;error:string};
-export const companyCodes=["pts","sworn_declaration","induction","company_regulation"];
+export const companyCodes=["pts","sworn_declaration"];
 export const categories=[
-  {id:"empresa",label:"Empresa",codes:["pts","induction","company_regulation","sworn_declaration"]},
+  {id:"empresa",label:"Empresa",codes:["sworn_declaration","pts"]},
   {id:"prevencion",label:"Prevención",codes:["irl","ppe_delivery","internal_rules_receipt","pts_receipt"]},
   {id:"subcontratos",label:"Subcontratos",codes:["labor_contract","transfer_addendum","extension_addendum"]},
 ];

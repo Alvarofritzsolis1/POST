@@ -663,7 +663,6 @@ def issued_pdf(ident: str, user: User = Depends(javiera_access), db: Session = D
 
 class DownloadIssues(Strict):
     ids: list[str] = Field(min_length=1, max_length=300)
-    format: str = Field(default="zip", pattern="^(zip|pdf)$")
 
 
 @router.post("/issues/download")
@@ -671,8 +670,6 @@ def download_issues(payload: DownloadIssues, user: User = Depends(javiera_access
     """Download only explicitly authorized immutable individual PDFs, across dossiers."""
     if len(set(payload.ids)) != len(payload.ids) or any(not ident or len(ident) > 100 for ident in payload.ids):
         raise HTTPException(422, "Selecciona documentos distintos y válidos.")
-    if payload.format == "pdf":
-        return _combined_issue_pdf(payload.ids, db, user)
     archive = SpooledTemporaryFile(max_size=8 * 1024 * 1024, mode="w+b")
     total = 0
     try:
@@ -709,40 +706,6 @@ def download_issues(payload: DownloadIssues, user: User = Depends(javiera_access
     return StreamingResponse(chunks(), media_type="application/zip", headers={
         "Content-Disposition": 'attachment; filename="JAVIERA-documentos.zip"',
         "Content-Length": str(size), "Cache-Control": "no-store",
-    })
-
-
-def _combined_issue_pdf(ids, db, user):
-    """Preserve all immutable pages in selection order, with the same scope and hash guard as ZIP."""
-    import fitz
-    total = 0
-    with fitz.open() as combined:
-        for ident in ids:
-            row, path = _file(db, user, ident)
-            total += path.stat().st_size
-            if total > 512 * 1024 * 1024:
-                raise HTTPException(413, "Imprime los documentos en grupos más pequeños.")
-            raw = path.read_bytes()
-            if hashlib.sha256(raw).hexdigest() != row.sha256:
-                raise HTTPException(409, "Un PDF histórico cambió.")
-            if row.code == "irl" and (row.snapshot or {}).get("source") != "native":
-                try:
-                    verify_irl_print_layout(raw)
-                except LayoutError as error:
-                    raise HTTPException(409, "Un IRL histórico necesita regenerarse.") from error
-            try:
-                with fitz.open(stream=raw, filetype="pdf") as part:
-                    if not part.page_count or part.needs_pass:
-                        raise ValueError("PDF vacío o protegido")
-                    if combined.page_count + part.page_count > 3000:
-                        raise HTTPException(413, "Imprime en grupos de hasta 3000 páginas.")
-                    combined.insert_pdf(part)
-            except (ValueError, RuntimeError) as error:
-                raise HTTPException(409, "Un PDF histórico no se puede abrir.") from error
-        data = combined.tobytes(garbage=3, deflate=True)
-    return Response(content=data, media_type="application/pdf", headers={
-        "Content-Disposition": 'inline; filename="JAVIERA-impresion.pdf"',
-        "Cache-Control": "no-store",
     })
 
 

@@ -362,7 +362,6 @@ class ContractorRegulationInput(BaseModel):
     address: str = Field(min_length=2, max_length=240)
     email: str = Field(min_length=3, max_length=240)
     administrator: str = Field(min_length=2, max_length=240)
-    other_measures: str = Field(min_length=2, max_length=60)
     fewer_than_ten: bool = False
 
 
@@ -425,7 +424,7 @@ def archive_company_pdf(db, user, site, company, company_id, contractor_id, code
         values = {"employer.name":company["name"],"employer.rut":company["rut"],"site.name":site.name}
         if code == "company_regulation":
             # Generated exemplar, not a claim of effective date or actual delivery.
-            values.update({"extra.regulation_type":"RIHS", "extra.regulation_reference":"Folio " + ident, "extra.other_measures": company["other_measures"]})
+            values.update({"extra.regulation_type":"RIHS", "extra.regulation_reference":"Folio " + ident})
         db.add(JavieraLocalIssue(id=ident, org_id=user.org_id, dossier_id=dossier.id,
             code=code, dossier_revision=dossier.revision, template_revision=1,
             snapshot={"source":"company-native","content":{"title":title,"values":values}},
@@ -448,7 +447,7 @@ def contractor_regulation(payload: ContractorRegulationInput, user: User = Depen
     from .javiera_regulation import render_regulation
     site = get_site(db, user, payload.site_id)
     company = {key: getattr(payload, key) for key in
-               ("name", "rut", "specialty", "address", "email", "administrator", "other_measures")}
+               ("name", "rut", "specialty", "address", "email", "administrator")}
     assert_contractor_identity(db, user, site, payload.contractor_id, company)
     try:
         result = render_regulation(company, fewer_than_ten=payload.fewer_than_ten)

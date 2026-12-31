@@ -6,7 +6,7 @@ from app.javiera_regulation import (SOURCE, PAGE_COUNT, FIELDS, BODY_REFERENCE, 
 
 VALUES = {"name": "Constructora Modelo SpA", "rut": "10.000.111-K",
           "specialty": "Carpintería", "address": "Avenida Modelo 145, Concepción",
-          "email": "empresa@example.invalid", "administrator": "Organismo de ejemplo", "other_measures": "Canal confidencial de consulta QA"}
+          "email": "empresa@example.invalid", "administrator": "Organismo de ejemplo"}
 
 
 def words(text):
@@ -30,8 +30,7 @@ def test_regulation_preserves_every_body_page(values):
     with fitz.open(SOURCE) as source, fitz.open(stream=data, filetype="pdf") as rendered:
         assert len(source) == len(rendered) == PAGE_COUNT
         for key, value in values.items():
-            if key != "other_measures":
-                assert compact(value) in compact(rendered[0].get_text()), key
+            assert compact(value) in compact(rendered[0].get_text()), key
         for index, (before, after) in enumerate(zip(source, rendered)):
             text = after.get_text()
             assert not any(token in text for token in FIELDS)
@@ -43,11 +42,6 @@ def test_regulation_preserves_every_body_page(values):
                 expected = before.get_textbox(area).replace("[RAZON SOCIAL]", "")
                 expected = re.sub(r"EMPRESA\s+CONTRATISTA\s+XXXXX", "", expected)
                 actual = after.get_textbox(area).replace(values["name"], "").replace(BODY_REFERENCE, "").replace(INLINE_REFERENCE, "")
-                if index == 74:
-                    assert "Especificar aquí" not in text
-                    assert values["other_measures"] in text
-                    expected = expected.replace("Especificar aquí", "")
-                    actual = actual.replace(values["other_measures"], "")
                 assert words(expected) == words(actual), index + 1
             else:
                 # Cover's six value rows have no intersections with their
@@ -66,9 +60,6 @@ def test_regulation_preserves_every_body_page(values):
 
 
 def test_regulation_fails_closed():
-    for measure in ("", "Especificar aquí", "W"*60, "línea\nsegunda"):
-        with pytest.raises(ValueError, match="medidas"):
-            render_regulation({**VALUES,"other_measures":measure}, fewer_than_ten=True)
     with pytest.raises(ValueError, match="menos de diez"):
         render_regulation(VALUES, fewer_than_ten=False)
     with pytest.raises(ValueError):

@@ -59,13 +59,3 @@ test("stale IRL metadata and optional receipt folio never become input prompts",
   b.draft.status.missing_fields=["event.pts_folio"];
   assert.deepEqual(pendingGroups([a,b],[{code:"irl",fields:unnecessary.map(field)},{code:"pts_receipt",fields:[field("event.pts_folio")]}]),[]);
 });
-
-test("all eleven document types are visible in one selection; masters are company scoped",()=>{
-  const all=categories.flatMap(c=>c.codes);
-  assert.equal(all.length,11);
-  assert.equal(new Set(all).size,11);
-  for(const code of ["induction","company_regulation"]){
-    assert.ok(companyCodes.includes(code));
-    assert.equal(isWorkerDocument(code),false);
-  }
-});

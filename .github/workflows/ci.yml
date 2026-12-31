@@ -824,9 +824,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           export GALANT_JAVIERA_QA_PASSWORD="$QA_SMOKE_PASSWORD"
-          export GALANT_JAVIERA_QA_VISIBLE=1
-          command -v xvfb-run
-          xvfb-run -a python3 scripts/qa_javiera_native_browser.py --url http://127.0.0.1:18612 --output "$RUNNER_TEMP/javiera-native"
+          python3 scripts/qa_javiera_native_browser.py --url http://127.0.0.1:18612 --output "$RUNNER_TEMP/javiera-native"
       - name: QA Configuración unificada — navegación, documentos y permisos (Chromium)
         if: ${{ !cancelled() && (success() || steps.javiera_studio_qa.outcome == 'failure' || steps.javiera_native_qa.outcome == 'failure') }}
         env:

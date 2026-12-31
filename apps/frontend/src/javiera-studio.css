@@ -423,21 +423,3 @@
 .jx-download-list .jx-batch-result small{display:block}
 .jx-download-panel>.jx-library-trigger{justify-self:start}
 @media(max-width:560px){.jx-download-actions button{flex:1 1 100%}.jx-download-intro h2{font-size:18px}}
-
-/* Compact, simultaneous company and worker selection. */
-.jx-doc-group{--group:#246c50;--tint:#eef8f2;border:1px solid var(--j-line);border-left:4px solid var(--group);background:var(--tint);border-radius:8px;padding:7px;margin-bottom:8px}
-.jx-doc-group[data-category=empresa]{--group:#275b95;--tint:#eff5ff}
-.jx-doc-group[data-category=subcontratos]{--group:#7048a0;--tint:#f5effb}
-.jx-doc-group h3{font-size:13px;margin:0 0 5px;color:var(--group);display:flex;justify-content:space-between}
-.jx-doc-group h3 small{font-size:11px}
-.jx-doc-group .jx-batch-docs label{background:#fff}
-.jx-doc-group .jx-batch-docs label.checked{border-color:var(--group);color:var(--group);font-weight:650;background:#fff}
-.jx-empty-worker{display:grid;justify-items:center;gap:8px;padding:22px 8px;color:#28674f;background:#edf7f1;border-radius:8px}
-.jx-worker-row{border-radius:6px;padding:5px;margin-bottom:5px}
-.jx-worker-pending{background:#fff3df}
-.jx-worker-ready{background:#eaf7ef}
-.js-studio [aria-invalid=true]{border:1.5px solid #b73c35;background:#fff5f4}
-.jx-special-panel{margin-bottom:10px}
-.js-studio .jx-print-all{background:#265b95;border-color:#265b95;color:#fff;font-weight:650}
-.js-studio .jx-print-all:hover{background:#194775}
-.jx-batch-roster[hidden]{display:none}

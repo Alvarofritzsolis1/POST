@@ -107,23 +107,20 @@ def check(browser, base, output):
     select_company(second, b, legacy=False)
     batch = studio(second).locator(".jx-batch-workspace")
     expect(batch).to_be_visible()
-    expect(batch.locator(".jx-batch-docs input[type=checkbox]")).to_have_count(11)
-    expect(batch.locator(".jx-batch-docs").get_by_text("PTS", exact=True)).to_be_visible()
+    expect(batch.locator(".jx-batch-docs").get_by_text("PTS", exact=True)).to_have_count(0)
     expect(batch.locator(".jx-batch-docs").get_by_text("Recepción de PTS", exact=True)).to_be_visible()
+    batch.get_by_role("button", name=re.compile("^Empresa")).click()
     pts_card = batch.locator(".jx-batch-docs label").filter(has_text=re.compile("^PTS$")).get_by_role("checkbox")
+    expect(pts_card).to_be_visible()
     pts_card.check()
     expect(batch.get_by_role("combobox", name="Cargo PTS")).to_be_visible()
     pts_card.uncheck()
-    # Company formats remain part of the same selection; no route leaves the lot.
-    for title in ("Inducción de contratista", "Reglamento interno"):
-        card = batch.locator(".jx-batch-docs label").filter(has_text=re.compile("^"+title+"$")).get_by_role("checkbox")
-        card.check()
-        expect(batch.get_by_role("button", name="Preparar documentos")).to_be_visible()
-        card.uncheck()
+    batch.get_by_role("button", name=re.compile("^Subcontratos")).click()
     expect(batch.locator(".jx-batch-docs").get_by_text("Contrato de trabajo", exact=True)).to_be_visible()
+    batch.get_by_role("button", name=re.compile("^Prevención")).click()
     expect(batch.locator(".jx-batch-docs").get_by_text("IRL", exact=True)).to_be_visible()
     for i in range(2):
-        batch.get_by_role("button", name="Crear trabajador", exact=True).click()
+        batch.get_by_role("button", name="Agregar", exact=True).click()
         row = batch.locator(".jx-worker-row").nth(i)
         row.get_by_role("textbox", name="Nombre completo").fill("Persona lote QA " + uuid4().hex[:6])
         row.get_by_role("textbox", name="RUT trabajador").fill(rut(22000000 + int(uuid4().hex[:4], 16)))
@@ -183,33 +180,6 @@ def check(browser, base, output):
         assert sum("Identifica los procedimientos entregados por el contratista antes de firmar" in t for t in texts)==2
         assert sum("DPR-IRL-03" in t and "Antecedentes de la faena" not in t for t in texts)==2
         assert not dialogs, dialogs
-    # Real browser click: one authorized response and one popup for all eight.
-    import hashlib
-    def pages_fingerprint(raw):
-        with fitz.open(stream=raw, filetype="pdf") as pdf:
-            return [(tuple(p.rect), hashlib.sha256(p.get_text().encode()).hexdigest(),
-                     hashlib.sha256(p.get_pixmap(matrix=fitz.Matrix(.4,.4),alpha=False).samples).hexdigest())
-                    for p in pdf]
-    with ZipFile(bulk.value.path()) as archive:
-        expected = [p for name in archive.namelist() for p in pages_fingerprint(archive.read(name))]
-    printer = batch.get_by_role("button", name="Imprimir todos los PDF", exact=True)
-    expect(printer).to_be_enabled()
-    with second.expect_popup(timeout=60000) as popup, second.expect_response(
-            lambda r: r.request.method == "POST" and r.url.endswith("/issues/download")
-            and r.request.post_data_json.get("format") == "pdf", timeout=60000) as response:
-        printer.click()
-    assert response.value.status == 200
-    assert response.value.headers["content-type"] == "application/pdf"
-    assert len(response.value.request.post_data_json["ids"]) == 8
-    combined = response.value.body()
-    assert pages_fingerprint(combined) == expected
-    (output / "impresion-conjunta.pdf").write_bytes(combined)
-    expect(printer).to_be_enabled(timeout=60000)
-    popup.value.wait_for_url(re.compile(r"^blob:"), wait_until="commit", timeout=60000)
-    assert not popup.value.is_closed()
-    popup.value.screenshot(path=output / "visor-impresion-conjunta.png", timeout=30000)
-    popup.value.close()
-    assert not dialogs, dialogs
     # Large batches collapse this list by default; open it like a real user.
     individual_list = batch.locator("details.jx-download-list").filter(
         has_text="Descargar documentos individuales (8)"
@@ -233,78 +203,7 @@ def check(browser, base, output):
     batch.get_by_role("button", name="Generar más documentos").click()
     expect(batch.get_by_role("button", name="Preparar documentos")).to_be_disabled()
     expect(batch.get_by_text("0 documentos", exact=True)).to_be_visible()
-    # Second real lot: company master PDFs and a worker receipt without a route change.
-    first.goto(base + "/proyecto-javiera", wait_until="domcontentloaded")
-    select_company(first, a, legacy=False)
-    mixed = studio(first).locator(".jx-batch-workspace")
-    expect(mixed).to_be_visible()
-    mixed.get_by_role("button", name="Crear trabajador", exact=True).click()
-    row=mixed.locator(".jx-worker-row").first
-    row.get_by_role("textbox", name="Nombre completo").fill("Persona lote mixto QA "+uuid4().hex[:6])
-    row.get_by_role("textbox", name="RUT trabajador").fill(rut(23000000 + int(uuid4().hex[:4],16)))
-    row.get_by_role("combobox").select_option("CARPINTERO")
-    for title in ("Inducción de contratista","Reglamento interno","Entrega de EPP"):
-        mixed.locator(".jx-batch-docs label").filter(has_text=re.compile("^"+title+"$")).get_by_role("checkbox").check()
-    expect(mixed.get_by_text("3 documentos",exact=True)).to_be_visible()
-    mixed.get_by_role("button",name="Preparar documentos").click()
-    panel=mixed.locator(".jx-special-panel")
-    expect(panel.get_by_role("heading",name="Antecedentes de empresa")).to_be_visible(timeout=60000)
-    # If the synthetic worksite has not previously been configured, the admin
-    # must be able to complete that prerequisite in the same view.
-    expect(panel.get_by_label("Organismo administrador",exact=True)).to_be_enabled(timeout=30000)
-    site_address=panel.get_by_label("Dirección de obra",exact=True)
-    if site_address.count():
-        site_address.fill("Avenida QA 123")
-        panel.get_by_label("Empresa principal",exact=True).fill("CONSTRUCTORA PEHUENCHE LIMITADA")
-        panel.get_by_role("button",name="Guardar datos de obra").click()
-        expect(site_address).to_have_count(0,timeout=30000)
-    fields={
-        "Nombre del representante legal":"Representante QA",
-        "RUT del representante legal":rut(18000101),
-        "Dirección de la empresa":"Avenida QA 456",
-        "Correo electrónico":"qa-mixed@example.com",
-        "Teléfono":"+56 9 1234 5678",
-        "Especialidad":"Carpintería",
-        "Organismo administrador":"Organismo QA",
-    }
-    for label,value in fields.items():
-        target=panel.get_by_label(label,exact=True)
-        expect(target).to_be_enabled(timeout=30000)
-        target.fill(value)
-    panel.get_by_label(re.compile("Confirmo que esta empresa tiene menos de diez")).check()
-    generate=mixed.get_by_role("button",name="Generar 3 documentos",exact=True)
-    expect(generate).to_be_disabled()
-    panel.get_by_label("Otras medidas de prevención del acoso y violencia").fill("Canal confidencial QA")
-    expect(generate).to_be_enabled(timeout=30000)
-    generate.click()
-    expect(mixed.get_by_role("heading",name="¡Documentos generados!")).to_be_visible(timeout=180000)
-    with first.expect_download(timeout=60000) as mixed_zip:
-        mixed.get_by_role("button",name="Descargar todos (ZIP)").click()
-    with ZipFile(mixed_zip.value.path()) as archive:
-        assert len(archive.namelist())==3
-        expected=[]
-        counts=[]
-        for name in archive.namelist():
-            data=archive.read(name);expected.extend(pages_fingerprint(data))
-            with fitz.open(stream=data,filetype="pdf") as pdf:
-                counts.append(len(pdf))
-                if len(pdf)==109:
-                    assert "Canal confidencial QA" in pdf[74].get_text()
-                    assert "Especificar aquí" not in pdf[74].get_text()
-        assert sorted(counts)==[1,13,109],counts
-    with first.expect_popup(timeout=60000) as mixed_popup, first.expect_response(
-            lambda r:r.request.method=="POST" and r.url.endswith("/issues/download")
-            and r.request.post_data_json.get("format")=="pdf",timeout=60000) as mixed_print:
-        mixed.get_by_role("button",name="Imprimir todos los PDF",exact=True).click()
-    assert mixed_print.value.status==200
-    assert pages_fingerprint(mixed_print.value.body())==expected
-    (output/"impresion-mixta-123-paginas.pdf").write_bytes(mixed_print.value.body())
-    mixed_popup.value.wait_for_url(re.compile(r"^blob:"),wait_until="commit",timeout=60000)
-    assert not mixed_popup.value.is_closed()
-    mixed_popup.value.screenshot(path=output / "visor-impresion-mixta.png",timeout=30000)
-    mixed_popup.value.close()
-    first.screenshot(path=output/"lote-mixto-completo.png",full_page=True)
-    print("PASS JAVIERA: two sessions, revision conflicts, PDF, IRL, keyboard, mobile, mixed company/worker lot, ZIP and mass print")
+    print("PASS JAVIERA: two sessions, revision conflicts, PDF, IRL, keyboard, mobile and downloads")
 
 
 if __name__ == "__main__":
@@ -316,16 +215,7 @@ if __name__ == "__main__":
         raise SystemExit("Solo QA local aislado")
     args.output.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as pw:
-        executable = os.getenv("GALANT_QA_BROWSER_EXECUTABLE")
-        # The legacy headless shell cannot display top-level PDF navigation.
-        # Use the actual Chromium binary, with a virtual display in CI, so
-        # this gate tests the native PDF viewer rather than only the API.
-        launch = {"headless": os.getenv("GALANT_JAVIERA_QA_VISIBLE") != "1"}
-        if executable:
-            launch["executable_path"] = executable
-        else:
-            launch["channel"] = "chromium"
-        browser = pw.chromium.launch(**launch)
+        browser = pw.chromium.launch(executable_path=os.getenv("GALANT_QA_BROWSER_EXECUTABLE") or None)
         check(browser, args.url.rstrip("/"), args.output)
         browser.close()
 

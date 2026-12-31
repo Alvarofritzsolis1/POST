@@ -379,7 +379,7 @@ def test_full_regulation_uses_company_identity_and_requires_scope_confirmation(e
     assert company["rut"]
     params = {
         "specialty": "Carpintería", "address": "Pasaje de muestra, Concepción",
-        "email": "empresa@example.invalid", "administrator": "Organismo de ejemplo", "other_measures":"Canal confidencial QA",
+        "email": "empresa@example.invalid", "administrator": "Organismo de ejemplo",
     }
     assert client.post(url + "/pdf", headers=headers, json=params).status_code == 422
     assert client.post(url + "/pdf", headers=headers, json={**params, "fewer_than_ten": True,

@@ -1,9 +1,9 @@
 import {useEffect,useMemo,useRef,useState} from "react";
-import {ArrowRight,Check,Download,FileText,Plus,Printer,Search,Users} from "lucide-react";
+import {ArrowRight,Check,Download,FileText,Plus,Search,Users} from "lucide-react";
 import {request,requestResponse} from "./api";
 import {pdfName} from "./javiera-pdf-name";
 import JavieraHistory from "./JavieraHistory";
-import {compatiblePrincipal,inductionFields,inductionFieldProblem,rutValid,todayChile} from "./javiera-induction-state";
+import {rutValid,todayChile} from "./javiera-induction-state";
 import type {CompanyContext} from "./JavieraCompanyPicker";
 import type {Catalog} from "./javiera-studio-types";
 import {categories,companyCodes,normalized,pendingGroups} from "./javiera-batch";
@@ -22,13 +22,6 @@ const personKey=(p:Person)=>p.origin+":"+p.id;
 const rutKey=(s:string)=>s.replace(/[^0-9k]/gi,"").toUpperCase();
 type PtsSelection={role:string;activity:string};
 const MAX_WORKERS=30;
-const specialCodes=["induction","company_regulation"];
-const specialTitle:Record<string,string>={induction:"Inducción de contratista",company_regulation:"Reglamento interno"};
-const specialEndpoint=root+"/contractor-induction";
-const specialFields=[...inductionFields,["administrator","Organismo administrador","text"]] as const;
-type SpecialValues=Record<string,string>;
-const companyFieldMap:Record<string,string>={"extra.representative_name":"representative_name","extra.representative_rut":"representative_rut","extra.employer_address":"address","extra.employer_email":"email","extra.employer_phone":"phone","extra.specialty":"specialty"};
-
 const short:Record<string,string>={irl:"IRL",ppe_delivery:"Entrega de EPP",pts_receipt:"Recepción de PTS",internal_rules_receipt:"Recepción de reglamento",labor_contract:"Contrato de trabajo",transfer_addendum:"Anexo de traslado",extension_addendum:"Anexo de prórroga",pts:"PTS",sworn_declaration:"Declaración jurada"};
 async function draftsFor(id:string){
   const all=new Map<string,BatchDraft>();
@@ -38,7 +31,7 @@ async function draftsFor(id:string){
     if(page.length<100)return [...all.values()];
   }
 }
-export default function JavieraBatch({company,catalog,active,onEdit,onLocked,canEditWorksite}:{canEditWorksite:boolean;company:CompanyContext;catalog:Catalog[];active:boolean;onEdit:(item:BatchItem,items:BatchItem[])=>void;onLocked:(locked:boolean)=>void}){
+export default function JavieraBatch({company,catalog,active,initialCategory="prevencion",onEdit,onInduction,onRegulation,onLocked}:{company:CompanyContext;initialCategory?:"empresa"|"prevencion";catalog:Catalog[];active:boolean;onEdit:(item:BatchItem,items:BatchItem[])=>void;onInduction:()=>void;onRegulation:()=>void;onLocked:(locked:boolean)=>void}){
   const [people,setPeople]=useState<Person[]>([]);
   const [loading,setLoading]=useState(true);
   const [retry,setRetry]=useState(0);
@@ -50,13 +43,7 @@ export default function JavieraBatch({company,catalog,active,onEdit,onLocked,can
   const [companyRole,setCompanyRole]=useState("");
   const [useContractProfile,setUseContractProfile]=useState(false);
   const [activity,setActivity]=useState("");
-  const [special,setSpecial]=useState<SpecialValues>({});
-  const [specialIssues,setSpecialIssues]=useState<Record<string,string>>({});
-  const [specialLoading,setSpecialLoading]=useState(false);
-  const [specialError,setSpecialError]=useState("");
-  const [siteIssue,setSiteIssue]=useState("");
-  const [worksite,setWorksite]=useState<{address:string;principal_company:string;principal_rut:string;revision:number}|null>(null);
-  const [confirmed,setConfirmed]=useState(false);
+  const [category,setCategory]=useState<string>(initialCategory);
   const [ptsSelection,setPtsSelection]=useState<PtsSelection[]>([]);
   const [showPts,setShowPts]=useState(false);
   const [issuedFolios,setIssuedFolios]=useState<Record<string,string>>({});
@@ -149,40 +136,22 @@ export default function JavieraBatch({company,catalog,active,onEdit,onLocked,can
   const roleRequired=codes.some(c=>["irl","pts_receipt","ppe_delivery","labor_contract","transfer_addendum"].includes(c));
   const workerProblems=workers.filter(w=>w.name.trim().length<2||!rutValid(w.rut)||((roleRequired||!w.person)&&!w.role.trim())||(codes.includes("irl")&&!canonical(w.role)));
   const duplicate=workers.some((w,i)=>!!rutKey(w.rut)&&workers.some((other,j)=>i!==j&&rutKey(other.rut)===rutKey(w.rut)));
-  const selectedSpecial=companyDocs.filter(c=>specialCodes.includes(c));
-  const specialPending=selectedSpecial.filter(c=>!specialIssues[c]);
-  const specialRequired=specialFields.filter(([key])=>specialPending.includes("induction")&&key!=="administrator"||specialPending.includes("company_regulation")&&["name","rut","specialty","address","email","administrator"].includes(key));
-  const specialInvalid=specialRequired.filter(([key])=>key==="administrator"?!(special[key]||"").trim():!!inductionFieldProblem(key,special[key]||""));
-  const specialReady=!specialLoading&&!specialError&&!specialInvalid.length&&(!specialPending.includes("induction")||!siteIssue&&(special.special_representative!=="different"||!!special.special_name?.trim()&&rutValid(special.special_rut||"")))&&(!specialPending.includes("company_regulation")||confirmed&&(special.other_measures||"").trim().length>=2);
   const count=codes.length*workers.length+companyDocs.filter(c=>c!=="pts").length+effectivePts.length;
   const ready=count>0&&(!codes.length||workers.length>0&&!workerProblems.length&&!duplicate)&&(!companyDocs.includes("pts")||effectivePts.length>0)&&(!companyDocs.includes("sworn_declaration")||workers.length===0);
   const pending=useMemo(()=>pendingGroups(items,catalog),[items,catalog]);
-
-  const dirty=Object.keys(edits).length>0;
-  const sharedSpecial=(p:Pending)=>!!specialPending.length&&specialRequired.some(([key])=>key===companyFieldMap[p.field.key])&&(!p.value||p.value===special[companyFieldMap[p.field.key]]);
-  // Do not overwrite nonempty conflicting values. Reuse the same explicit
-  // company field for missing native fields and the company masters.
-  useEffect(()=>{
-    if(!specialPending.length||specialLoading||specialError)return;
-    const auto=pending.filter(p=>sharedSpecial(p)&&!(p.id in edits)&&!!special[companyFieldMap[p.field.key]]&&special[companyFieldMap[p.field.key]]!==p.value);
-    if(auto.length)setEdits(old=>({...old,...Object.fromEntries(auto.map(p=>[p.id,special[companyFieldMap[p.field.key]]]))}));
-  },[pending,special,specialLoading,specialError,specialPending.length]);
-
-  const displayPending=pending.filter(p=>!sharedSpecial(p));
-  const sections=[...new Set(displayPending.map(p=>p.scope))];
+  const sections=[...new Set(pending.map(p=>p.scope))];
   const currentSection=expanded&&sections.includes(expanded)?expanded:sections[0];
+  const dirty=Object.keys(edits).length>0;
   const plannedFor=(item:BatchItem)=>item.draft.code==="pts_receipt"?tasks.filter(t=>t.code==="pts"&&normalized(t.role)===normalized(item.role)):[];
   const awaitingPlanned=(item:BatchItem)=>plannedFor(item).length>0&&!item.draft.content.values["event.pts_folio"];
   const readyDocs=items.filter(x=>x.draft.status.can_issue&&!x.draft.status.is_issued&&(!awaitingPlanned(x)||plannedFor(x).every(t=>items.some(p=>p.key===t.key&&(p.draft.status.can_issue||p.draft.status.is_issued)))));
-  const issuedCount=items.filter(x=>x.draft.status.is_issued).length+Object.keys(specialIssues).length;
+  const issuedCount=items.filter(x=>x.draft.status.is_issued).length;
   const blocked=items.filter(x=>!x.draft.status.is_issued&&!readyDocs.includes(x));
   const downloadable=items.flatMap(x=>{const folio=x.draft.status.issued_folio||issuedFolios[x.key];return x.draft.status.is_issued&&folio?[{item:x,folio}]:[]});
+  const complete=!busy&&tasks.length>0&&issuedCount===tasks.length&&Object.keys(failed).length===0;
   const titleOf=(item:BatchItem)=>item.draft.code==="pts"?"PTS · "+(item.draft.content.values["extra.activity"]||item.draft.content.title):short[item.draft.code]||item.draft.content.title;
-  const allFolios=[...downloadable.map(x=>({folio:x.folio,title:titleOf(x.item),label:x.item.label})),...Object.entries(specialIssues).map(([code,folio])=>({folio,title:specialTitle[code],label:company.name}))];
-  const totalTasks=tasks.length+selectedSpecial.length;
-  const complete=!busy&&totalTasks>0&&issuedCount===totalTasks&&Object.keys(failed).length===0;
   function newLot(){
-    setSpecial({});setSpecialIssues({});setSpecialError("");setConfirmed(false);setWorkers([]);setQuery("");setShowPts(false);setUseContractProfile(false);setExpanded(null);setCodes([]);setCompanyDocs([]);setPtsSelection([]);setCompanyRole("");setActivity("");
+    setWorkers([]);setQuery("");setShowPts(false);setUseContractProfile(false);setExpanded(null);setCodes([]);setCompanyDocs([]);setPtsSelection([]);setCompanyRole("");setActivity("");setCategory("prevencion");
     setItems([]);setTasks([]);setResults([]);setIssuedFolios({});setFailed({});setEdits({});setError("");setDownloadError("");setPhase("select");
     document.querySelector(".jx-batch-workspace")?.scrollIntoView({block:"start"});
   }
@@ -199,22 +168,6 @@ export default function JavieraBatch({company,catalog,active,onEdit,onLocked,can
       const a=document.createElement("a");a.href=url;a.download=filename;document.body.appendChild(a);a.click();a.remove();
       window.setTimeout(()=>URL.revokeObjectURL(url),30000);
     }catch(e){setDownloadError(msg(e))}finally{setDownloading("")}
-  }
-  async function printAll(){
-    if(!allFolios.length||downloading||allFolios.length!==issuedCount)return;
-    const tab=window.open("about:blank","_blank");
-    if(!tab){setDownloadError("Permite ventanas emergentes para abrir la impresión.");return;}
-    tab.opener=null;
-    tab.document.title="Preparando impresión";
-    tab.document.body.textContent="Preparando todos los PDF…";
-    setDownloading("Preparando impresión…");setDownloadError("");
-    try{
-      const response=await requestResponse(base+"/issues/download",{method:"POST",body:JSON.stringify({ids:[...new Set(allFolios.map(x=>x.folio))],format:"pdf"})});
-      if(!response.headers.get("content-type")?.includes("application/pdf"))throw new Error("No se recibió el PDF consolidado.");
-      const url=URL.createObjectURL(await response.blob());
-      tab.location.href=url;
-      window.setTimeout(()=>URL.revokeObjectURL(url),300000);
-    }catch(e){tab.close();setDownloadError(msg(e))}finally{setDownloading("")}
   }
   useEffect(()=>{onLocked(!!busy||dirty||paste!==null);return()=>onLocked(false)},[busy,dirty,paste,onLocked]);
   useEffect(()=>{
@@ -280,26 +233,9 @@ export default function JavieraBatch({company,catalog,active,onEdit,onLocked,can
     }
     setBusy("");
   }
-  async function loadSpecial(){
-    setSpecialLoading(true);setSpecialError("");
-    try{
-      const params=new URLSearchParams({site_id:company.siteId,contractor_id:company.operationalId||"",documentary_company_id:company.companyId});
-      const [data,source]=await Promise.all([request<SpecialValues>(specialEndpoint+"/defaults?"+params),request<{induction_issue?:string;worksite_settings?:{address:string;principal_company:string;principal_rut:string;revision:number}}>(specialEndpoint+"/sources?site_id="+encodeURIComponent(company.siteId))]);
-      setSpecial({...data,name:data.name||company.name,rut:data.rut||company.rut,contract_start_date:data.contract_start_date||todayChile(),special_representative:data.special_representative||"manual"});
-      setSiteIssue(source.induction_issue||"");setWorksite(source.worksite_settings||null);
-    }catch(e){setSpecialError(msg(e))}finally{setSpecialLoading(false)}
-  }
-  async function saveSite(){
-    if(!canEditWorksite||!worksite||!worksite.address.trim()||!compatiblePrincipal(worksite.principal_company)||worksite.principal_rut&&!rutValid(worksite.principal_rut))return;
-    setSpecialLoading(true);setSpecialError("");
-    try{
-      const saved=await put<typeof worksite>(specialEndpoint+"/worksites/"+encodeURIComponent(company.siteId),{address:worksite.address,principal_company:worksite.principal_company,principal_rut:worksite.principal_rut,expected_revision:worksite.revision});
-      setWorksite(saved);setSiteIssue("");
-    }catch(e){setSpecialError(msg(e))}finally{setSpecialLoading(false)}
-  }
   function start(){
-    const plan:Task[]=[...effectivePts.map(p=>({key:"company:pts:"+normalized(p.role)+":"+normalized(p.activity),code:"pts",role:p.role,activity:p.activity,label:company.name})),...companyDocs.filter(c=>c!=="pts"&&!specialCodes.includes(c)).map(code=>({key:"company:"+code,code,role:"",label:company.name})),...workers.flatMap(w=>codes.map(code=>({key:w.key+":"+code,worker:w,code,role:w.role,label:w.name})))];
-    setTasks(plan);setItems([]);setFailed({});setResults([]);setEdits({});setIssuedFolios({});setSpecialIssues({});setConfirmed(false);if(selectedSpecial.length)void loadSpecial();void prepare(plan);
+    const plan:Task[]=[...effectivePts.map(p=>({key:"company:pts:"+normalized(p.role)+":"+normalized(p.activity),code:"pts",role:p.role,activity:p.activity,label:company.name})),...companyDocs.filter(c=>c!=="pts").map(code=>({key:"company:"+code,code,role:"",label:company.name})),...workers.flatMap(w=>codes.map(code=>({key:w.key+":"+code,worker:w,code,role:w.role,label:w.name})))];
+    setTasks(plan);setItems([]);setFailed({});setResults([]);setEdits({});setIssuedFolios({});void prepare(plan);
   }
   async function savePending(reuse=false){
     if(!dirty)return;
@@ -338,7 +274,7 @@ export default function JavieraBatch({company,catalog,active,onEdit,onLocked,can
     setItems(next);const remaining=new Set(pendingGroups(next,catalog).map(p=>p.id));setEdits(old=>Object.fromEntries(Object.entries(old).filter(([id])=>remaining.has(id)&&!pending.find(p=>p.id===id)?.targets.every(t=>completed.has(t.draft.id)))));setError(problems.join(" · "));setBusy("");
   }
   async function issueReady(){
-    if((!readyDocs.length&&!specialPending.length)||dirty||specialPending.length>0&&!specialReady)return;
+    if(!readyDocs.length||dirty)return;
     setBusy("Emitiendo documentos…");setError("");
     const next=[...items],out=[...results],problems:string[]=[],folios={...Object.fromEntries(items.flatMap(x=>x.draft.status.issued_folio?[[x.key,x.draft.status.issued_folio]]:[])),...issuedFolios};
     // Issue company PTS first, then the receipts that depend on them.
@@ -380,19 +316,6 @@ export default function JavieraBatch({company,catalog,active,onEdit,onLocked,can
       setItems([...next]);
     }catch(e){problems.push(msg(e))}
     await emitGroups(linked);
-    const specialDone={...specialIssues};
-    for(const code of specialPending){
-      try{
-        const identity={site_id:company.siteId,contractor_id:company.operationalId||null,documentary_company_id:company.companyId};
-        const common={name:special.name,rut:special.rut,address:special.address,email:special.email,specialty:special.specialty};
-        const extra=code==="induction"?{representative_name:special.representative_name,representative_rut:special.representative_rut,phone:special.phone,contract_start_date:special.contract_start_date||null,special_representative:special.special_representative||"manual",special_name:special.special_name||"",special_rut:special.special_rut||""}:{administrator:special.administrator,other_measures:special.other_measures,fewer_than_ten:confirmed};
-        const response=await requestResponse(specialEndpoint+(code==="induction"?"/pdf":"/regulation/pdf"),{method:"POST",body:JSON.stringify({...identity,...common,...extra})});
-        const folio=response.headers.get("X-Javiera-Issue-Id");
-        if(!response.headers.get("content-type")?.includes("application/pdf")||!folio)throw new Error("No se confirmó el archivo emitido.");
-        await response.blob();
-        specialDone[code]=folio;setSpecialIssues({...specialDone});
-      }catch(e){problems.push(specialTitle[code]+": "+msg(e));}
-    }
     setError(problems.join(" · "));setBusy("");
   }
   const showPending=(p:Pending)=>{
@@ -406,22 +329,21 @@ export default function JavieraBatch({company,catalog,active,onEdit,onLocked,can
   return <div className="jx-batch-workspace" hidden={!active}>
     {error&&<div className="js-error" role="alert">{error}</div>}
     {phase==="select"?<>
-
+      <div className="jx-guide-banner"><strong>1. Selecciona qué necesitas preparar</strong><p>Elige documentos de la empresa o de los trabajadores. JAVIERA recuperará los datos ya registrados.</p></div>
       <div className="jx-batch-grid">
         <section className="js-panel jx-batch-panel">
-          <div className="jx-batch-heading"><h2><Users size={18}/> Trabajadores <small>{workers.length} seleccionados</small></h2><div className="jx-batch-heading-actions"><button disabled={workers.length>=MAX_WORKERS} onClick={()=>setPaste("")}>Pegar Excel</button>{(loading||people.length>0||workers.length>0)&&<button className="primary" disabled={workers.length>=MAX_WORKERS} onClick={add}><Plus size={16}/> Crear trabajador</button>}</div></div>
-          {!loading&&people.length>0&&<label className="jx-search"><Search size={16}/><input aria-label="Buscar trabajador" type="search" value={query} placeholder="Nombre o RUT" onChange={e=>setQuery(e.target.value)}/></label>}
+          <div className="jx-batch-heading"><h2><Users size={18}/> Trabajadores <small>{workers.length} seleccionados</small></h2><div className="jx-batch-heading-actions"><button disabled={workers.length>=MAX_WORKERS} onClick={()=>setPaste("")}>Pegar Excel</button><button disabled={workers.length>=MAX_WORKERS} onClick={add}><Plus size={15}/> Agregar</button></div></div>
+          <label className="jx-search"><Search size={16}/><input aria-label="Buscar trabajador" type="search" value={query} placeholder="Nombre o RUT" onChange={e=>setQuery(e.target.value)}/></label>
           {paste!==null&&<div className="js-paste"><label className="js-form-label">Nombre, RUT y cargo (3 columnas)<textarea rows={4} value={paste} onChange={e=>setPaste(e.target.value)} placeholder={"Nombre\tRUT\tCargo"}/></label><button onClick={()=>setPaste(null)}>Cancelar</button><button className="primary" onClick={importWorkers}>Agregar filas</button></div>}
-          {loading?<p role="status">Cargando trabajadores…</p>:<><div className="jx-batch-roster" hidden={!people.length}>
+          {loading?<p role="status">Cargando trabajadores…</p>:<><div className="jx-batch-roster">
             {visible.map(p=><label key={personKey(p)}><input type="checkbox" checked={workers.some(w=>w.key===personKey(p))} disabled={workers.length>=MAX_WORKERS&&!workers.some(w=>w.key===personKey(p))} onChange={()=>toggle(p)}/><span>{p.name}<small>{p.rut||"RUT pendiente"}{p.role?" · "+p.role:""}</small></span></label>)}
-            {!!people.length&&!visible.length&&<small>No hay coincidencias.</small>}
+            {!visible.length&&<small>No hay trabajadores para esta búsqueda.</small>}
           </div>{!!visible.length&&<button className="jx-text-button" onClick={()=>{setWorkers(old=>{const keys=new Set(old.map(w=>w.key));return [...old,...visible.filter(p=>!keys.has(personKey(p))).map(p=>({key:personKey(p),name:p.name,rut:p.rut,role:canonical(p.role||p.details?.role||"")||p.role||p.details?.role||"",person:p}))].slice(0,MAX_WORKERS);})}}>Seleccionar visibles (máx. {MAX_WORKERS})</button>}</>}
-          {!loading&&!people.length&&!workers.length&&<div className="jx-empty-worker"><Users size={24}/><strong>Sin trabajadores registrados</strong><button className="primary" onClick={add}><Plus size={16}/> Crear trabajador</button></div>}
           {error&&<button onClick={()=>setRetry(n=>n+1)}>Recargar trabajadores</button>}
           {!!workers.length&&<div className="jx-batch-selected">
-            {workers.map(w=><div className={"jx-worker-row "+(workerProblems.includes(w)?"jx-worker-pending":"jx-worker-ready")} key={w.key}>
-              {w.person?<div><strong>{w.name}</strong><small>{w.rut||"Completa el RUT en GALANT"}</small></div>:<><input aria-label="Nombre completo" placeholder="Nombre completo" aria-invalid={w.name.trim().length<2} value={w.name} onChange={e=>change(w.key,{name:e.target.value})}/><input aria-label="RUT trabajador" placeholder="RUT" aria-invalid={!rutValid(w.rut)} value={w.rut} onChange={e=>change(w.key,{rut:e.target.value})}/></>}
-              <select aria-label={"Cargo de "+(w.name||"trabajador")} aria-invalid={!w.role} value={w.role} onChange={e=>change(w.key,{role:e.target.value})}><option value="">Cargo</option>{w.role&&!canonical(w.role)&&<option value={w.role}>{w.role} (cargo registrado)</option>}{roles.map(r=><option key={r}>{r}</option>)}</select>
+            {workers.map(w=><div className="jx-worker-row" key={w.key}>
+              {w.person?<div><strong>{w.name}</strong><small>{w.rut||"Completa el RUT en GALANT"}</small></div>:<><input aria-label="Nombre completo" placeholder="Nombre completo" value={w.name} onChange={e=>change(w.key,{name:e.target.value})}/><input aria-label="RUT trabajador" placeholder="RUT" value={w.rut} onChange={e=>change(w.key,{rut:e.target.value})}/></>}
+              <select aria-label={"Cargo de "+(w.name||"trabajador")} value={w.role} onChange={e=>change(w.key,{role:e.target.value})}><option value="">Cargo</option>{w.role&&!canonical(w.role)&&<option value={w.role}>{w.role} (cargo registrado)</option>}{roles.map(r=><option key={r}>{r}</option>)}</select>
               <button aria-label={"Quitar "+(w.name||"trabajador")} onClick={()=>setWorkers(old=>old.filter(x=>x.key!==w.key))}>×</button>
             </div>)}
           </div>}
@@ -429,19 +351,19 @@ export default function JavieraBatch({company,catalog,active,onEdit,onLocked,can
           {codes.length>0&&workerProblems.length>0&&<small className="jx-pending-note">{workerProblems.length} trabajador(es) con nombre, RUT o cargo pendiente.</small>}
         </section>
         <section className="js-panel jx-batch-panel">
-          <div className="jx-batch-heading"><h2><FileText size={18}/> Documentos</h2><div className="jx-batch-heading-actions"><button className="jx-text-button" onClick={()=>{setCodes(old=>[...new Set([...old,...catalog.filter(c=>["irl","ppe_delivery","internal_rules_receipt","pts_receipt"].includes(c.code)).map(c=>c.code)])]);}}>Documentos de ingreso</button><button className="jx-text-button" onClick={()=>{setCodes(workers.length?categories.filter(g=>g.id!=="empresa").flatMap(g=>g.codes):[]);setCompanyDocs(companyCodes.filter(c=>c!=="sworn_declaration"));setShowPts(true)}}>Seleccionar todos aplicables</button><button className="jx-text-button" onClick={()=>{setCodes([]);setCompanyDocs([])}}>Limpiar</button></div></div>
-
-          {categories.map(g=><section className="jx-doc-group" data-category={g.id} key={g.id}><h3>{g.label} <small>{g.codes.filter(c=>codes.includes(c)||companyDocs.includes(c)).length}/{g.codes.length}</small></h3><div className="jx-batch-docs" data-category={g.id}>{g.codes.map(code=>{
-            const c=catalog.find(d=>d.code===code);if(!c&&!specialCodes.includes(code))return null;
+          <div className="jx-batch-heading"><h2><FileText size={18}/> Documentos</h2><div className="jx-batch-heading-actions"><button className="jx-text-button" onClick={()=>{setCategory("prevencion");setCodes(old=>[...new Set([...old,...catalog.filter(c=>["irl","ppe_delivery","internal_rules_receipt","pts_receipt"].includes(c.code)).map(c=>c.code)])]);}}>Ingreso habitual</button><button className="jx-text-button" onClick={()=>{setCodes([]);setCompanyDocs([])}}>Limpiar</button></div></div>
+          <nav className="jx-doc-tabs" aria-label="Categorías de documentos">{categories.map(g=><button key={g.id} type="button" data-category={g.id} aria-pressed={category===g.id} onClick={()=>setCategory(g.id)}>{g.label}<span>{g.codes.filter(c=>codes.includes(c)||companyDocs.includes(c)).length}</span></button>)}</nav>
+          <div className="jx-batch-docs" data-category={category}>{(categories.find(g=>g.id===category)?.codes||[]).map(code=>{
+            const c=catalog.find(d=>d.code===code);if(!c)return null;
             const enterprise=companyCodes.includes(code), checked=(enterprise?companyDocs:codes).includes(code);
             return <label key={code} className={checked?"checked":""}><input type="checkbox" checked={checked} disabled={code==="sworn_declaration"&&workers.length>0&&!checked} onChange={e=>{
               const set=enterprise?setCompanyDocs:setCodes;set(old=>e.target.checked?[...old,code]:old.filter(x=>x!==code));
               if(code==="pts"&&e.target.checked)setShowPts(true);
-            }}/>{specialTitle[code]||short[code]||c?.title}</label>;
-          })}</div></section>)}
-          {codes.includes("labor_contract")&&<label className="jx-pts-option"><input type="checkbox" checked={useContractProfile} onChange={e=>setUseContractProfile(e.target.checked)}/>Aplicar perfiles laborales guardados a los nuevos contratos, si corresponden a lo pactado.</label>}
-          {workers.length>0&&companyDocs.includes("sworn_declaration")&&<small className="jx-pending-note">La declaración sin trabajadores exige una selección sin personal.</small>}
-          {companyDocs.includes("pts")&&<div className="jx-pts-config">
+            }}/>{short[code]||c.title}</label>;
+          })}</div>
+          {category==="subcontratos"&&codes.includes("labor_contract")&&<label className="jx-pts-option"><input type="checkbox" checked={useContractProfile} onChange={e=>setUseContractProfile(e.target.checked)}/>Aplicar perfiles laborales guardados a los nuevos contratos, si corresponden a lo pactado.</label>}
+          {category==="empresa"&&<><div className="jx-company-actions"><button disabled={paste!==null} onClick={onInduction}>Inducción <ArrowRight size={14}/></button><button disabled={paste!==null} onClick={onRegulation}>Reglamento interno <ArrowRight size={14}/></button></div>{workers.length>0&&<small className="jx-pending-note">La declaración sin trabajadores exige una selección sin personal.</small>}</>}
+          {category==="empresa"&&companyDocs.includes("pts")&&<div className="jx-pts-config">
             <button className="jx-text-button" aria-expanded={showPts} onClick={()=>setShowPts(v=>!v)}>{effectivePts.length} PTS · {new Set(effectivePts.map(p=>p.role)).size} cargos {showPts?"▴":"▾"}</button>
             {showPts&&<><div className="jx-pts-fields"><select aria-label="Cargo PTS" value={companyRole} onChange={e=>{setCompanyRole(e.target.value);setActivity("")}}><option value="">Cargo del PTS</option>{ptsRoles.map(r=><option key={r}>{r}</option>)}</select>{!offered.length&&<><input aria-label="Actividad PTS" maxLength={180} placeholder="Actividad específica" value={activity} onChange={e=>setActivity(e.target.value)}/><button disabled={!companyRole||!activity.trim()} onClick={addPts}><Plus size={14}/> Agregar</button></>}</div>
               {offered.map(a=><label className="jx-pts-option" key={a}><input type="checkbox" checked={ptsSelection.some(p=>p.role===companyRole&&p.activity===a)} onChange={e=>setPtsSelection(old=>e.target.checked?[...old,{role:companyRole,activity:a}]:old.filter(p=>p.role!==companyRole||p.activity!==a))}/>{a}</label>)}
@@ -453,32 +375,17 @@ export default function JavieraBatch({company,catalog,active,onEdit,onLocked,can
     </>:<>
       {!complete&&<>
       <div className={"jx-guide-banner "+(Object.keys(failed).length?"jx-guide-error":blocked.length?"jx-guide-pending":"jx-guide-success")} role="status">
-        <strong>{Object.keys(failed).length?"No se pudieron preparar todos los documentos":(blocked.length||specialPending.length&&!specialReady)?"2. Completa lo que falta":(readyDocs.length||specialPending.length&&specialReady)?"3. ¡Todo listo para emitir!":"3. Documentos emitidos"}</strong>
-        <p>{Object.keys(failed).length?"Reintenta los documentos que no se pudieron preparar.":pending.length?`Completa ${pending.length} dato(s) compartidos. No necesitas revisar cada documento.`:blocked.length?"Abre el documento marcado para resolver su pendiente o vincular el PTS.":(readyDocs.length||specialPending.length&&specialReady)?`Revisa y genera ${readyDocs.length+specialPending.length} documento(s).`:"Descarga los archivos disponibles abajo."}</p>
+        <strong>{Object.keys(failed).length?"No se pudieron preparar todos los documentos":blocked.length?"2. Completa lo que falta":readyDocs.length?"3. ¡Todo listo para emitir!":"3. Documentos emitidos"}</strong>
+        <p>{Object.keys(failed).length?"Reintenta los documentos que no se pudieron preparar.":pending.length?`Completa ${pending.length} dato(s) compartidos. No necesitas revisar cada documento.`:blocked.length?"Abre el documento marcado para resolver su pendiente o vincular el PTS.":readyDocs.length?`Revisa y genera ${readyDocs.length} documento(s).`:"Descarga los archivos disponibles abajo."}</p>
       </div>
-      <div className="jx-batch-footer jx-batch-summary"><span className="jx-status-summary"><strong>{items.length+selectedSpecial.length}/{totalTasks} preparados</strong><span className="jx-state jx-state-ready">{readyDocs.length+(specialReady?specialPending.length:0)} listos</span><span className="jx-state jx-state-pending">{blocked.length+(specialReady?0:specialPending.length)} pendientes</span><span className="jx-state jx-state-issued">{issuedCount} emitidos</span>{Object.keys(failed).length>0&&<span className="jx-state jx-state-error">{Object.keys(failed).length} errores</span>}</span><button disabled={!!busy||dirty||specialLoading||issuedCount>0} onClick={()=>setPhase("select")}>Cambiar selección</button></div>
+      <div className="jx-batch-footer jx-batch-summary"><span className="jx-status-summary"><strong>{items.length}/{tasks.length} preparados</strong><span className="jx-state jx-state-ready">{readyDocs.length} listos</span><span className="jx-state jx-state-pending">{blocked.length} pendientes</span><span className="jx-state jx-state-issued">{issuedCount} emitidos</span>{Object.keys(failed).length>0&&<span className="jx-state jx-state-error">{Object.keys(failed).length} errores</span>}</span><button disabled={!!busy||dirty} onClick={()=>setPhase("select")}>Cambiar selección</button></div>
       {busy&&<div className="jx-processing" role="status">{busy}</div>}
       {Object.keys(failed).length>0&&<section className="js-panel"><h2>No se pudieron preparar {Object.keys(failed).length}</h2>{tasks.filter(t=>failed[t.key]).map(t=><p className="js-error" key={t.key}>{t.label} · {short[t.code]||t.code}: {failed[t.key]}</p>)}<button disabled={!!busy||dirty} onClick={()=>void prepare(tasks,items)}>Reintentar pendientes</button></section>}
-      {!!specialPending.length&&<section className="js-panel jx-batch-panel jx-special-panel">
-        <div className="jx-batch-heading"><h2>Antecedentes de empresa</h2>{specialLoading&&<small>Cargando…</small>}</div>
-        {specialError&&<p className="js-error">{specialError} <button onClick={()=>void loadSpecial()}>Reintentar</button></p>}
-        {specialPending.includes("induction")&&siteIssue&&<div className="jx-site-pending"><p className="js-error">{siteIssue}</p>{canEditWorksite&&worksite&&<div className="jx-batch-fields">
-          <label className="js-form-label">Dirección de obra<input value={worksite.address} aria-invalid={!worksite.address.trim()} onChange={e=>setWorksite({...worksite,address:e.target.value})}/></label>
-          <label className="js-form-label">Empresa principal<input value={worksite.principal_company} aria-invalid={!compatiblePrincipal(worksite.principal_company)} onChange={e=>setWorksite({...worksite,principal_company:e.target.value})}/></label>
-          <label className="js-form-label">RUT empresa principal<input value={worksite.principal_rut} aria-invalid={!!worksite.principal_rut&&!rutValid(worksite.principal_rut)} onChange={e=>setWorksite({...worksite,principal_rut:e.target.value})}/></label>
-          <button className="primary" disabled={specialLoading||!!busy||!worksite.address.trim()||!compatiblePrincipal(worksite.principal_company)||!!worksite.principal_rut&&!rutValid(worksite.principal_rut)} onClick={()=>void saveSite()}>Guardar datos de obra</button>
-        </div>}</div>}
-        <fieldset className="js-fieldset" disabled={!!busy||specialLoading}>
-          <div className="jx-batch-fields">{specialRequired.map(([key,label,type])=><label className="js-form-label" key={key}>{label}<input type={type} value={special[key]||""} readOnly={key==="name"||key==="rut"&&!!company.rut} aria-invalid={specialInvalid.some(([k])=>k===key)} onChange={e=>{const value=e.target.value;setSpecial(old=>({...old,[key]:value}));for(const p of pending){if(companyFieldMap[p.field.key]===key&&(!p.value||p.value===special[key]))setEdits(old=>({...old,[p.id]:value}));}}}/></label>)}</div>
-          {specialPending.includes("induction")&&<div className="jx-batch-fields"><label className="js-form-label">Inicio del contrato<input type="date" value={special.contract_start_date||""} onChange={e=>setSpecial(old=>({...old,contract_start_date:e.target.value}))}/></label><label className="js-form-label">Representante especial<select value={special.special_representative||"manual"} onChange={e=>setSpecial(old=>({...old,special_representative:e.target.value}))}><option value="manual">Completar manualmente</option><option value="same">Representante legal</option><option value="different">Otra persona</option></select></label>{special.special_representative==="different"&&<><label className="js-form-label">Nombre<input value={special.special_name||""} onChange={e=>setSpecial(old=>({...old,special_name:e.target.value}))}/></label><label className="js-form-label">RUT<input value={special.special_rut||""} aria-invalid={!rutValid(special.special_rut||"")} onChange={e=>setSpecial(old=>({...old,special_rut:e.target.value}))}/></label></>}</div>}
-          {specialPending.includes("company_regulation")&&<><label className="js-form-label">Otras medidas de prevención del acoso y violencia<input maxLength={60} value={special.other_measures||""} aria-invalid={(special.other_measures||"").trim().length<2} placeholder="Ej. Canal confidencial; o Ninguna adicional" onChange={e=>setSpecial(old=>({...old,other_measures:e.target.value}))}/></label><label className="js-checkbox"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>Confirmo que esta empresa tiene menos de diez trabajadores y que corresponde este reglamento.</label></>}
-        </fieldset>
-      </section>}
       <div className={"jx-batch-review "+(!blocked.length&&!pending.length?"jx-review-complete":"")}>
         {(!!blocked.length||!!pending.length)&&<section className="js-panel jx-batch-panel">
           <div className="jx-batch-heading"><h2>Datos pendientes <small>{pending.length}</small></h2></div>
           {!pending.length&&<p className="jx-batch-clear"><Check size={17}/> No hay campos pendientes de completar.</p>}
-          <fieldset className="js-fieldset" disabled={!!busy}>{sections.map(s=><details key={s} open={currentSection===s} onToggle={e=>{if(e.currentTarget.open&&currentSection!==s)setExpanded(s);}}><summary>{s} · {displayPending.filter(p=>p.scope===s).length}</summary><div className="jx-batch-fields">{displayPending.filter(p=>p.scope===s).map(showPending)}</div></details>)}</fieldset>
+          <fieldset className="js-fieldset" disabled={!!busy}>{sections.map(s=><details key={s} open={currentSection===s} onToggle={e=>{if(e.currentTarget.open&&currentSection!==s)setExpanded(s);}}><summary>{s} · {pending.filter(p=>p.scope===s).length}</summary><div className="jx-batch-fields">{pending.filter(p=>p.scope===s).map(showPending)}</div></details>)}</fieldset>
           {dirty&&<div className="jx-batch-heading-actions"><button className="primary" disabled={!!busy} onClick={()=>void savePending(true)}>Guardar y continuar <ArrowRight size={16}/></button></div>}
           {items.filter(x=>awaitingPlanned(x)&&!x.draft.status.is_issued).map(item=><p className="jx-pending-note" key={item.key}>PTS de {item.label}: se vincularán y se emitirán las recepciones automáticamente después de los procedimientos seleccionados.</p>)}
 
@@ -487,20 +394,18 @@ export default function JavieraBatch({company,catalog,active,onEdit,onLocked,can
           <div className="jx-batch-status">{items.map(item=><div key={item.key}><span><strong>{item.draft.code==="pts"?(item.draft.content.values["extra.activity"]||"PTS"):short[item.draft.code]||item.draft.content.title}</strong><small>{item.label}{item.role?" · "+item.role:""}</small>{item.draft.code==="pts_receipt"&&!item.draft.content.values["event.pts_folio"]&&!plannedFor(item).length&&<small>Procedimientos externos · identifica antes de firmar.</small>}{!!item.draft.status.warnings?.length&&!item.draft.status.is_issued&&<details><summary>Avisos de revisión ({item.draft.status.warnings.length})</summary>{item.draft.status.warnings.map((w,i)=><small key={i}>{w}</small>)}</details>}</span><span className={"jx-state "+(item.draft.status.is_issued?"jx-state-issued":readyDocs.includes(item)?"jx-state-ready":"jx-state-pending")}>{item.draft.status.is_issued?"Emitido":readyDocs.includes(item)?(awaitingPlanned(item)?"Listo · vinculará PTS":item.draft.status.warnings?.length?"Listo · aviso":"Listo"):awaitingPlanned(item)?"En espera de PTS":"Revisar"}</span><button disabled={!!busy||dirty} onClick={()=>onEdit(item,items)}>{item.draft.status.is_issued||item.draft.status.can_issue?"Ver":"Corregir"}</button></div>)}</div>
         </section>
       </div>
-      <div className="jx-batch-footer"><span>{blocked.length||specialPending.length&&!specialReady?(blocked.length+(specialReady?0:specialPending.length))+" documento(s) necesitan revisión":"Sin documentos pendientes"}</span><button className={blocked.length?"":"primary"} disabled={!!busy||dirty||(!readyDocs.length&&!specialPending.length)||!!specialPending.length&&!specialReady} onClick={()=>void issueReady()}>{blocked.length?`Emitir ${readyDocs.length+(specialReady?specialPending.length:0)} listos por ahora`:`Generar ${readyDocs.length+specialPending.length} documentos`}</button></div>
+      <div className="jx-batch-footer"><span>{blocked.length?blocked.length+" documento(s) necesitan revisión":"Sin documentos pendientes"}</span><button className={blocked.length?"":"primary"} disabled={!!busy||dirty||!readyDocs.length} onClick={()=>void issueReady()}>{blocked.length?`Emitir ${readyDocs.length} listos por ahora`:`Generar ${readyDocs.length} documentos`}</button></div>
       </>}
       {!!issuedCount&&<section className={"js-panel jx-download-panel "+(complete?"jx-download-complete":"")}>
         <div className="jx-download-intro"><span className="jx-download-mark"><Check size={25}/></span><div><h2>{complete?"¡Documentos generados!":"Documentos ya emitidos"}</h2><p>{issuedCount} PDF {complete?"listos para descargar.":"disponibles; puedes seguir completando los restantes."}</p></div></div>
         <div className="jx-download-actions">
-          <button className="primary" disabled={!!downloading||!allFolios.length} onClick={()=>void download([...new Set(allFolios.map(x=>x.folio))],allFolios.length===1?pdfName(allFolios[0].title,allFolios[0].label):"JAVIERA - Documentos.zip")}><Download size={18}/> {allFolios.length>1?"Descargar todos (ZIP)":"Descargar PDF"}</button>
-          <button className="jx-print-all" disabled={!!downloading||!allFolios.length||allFolios.length!==issuedCount} onClick={()=>void printAll()}><Printer size={18}/> {complete?"Imprimir todos los PDF":"Imprimir PDF emitidos"}</button>
+          <button className="primary" disabled={!!downloading||!downloadable.length} onClick={()=>void download([...new Set(downloadable.map(x=>x.folio))],downloadable.length===1?pdfName(titleOf(downloadable[0].item),downloadable[0].item.label):"JAVIERA - Documentos.zip")}><Download size={18}/> {downloadable.length>1?"Descargar todos (ZIP)":"Descargar PDF"}</button>
           {complete&&<button disabled={!!downloading} onClick={newLot}><Plus size={18}/> Generar más documentos</button>}
         </div>
         {downloading&&<p role="status">{downloading}</p>}{downloadError&&<p role="alert" className="js-error">{downloadError}</p>}
-        {allFolios.length<issuedCount&&<p className="js-note">Algunos archivos se pueden recuperar desde el historial.</p>}
+        {downloadable.length<issuedCount&&<p className="js-note">Algunos archivos se pueden recuperar desde el historial.</p>}
         <details className="jx-download-list" open={!complete||downloadable.length<=6}>
-          <summary>Descargar documentos individuales ({allFolios.length})</summary>
-          {Object.entries(specialIssues).map(([code,folio])=><div className="jx-batch-result" key={folio}><span>{specialTitle[code]}</span><button disabled={!!downloading} onClick={()=>void download([folio],pdfName(specialTitle[code],company.name))}><Download size={16}/> Descargar PDF</button></div>)}
+          <summary>Descargar documentos individuales ({downloadable.length})</summary>
           {downloadable.map(({item,folio})=><div className="jx-batch-result" key={item.key}><span><strong>{titleOf(item)}</strong><small>{item.label}</small></span><button disabled={!!downloading} onClick={()=>void download([folio],pdfName(titleOf(item),item.label))} aria-label={"Descargar "+titleOf(item)+" de "+item.label}><Download size={16}/> Descargar PDF</button></div>)}
         </details>
         {!!results.length&&<details className="jx-download-list"><summary>Ver paquetes PDF por expediente</summary>{results.map(r=><div className="jx-batch-result" key={r.key}><span>{r.label}</span><a className="jx-issued-link" href={r.url} target="_blank" rel="noopener noreferrer">Ver paquete</a></div>)}</details>}

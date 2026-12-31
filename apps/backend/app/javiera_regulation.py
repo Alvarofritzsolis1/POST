@@ -21,8 +21,6 @@ FONT = fitz.Font("helv")
 BOLD = fitz.Font("hebo")
 SERIF = fitz.Font("tiro")
 SERIF_BOLD = fitz.Font("tibo")
-OTHER_MEASURES_MARKER = "Especificar aquí"
-OTHER_MEASURES_PAGE = 74
 BODY_REFERENCE = "(identificada en portada)"
 INLINE_REFERENCE = "contratista identificada en portada"
 
@@ -98,12 +96,6 @@ def _identity(values):
         raise ValueError("El RUT de la empleadora no es válido.")
     if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", data["email"]):
         raise ValueError("El correo de la empleadora no es válido.")
-    measures = str(values.get("other_measures") or "").strip()
-    if not 2 <= len(measures) <= 60 or any(ord(c) < 32 or ord(c) > 255 for c in measures) or measures.casefold() in {"especificar aquí", "pendiente", "por completar"}:
-        raise ValueError("Indica otras medidas de prevención (máximo 60 caracteres) o escribe Ninguna adicional si corresponde.")
-    if BOLD.text_length(measures, fontsize=10) > 344:
-        raise ValueError("El texto de otras medidas no cabe en la fila del reglamento; usa una descripción más breve.")
-    data["other_measures"] = measures
     return data
 
 
@@ -120,17 +112,10 @@ def render_regulation(values, *, fewer_than_ten: bool):
         if len(original) != PAGE_COUNT:
             raise ValueError("El reglamento maestro no coincide con el documento íntegro.")
         replacements = {}
-        measure_rect = None
         for index, page in enumerate(original):
             if index == 0:
                 continue
             changes = []
-            if index == OTHER_MEASURES_PAGE:
-                matches = page.search_for(OTHER_MEASURES_MARKER)
-                if len(matches) != 1:
-                    raise ValueError("El campo de medidas adicionales del reglamento maestro cambió.")
-                measure_rect = matches[0]
-                page.add_redact_annot(measure_rect, fill=None)
             for token, key in FIELDS.items():
                 for rect in page.search_for(token):
                     page.add_redact_annot(rect, fill=None)
@@ -172,11 +157,6 @@ def render_regulation(values, *, fewer_than_ten: bool):
             page = output.new_page(width=source_page.rect.width, height=source_page.rect.height)
             page.show_pdf_page(page.rect, source, index)
             _header(page, data["name"])
-            if index == OTHER_MEASURES_PAGE:
-                if measure_rect is None:
-                    raise ValueError("Falta el campo de medidas adicionales.")
-                _line(page, data["other_measures"], measure_rect.x0, measure_rect.y1-2.7,
-                      measure_rect.x0+344, size=10, fontname="hebo")
             for rect, val, right, inline in replacements[index]:
                 printed, size = _body_value(val, right-rect.x0, inline)
                 _line(page, printed, rect.x0, rect.y1-2.7, right, size=size)
