@@ -96,3 +96,25 @@ requiere evidencia real, no solo estructura o palabras más extensas.
 
 **Estado de salida:** propuesta técnica, sin aprobación final, sin versión
 nueva, sin despliegue. No declarar 100% por cobertura de catálogo.
+
+### Pruebas de PDF y corrección de segunda revisión
+
+- Renderizado local, datos exclusivamente sintéticos y marca de borrador:
+  25/25 IRL (251 páginas A4) y 53/53 PTS (108 páginas A4). Los verificadores
+  internos de paridad del motor de texto se mantienen activos, más comprobación
+  de dimensiones, páginas no vacías y coordenadas de texto dentro de página.
+  No se encontraron spans largos de menos de 7 puntos en este conjunto.
+- Hallazgo real en el PTS de preparación y corte de cerámica: el motor Story
+  perdía todas las etapas posteriores a un salto de página; el verificador lo
+  detectaba. Se añadió reintento con etapas y controles en flujo de texto
+  (sin tabla decorativa) cuando falle paridad. Se comprobó el PTS corregido
+  completo de dos páginas y se incorporan regresiones de los 53 PTS y 25 IRL.
+- Formulario HDS visible en IRL; metadatos de una ficha por cada producto
+  declarado, sin duplicación, o acta del mismo frente. La reutilización del
+  contexto químico requiere metadatos válidos y no hace pasar una referencia
+  inicial como prueba de la faena. Los escenarios antiguos de emisión
+  individual y masiva usan evidencia sintética explícita o esperan bloqueo.
+- La prueba local no equivale a una sesión de navegador, impresión física,
+  revisión profesional de HDS reales o aprobación de cada página a escala
+  natural. La CI completa y la auditoría operativa siguen siendo condiciones
+  de liberación. Sin fusión ni despliegue.

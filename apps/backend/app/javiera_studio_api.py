@@ -329,6 +329,7 @@ def serialize(row):
             result["errors"].extend(irl_document_issues(
                 content.values.get("role", ""), rows, substances,
                 content.values.get("event.hds_reference", ""),
+                work_front=content.values.get("event.work_front", ""),
                 unchanged_catalog=bool(product and suggestion and product.text.strip() == suggestion.strip() and not any(
                     rev.get("kind") == "SUSTANCIAS" for rev in (row.provenance.get("reference") or {}).get("native_matrix_revisions", [])
                 )),
@@ -338,8 +339,12 @@ def serialize(row):
                                       if not w.startswith("HDS pendiente de validación:")]
             source = (row.provenance.get("reference") or {}).get("source_rows", [])
             expected = sum(item["kind"] == "IRL" for item in source)
-            if len(rows) < expected and not row.provenance.get("technical_draft_revision"):
-                result["errors"].append(f"La matriz debe conservar las {expected} actividades del cargo.")
+            if row.provenance.get("technical_draft_revision"):
+                from .javiera_irl_role_drafts import proposal_for
+                baseline = proposal_for(studio_role(content.values.get("role", "")))
+                expected = row.provenance.get("technical_draft_row_count") or (len(baseline["sections"]) if baseline else expected)
+            if len(rows) < expected:
+                result["errors"].append(f"La matriz debe conservar al menos las {expected} filas de referencia del cargo; revisar alcance y controles antes de emitir.")
     conflict = source_conflict(row.provenance, content)
     if conflict:
         result["errors"].append(conflict)
@@ -1029,7 +1034,7 @@ def save_prevention_context(ident: str, payload: PreventionContextInput,
             prefix, sep, reason = section.text.strip().partition(":")
             if sep and reason.strip() and prefix.casefold() == "sin productos ni sustancias aplicables":
                 substances = [reason.strip()] + ["No aplica"] * (len(PRODUCT) - 1)
-        if substances and not hds_issues(substances) and not hds_reference_issues(substances, values["event.hds_reference"]):
+        if substances and not hds_issues(substances) and not hds_reference_issues(substances, values["event.hds_reference"], work_front=values["event.work_front"]):
             hds_profiles[role] = {"text": section.text, "front": values["event.work_front"],
                                   "reference": values["event.hds_reference"],
                                   "sha256": (draft.provenance.get("reference") or {}).get("sha256")}
@@ -1286,6 +1291,7 @@ def create(ident: str, payload: CreateDraft, user: User = Depends(javiera_access
                     for table in tables[1:]:
                         content.blocks.remove(table)
                     provenance["technical_draft_revision"] = proposal["revision"]
+                    provenance["technical_draft_row_count"] = len(proposal["sections"])
                     provenance["reference_warnings"].append(
                         "IRL diferenciado por oficio; conserva trazabilidad del catálogo histórico. Propuesta técnica: confirmar tareas, MIPER, condiciones y HDS reales antes de emitir."
                     )
@@ -1349,10 +1355,18 @@ def pdf(ident: str, user: User = Depends(javiera_access), db: Session = Depends(
         if row.code == "pts_receipt":
             content.values.update(pts_receipt_values(db, user, row.dossier_id, content))
         if row.code == "irl":
-            # Never present an incomplete free-layout proof as the official form.
+            # A structurally complete IRL can be visually reviewed while its
+            # HDS remains unverified. Do not emit it or render it as verified.
+            from .javiera_irl_dpr import components_result
+            parts, error = components_result(content)
+            if error:
+                raise HTTPException(422, error)
             errors = serialize(row)["status"]["errors"]
+            non_hds = [e for e in errors if not e.startswith("event.hds_reference:")]
+            if non_hds:
+                raise HTTPException(422, non_hds[0])
             if errors:
-                raise HTTPException(422, errors[0])
+                content.values["event.hds_reference"] = ""
         raw = render_draft(row.code, content)
     except (RuntimeError, ValueError) as exc:
         raise HTTPException(422, "No se pudo paginar el borrador; revisa la extensión y las tablas.") from exc

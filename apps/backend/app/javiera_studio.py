@@ -674,11 +674,11 @@ def render_document(code: str, content: Content, *, folio: str = "") -> bytes:
     try:
         return _render_draft(code, content, folio=folio, fresh_tables=False)
     except _PdfParityError:
-        if not any(block.kind == "table" for block in content.blocks):
+        if code != "pts" and not any(block.kind == "table" for block in content.blocks):
             raise
-        # Story can silently skip several table rows when a long table starts
-        # part-way down a page. Retry ONCE with tables on a fresh page. The
-        # exact same parity check still applies; never return a partial PDF.
+        # Story can drop rows or all remaining content when a PTS stage card
+        # meets a page break. Retry once with printable flowing text for PTS
+        # cards and fresh pages for actual matrices; parity remains mandatory.
         return _render_draft(code, content, folio=folio, fresh_tables=True)
 
 
@@ -904,7 +904,7 @@ def _render_draft(code: str, content: Content, *, folio: str, fresh_tables: bool
                 parts.append('<tr><th>' + _safe(extra.label, 20) + '</th><td>' + val + '</td></tr>')
         parts.append('</table>')
     for block in content.blocks:
-        if (code == "pts" and block.section.startswith("pts-etapa-") and block.kind == "text"
+        if (code == "pts" and not fresh_tables and block.section.startswith("pts-etapa-") and block.kind == "text"
                 and 0 < len(block.text) <= 1350):
             lines = []
             for line in block.text.splitlines():
@@ -933,7 +933,7 @@ def _render_draft(code: str, content: Content, *, folio: str, fresh_tables: bool
             if closeout_page and key == PTS_OPERATION_FIELDS[0]:
                 parts.append('<div style="page-break-before:always"></div>')
             title = _safe(labels[key])
-            if len(values.get(key, "")) <= 380:
+            if not fresh_tables and len(values.get(key, "")) <= 380:
                 parts.append('<table class="operational"><tr><td><b>' + title + '</b><br/>'
                              + _print_field(values, key) + '</td></tr></table>')
             else:

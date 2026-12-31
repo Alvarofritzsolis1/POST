@@ -32,16 +32,16 @@ export function pendingGroups(items:BatchItem[],catalog:Catalog[]):Pending[]{
       const errors=d.status.errors.filter(e=>e.startsWith(f.key+":"));
       if(!d.status.missing_fields.includes(f.key)&&!errors.length)continue;
       if(d.status.locked_fields?.includes(f.key)||f.key==="role"||f.key==="event.pts_code"||f.key==="event.pts_version")continue;
-      if(d.code==="irl"&&IRL_ADMIN_FIELDS.has(f.key)&&!(/^extra\.(principal_|direct_contractor)/.test(f.key)&&item.dossier.relationship==="subcontractor"))continue;
+      if(d.code==="irl"&&f.key!=="event.hds_reference"&&IRL_ADMIN_FIELDS.has(f.key)&&!(/^extra\.(principal_|direct_contractor)/.test(f.key)&&item.dossier.relationship==="subcontractor"))continue;
       if(d.code==="pts_receipt"&&f.key==="event.pts_folio")continue; // verified choice, not free text
       const value=d.content.values[f.key]||"";
       const sharedEmergency=d.code==="irl"&&f.key==="event.emergency_plan"&&!!d.content.values["event.work_front"];
-      const scope=sharedEmergency?"Emergencias · "+d.content.values["event.work_front"]:common.has(f.key)?"Empresa y obra":personal.test(f.key)?item.label:
+      const scope=f.key==="event.hds_reference"?item.label+" · HDS individual":sharedEmergency?"Emergencias · "+d.content.values["event.work_front"]:common.has(f.key)?"Empresa y obra":personal.test(f.key)?item.label:
         prevention.has(f.key)&&item.role?"Prevención · "+item.role:item.label+" · "+d.content.title;
       // Emergency plans are front-specific across roles. Other prevention is shared
       // only within same role and front, and only for the
       // same document type. Nonempty conflicting values never merge.
-      const grouping=sharedEmergency?"emergency:"+normalized(d.content.values["event.work_front"]):common.has(f.key)?"company":personal.test(f.key)?item.dossier.id:
+      const grouping=f.key==="event.hds_reference"?item.key:sharedEmergency?"emergency:"+normalized(d.content.values["event.work_front"]):common.has(f.key)?"company":personal.test(f.key)?item.dossier.id:
         prevention.has(f.key)&&item.role?d.code+":"+normalized(item.role)+":"+normalized(d.content.values["event.work_front"]||""):item.key;
       const id=JSON.stringify([grouping,f.key,value,errors.join(" ")]);
       const old=rows.get(id);
@@ -51,4 +51,5 @@ export function pendingGroups(items:BatchItem[],catalog:Catalog[]):Pending[]{
   }
   return [...rows.values()].sort((a,b)=>Number(b.scope==="Empresa y obra")-Number(a.scope==="Empresa y obra"));
 }
+
 

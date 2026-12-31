@@ -54,6 +54,67 @@ class PreventiveAuditTests(unittest.TestCase):
             self.assertNotEqual(pts[2], task_proposal(role, "PERFILES")["sections"][0])
             self.assertNotEqual(pts[3], pts[7])
 
+    def test_all_53_native_pts_render_without_text_loss(self):
+        import fitz
+        from app.javiera_formats import initial
+        from app.javiera_pts_profiles import apply_profile
+        from app.javiera_studio import render_document
+        count = 0
+        for role, activities in activity_catalog().items():
+            for name in activities:
+                with self.subTest(role=role, activity=name):
+                    data = {"role": role, "employer": {"name": "EMPRESA QA SINTÉTICA", "rut": "76.000.000-0"},
+                            "worker": {"name": "PERSONA FICTICIA QA", "rut": "11.111.111-1"}, "site": {"name": "FAENA QA FICTICIA"},
+                            "event": {"date": "2026-12-31", "pts_code": "PTS-QA", "pts_version": "1",
+                                      "technical_owner": "QA SIN VALIDEZ", "work_front": "FRENTE QA",
+                                      "risk_matrix": "MIPER QA SINTÉTICA",
+                                      "control_references": "CONTROLES DE PRUEBA", "pts_scope": "ALCANCE DE PRUEBA",
+                                      "emergency_plan": "PLAN QA: alarma A, ruta A, punto A, contacto QA",
+                                      "stop_conditions": "DETENER EN PRUEBA", "work_closeout": "CIERRE QA"}}
+                    content = initial("pts", data, activity=name)
+                    content.header = "QA SINTÉTICA · SIN VALIDEZ"
+                    content.title = "PTS — " + name
+                    apply_profile(content, activity_profile(role, name))
+                    raw = render_document("pts", content)
+                    with fitz.open(stream=raw, filetype="pdf") as pdf:
+                        self.assertTrue(all(abs(page.rect.width - 595.28) < 1 and abs(page.rect.height - 841.89) < 1 for page in pdf))
+                        self.assertTrue(all(page.get_text().strip() for page in pdf))
+                        all_text = " ".join(" ".join(page.get_text().split()) for page in pdf)
+                        self.assertIn("Evidencia de cierre a registrar:", all_text)
+                    count += 1
+        self.assertEqual(count, 53)
+
+    def test_all_25_native_irl_render_without_text_loss(self):
+        import fitz
+        from app.javiera_formats import initial
+        from app.javiera_irl_dpr import WORK, COLUMNS
+        from app.javiera_role_scope_drafts import ROLE_LIMITS
+        from app.javiera_studio import Block, render_document
+        for role in ROLE_ROWS:
+            with self.subTest(role=role):
+                data = {"role": role, "employer": {"name": "EMPRESA QA SINTÉTICA", "rut": "76.000.000-0"},
+                        "worker": {"name": "PERSONA FICTICIA QA", "rut": "11.111.111-1"}, "site": {"name": "FAENA QA FICTICIA"},
+                        "event": {"date": "2026-12-31", "effective_start_date": "2027-01-01",
+                                  "instructor": "QA SIN VALIDEZ", "risk_matrix": "MIPER QA SINTÉTICA",
+                                  "preventive_program": "PROGRAMA QA", "work_front": "FRENTE QA",
+                                  "emergency_plan": "PLAN QA: alarma A, ruta A, punto A, contacto QA",
+                                  "hds_reference": "Acta: QA-01 | Responsable: QA | Fecha: 2026-12-31 | Frente: FRENTE QA"}}
+                content = initial("irl", data)
+                content.header = "QA SINTÉTICA · SIN VALIDEZ"
+                scope = ROLE_SCOPE[role]
+                work = [scope[1] + " " + ROLE_LIMITS[role], *scope[2:]]
+                content.blocks[0].text = "\n\n".join(f"{label}:\n{value}" for label, value in zip(WORK, work))
+                content.blocks[1].text = "Consulte los peligros y riesgos de cada tarea en la matriz siguiente."
+                pts = task_proposal(role, "PTS")["sections"]
+                content.blocks[2].text = pts[3] + "\n\n" + pts[7] + "\n\nAntes de empezar, verificar los controles de la matriz y los criterios del PTS específico asignado; detener ante cambios o controles críticos ausentes."
+                content.blocks[3].text = "Sin productos ni sustancias aplicables: EXCLUSIVAMENTE EJEMPLO SINTÉTICO DE MAQUETACIÓN, NO CORRESPONDE A UNA FAENA REAL."
+                rows = [list(parse_risk(s)) for s in proposal_for(role)["sections"]]
+                content.blocks.insert(3, Block(kind="table", title="Matriz IRL · riesgos y medidas", rows=[COLUMNS, *rows]))
+                with fitz.open(stream=render_document("irl", content), filetype="pdf") as pdf:
+                    self.assertEqual(len(pdf), 7 + (len(rows) + 3) // 4)
+                    self.assertTrue(all(abs(page.rect.width - 595.28) < 1 and abs(page.rect.height - 841.89) < 1 for page in pdf))
+                    self.assertTrue(all(page.get_text().strip() for page in pdf))
+
     def test_role_distinctions_and_uv(self):
         self.assertEqual(role_key(" Carpintero de terminaciones "), "CARPINTERIA EN TERMINACIONES")
         self.assertNotEqual(role_key("Carpintero"), role_key("Carpintero de terminaciones"))
@@ -102,7 +163,9 @@ class PreventiveAuditTests(unittest.TestCase):
         self.assertFalse(hds_reference_issues(fields, "Producto: Producto QA | Fabricante: QA | Revisión: 1 | HDS: QA-001"))
         absence = ["Actividad sin productos documentada"] + ["No aplica"] * 11
         self.assertTrue(hds_reference_issues(absence, "No usa productos"))
-        self.assertFalse(hds_reference_issues(absence, "Acta: QA-001 | Responsable: QA | Fecha: 2026-12-31 | Frente: QA"))
+        self.assertFalse(hds_reference_issues(absence, "Acta: QA-001 | Responsable: QA | Fecha: 2026-12-31 | Frente: QA", work_front="QA"))
+        self.assertTrue(hds_reference_issues(absence, "Acta: QA-001 | Responsable: QA | Fecha: 2026-12-31 | Frente: QA", work_front="Otra obra"))
+        self.assertTrue(hds_reference_issues(["Producto QA\nSegundo QA"] + fields[1:], "Producto: Producto QA | Fabricante: QA | Revisión: 1 | HDS: QA-001"))
 
     def test_same_products_flag_for_cross_role_review(self):
         current = {"sections": ["Pintura"] * 12}

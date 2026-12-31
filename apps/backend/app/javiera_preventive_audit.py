@@ -152,7 +152,7 @@ def matrix_issues(kind: str, cargo: str, sections: list[str]) -> list[str]:
     return list(dict.fromkeys(issues))
 
 
-def hds_reference_issues(substances, reference):
+def hds_reference_issues(substances, reference, *, work_front=None):
     """Check evidence metadata, not the authenticity of the referenced document.
 
     One record per product; the alternative is a documented absence of products.
@@ -163,7 +163,8 @@ def hds_reference_issues(substances, reference):
     no_products = bool(substances and len(substances) == 12 and
                        all(normalized(value) == "no aplica" for value in substances[1:]))
     if not lines:
-        return ["event.hds_reference: registra HDS reales por producto o acta de no utilización."]
+        return ["event.hds_reference: registra una línea por ficha: Producto: … | Fabricante: … | Revisión: … | HDS: identificador o enlace. Si no se usan productos: Acta: … | Responsable: … | Fecha: AAAA-MM-DD | Frente: …."]
+    declared_products = {normalized(part) for part in re.split(r"[\n;]+", str(substances[0] if substances else "")) if part.strip()} if not no_products else set()
     required = ("acta", "responsable", "fecha", "frente") if no_products else ("producto", "fabricante", "revision", "hds")
     issues, products = [], set()
     for i, line in enumerate(lines, 1):
@@ -179,17 +180,21 @@ def hds_reference_issues(substances, reference):
                 date.fromisoformat(fields["fecha"])
             except ValueError:
                 issues.append("event.hds_reference: fecha de acta inválida; usa AAAA-MM-DD.")
+            if work_front and normalized(fields["frente"]) != normalized(work_front):
+                issues.append("event.hds_reference: el frente del acta no coincide con el frente de trabajo.")
         else:
             key = normalized(fields["producto"])
             if key in products:
                 issues.append("event.hds_reference: producto repetido; identificar cada ficha de manera independiente.")
             products.add(key)
-            if substances and key not in normalized(substances[0]):
+            if key not in declared_products:
                 issues.append("event.hds_reference: el nombre del producto no coincide con el apartado químico declarado.")
+    if not no_products and declared_products - products:
+        issues.append("event.hds_reference: falta una HDS por cada nombre de producto declarado; registrar cada nombre en una línea independiente.")
     return list(dict.fromkeys(issues))
 
 
-def irl_document_issues(cargo, rows, substances, hds_reference, *, unchanged_catalog=False):
+def irl_document_issues(cargo, rows, substances, hds_reference, *, unchanged_catalog=False, work_front=None):
     """Bloquea patrones comprobados y referencias químicas no acreditadas.
 
     Una referencia textual no acredita por sí misma una HDS real; el
@@ -198,8 +203,8 @@ def irl_document_issues(cargo, rows, substances, hds_reference, *, unchanged_cat
     """
     issues = risk_row_issues(cargo, rows)
     issues.extend(wording_issues("\n".join(str(v) for row in rows for v in row)))
-    issues.extend(hds_issues(substances))
-    issues.extend(hds_reference_issues(substances, hds_reference))
+    issues.extend("event.hds_reference: " + issue for issue in hds_issues(substances))
+    issues.extend(hds_reference_issues(substances, hds_reference, work_front=work_front))
     if unchanged_catalog:
         issues.append("event.hds_reference: el texto químico inicial del catálogo no demuestra productos reales ni validación de fichas.")
     return list(dict.fromkeys(issues))
