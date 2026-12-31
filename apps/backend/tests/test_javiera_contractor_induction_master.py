@@ -6,6 +6,7 @@ import unittest
 import fitz
 from PIL import Image, ImageChops, ImageDraw
 from app.javiera_contractor_induction import DATE_PARTS, FIELDS, TEMPLATE, render_contractor_induction
+from app.javiera_paper import A4, SCALE, letter_rect_to_a4, normalize_letter_pages
 
 
 def compact(value):
@@ -52,13 +53,14 @@ class ContractorInductionMasterTests(unittest.TestCase):
                                for v in values):
                             # Native real glyphs: known data must not be
                             # visually shortened by a low font size or x-scale.
-                            self.assertGreaterEqual(span["size"],9.0,(i+1,span["text"]))
+                            self.assertGreaterEqual(span["size"],9.0*SCALE-.02,(i+1,span["text"]))
                             self.assertIn("Liberation",span["font"],(i+1,span["font"]))
 
     def test_master_widgets_and_manual_pages(self):
         start=date(2026,11,2)
         data=self.render(special_name="María González Silva",special_rut="11.111.111-1",contract_start=start)
-        with fitz.open(TEMPLATE) as original, fitz.open(stream=data,filetype="pdf") as doc:
+        with fitz.open(TEMPLATE) as original, fitz.open(TEMPLATE) as scaled, fitz.open(stream=data,filetype="pdf") as doc:
+            normalize_letter_pages(scaled)
             self.assertEqual(len(doc),13)
             self.assertEqual(sum(len(list(p.widgets())) for p in original),178)
             self.assertEqual(sum(len(list(p.widgets())) for p in doc),108)
@@ -72,7 +74,9 @@ class ContractorInductionMasterTests(unittest.TestCase):
             self.assertEqual(len(names),108)
             self.assertFalse(names&original_automatic)
             for i,p in enumerate(doc):
-                self.assertEqual(p.rect,original[i].rect)
+                self.assertAlmostEqual(p.rect.width,A4[0],places=2)
+                self.assertAlmostEqual(p.rect.height,A4[1],places=2)
+                self.assertEqual(p.rect,scaled[i].rect)
                 manual={w.field_name:w.field_type for w in original[i].widgets()
                         if w.field_name not in original_automatic}
                 self.assertEqual({w.field_name:w.field_type for w in p.widgets()},manual)
@@ -83,16 +87,20 @@ class ContractorInductionMasterTests(unittest.TestCase):
                 # All changes are local to the register/header data, body
                 # field sections or translated original block. Logos and
                 # upper document-control text must remain pixel-identical.
-                a,b=original[i].get_pixmap(annots=False),p.get_pixmap(annots=False)
+                a,b=scaled[i].get_pixmap(annots=False),p.get_pixmap(annots=False)
                 diff=ImageChops.difference(Image.frombytes("RGB",(a.width,a.height),a.samples),
                                            Image.frombytes("RGB",(b.width,b.height),b.samples))
                 allowed=[(63,248,552,779),(63,191,567,783),(65,250,550,567),
                          (94,252,521,690),(65,286,551,677),(65,374,551,681),
                          *([(65,335,551,730)]*5),(92,182,524,779),(94,599,523,774)]
                 draw=ImageDraw.Draw(diff)
-                draw.rectangle(allowed[i],fill=(0,0,0))
-                if i==0: draw.rectangle((331,123,441,137),fill=(0,0,0))
-                if i in (11,12): draw.rectangle((480,89,542,103),fill=(0,0,0))
+                def mask(rect):
+                    # Apply the same uniform paper transform; outward integer
+                    # rounding includes antialiasing at the original boundary.
+                    draw.rectangle(tuple(letter_rect_to_a4(fitz.Rect(rect)).irect),fill=(0,0,0))
+                mask(allowed[i])
+                if i==0: mask((331,123,441,137))
+                if i in (11,12): mask((480,89,542,103))
                 self.assertIsNone(diff.getbbox(),f"modificación fuera de zona permitida: página {i+1}")
             self.assert_values(doc,self.company,"María González Silva","11.111.111-1",start)
             # Retain the entire educational and prevention content, including
