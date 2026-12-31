@@ -7,8 +7,9 @@ import "./javiera-master-matrices.css";
 export const kinds=["IRL","PTS","PERFILES","PUESTOS","SUSTANCIAS"] as const;
 type Kind=typeof kinds[number];
 type Version={id:string;cargo:string;sections:string[];status:string;source:string;revision:number};
-type Cell={kind:Kind;token:string;current:Version|null;approved:Version|null;variants:Version[];issues:string[];ambiguous:boolean};
-type Role={cargo:string;cells:Cell[]};
+type Proposal={revision:string;status:string;sections:string[];requirements:string[]};
+type Cell={kind:Kind;token:string;current:Version|null;approved:Version|null;variants:Version[];issues:string[];ambiguous:boolean;proposal?:Proposal|null};
+type Role={cargo:string;display_name?:string;source_only?:boolean;alias_note?:string|null;cells:Cell[]};
 type Snapshot={schema:string;kinds:Kind[];labels:Record<Kind,string>;columns:Record<Kind,string[]>;roles:Role[]};
 type Patch={cargo:string;kind:Kind;token:string;base_id:string|null;sections:string[]};
 const endpoint="/javiera/v194/master-matrices";
@@ -35,6 +36,7 @@ export default function JavieraMasterMatrices({onBack,onFormats}:{onBack:()=>voi
   const [patches,setPatches]=useState<Record<string,Patch>>({});
   const [filter,setFilter]=useState("");
   const [pending,setPending]=useState(false);
+  const [historical,setHistorical]=useState(false);
   const [kind,setKind]=useState<Kind|"all">("all");
   const [column,setColumn]=useState(0);
   const [active,setActive]=useState<string|null>(null);
@@ -64,7 +66,7 @@ export default function JavieraMasterMatrices({onBack,onFormats}:{onBack:()=>voi
   const leave=(target:()=>void)=>{if(!dirty||window.confirm("Hay cambios sin guardar. ¿Descartarlos?"))target();};
   const entries=useMemo(()=>data?.roles.flatMap(r=>r.cells.map(cell=>({cargo:r.cargo,cell,key:id(r.cargo,cell.kind)})))||[],[data]);
   const byId=useMemo(()=>new Map(entries.map(e=>[e.key,e])),[entries]);
-  const rows=(data?.roles||[]).filter(r=>r.cargo.toLocaleLowerCase("es").includes(filter.toLocaleLowerCase("es"))&&(!pending||r.cells.some(c=>(kind==="all"||c.kind===kind)&&c.issues.length)));
+  const rows=(data?.roles||[]).filter(r=>(historical||!r.source_only)&&((r.display_name||r.cargo).toLocaleLowerCase("es").includes(filter.toLocaleLowerCase("es"))||r.cargo.toLocaleLowerCase("es").includes(filter.toLocaleLowerCase("es")))&&(!pending||r.cells.some(c=>(kind==="all"||c.kind===kind)&&c.issues.length)));
   useEffect(()=>{if(review)document.getElementById("jm-review")?.scrollIntoView({block:"nearest",behavior:"smooth"});},[review]);
   const visibleKeys=rows.flatMap(r=>r.cells.filter(c=>kind==="all"||c.kind===kind).map(c=>id(r.cargo,c.kind)));
   const selected=active?byId.get(active):undefined;
@@ -79,6 +81,19 @@ export default function JavieraMasterMatrices({onBack,onFormats}:{onBack:()=>voi
       else next[key]={cargo,kind:cell.kind,token:cell.token,base_id:baseId,sections};
       return next;
     });
+  }
+  const proposalEntries=entries.filter(e=>e.cell.proposal&&!e.cell.ambiguous&&!data?.roles.find(r=>r.cargo===e.cargo)?.source_only&&e.cell.current?.status==="reference"&&!patches[e.key]);
+  function prepareProposals(){
+    if(!proposalEntries.length||busy)return;
+    if(!window.confirm("Preparar "+proposalEntries.length+" propuestas técnicas revisables. No se publican ni acreditan las condiciones de la obra. Se mantienen las revisiones existentes y no se generarán HDS. ¿Continuar?"))return;
+    setPatches(old=>{
+      const next={...old};
+      for(const {cargo,cell,key} of proposalEntries){
+        if(!next[key]&&cell.proposal)next[key]={cargo,kind:cell.kind,token:cell.token,base_id:cell.current?.id||null,sections:[...cell.proposal.sections]};
+      }
+      return next;
+    });
+    setReview(true);setMessage("Propuestas preparadas; compara cada cargo y guarda solo como borrador.");
   }
   function sectionChange(cargo:string,cell:Cell,index:number,value:string){
     if(!data)return;
@@ -95,7 +110,7 @@ export default function JavieraMasterMatrices({onBack,onFormats}:{onBack:()=>voi
     const staged={...patches};let count=0;
     for(const key of checked){
       const entry=byId.get(key);
-      if(!entry||entry.cell.ambiguous||!entry.cell.current)continue;
+      if(!entry||entry.cell.ambiguous||!entry.cell.current||data?.roles.find(r=>r.cargo===entry.cargo)?.source_only)continue;
       const {cargo,cell}=entry;
       const current=cell.current;
       if(!current)continue;
@@ -146,10 +161,12 @@ export default function JavieraMasterMatrices({onBack,onFormats}:{onBack:()=>voi
     {error&&<div className="js-error" role="alert">{error}</div>}
     {message&&<div className="js-success" role="status">{message}</div>}
     {!data?<div className="js-panel"><p>{busy?"Cargando matrices y revisiones reales…":"No se pudo cargar la información."}</p><button disabled={busy} onClick={()=>void load()}>Reintentar</button></div>:<>
-      <div className="jm-metrics"><button onClick={()=>setPending(false)}><small>Cargos</small><strong>{data.roles.length}</strong></button><button onClick={()=>setPending(true)}><small>Matrices con datos por revisar</small><strong>{problems.length}</strong></button><div><small>Datos iniciales sin revisión</small><strong>{referenceCount}</strong></div><button onClick={()=>setReview(!review)}><small>Cambios sin guardar</small><strong>{patchList.length}</strong></button></div>
+      <div className="jm-metrics"><button onClick={()=>setPending(false)}><small>Cargos</small><strong>{data.roles.filter(r=>!r.source_only).length}</strong></button><button onClick={()=>setPending(true)}><small>Matrices con datos por revisar</small><strong>{problems.length}</strong></button><div><small>Datos iniciales sin revisión</small><strong>{referenceCount}</strong></div><button onClick={()=>setReview(!review)}><small>Cambios sin guardar</small><strong>{patchList.length}</strong></button></div>
       <div className="js-panel jm-panel" aria-busy={busy}>
         <div className="jm-toolbar"><label className="jm-search"><Search size={16}/><input aria-label="Buscar cargo" placeholder="Buscar cargo…" value={filter} onChange={e=>setFilter(e.target.value)}/></label>
           <label><input type="checkbox" checked={pending} onChange={e=>setPending(e.target.checked)}/> Mostrar solo problemas</label>
+          <label><input type="checkbox" checked={historical} onChange={e=>setHistorical(e.target.checked)}/> Ver fuentes históricas</label>
+          <button disabled={busy||!proposalEntries.length} onClick={prepareProposals}>Preparar propuestas ({proposalEntries.length})</button>
           <button disabled={busy||dirty} onClick={()=>void load()}>Actualizar</button>
           <button disabled={busy} onClick={()=>download("javiera-matrices-auditoria.json",{...data,changes:patchList})}><Download size={16}/> Exportar para revisión</button>
           <label className="jm-upload"><Upload size={16}/> Importar cambios<input aria-label="Importar cambios JSON" type="file" accept=".json,application/json" disabled={busy} onChange={e=>void importFile(e)}/></label>
@@ -157,14 +174,16 @@ export default function JavieraMasterMatrices({onBack,onFormats}:{onBack:()=>voi
         <div className="jm-tabs jm-types">{(["all",...kinds] as const).map(k=><button key={k} className={kind===k?"active":""} aria-pressed={kind===k} onClick={()=>{setKind(k);setColumn(0);setChecked([]);}}>{k==="all"?"Todos los cargos":short[k]}</button>)}</div>
         {kind!=="all"&&kind!=="IRL"&&<label className="jm-field">Campo de edición rápida <select value={column} onChange={e=>setColumn(Number(e.target.value))}>{data.columns[kind].map((c,i)=><option key={i} value={i}>{c}</option>)}</select></label>}
         <div className="jm-table-scroll"><table className="jm-table"><thead><tr><th scope="col"><input aria-label="Seleccionar matrices visibles" type="checkbox" checked={visibleKeys.length>0&&visibleKeys.every(k=>checked.includes(k))} onChange={e=>setChecked(e.target.checked?Array.from(new Set([...checked,...visibleKeys])):checked.filter(k=>!visibleKeys.includes(k)))}/></th><th scope="col">Cargo</th>{(kind==="all"?kinds:[kind]).map(k=><th scope="col" key={k}>{short[k]}</th>)}{kind!=="all"&&kind!=="IRL"&&<th scope="col">{data.columns[kind][column]}</th>}</tr></thead>
-        <tbody>{rows.map(role=><tr key={role.cargo}><td><input aria-label={"Seleccionar "+role.cargo} type="checkbox" checked={role.cells.filter(c=>kind==="all"||c.kind===kind).every(c=>checked.includes(id(role.cargo,c.kind)))} onChange={e=>{const keys=role.cells.filter(c=>kind==="all"||c.kind===kind).map(c=>id(role.cargo,c.kind));setChecked(old=>e.target.checked?Array.from(new Set([...old,...keys])):old.filter(k=>!keys.includes(k)));}}/></td><th scope="row">{role.cargo}</th>
+        <tbody>{rows.map(role=><tr key={role.cargo}><td><input aria-label={"Seleccionar "+role.cargo} type="checkbox" checked={role.cells.filter(c=>kind==="all"||c.kind===kind).every(c=>checked.includes(id(role.cargo,c.kind)))} onChange={e=>{const keys=role.cells.filter(c=>kind==="all"||c.kind===kind).map(c=>id(role.cargo,c.kind));setChecked(old=>e.target.checked?Array.from(new Set([...old,...keys])):old.filter(k=>!keys.includes(k)));}}/></td><th scope="row">{role.display_name||role.cargo}{role.source_only&&<small> · Fuente histórica</small>}</th>
           {role.cells.filter(c=>kind==="all"||c.kind===kind).map(c=>{const key=id(role.cargo,c.kind);return <td key={key}><button className={"jm-cell "+(c.issues.length?"problem":c.current?.status==="reference"?"reference":c.current?.status==="draft"?"draft":"")+(active===key?" selected":"")} onClick={()=>{setActive(key);setReview(false);}} aria-label={role.cargo+" "+short[c.kind]+" "+status(c)}><span>{patches[key]?"Editado":status(c)}</span><small>{c.issues.length?c.issues.length+" hallazgos":c.current?c.current.sections.length+" apartados":"Sin datos"}</small>{c.approved&&c.current?.id!==c.approved.id&&<small>Vigente r{c.approved.revision}</small>}</button></td>;})}
-          {kind!=="all"&&kind!=="IRL"&&(()=>{const c=role.cells.find(c=>c.kind===kind)!;const patch=patches[id(role.cargo,kind)];return <td className="jm-inline-edit">{c.ambiguous?<small>Selecciona una fuente antes de editar.</small>:<textarea rows={2} aria-label={role.cargo+" "+data.columns[kind][column]} disabled={busy} value={(patch?.sections||initial(c,data.columns[kind]))[column]||""} onChange={e=>sectionChange(role.cargo,c,column,e.target.value)}/>}</td>;})()}
+          {kind!=="all"&&kind!=="IRL"&&(()=>{const c=role.cells.find(c=>c.kind===kind)!;const patch=patches[id(role.cargo,kind)];return <td className="jm-inline-edit">{c.ambiguous?<small>Selecciona una fuente antes de editar.</small>:<textarea rows={2} aria-label={role.cargo+" "+data.columns[kind][column]} disabled={busy||role.source_only} value={(patch?.sections||initial(c,data.columns[kind]))[column]||""} onChange={e=>sectionChange(role.cargo,c,column,e.target.value)}/>}</td>;})()}
         </tr>)}</tbody></table>{!rows.length&&<p>No hay cargos con este filtro.</p>}</div>
         <div className="jm-legend"><span><Check size={14}/> Sin errores estructurales no significa aprobación técnica.</span><span><AlertCircle size={14}/> Los datos con hallazgos requieren revisión.</span></div>
         <details className="jm-bulk"><summary>Corrección masiva de texto · {checked.length} matrices seleccionadas</summary><p>Selecciona las filas y prepara el reemplazo exacto. Los cambios se revisan antes de guardarlos; no se fusionan cargos ni fuentes ambiguas.</p><div className="jm-toolbar"><input aria-label="Buscar texto exacto" placeholder="Texto a buscar" value={find} onChange={e=>setFind(e.target.value)}/><input aria-label="Texto de reemplazo" placeholder="Reemplazar por" value={replacement} onChange={e=>setReplacement(e.target.value)}/><button disabled={!find||!checked.length||busy} onClick={bulkReplace}>Preparar reemplazo</button></div></details>
       </div>
-      {selected&&(()=>{const {cargo,cell,key}=selected;const patch=patches[key];const sections=patch?.sections||initial(cell,data.columns[cell.kind]);const selectedBase=cell.variants.find(v=>v.id===patch?.base_id);const canEdit=!cell.ambiguous||!!selectedBase;return <div id="jm-editor" className="js-panel jm-panel jm-editor"><div className="jm-heading"><div><h2>{cargo} · {short[cell.kind]}</h2><p>{(selectedBase||cell.current)?.source||"No existe fuente vinculada."}</p></div><button onClick={()=>setActive(null)}>Cerrar</button></div>
+      {selected&&(()=>{const {cargo,cell,key}=selected;const patch=patches[key];const sections=patch?.sections||initial(cell,data.columns[cell.kind]);const selectedBase=cell.variants.find(v=>v.id===patch?.base_id);const sourceOnly=!!data.roles.find(r=>r.cargo===cargo)?.source_only;const canEdit=!sourceOnly&&(!cell.ambiguous||!!selectedBase);return <div id="jm-editor" className="js-panel jm-panel jm-editor"><div className="jm-heading"><div><h2>{cargo} · {short[cell.kind]}</h2><p>{(selectedBase||cell.current)?.source||"No existe fuente vinculada."}</p></div><button onClick={()=>setActive(null)}>Cerrar</button></div>
+        {sourceOnly&&<p className="jm-diagnosis">Fuente histórica: no constituye un cargo activo. No copiar su HDS por parecido del nombre.</p>}
+        {cell.proposal&&!sourceOnly&&<div className="jm-diagnosis"><strong>Propuesta técnica · {cell.proposal.revision}</strong><ul>{cell.proposal.requirements.map(req=><li key={req}>{req}</li>)}</ul><button disabled={busy||!canEdit} onClick={()=>{if(cell.proposal&&window.confirm("Cargar la propuesta como edición revisable; no sustituirá una matriz aprobada ni acreditará la obra. ¿Continuar?"))stage(cargo,cell,[...cell.proposal.sections],patch?.base_id??cell.current?.id??null);}}>Cargar propuesta editable</button></div>}
         {cell.issues.length>0&&<div className="jm-diagnosis"><strong>Qué falta en la matriz actual</strong><ul>{cell.issues.map((issue,i)=><li key={i}>{issue}</li>)}</ul></div>}
         {cell.ambiguous&&<label className="jm-field">Registro inicial (hay diferencias de contenido)<select value={patch?.base_id||""} disabled={busy} onChange={e=>{const v=cell.variants.find(v=>v.id===e.target.value);if(v)stage(cargo,cell,[...v.sections],v.id);else reset(key);}}><option value="">Selecciona un registro</option>{cell.variants.map(v=><option key={v.id} value={v.id}>{v.source} · {v.cargo}</option>)}</select></label>}
         {cell.ambiguous&&<details><summary>Comparar registros de origen sin perder datos</summary>{cell.variants.map(v=><details key={v.id}><summary>{v.source}</summary><pre className="jm-source">{v.sections.join("\n\n")}</pre></details>)}</details>}
@@ -180,3 +199,4 @@ export default function JavieraMasterMatrices({onBack,onFormats}:{onBack:()=>voi
     </>}
   </div>;
 }
+

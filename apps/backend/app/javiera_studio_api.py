@@ -324,7 +324,13 @@ def serialize(row):
             else:
                 result["errors"].append(validation_message)
         else:
-            _, _, rows, _ = parts
+            _, substances, rows, _ = parts
+            from .javiera_preventive_audit import irl_document_issues
+            result["errors"].extend(irl_document_issues(
+                content.values.get("role", ""), rows, substances,
+                content.values.get("event.hds_reference", ""),
+                unchanged_catalog=bool(product and suggestion and product.text.strip() == suggestion.strip()),
+            ))
             if content.values.get("event.hds_reference", "").strip() and product and HDS_PAPER_MARKER not in product.text:
                 result["warnings"] = [w for w in result["warnings"]
                                       if not w.startswith("HDS pendiente de validación:")]
@@ -1370,6 +1376,7 @@ def regulation_pdf(ident: str, payload: RegulationInput, user: User = Depends(ja
         raise HTTPException(422, str(exc)) from None
     return Response(raw, media_type="application/pdf", headers={
         "Cache-Control": "no-store", "Content-Disposition": inline_disposition(document_filename("", {"title": "Reglamento interno", "values": {"employer.name": data["name"]}}), "attachment")})
+
 
 
 

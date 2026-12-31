@@ -1076,6 +1076,14 @@ def change_matrix(item: MatrixChange, user: User = Depends(administrator),
 def _check_preventive_matrix_before_approval(row: JavieraMatrix):
     """Impedir que borradores técnicos incompletos se impriman como vigentes."""
     sections = row.sections or []
+    from .javiera_preventive_audit import matrix_issues as preventive_matrix_issues
+    from .javiera_role_scope_drafts import role_metadata
+    if role_metadata(row.cargo)["source_only"]:
+        raise HTTPException(422, "La fuente histórica no constituye un cargo activo ni una equivalencia química.")
+    if sections and all(isinstance(part, str) for part in sections):
+        findings = preventive_matrix_issues(row.kind, row.cargo, sections)
+        if findings:
+            raise HTTPException(422, "Auditoría preventiva: " + " ".join(findings[:8]))
     if not sections or any(not isinstance(part, str) or not part.strip() for part in sections):
         raise HTTPException(422, "Completa los apartados de la matriz antes de aprobarla.")
     if row.kind == "PTS" and len(sections) != 17:
@@ -1131,6 +1139,7 @@ def enable_matrix_for_pilot(matrix_id: str, payload: PilotMatrixPrint,
     if row.revision != newest_revision:
         raise HTTPException(409, "Existe una versión más reciente de esta matriz")
     if row.status == "approved":
+        _check_preventive_matrix_before_approval(row)
         return {"id": row.id, "status": row.status, "pilot_print_only": True}
     if row.status != "draft":
         raise HTTPException(409, "La matriz no está disponible para impresión")
@@ -1292,3 +1301,4 @@ async def import_workbook(file: UploadFile = File(...),
     db.commit()
     return {"drafts": counts, "omissions": omissions[:80],
             "message": "Importación privada, borradores pendientes de aprobación independiente"}
+
