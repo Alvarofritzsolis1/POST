@@ -44,10 +44,11 @@ def inspect(raw, path, kind):
             pix=page.get_pixmap(matrix=fitz.Matrix(.30,.30),alpha=False)
             pages.append({"page":i,"width":page.rect.width,"height":page.rect.height,
                           "text_chars":len(page.get_text()),"out_of_bounds":out,
+                          "a4":abs(page.rect.width-595.28)<1 and abs(page.rect.height-841.89)<1,
                           "raster":[pix.width,pix.height]})
         signature_only = (kind == "pts" or path.stem == "pts") and "Firmas\n" in doc[-1].get_text()
     return {"kind":kind,"file":str(path.name),"pages":pages,"signature_only_last_page":signature_only,
-            "automated_pass":bool(pages) and not signature_only and all(p["text_chars"]>10 and not p["out_of_bounds"] for p in pages)}
+            "automated_pass":bool(pages) and not signature_only and all(p["a4"] and p["text_chars"]>10 and not p["out_of_bounds"] for p in pages)}
 
 def pts(role, activity):
     p=activity_profile(role,activity)
@@ -93,7 +94,7 @@ def main():
             return render_draft(code,content)
         generate("formatos",code,make)
     generate("formatos","company_regulation",lambda: render_regulation(
-        {k:COMPANY[k] for k in ("name","rut","specialty","address","email")}|{"administrator":"Organismo ficticio QA","other_measures":"Canal confidencial QA"},fewer_than_ten=True))
+        {k:COMPANY[k] for k in ("name","rut","specialty","address","email")}|{"administrator":"Organismo ficticio QA","other_measures":"Canal confidencial QA","complaint_contact":"Persona designada ficticia QA"},fewer_than_ten=True))
     for role,activities in activity_catalog().items():
         for activity in activities:
             generate("pts",role+"__"+activity,lambda:pts(role,activity))

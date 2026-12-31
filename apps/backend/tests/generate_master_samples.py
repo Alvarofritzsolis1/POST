@@ -88,7 +88,7 @@ def generate(out: Path):
         with fitz.open(path) as proof: print(path.name,len(proof))
     regulation=render_regulation({"name":base["employer"]["name"],"rut":base["employer"]["rut"],
         "specialty":base["extra"]["specialty"],"address":base["extra"]["employer_address"]+", Concepción",
-        "email":base["extra"]["employer_email"],"administrator":"Organismo de ejemplo","other_measures":"Canal confidencial QA"},
+        "email":base["extra"]["employer_email"],"administrator":"Organismo de ejemplo","other_measures":"Canal confidencial QA","complaint_contact":"Persona designada de ejemplo"},
         fewer_than_ten=True)
     (out/"11_Reglamento_Interno.pdf").write_bytes(regulation)
 

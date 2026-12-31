@@ -245,6 +245,7 @@ def contractor_data(db, user, site, contractor):
         "phone": ("phone", "employer_phone"),
         "specialty": ("specialty", "specialty"),
         "administrator": ("administrator", "administrator"),
+        "complaint_contact": ("complaint_contact", "complaint_contact"),
     }
     values = {"name": contractor.name, "rut": contractor.rut or ""}
     for field, (key, local_key) in aliases.items():
@@ -299,7 +300,7 @@ def defaults(site_id: str, contractor_id: str = "", documentary_company_id: str 
     known = as_dict(details.get("javiera_document_defaults"))
     fields = {"representative_name":"representative_name", "representative_rut":"representative_rut",
               "address":"employer_address", "email":"employer_email", "phone":"employer_phone",
-              "specialty":"specialty", "administrator":"administrator"}
+              "specialty":"specialty", "administrator":"administrator", "complaint_contact":"complaint_contact"}
     return {"name":local.name, "rut":local.rut or "", **{key: clean(details.get(source)) or
              clean(known.get("extra." + source)) for key, source in fields.items()}}
 
@@ -320,6 +321,7 @@ class InductionInput(BaseModel):
     # Shared defaults include this regulation-only data. Accept it for
     # backwards-compatible round trips; the induction master remains untouched.
     administrator: str = Field(default="", max_length=240)
+    complaint_contact: str = Field(default="", max_length=120)
     contract_start_date: date | None = None
     special_representative: Literal["same", "different", "manual"] = "manual"
     special_name: str = Field(default="", max_length=180)
@@ -362,6 +364,7 @@ class ContractorRegulationInput(BaseModel):
     address: str = Field(min_length=2, max_length=240)
     email: str = Field(min_length=3, max_length=240)
     administrator: str = Field(min_length=2, max_length=240)
+    complaint_contact: str = Field(min_length=2, max_length=120)
     other_measures: str = Field(min_length=2, max_length=60)
     fewer_than_ten: bool = False
 
@@ -418,14 +421,16 @@ def archive_company_pdf(db, user, site, company, company_id, contractor_id, code
         details = dict(local.details or {})
         for source, key in {"address":"employer_address", "email":"employer_email", "phone":"employer_phone",
                             "specialty":"specialty", "representative_name":"representative_name",
-                            "representative_rut":"representative_rut", "administrator":"administrator"}.items():
+                            "representative_rut":"representative_rut", "administrator":"administrator",
+                            "complaint_contact":"complaint_contact"}.items():
             if clean(company.get(source)):
                 details[key] = clean(company[source])
         local.details = details
         values = {"employer.name":company["name"],"employer.rut":company["rut"],"site.name":site.name}
         if code == "company_regulation":
             # Generated exemplar, not a claim of effective date or actual delivery.
-            values.update({"extra.regulation_type":"RIHS", "extra.regulation_reference":"Folio " + ident, "extra.other_measures": company["other_measures"]})
+            values.update({"extra.regulation_type":"RIHS", "extra.regulation_reference":"Folio " + ident, "extra.other_measures": company["other_measures"],
+                           "extra.complaint_contact": company["complaint_contact"]})
         db.add(JavieraLocalIssue(id=ident, org_id=user.org_id, dossier_id=dossier.id,
             code=code, dossier_revision=dossier.revision, template_revision=1,
             snapshot={"source":"company-native","content":{"title":title,"values":values}},
@@ -448,7 +453,7 @@ def contractor_regulation(payload: ContractorRegulationInput, user: User = Depen
     from .javiera_regulation import render_regulation
     site = get_site(db, user, payload.site_id)
     company = {key: getattr(payload, key) for key in
-               ("name", "rut", "specialty", "address", "email", "administrator", "other_measures")}
+               ("name", "rut", "specialty", "address", "email", "administrator", "other_measures", "complaint_contact")}
     assert_contractor_identity(db, user, site, payload.contractor_id, company)
     try:
         result = render_regulation(company, fewer_than_ten=payload.fewer_than_ten)

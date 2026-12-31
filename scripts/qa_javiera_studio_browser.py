@@ -687,6 +687,7 @@ def main():
                 "Dirección de la empresa":company_inputs["Dirección de la empresa"],
                 "Correo electrónico":company_inputs["Correo electrónico"],
                 "Organismo administrador Ley 16.744":"Organismo QA",
+                "Persona designada para prevención y recepción de denuncias":"Persona designada QA",
             }.items():
                 if label not in ("Razón social","RUT empresa"):
                     studio(page).get_by_label(label,exact=True).fill(value)
@@ -702,6 +703,8 @@ def main():
                 assert len(rules)==109
                 assert all(compact(long_company) in compact(p.get_text()) for p in rules)
                 assert "Organismo QA" in rules[0].get_text()
+                assert rules[71].get_text().count("Persona designada QA")==2
+                assert all(abs(p.rect.width-595.28)<1 and abs(p.rect.height-841.89)<1 for p in rules)
                 assert "Canal confidencial QA" in rules[74].get_text()
                 assert "Especificar aquí" not in rules[74].get_text()
                 rules[0].get_pixmap(matrix=fitz.Matrix(1.5,1.5)).save(args.output/"studio-reglamento-portada.png")

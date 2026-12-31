@@ -23,6 +23,8 @@ SERIF = fitz.Font("tiro")
 SERIF_BOLD = fitz.Font("tibo")
 OTHER_MEASURES_MARKER = "Especificar aquí"
 OTHER_MEASURES_PAGE = 74
+CONTACT_PAGE = 71
+CONTACT_MARKER = "FELIPE ANDRES HENRIQUEZ CARTES"
 BODY_REFERENCE = "(identificada en portada)"
 INLINE_REFERENCE = "contratista identificada en portada"
 
@@ -104,6 +106,11 @@ def _identity(values):
     if BOLD.text_length(measures, fontsize=10) > 344:
         raise ValueError("El texto de otras medidas no cabe en la fila del reglamento; usa una descripción más breve.")
     data["other_measures"] = measures
+    contact = str(values.get("complaint_contact") or "").strip()
+    if (not 2 <= len(contact) <= 120 or any(ord(c) < 32 or ord(c) > 255 for c in contact)
+            or contact.casefold() in {"pendiente", "por completar", "no aplica", "ninguno"}):
+        raise ValueError("Identifica a la persona designada para la prevención y recepción de denuncias.")
+    data["complaint_contact"] = contact
     return data
 
 
@@ -121,6 +128,7 @@ def render_regulation(values, *, fewer_than_ten: bool):
             raise ValueError("El reglamento maestro no coincide con el documento íntegro.")
         replacements = {}
         measure_rect = None
+        contact_rects = []
         for index, page in enumerate(original):
             if index == 0:
                 continue
@@ -131,6 +139,12 @@ def render_regulation(values, *, fewer_than_ten: bool):
                     raise ValueError("El campo de medidas adicionales del reglamento maestro cambió.")
                 measure_rect = matches[0]
                 page.add_redact_annot(measure_rect, fill=None)
+            if index == CONTACT_PAGE:
+                contact_rects = page.search_for(CONTACT_MARKER)
+                if len(contact_rects) != 2:
+                    raise ValueError("El campo de responsable del reglamento maestro cambió.")
+                for rect in contact_rects:
+                    page.add_redact_annot(rect, fill=None)
             for token, key in FIELDS.items():
                 for rect in page.search_for(token):
                     page.add_redact_annot(rect, fill=None)
@@ -177,9 +191,19 @@ def render_regulation(values, *, fewer_than_ten: bool):
                     raise ValueError("Falta el campo de medidas adicionales.")
                 _line(page, data["other_measures"], measure_rect.x0, measure_rect.y1-2.7,
                       measure_rect.x0+344, size=10, fontname="hebo")
+            if index == CONTACT_PAGE:
+                for rect in contact_rects:
+                    for size in (11, 10, 9):
+                        if FONT.text_length(data["complaint_contact"], fontsize=size) <= 527 - rect.x0:
+                            _line(page, data["complaint_contact"], rect.x0, rect.y1-2.7, 527, size=size)
+                            break
+                    else:
+                        raise ValueError("El nombre del responsable no cabe en la línea del reglamento.")
             for rect, val, right, inline in replacements[index]:
                 printed, size = _body_value(val, right-rect.x0, inline)
                 _line(page, printed, rect.x0, rect.y1-2.7, right, size=size)
         output.set_metadata({"title": "Reglamento interno de higiene y seguridad"})
+        from .javiera_paper import normalize_letter_pages
+        normalize_letter_pages(output)
         return output.tobytes(garbage=4, deflate=True)
 

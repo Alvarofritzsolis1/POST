@@ -262,7 +262,7 @@ def test_native_ten_documents_and_batch(env, tmp_path, monkeypatch):
                 text = page.get_text()
                 assert "BORRADOR" not in text and "Folio" in text
                 assert ("DPR-IRL-03" in text) == (code == "irl")
-                assert abs(page.rect.height - (792 if code == "irl" else 842)) < 1
+                assert abs(page.rect.height - 841.89) < 1 and abs(page.rect.width - 595.28) < 1
             if record is dossier:
                 pages += len(pdf)
                 batch.append(selection)
@@ -380,6 +380,7 @@ def test_full_regulation_uses_company_identity_and_requires_scope_confirmation(e
     params = {
         "specialty": "Carpintería", "address": "Pasaje de muestra, Concepción",
         "email": "empresa@example.invalid", "administrator": "Organismo de ejemplo", "other_measures":"Canal confidencial QA",
+        "complaint_contact":"Persona designada QA",
     }
     assert client.post(url + "/pdf", headers=headers, json=params).status_code == 422
     assert client.post(url + "/pdf", headers=headers, json={**params, "fewer_than_ten": True,
@@ -390,4 +391,5 @@ def test_full_regulation_uses_company_identity_and_requires_scope_confirmation(e
     with fitz.open(stream=pdf.content, filetype="pdf") as document:
         assert len(document) == 109
         assert company["name"] in document[0].get_text()
+        assert document[71].get_text().count(params["complaint_contact"]) == 2
     assert client.get(ROOT + "/dossiers/nonexistent/regulation", headers=headers).status_code == 404

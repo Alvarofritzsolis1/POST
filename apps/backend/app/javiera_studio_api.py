@@ -1332,6 +1332,7 @@ class RegulationInput(BaseModel):
     address: str = Field(default="", max_length=240)
     email: str = Field(default="", max_length=240)
     administrator: str = Field(default="", max_length=240)
+    complaint_contact: str = Field(min_length=2, max_length=120)
     other_measures: str = Field(min_length=2, max_length=60)
     fewer_than_ten: bool = False
 
@@ -1346,7 +1347,8 @@ def regulation_defaults(db, user, ident):
     return {"name": company.name, "rut": company.rut or "",
             "specialty": extra.get("specialty") or "", "address": extra.get("employer_address") or "",
             "email": extra.get("employer_email") or "",
-            "administrator": (company.details or {}).get("risk_administrator") or ""}
+            "administrator": (company.details or {}).get("administrator") or (company.details or {}).get("risk_administrator") or "",
+            "complaint_contact": (company.details or {}).get("complaint_contact") or ""}
 
 
 @router.get("/dossiers/{ident}/regulation")
@@ -1359,7 +1361,7 @@ def regulation_pdf(ident: str, payload: RegulationInput, user: User = Depends(ja
                    db: Session = Depends(get_db)):
     from .javiera_regulation import render_regulation
     data = regulation_defaults(db, user, ident)
-    for key in ("specialty", "address", "email", "administrator", "other_measures"):
+    for key in ("specialty", "address", "email", "administrator", "other_measures", "complaint_contact"):
         if getattr(payload, key).strip():
             data[key] = getattr(payload, key).strip()
     try:
