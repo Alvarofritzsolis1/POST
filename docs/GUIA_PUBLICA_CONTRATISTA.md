@@ -4,20 +4,33 @@ La ruta `/contratista/` funciona sin sesión ni API. Nginx también sirve `/cont
 
 ## Recorrido
 
-- Inicio ofrece un video introductorio, una guía de tres preguntas y acceso directo al índice. Las respuestas definen los pasos según el RUT, el personal y el domicilio. El ejemplo inicial usa RUT personal y trabajo individual.
-- La preparación cubre claves y acuerdos. Se conserva la numeración del manual para empresa, domicilio, inicio de actividades y facturación, seguro y certificados. El paso 1 se omite con RUT personal. Solo los empleadores ven contratos en su ruta.
+- Inicio ofrece una guía de tres preguntas y tres etapas de preparación. Las respuestas definen los pasos según el RUT, el personal y el domicilio. El ejemplo inicial usa RUT personal y trabajo individual.
+- La preparación cubre claves y acuerdos. Los pasos del manual se presentan agrupados por objetivo y sin numeración repetida. La constitución de empresa se omite con RUT personal. Solo los empleadores ven contratos en su ruta.
 - Seguridad e ingreso tienen casillas independientes. Los campos de obra, responsable y fecha quedan en blanco para completar sobre papel. Los mensajes sugeridos se copian al portapapeles a petición del usuario.
 - La calculadora separa gastos iniciales y mensuales. Los montos vacíos quedan pendientes. Los ejemplos se aplican solo al pulsar el botón correspondiente.
 - El navegador conserva el perfil, las tareas, los montos y la fecha de revisión con la clave anterior. El usuario puede guardar una copia JSON desde Ayuda, descargar la lista, imprimir la guía o añadir la revisión a su calendario mediante un archivo ICS.
 
 ## Videos
 
-Los 12 MP4 locales tienen cuatro escenas de cinco segundos, dibujos animados y texto incorporado. El reproductor carga solo el video elegido. Para teléfonos hay texto sincronizado ampliado. La transcripción está disponible sin reproducir. La lectura opcional en español usa la voz del navegador y pausa el video. No hay pista de audio incrustada. La disponibilidad de voces depende del dispositivo.
+Los 12 MP4 locales de la versión anterior tienen cuatro escenas de cinco segundos, dibujos animados y texto incorporado, sin pista humana. Se conservan como activos heredados y no se ofrecen al usuario como vídeos nuevos. La ayuda escrita y la lectura opcional con voz del dispositivo siguen disponibles.
 
-Para cambiar un video, editar los guiones en `apps/frontend/public/contratista/videos.js`. Desde la raíz, con Node, `@napi-rs/canvas`, DejaVu Sans y FFmpeg con libx264 disponibles, ejecutar `node scripts/render_guia_contratista.cjs` y revisar los MP4 y las tres miniaturas. No se requieren esas herramientas para servir la guía.
+El procedimiento histórico para regenerar los MP4 animados era editar los guiones en `apps/frontend/public/contratista/videos.js`. Desde la raíz, con Node, `@napi-rs/canvas`, DejaVu Sans y FFmpeg con libx264 disponibles, ejecutar `node scripts/render_guia_contratista.cjs` y revisar los MP4 y las tres miniaturas. No se requieren esas herramientas para servir la guía.
 
 ## Validación
 
-Ejecutar `node --test scripts/qa_guia_contratista.mjs` desde la raíz. Se cubren las 30 combinaciones, cambios de respuestas, persistencia validada, vínculos de la ruta, videos y guiones. Para revisar manualmente, abrir la guía desde un servidor que sirva `apps/frontend/public` como raíz. Probar reproducción, repetición, lectura, navegación hacia atrás, restauración y cambio de perfil. Confirmar que solo las tareas marcadas avanzan el porcentaje.
+Ejecutar `node --test scripts/qa_guia_contratista.mjs` desde la raíz. Se cubren las 30 combinaciones, cambios de respuestas, persistencia validada, vínculos de la ruta, videos y guiones. Para revisar manualmente, abrir la guía desde un servidor que sirva `apps/frontend/public` como raíz. Probar lectura, navegación hacia atrás, restauración y cambio de perfil. Antes de habilitar nuevos MP4, probar su reproducción y subtítulos. Confirmar que solo las tareas marcadas avanzan el porcentaje.
 
 La publicación sigue AGENTS.md y docs/COORDINACION_PUBLICACIONES.md. Tras la integración y el despliegue, verificar ambas rutas sin sesión, el inicio de GALANT en `/` y el SHA instalado en `/api/v1/health`.
+
+
+## Evolución maestra (rama funcional)
+
+La entrada principal muestra tres objetivos. La preparación conserva las tareas y el almacenamiento v1, pero cada etapa propone solo el primer trámite pendiente. El resto se abre a demanda. La lista de ingreso está agrupada por etapas y cerrada por defecto. Una visita directa sin perfil no se presenta como una guía personalizada.
+
+El estimador laboral no tiene campos de monto. El usuario elige la cantidad de trabajadores (1 a 100) con botones. Se muestra una referencia mensual basada exclusivamente en sueldo mínimo de diciembre de 2026, jornada completa, trabajador activo AFP de 18 a 65 años, contrato a plazo fijo/obra, reserva ilustrativa de gratificación art. 50 y tasa adicional de 2,55% de una empresa nueva de construcción residencial. La estimación no es una liquidación ni incluye otros gastos. Las fuentes y supuestos se muestran a demanda. Los gastos de formalización se indican como referencias sin pedir cifras. No calcula utilidad, rentabilidad ni recomendaciones de precios.
+
+Los MP4 animados anteriores se conservan para compatibilidad de la ruta estática y controles existentes, pero ya no se muestran como los nuevos videos. El centro de ayuda ofrece explicaciones escritas y lectura opcional con voz del dispositivo. Las nuevas grabaciones requieren voz humana, capturas autorizadas y edición; los guiones están en [GUIA_MAESTRA_VOCES.md](GUIA_MAESTRA_VOCES.md).
+
+Pruebas: ejecutar `node --test scripts/qa_guia_contratista.mjs` desde la raíz. La prueba de navegador se puede reproducir sirviendo la carpeta pública en el puerto 8765 e instalando Python Playwright y su Chromium: `python scripts/qa_guia_maestra_browser.py` (opcionalmente definir CHROMIUM_EXECUTABLE). La validación legal y editorial del contenido heredado y la revisión audiovisual quedan pendientes antes de la publicación.
+
+La segunda iteración propone dos preguntas iniciales y desplaza la dirección al trámite pertinente. El cálculo más reciente solo solicita la cantidad de trabajadores mediante botones; no requiere rellenar campos ni editar tasas. La acción siguiente se abre directamente desde la etapa y los resúmenes explican qué se debe hacer. Véase [GUIA_MAESTRA_AUDITORIA.md](GUIA_MAESTRA_AUDITORIA.md).

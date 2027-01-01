@@ -77,3 +77,60 @@ test('each lesson has four readable scenes and a local MP4, with no video reques
   assert.equal(new Set(ids).size,ids.length);
   for(const [,id] of source.matchAll(/\$\("([\w-]+)"\)/g))assert.ok(ids.includes(id)||id==='ready-note',id);
 });
+
+
+test('three objectives cover each applicable task once, including final admission',()=>{
+ for(const person of ['personal','company','existing'])for(const team of ['solo','staff'])for(const address of ['unknown','own','rent','loan','usufruct']){
+  run('state=clean('+JSON.stringify({person,team,address})+')');
+  assert.equal(run('stageDefinitions.length'),3);
+  assert.equal(run('stageDefinitions.flatMap(s=>stageItems(s)).flatMap(s=>s.tasks).map(t=>t.id).sort().join()'),run('allTasks().map(t=>t.id).sort().join()'));
+  assert.equal(run('nextStageItem(stageDefinitions[0]).id'),'claves');
+  for(const stage of ['negocio','obra']) {
+   run('for(const s of stageItems(stageDefinitions.find(x=>x.id==="'+stage+'")))for(const t of s.tasks)state.done[t.id]=true');
+   assert.equal(run('nextStageItem(stageDefinitions.find(x=>x.id==="'+stage+'"))'),undefined);
+  }
+ }
+});
+test('fixed minimum wage scenario automatically calculates one and four workers',()=>{
+ const one=JSON.parse(run('JSON.stringify(minimumExample(1))'));
+ const four=JSON.parse(run('JSON.stringify(minimumExample(4))'));
+ assert.equal(one.base,553553);
+ assert.equal(one.gratification,138388);
+ assert.equal(one.gross,691941);
+ assert.equal(one.contributions.total,69056);
+ assert.equal(one.worker,760997);
+ assert.equal(four.total,3043988);
+ assert.equal(four.total,one.total*4);
+ assert.equal(run('minimumExample(0)'),null);
+ assert.equal(run('minimumExample(101)'),null);
+});
+test('dated December 2026 employer estimate separates contributions, caps and contract',()=>{
+ assert.deepEqual(JSON.parse(run('JSON.stringify(contributionEstimate(600000,"fixed",0))')),{pension:21000,afc:18000,accident:5400,sanna:180,total:44580});
+ assert.equal(run('contributionEstimate(600000,"indefinite",1).total'),46980);
+ assert.equal(run('contributionEstimate(600000,"",0)'),null);
+ assert.equal(run('contributionEstimate(600000,"fixed",-1)'),null);
+ assert.equal(run('contributionEstimate(6000000,"fixed",0).afc'),169048);
+});
+test('Chilean peso parser does not silently reinterpret negatives or decimals',()=>{
+ for (const input of ['-500','1.5','1,5','12.34','12abc','1e3','1.000.00','1000000000000']){
+  assert.equal(run('parseWhole('+JSON.stringify(input)+')'),null,input);
+ }
+ assert.equal(run('parseWhole("1.500.000")'),'1500000');
+ assert.equal(run('parseWhole(" 1000 ")'),'1000');
+ assert.equal(run('parseWhole("")'),'');
+ assert.equal(run('parseWhole("1.000",false)'),null);
+});
+
+test('minimum wage example is date-scoped to December 2026 in Chile',()=>{
+ assert.equal(run('isReferenceMonth(new Date("2026-12-23T12:00:00Z"))'),true);
+ assert.equal(run('isReferenceMonth(new Date("2027-01-02T12:00:00Z"))'),false);
+ assert.equal(run('isReferenceMonth(new Date("2026-11-30T12:00:00Z"))'),false);
+});
+
+test('critical DT references and no input fields for labor costs',()=>{
+ assert.match(run('urls.f301'),/dt\.gob\.cl.*100359/);
+ assert.match(run('urls.reglamentos'),/dt\.gob\.cl.*99186/);
+ const html=script('index.html');
+ const costs=html.split('<section id="costos"')[1].split('</section>')[0];
+ assert.doesNotMatch(costs,/<(?:input|select|textarea)\b/);
+});
